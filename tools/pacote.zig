@@ -383,8 +383,8 @@ const nsis_script =
     \\Unicode true
     \\Name "AircraftSimulation"
     \\OutFile "{s}"
-    \\InstallDir "$PROGRAMFILES64\AircraftSimulation"
-    \\RequestExecutionLevel admin
+    \\InstallDir "$LOCALAPPDATA\Programs\AircraftSimulation"
+    \\RequestExecutionLevel user
     \\SetCompressor /SOLID lzma
     \\Page directory
     \\Page instfiles
@@ -392,14 +392,14 @@ const nsis_script =
     \\UninstPage instfiles
     \\
     \\Section "AircraftSimulation"
-    \\  SetShellVarContext all
+    \\  SetShellVarContext current
     \\  SetOutPath "$INSTDIR"
     \\  File /r "{s}/*"
     \\  WriteUninstaller "$INSTDIR\desinstalar.exe"
     \\  ; aparece em "Adicionar ou remover programas"
-    \\  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayName" "AircraftSimulation"
-    \\  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "UninstallString" "$INSTDIR\desinstalar.exe"
-    \\  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayIcon" "$INSTDIR\aircraftsimulation.exe"
+    \\  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayName" "AircraftSimulation"
+    \\  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "UninstallString" "$INSTDIR\desinstalar.exe"
+    \\  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayIcon" "$INSTDIR\aircraftsimulation.exe"
     \\  CreateDirectory "$SMPROGRAMS\AircraftSimulation"
     \\  CreateShortcut "$SMPROGRAMS\AircraftSimulation\AircraftSimulation.lnk" "$INSTDIR\aircraftsimulation.exe" "" "" 0 SW_SHOWNORMAL "" "Dimensionar uma aeronave e voar o resultado"
     \\  CreateShortcut "$SMPROGRAMS\AircraftSimulation\Desinstalar.lnk" "$INSTDIR\desinstalar.exe"
@@ -407,8 +407,8 @@ const nsis_script =
     \\SectionEnd
     \\
     \\Section "Uninstall"
-    \\  SetShellVarContext all
-    \\  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation"
+    \\  SetShellVarContext current
+    \\  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation"
     \\  RMDir /r "$SMPROGRAMS\AircraftSimulation"
     \\  Delete "$DESKTOP\AircraftSimulation.lnk"
     \\  RMDir /r "$INSTDIR"
@@ -416,7 +416,7 @@ const nsis_script =
     \\
 ;
 
-/// o instalador .exe (NSIS), em Arquivos de Programas, com atalhos e desinstalador (sem assinatura: o Windows avisa
+/// o instalador .exe (NSIS), na pasta do usuário (sem pedir administrador), com atalhos e desinstalador (sem assinatura: o Windows avisa
 /// na primeira vez); sem o makensis, fica só a pasta
 fn installer(context: *Context, folder: []const u8) !void {
     const memory = context.memory;

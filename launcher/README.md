@@ -36,7 +36,7 @@ python -m ziglang build pacote         # o AppImage (Linux); -- --alvo windows f
 
 O pacote (`zig build pacote`, `tools/pacote.zig`) compila os quatro programas em ReleaseSafe, junta numa pasta com `data/aircraft`,
 `data/airfoils`, a página do site e a documentação em `site/`, e daí faz o AppImage (com o `appimagetool`) ou o instalador do
-Windows (com o `makensis`, do NSIS), que instala em Arquivos de Programas, com atalhos no menu Iniciar e na área de trabalho e o desinstalador. O
+Windows (com o `makensis`, do NSIS), que instala na pasta do usuário, sem pedir administrador, com atalhos no menu Iniciar e na área de trabalho e o desinstalador. O
 instalador não tem assinatura digital, então o Windows avisa na primeira vez.
 
 O aerosim faz todas as contas em Zig. Só os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL) são bibliotecas em

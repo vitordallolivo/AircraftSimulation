@@ -13,6 +13,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - O `.aero` guarda também o projeto: abrir um avião traz o projeto dele (ou nenhum), e o programa reabre o último `.aero`.
 - Num avião sem projeto, as etapas avisam que não mexem nele e oferecem começar ou abrir um projeto.
 - As variantes ficam salvas dentro do `.aero`, e a Montagem tem a lista delas para ver cada uma e voltar ao avião montado.
+- O instalador do Windows não pede mais administrador: instala na pasta do usuário, com os mesmos atalhos e o desinstalador.
 
 ## v0.3.1 (na `0.3_dev`, fechada em 2026-11-20)
 
