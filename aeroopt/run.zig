@@ -56,12 +56,15 @@ pub const Run = struct {
     values: [max_evaluations][max_genes]f64 = undefined, // o valor de cada gene (lista: o índice da opção)
     mtow: [max_evaluations]f64 = undefined,
     empty: [max_evaluations]f64 = undefined,
+    span: [max_evaluations]f64 = undefined, // envergadura (m)
+    battery: [max_evaluations]f64 = undefined, // massa das baterias (kg)
     score: [max_evaluations]f64 = undefined,
     ok: [max_evaluations]bool = undefined, // fecha e faz um voo válido
     nota: [max_evaluations]f64 = undefined, // a nota do regulamento, sem penalidade
     generation_of: [max_evaluations]u32 = undefined,
     why: [max_evaluations][why_length]u8 = undefined,
     why_len: [max_evaluations]u8 = undefined,
+    slots: [max_evaluations][core.optim.types.max_slots]f64 = undefined, // as vagas da pontuação (entradas, fatores, condições)
     generation_best: [max_generations]f64 = undefined, // a melhor nota até a geração
     generation_mean: [max_generations]f64 = undefined, // a média das notas da geração (quem montou)
     evaluated: std.atomic.Value(usize) = .init(0),
@@ -260,17 +263,12 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const memory = scratch.allocator();
-    var assignments: [max_genes]evaluate.Assignment = undefined;
-    for (run.genes[0..run.gene_count], 0..) |gene, j| {
-        const value = run.values[i][j];
-        assignments[j] = .{ .key = gene.key, .value = switch (gene.kind) {
-            .list => .{ .string = gene.options[@min(@as(usize, @intFromFloat(@max(value, 0))), gene.options.len - 1)] },
-            .continuous, .integer => .{ .float = value },
-        } };
-    }
-    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignments[0..run.gene_count], memory) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
+    var listed: [max_genes]evaluate.Assignment = undefined;
+    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignments(run, i, &listed), memory) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     run.mtow[i] = result.mtow;
     run.empty[i] = result.empty;
+    run.span[i] = result.span;
+    run.battery[i] = result.battery;
     // as grandezas da nota (a carga paga dividida igual entre LAPES e líquido quando o avião leva os dois: é o que
     // dá a maior CP_M = 2·min(C_LAPES, C_Liq))
     const payload = @max(result.mtow - result.empty, 0);
@@ -302,6 +300,19 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
     const length = @min(why.items.len, why_length);
     @memcpy(run.why[i][0..length], why.items[0..length]);
     run.why_len[i] = @intCast(length);
+    run.slots[i] = graded.slots;
+}
+
+/// os valores do candidato `i` como o avaliador lê (`out` tem `max_genes` lugares)
+pub fn assignments(run: *const Run, i: usize, out: *[max_genes]evaluate.Assignment) []evaluate.Assignment {
+    for (run.genes[0..run.gene_count], 0..) |gene, j| {
+        const value = run.values[i][j];
+        out[j] = .{ .key = gene.key, .value = switch (gene.kind) {
+            .list => .{ .string = gene.options[@min(@as(usize, @intFromFloat(@max(value, 0))), gene.options.len - 1)] },
+            .continuous, .integer => .{ .float = value },
+        } };
+    }
+    return out[0..run.gene_count];
 }
 
 /// o tamanho do nome de um motivo

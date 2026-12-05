@@ -56,23 +56,43 @@ fn numberOf(value: Value) f64 {
     };
 }
 
-/// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado
-pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator) !Point {
-    var project = try store.empty(gpa, "");
-    defer project.deinit();
-    project.root = try stages.clone(project.memory(), base);
-    if (project.root != .object) return error.NotProject;
-    try project.reserve();
-    try assign(&project, values);
-    var context: stages.Context = .{ .project = project, .io = io, .named = false };
-    const scratch = project.memory();
+/// um candidato montado e guardado (para ver o avião: o 3D e as análises do melhor); `deinit` libera
+pub const Designed = struct {
+    project: store.Project,
+    plane: ?*const design.power.Assembled = null, // nulo: o avião não se montou
+    result: Point = .{},
+
+    /// libera o projeto e o avião
+    pub fn deinit(designed: *Designed) void {
+        designed.project.deinit();
+    }
+};
+
+/// monta um candidato sobre uma cópia de `base` e guarda o avião montado (a memória fica em `Designed`)
+pub fn assemble(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment) !Designed {
+    var designed: Designed = .{ .project = try store.empty(gpa, "") };
+    errdefer designed.project.deinit();
+    designed.project.root = try stages.clone(designed.project.memory(), base);
+    if (designed.project.root != .object) return error.NotProject;
+    try designed.project.reserve();
+    try assign(&designed.project, values);
+    var context: stages.Context = .{ .project = designed.project, .io = io, .named = false };
+    const scratch = designed.project.memory();
     // a asa e o conjunto dos rascunhos viram os guardados que a montagem lê (o `candidate` do Python)
     _ = try stages.find("asa").?.apply(&context, scratch, .{ .do = "keep" });
     _ = try stages.find("empenagem").?.apply(&context, scratch, .{ .do = "keep" });
     const power = context.project.section("power_draft");
-    const found = try design.study.designPoint(&context, scratch, power) orelse return .{ .why = try memory.dupe(u8, "o avião não se monta"), .violation = 1 };
+    const found = try design.study.designPoint(&context, scratch, power) orelse {
+        designed.project = context.project;
+        designed.result = .{ .why = "o avião não se monta", .violation = 1 };
+        return designed;
+    };
     const assembled = found.assembled;
-    const set_params = design.power.chosenSet(&context.project, power) orelse return .{ .why = try memory.dupe(u8, "sem conjunto"), .violation = 1 };
+    const set_params = design.power.chosenSet(&context.project, power) orelse {
+        designed.project = context.project;
+        designed.result = .{ .why = "sem conjunto", .violation = 1 };
+        return designed;
+    };
     const why = try design.study.feasibility(&context, scratch, assembled, found.converged, set_params);
     var battery: f64 = 0;
     for (assembled.plane.propulsion) |unit| battery += unit.battery.mass;
@@ -84,10 +104,10 @@ pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const As
     }
     var reasons: f64 = 0;
     if (why.len > 0) reasons = @floatFromInt(1 + std.mem.count(u8, why, "; "));
-    return .{
+    designed.result = .{
         .mtow = assembled.runway_mtow,
         .ok = why.len == 0,
-        .why = try memory.dupe(u8, why),
+        .why = why,
         .empty = assembled.empty,
         .battery = battery,
         .span = assembled.built.wing.span,
@@ -97,6 +117,18 @@ pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const As
         .liquid = store.flag(power, "liquid", false),
         .surfaces = wings + tail,
     };
+    designed.project = context.project;
+    designed.plane = assembled;
+    return designed;
+}
+
+/// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado
+pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator) !Point {
+    var designed = try assemble(gpa, io, base, values);
+    defer designed.deinit();
+    var result = designed.result;
+    result.why = try memory.dupe(u8, result.why);
+    return result;
 }
 
 test "um candidato do projeto de exemplo" {
