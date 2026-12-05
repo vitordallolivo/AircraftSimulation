@@ -4,6 +4,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 ## v0.3.2 (na `0.3_dev`, em andamento)
 
+- O aerosim ganhou a janela "Sala…": dois computadores na mesma rede compartilham as variantes do avião ao vivo. Antes de transmitir, um aviso mostra cada campo com o valor de antes e o de depois; quem entra precisa ser aceito, e versões diferentes do programa são recusadas com um aviso.
 - "Exportar…" na Aerodinâmica e na Estabilidade gera as planilhas no formato das planilhas da equipe, com prévia.
 - Na prévia, dá para escolher quais superfícies vão para a planilha.
 - As análises rodam o avião como está na Montagem, mesmo sem salvar, e com a variante escolhida.

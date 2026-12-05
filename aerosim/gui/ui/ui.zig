@@ -19,6 +19,8 @@ pub const system = @import("system.zig");
 pub const tex = @import("tex.zig");
 pub const undo = @import("undo.zig");
 pub const toast = @import("toast.zig");
+/// a regra dos popups: título, gravidade, linhas (texto ou antes → depois), botões e uma fila de um por vez
+pub const popup = @import("popup.zig");
 pub const phone = @import("phone.zig");
 pub const pointer = @import("pointer.zig");
 
@@ -26,6 +28,8 @@ test {
     _ = numbers;
     _ = tex;
     _ = undo;
+    _ = popup;
+    _ = export_file;
     _ = phone;
     _ = pointer;
 }

@@ -597,15 +597,21 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/**
 
 - `aerosim/gui/assembly.zig` — O avião da Montagem: lê o `.json` pelo modelo do AeroDrive (`aerodrive/src/model`, o mesmo que o simulador
-  tipos `Triangle:17`, `Mesh:26`, `Assembly:191`, `Balance:237`
-  fn `buildMesh:150`, `balance:247`, `loadAircraft:259`, `loadAircraftText:267`, `readAircraftText:276`, `load:298`, `fromBytes:306`, `fillAirfoilFiles:324`, `parseDat:359`, `findExample:391`
+  tipos `Triangle:17`, `Mesh:26`, `Assembly:191`, `Balance:238`
+  fn `buildMesh:150`, `balance:248`, `loadAircraft:260`, `loadAircraftText:268`, `readAircraftText:277`, `load:299`, `fromBytes:307`, `fillAirfoilFiles:325`, `parseDat:360`, `findExample:392`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
   tipos `Kind:40`, `shared:45`, `Page:407`
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
+- `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
+  tipos `Tag:27`, `Review:39`, `Action:46`, `Panel:64`
+  fn `reviewPopup:199`, `historyPopup:228`, `joinPopup:252`, `versionPopup:263`, `refusedPopup:281`
+- `aerosim/gui/room_share.zig` — O avião do aerosim como elemento da sala: o texto `.json` do avião é visto como uma lista de folhas (cada número,
+  tipos `Stats:16`
+  fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
-  tipos `Screen:37`
+  tipos `Screen:40`
 - `aerosim/gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
   tipos `Place:31`, `SheetWindow:40`, `Choice:925`
   fn `saveWhenReady:959`, `previewData:989`, `previewWorkbook:995`, `previewWorkbookWithChoices:1009`
@@ -653,6 +659,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `lines:118`, `table:222`, `tableHeight:259`, `requestExport:296`, `pickGroup:360`, `clearPick:366`, `overlayActive:514`, `overlay:519`, `drawMarker:873`, `cloud:927`, `ramp:946`, `colorBar:962`, `drawFrame:982`
 - `aerosim/gui/ui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
+- `aerosim/gui/ui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
+  tipos `Severity:32`, `LineKind:35`, `Popup:52`, `Answer:113`
+  fn `show:123`, `current:132`, `count:137`, `active:142`, `choose:147`, `dismiss:156`, `clear:167`, `draw:173`
 - `aerosim/gui/ui/scroll.zig` — A área rolável: tudo o que não cabe na altura (a barra lateral, a coluna dos gráficos) rola pela roda do mouse ou
   tipos `ScrollArea:13`
 - `aerosim/gui/ui/stage.zig` — As peças que toda etapa do dimensionamento repete, como o `StagePage` da GUI em Python: a barra de requisitos

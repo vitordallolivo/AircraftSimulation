@@ -93,6 +93,28 @@ pub fn build(b: *std.Build) void {
     manager.addOptions("test_options", test_options);
     const filter = b.option([]const u8, "filtro", "só os testes dos managers com este texto no nome");
 
+    // ---- o raylib e as peças comuns das telas (os testes também as usam, para os popups da sala)
+    const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;
+    const rlz = if (target.result.os.tag == .emscripten)
+        b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .opengl_version = .gles_3 }) // WebGL 2
+    else
+        b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .linux_display_backend = display });
+    const raylib_zig = rlz orelse return;
+    const raylib = raylib_zig.module("raylib");
+    const raygui = raylib_zig.module("raygui");
+    // as peças comuns das telas (gui/ui/ui.zig)
+    const ui = b.createModule(.{
+        .root_source_file = b.path("gui/ui/ui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib },
+            .{ .name = "raygui", .module = raygui },
+        },
+    });
+    // a versão e a impressão dos fontes deste programa (o que a sala confere ao entrar)
+    const info = buildInfo(b);
+
     // ---- testes: só o que não abre janela (escalas dos gráficos, a asa de exemplo)
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("gui/tests.zig"),
@@ -104,10 +126,16 @@ pub fn build(b: *std.Build) void {
             .{ .name = "manager", .module = manager },
             .{ .name = "design", .module = design },
             .{ .name = "data_sources", .module = data_sources },
+            .{ .name = "build_info", .module = info },
+            .{ .name = "raylib", .module = raylib },
+            .{ .name = "raygui", .module = raygui },
+            .{ .name = "ui", .module = ui },
         },
     }) });
     const test_step = b.step("test", "Testes (sem janela)");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    // as peças comuns das telas são outro módulo (`ui`): os testes delas rodam à parte
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = ui })).step);
     // os managers em Zig são outro módulo: os testes deles rodam à parte, da pasta do aerosim (os aviões em ../data)
     const manager_tests = b.addRunArtifact(b.addTest(.{ .root_module = manager, .filters = if (filter) |text| &.{text} else &.{} }));
     manager_tests.setCwd(b.path("."));
@@ -162,24 +190,6 @@ pub fn build(b: *std.Build) void {
     } else b.step("exemplo", "Roda o exemplo do README de uma pasta (-Dexemplo=manager)").dependOn(&b.addFail("falta -Dexemplo=<pasta> (manager, interfaces, data, design)").step);
 
     // ---- o programa (gui/main.zig)
-    const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;
-    const rlz = if (target.result.os.tag == .emscripten)
-        b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .opengl_version = .gles_3 }) // WebGL 2
-    else
-        b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .linux_display_backend = display });
-    const raylib_zig = rlz orelse return;
-    const raylib = raylib_zig.module("raylib");
-    const raygui = raylib_zig.module("raygui");
-    // as peças comuns das telas (gui/ui/ui.zig)
-    const ui = b.createModule(.{
-        .root_source_file = b.path("gui/ui/ui.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "raylib", .module = raylib },
-            .{ .name = "raygui", .module = raygui },
-        },
-    });
     const program = b.createModule(.{
         .root_source_file = b.path("gui/main.zig"),
         .target = target,
@@ -188,11 +198,13 @@ pub fn build(b: *std.Build) void {
             .{ .name = "templates", .module = templates },
             .{ .name = "raylib", .module = raylib },
             .{ .name = "ui", .module = ui },
+            .{ .name = "raygui", .module = raygui },
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft_model", .module = aircraft_model },
             .{ .name = "manager", .module = manager },
             .{ .name = "design", .module = design },
             .{ .name = "data_sources", .module = data_sources },
+            .{ .name = "build_info", .module = info },
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);
@@ -288,3 +300,72 @@ fn EmccFilePath(comptime emsdk: type) type {
 
 /// as pastas de `data/` que vão no pacote, em /data (só lidas; nada é gravado nelas)
 const web_data_folders = [_][]const u8{ "data/aircraft", "data/airfoils" };
+
+/// as pastas cujos fontes entram no `fontes_sha256` (os mesmos da tela inicial: os quatro programas e o núcleo)
+const source_folders = [_][]const u8{ "core", "aerosim", "aeroopt", "aerodrive", "launcher" };
+
+/// o módulo `build_info`: versão do `build.zig.zon` da raiz, `git describe` e o SHA-256 dos fontes. É a mesma conta da
+/// tela inicial (`launcher/build.zig`), então os dois dão o mesmo `fontes_sha256` para o mesmo código; a sala usa ele
+/// para não deixar entrar quem está em outra versão. (Está copiado do `launcher/build.zig`: um build só para os dois
+/// fica para depois.)
+fn buildInfo(b: *std.Build) *std.Build.Module {
+    const io = b.graph.io;
+    const root = b.build_root.handle.openDir(io, "..", .{}) catch @panic("sem a pasta da raiz");
+    const zon = root.readFileAlloc(io, "build.zig.zon", b.allocator, .limited(64 * 1024)) catch "";
+    const package_version = zonVersion(zon) orelse "0.0.0";
+    const forced = b.option([]const u8, "versao", "a tag da versão publicada (o pacote passa; sem ela, o git describe)");
+    var code: u8 = 0;
+    const described = b.runAllowFail(&.{ "git", "-C", b.pathFromRoot(".."), "describe", "--tags", "--always", "--dirty" }, &code, .ignore) catch "";
+    const options = b.addOptions();
+    options.addOption([]const u8, "versao", package_version);
+    options.addOption([]const u8, "tag", forced orelse std.mem.trim(u8, described, " \r\n"));
+    options.addOption([]const u8, "fontes_sha256", &sourcesChecksum(b, root));
+    return options.createModule();
+}
+
+/// o `.version = "..."` do build.zig.zon
+fn zonVersion(zon: []const u8) ?[]const u8 {
+    const key = ".version = \"";
+    const start = (std.mem.indexOf(u8, zon, key) orelse return null) + key.len;
+    const end = std.mem.indexOfScalarPos(u8, zon, start, '"') orelse return null;
+    return zon[start..end];
+}
+
+/// SHA-256 (em hexadecimal) de todos os .zig e .zon de `source_folders`, na ordem dos caminhos: para cada arquivo
+/// entra o caminho, um byte zero e o conteúdo. Fica de fora o que o build gera ou baixa (zig-out, zig-pkg, caches)
+fn sourcesChecksum(b: *std.Build, root: std.Io.Dir) [64]u8 {
+    const io = b.graph.io;
+    var paths: std.ArrayList([]const u8) = .empty;
+    for (source_folders) |folder| {
+        var dir = root.openDir(io, folder, .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var walker = dir.walkSelectively(b.allocator) catch continue;
+        defer walker.deinit();
+        while (walker.next(io) catch null) |entry| {
+            if (entry.kind == .directory) {
+                if (std.mem.eql(u8, entry.basename, "zig-out") or std.mem.eql(u8, entry.basename, "zig-pkg") or
+                    std.mem.eql(u8, entry.basename, ".zig-cache")) continue;
+                walker.enter(io, entry) catch {};
+                continue;
+            }
+            if (entry.kind != .file) continue;
+            if (!std.mem.endsWith(u8, entry.basename, ".zig") and !std.mem.endsWith(u8, entry.basename, ".zon")) continue;
+            const relative = b.fmt("{s}/{s}", .{ folder, entry.path });
+            std.mem.replaceScalar(u8, @constCast(relative), '\\', '/');
+            paths.append(b.allocator, relative) catch @panic("sem memória");
+        }
+    }
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn less(_: void, left: []const u8, right: []const u8) bool {
+            return std.mem.lessThan(u8, left, right);
+        }
+    }.less);
+    var hasher: std.crypto.hash.sha2.Sha256 = .init(.{});
+    for (paths.items) |path| {
+        const content = root.readFileAlloc(io, path, b.allocator, .unlimited) catch continue;
+        hasher.update(path);
+        hasher.update(&.{0});
+        hasher.update(content);
+    }
+    return std.fmt.bytesToHex(hasher.finalResult(), .lower);
+}
