@@ -699,7 +699,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `build:12`
 - `aeroopt/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
   tipos `Assignment:15`, `Point:18`
-  fn `assign:31`, `point:56`
+  fn `assign:35`, `point:60`
 - `aeroopt/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
   tipos `Group:8`, `Source:37`, `Input:40`
   fn `find:150`, `label:156`, `groupOf:161`
@@ -712,8 +712,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
 - `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Gene:27`, `Run:40`, `Reasons:258`
-  fn `prepare:104`, `execute:173`, `reasons:303`
+  tipos `Gene:29`, `Run:42`, `Reasons:311`
+  fn `prepare:108`, `execute:200`, `reasons:356`
+- `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
+  tipos `Quantity:27`, `Validity:46`, `Comparison:54`, `Scoring:78`
+  fn `objective:129`, `load:141`, `parseToml:158`, `compile:443`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:35`
 - `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as

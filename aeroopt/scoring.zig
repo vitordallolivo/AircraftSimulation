@@ -1,0 +1,580 @@
+//! A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
+//! pilha que o núcleo executa (`core.optim.expr`). O arquivo declara as entradas (grandezas que o avaliador entrega,
+//! em SI), as constantes, as faixas (degraus, como o fator de decolagem), os termos em ordem, a expressão da nota e
+//! as condições de voo válido. As expressões aceitam números, os nomes já definidos, + − × / ^, e min, max, exp,
+//! abs; nada mais. Aqui só se traduz: a conta é do núcleo.
+//!
+//! As entradas ocupam as primeiras vagas, e cada constante, faixa, termo, nota e condição ganha a sua, na ordem do
+//! arquivo (como o `aeroopt/scoring.py` de antes, então um arquivo dá o mesmo programa).
+//!
+//! O leitor de TOML entende só o que os arquivos de pontuação usam: `chave = valor` (texto entre aspas, número ou
+//! lista), `[tabela]`, `[tabela.sub]`, `[[lista]]` e os comentários com `#`.
+const std = @import("std");
+const core = @import("aerosim");
+
+const expr = core.optim.expr;
+const types = core.optim.types;
+const Value = std.json.Value;
+const ObjectMap = std.json.ObjectMap;
+
+/// os arquivos que vêm com o programa (o navegador não tem a pasta)
+const bundled = [_]struct { name: []const u8, text: []const u8 }{
+    .{ .name = "sae_br_2026_micro", .text = @embedFile("pontuacao/sae_br_2026_micro.toml") },
+    .{ .name = "sae_br_2026_regular", .text = @embedFile("pontuacao/sae_br_2026_regular.toml") },
+};
+
+/// as grandezas que o avaliador entrega para a nota (SI)
+pub const Quantity = enum {
+    mtow,
+    pv,
+    cp,
+    ee,
+    c_lapes,
+    c_liq,
+    m_bat,
+    s_to,
+    b,
+    n_sup,
+
+    /// a grandeza com este nome (`null`: o avaliador não entrega)
+    pub fn named(name: []const u8) ?Quantity {
+        return std.meta.stringToEnum(Quantity, name);
+    }
+};
+
+/// uma condição de voo válido
+pub const Validity = struct {
+    slot: usize,
+    comparison: Comparison,
+    value: f64,
+    text: []const u8, // a expressão, para o motivo
+    source: []const u8, // de onde vem (a regra do regulamento)
+};
+
+pub const Comparison = enum {
+    at_most,
+    at_least,
+    equal,
+
+    /// a comparação pelo símbolo do arquivo
+    pub fn fromSymbol(sign: []const u8) ?Comparison {
+        if (std.mem.eql(u8, sign, "≤") or std.mem.eql(u8, sign, "<=")) return .at_most;
+        if (std.mem.eql(u8, sign, "≥") or std.mem.eql(u8, sign, ">=")) return .at_least;
+        if (std.mem.eql(u8, sign, "=")) return .equal;
+        return null;
+    }
+
+    /// verdadeiro quando `value` cumpre o limite
+    pub fn holds(comparison: Comparison, value: f64, limit: f64) bool {
+        return switch (comparison) {
+            .at_most => value <= limit,
+            .at_least => value >= limit,
+            .equal => @abs(value - limit) <= 1e-9 * @max(1, @abs(limit)),
+        };
+    }
+};
+
+/// a pontuação pronta: o programa e onde ficam a nota, os termos e as condições
+pub const Scoring = struct {
+    name: []const u8 = "",
+    source: []const u8 = "",
+    program: types.Program = .{},
+    slot_names: []const []const u8 = &.{},
+    inputs: []const Quantity = &.{},
+    score_slot: usize = 0,
+    terms: []const usize = &.{}, // as vagas dos termos (os fatores da nota)
+    validity: []const Validity = &.{},
+
+    /// o resultado de um avião
+    pub const Result = struct {
+        score: f64,
+        valid: bool,
+        broken: usize, // quantas condições de voo válido falharam
+        first_broken: ?usize, // a primeira que falhou
+        slots: [types.max_slots]f64,
+    };
+
+    /// a nota de um avião: `values` dá cada grandeza do avaliador
+    pub fn evaluate(scoring: *const Scoring, values: std.EnumArray(Quantity, f64)) Result {
+        var slots: [types.max_slots]f64 = @splat(std.math.nan(f64));
+        for (scoring.inputs, 0..) |quantity, k| slots[k] = values.get(quantity);
+        expr.run(&scoring.program, &slots);
+        var broken: usize = 0;
+        var first: ?usize = null;
+        for (scoring.validity, 0..) |condition, k| {
+            if (condition.comparison.holds(slots[condition.slot], condition.value)) continue;
+            broken += 1;
+            if (first == null) first = k;
+        }
+        return .{ .score = slots[scoring.score_slot], .valid = broken == 0, .broken = broken, .first_broken = first, .slots = slots };
+    }
+};
+
+pub const Error = error{
+    CannotRead,
+    BadToml,
+    NoInputs,
+    UnknownInput,
+    NoScore,
+    BadExpression,
+    UnknownName,
+    RepeatedName,
+    BadTier,
+    BadComparison,
+    TooBig,
+    OutOfMemory,
+};
+
+/// "MTOW" ou "EE": maximizar uma grandeza só
+pub fn objective(memory: std.mem.Allocator, quantity: Quantity) Error!Scoring {
+    var program: types.Program = .{ .n_inputs = 1, .n_slots = 2, .n_ops = 2 };
+    program.ops[0] = @intFromEnum(types.Op.load);
+    program.args[0] = 0;
+    program.ops[1] = @intFromEnum(types.Op.store);
+    program.args[1] = 1;
+    const names = try memory.dupe([]const u8, &.{ @tagName(quantity), "nota" });
+    return .{ .name = try std.fmt.allocPrint(memory, "maximizar {s}", .{@tagName(quantity)}), .program = program, .slot_names = names, .inputs = try memory.dupe(Quantity, &.{quantity}), .score_slot = 1 };
+}
+
+/// a pontuação do problema: "MTOW" e "EE" são objetivos simples; senão, o nome de um arquivo (sem `.toml`) em
+/// `aeroopt/pontuacao` ou um caminho
+pub fn load(memory: std.mem.Allocator, io: std.Io, spec: []const u8) Error!Scoring {
+    if (std.ascii.eqlIgnoreCase(spec, "MTOW")) return objective(memory, .mtow);
+    if (std.ascii.eqlIgnoreCase(spec, "EE")) return objective(memory, .ee);
+    const stem = if (std.mem.endsWith(u8, spec, ".toml")) spec[0 .. spec.len - 5] else spec;
+    const candidates = [_][]const u8{ "{s}.toml", "pontuacao/{s}.toml", "aeroopt/pontuacao/{s}.toml" };
+    inline for (candidates) |pattern| {
+        const path = try std.fmt.allocPrint(memory, pattern, .{stem});
+        if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |text| return compile(memory, text) else |_| {}
+    }
+    const base = std.fs.path.stem(stem);
+    for (bundled) |file| if (std.mem.eql(u8, file.name, base)) return compile(memory, file.text);
+    return error.CannotRead;
+}
+
+// ------------------------------------------------------------------ o leitor de TOML (o pedaço que se usa)
+
+/// lê o texto em uma árvore (as tabelas guardam a ordem do arquivo)
+pub fn parseToml(memory: std.mem.Allocator, text: []const u8) Error!Value {
+    var root: ObjectMap = .empty;
+    var current: *ObjectMap = &root;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, stripComment(raw), " \t\r");
+        if (line.len == 0) continue;
+        if (std.mem.startsWith(u8, line, "[[")) {
+            if (!std.mem.endsWith(u8, line, "]]")) return error.BadToml;
+            const name = std.mem.trim(u8, line[2 .. line.len - 2], " ");
+            const gop = try root.getOrPut(memory, try memory.dupe(u8, name));
+            if (!gop.found_existing) gop.value_ptr.* = .{ .array = std.json.Array.init(memory) };
+            if (gop.value_ptr.* != .array) return error.BadToml;
+            try gop.value_ptr.array.append(.{ .object = .empty });
+            current = &gop.value_ptr.array.items[gop.value_ptr.array.items.len - 1].object;
+        } else if (line[0] == '[') {
+            if (line[line.len - 1] != ']') return error.BadToml;
+            current = &root;
+            var parts = std.mem.splitScalar(u8, line[1 .. line.len - 1], '.');
+            while (parts.next()) |part| {
+                const name = std.mem.trim(u8, part, " ");
+                const gop = try current.getOrPut(memory, try memory.dupe(u8, name));
+                if (!gop.found_existing) gop.value_ptr.* = .{ .object = .empty };
+                if (gop.value_ptr.* != .object) return error.BadToml;
+                current = &gop.value_ptr.object;
+            }
+        } else {
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse return error.BadToml;
+            const key = std.mem.trim(u8, line[0..equals], " \t");
+            var reader: ValueReader = .{ .text = std.mem.trim(u8, line[equals + 1 ..], " \t"), .memory = memory };
+            const value = try reader.value();
+            try current.put(memory, try memory.dupe(u8, key), value);
+        }
+    }
+    return .{ .object = root };
+}
+
+/// a linha sem o comentário (um `#` fora das aspas)
+fn stripComment(line: []const u8) []const u8 {
+    var quoted = false;
+    var i: usize = 0;
+    while (i < line.len) : (i += 1) {
+        if (line[i] == '\\' and quoted) {
+            i += 1;
+        } else if (line[i] == '"') {
+            quoted = !quoted;
+        } else if (line[i] == '#' and !quoted) return line[0..i];
+    }
+    return line;
+}
+
+const ValueReader = struct {
+    text: []const u8,
+    at: usize = 0,
+    memory: std.mem.Allocator,
+
+    fn skipSpace(reader: *ValueReader) void {
+        while (reader.at < reader.text.len and (reader.text[reader.at] == ' ' or reader.text[reader.at] == '\t')) reader.at += 1;
+    }
+
+    fn value(reader: *ValueReader) Error!Value {
+        reader.skipSpace();
+        if (reader.at >= reader.text.len) return error.BadToml;
+        switch (reader.text[reader.at]) {
+            '"' => {
+                reader.at += 1;
+                var out: std.ArrayList(u8) = .empty;
+                while (reader.at < reader.text.len and reader.text[reader.at] != '"') : (reader.at += 1) {
+                    if (reader.text[reader.at] == '\\' and reader.at + 1 < reader.text.len) reader.at += 1;
+                    try out.append(reader.memory, reader.text[reader.at]);
+                }
+                if (reader.at >= reader.text.len) return error.BadToml;
+                reader.at += 1;
+                return .{ .string = out.items };
+            },
+            '[' => {
+                reader.at += 1;
+                var list = std.json.Array.init(reader.memory);
+                while (true) {
+                    reader.skipSpace();
+                    if (reader.at >= reader.text.len) return error.BadToml;
+                    if (reader.text[reader.at] == ']') {
+                        reader.at += 1;
+                        return .{ .array = list };
+                    }
+                    try list.append(try reader.value());
+                    reader.skipSpace();
+                    if (reader.at < reader.text.len and reader.text[reader.at] == ',') reader.at += 1;
+                }
+            },
+            else => {
+                const start = reader.at;
+                while (reader.at < reader.text.len and reader.text[reader.at] != ',' and reader.text[reader.at] != ']' and reader.text[reader.at] != ' ') reader.at += 1;
+                const word = reader.text[start..reader.at];
+                if (std.mem.eql(u8, word, "true")) return .{ .bool = true };
+                if (std.mem.eql(u8, word, "false")) return .{ .bool = false };
+                const number = std.fmt.parseFloat(f64, word) catch return error.BadToml;
+                return .{ .float = number };
+            },
+        }
+    }
+};
+
+// ------------------------------------------------------------------ o tradutor para o programa do núcleo
+
+const Compiler = struct {
+    memory: std.mem.Allocator,
+    program: types.Program = .{},
+    slots: std.ArrayList([]const u8) = .empty,
+    depth: i32 = 0,
+    too_big: bool = false,
+
+    fn emit(compiler: *Compiler, op: types.Op, arg: usize, push: i32) void {
+        const n: usize = @intCast(compiler.program.n_ops);
+        if (n == types.max_ops) {
+            compiler.too_big = true;
+            return;
+        }
+        compiler.program.ops[n] = @intFromEnum(op);
+        compiler.program.args[n] = @intCast(arg);
+        compiler.program.n_ops += 1;
+        compiler.depth += push;
+        if (compiler.depth > types.max_stack) compiler.too_big = true;
+    }
+
+    fn slot(compiler: *Compiler, name: []const u8) Error!usize {
+        if (compiler.find(name) != null) return error.RepeatedName;
+        if (compiler.slots.items.len == types.max_slots) return error.TooBig;
+        try compiler.slots.append(compiler.memory, try compiler.memory.dupe(u8, name));
+        return compiler.slots.items.len - 1;
+    }
+
+    fn find(compiler: *const Compiler, name: []const u8) ?usize {
+        for (compiler.slots.items, 0..) |known, k| if (std.mem.eql(u8, known, name)) return k;
+        return null;
+    }
+
+    fn constant(compiler: *Compiler, number: f64) Error!usize {
+        const n: usize = @intCast(compiler.program.n_consts);
+        for (compiler.program.consts[0..n], 0..) |known, k| if (known == number) return k;
+        if (n == types.max_consts) return error.TooBig;
+        compiler.program.consts[n] = number;
+        compiler.program.n_consts += 1;
+        return n;
+    }
+
+    fn store(compiler: *Compiler, name: []const u8) Error!usize {
+        const index = try compiler.slot(name);
+        compiler.emit(.store, index, -1);
+        return index;
+    }
+
+    /// traduz uma expressão do arquivo (o resultado fica no topo da pilha)
+    fn expression(compiler: *Compiler, text: []const u8) Error!void {
+        var parser: Parser = .{ .text = text, .compiler = compiler };
+        try parser.sum();
+        parser.skipSpace();
+        if (parser.at != text.len) return error.BadExpression;
+    }
+};
+
+/// expressão = soma; soma = produto (± produto)*; produto = sinal (× ou / sinal)*; sinal = (−|+) sinal | potência;
+/// potência = átomo (^ sinal)?; átomo = número | nome | função(argumentos) | (soma). O `^` pega antes do sinal da
+/// esquerda (−x^2 = −(x^2)), como o `**` do Python que o arquivo usava
+const Parser = struct {
+    text: []const u8,
+    at: usize = 0,
+    compiler: *Compiler,
+
+    fn skipSpace(parser: *Parser) void {
+        while (parser.at < parser.text.len and (parser.text[parser.at] == ' ' or parser.text[parser.at] == '\t')) parser.at += 1;
+    }
+
+    fn peek(parser: *Parser) u8 {
+        parser.skipSpace();
+        return if (parser.at < parser.text.len) parser.text[parser.at] else 0;
+    }
+
+    fn sum(parser: *Parser) Error!void {
+        try parser.product();
+        while (true) {
+            const sign = parser.peek();
+            if (sign != '+' and sign != '-') return;
+            parser.at += 1;
+            try parser.product();
+            parser.compiler.emit(if (sign == '+') .add else .sub, 0, -1);
+        }
+    }
+
+    fn product(parser: *Parser) Error!void {
+        try parser.signed();
+        while (true) {
+            const sign = parser.peek();
+            if (sign != '*' and sign != '/') return;
+            parser.at += 1;
+            try parser.signed();
+            parser.compiler.emit(if (sign == '*') .mul else .div, 0, -1);
+        }
+    }
+
+    fn signed(parser: *Parser) Error!void {
+        const sign = parser.peek();
+        if (sign == '-' or sign == '+') {
+            parser.at += 1;
+            try parser.signed();
+            if (sign == '-') parser.compiler.emit(.neg, 0, 0);
+            return;
+        }
+        try parser.power();
+    }
+
+    fn power(parser: *Parser) Error!void {
+        try parser.atom();
+        if (parser.peek() == '^') {
+            parser.at += 1;
+            try parser.signed();
+            parser.compiler.emit(.pow, 0, -1);
+        }
+    }
+
+    fn atom(parser: *Parser) Error!void {
+        const first = parser.peek();
+        if (first == '(') {
+            parser.at += 1;
+            try parser.sum();
+            if (parser.peek() != ')') return error.BadExpression;
+            parser.at += 1;
+            return;
+        }
+        const start = parser.at;
+        if (std.ascii.isDigit(first) or first == '.') {
+            while (parser.at < parser.text.len and (std.ascii.isDigit(parser.text[parser.at]) or parser.text[parser.at] == '.' or
+                ((parser.text[parser.at] == 'e' or parser.text[parser.at] == 'E') and parser.at + 1 < parser.text.len and (std.ascii.isDigit(parser.text[parser.at + 1]) or parser.text[parser.at + 1] == '-'))))
+            {
+                if (parser.text[parser.at] == 'e' or parser.text[parser.at] == 'E') parser.at += 1;
+                parser.at += 1;
+            }
+            const number = std.fmt.parseFloat(f64, parser.text[start..parser.at]) catch return error.BadExpression;
+            parser.compiler.emit(.@"const", try parser.compiler.constant(number), 1);
+            return;
+        }
+        if (!(std.ascii.isAlphabetic(first) or first == '_')) return error.BadExpression;
+        while (parser.at < parser.text.len and (std.ascii.isAlphanumeric(parser.text[parser.at]) or parser.text[parser.at] == '_')) parser.at += 1;
+        const name = parser.text[start..parser.at];
+        if (parser.peek() == '(') {
+            parser.at += 1;
+            const functions = [_]struct { []const u8, types.Op }{ .{ "min", .min }, .{ "max", .max }, .{ "exp", .exp }, .{ "abs", .abs } };
+            const op = for (functions) |entry| {
+                if (std.mem.eql(u8, entry[0], name)) break entry[1];
+            } else return error.BadExpression;
+            var count: usize = 0;
+            while (true) {
+                try parser.sum();
+                count += 1;
+                if (count > 1) parser.compiler.emit(op, 0, -1);
+                const next = parser.peek();
+                parser.at += 1;
+                if (next == ')') break;
+                if (next != ',') return error.BadExpression;
+            }
+            const unary = op == .exp or op == .abs;
+            if (unary and count != 1) return error.BadExpression;
+            if (!unary and count < 2) return error.BadExpression;
+            if (unary) parser.compiler.emit(op, 0, 0);
+            return;
+        }
+        const index = parser.compiler.find(name) orelse return error.UnknownName;
+        parser.compiler.emit(.load, index, 1);
+    }
+};
+
+fn textOf(object: ObjectMap, key: []const u8) ?[]const u8 {
+    const value = object.get(key) orelse return null;
+    return if (value == .string) value.string else null;
+}
+
+fn numberOf(value: Value) ?f64 {
+    return switch (value) {
+        .float => |x| x,
+        .integer => |x| @floatFromInt(x),
+        else => null,
+    };
+}
+
+/// traduz o texto de um arquivo de pontuação
+pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
+    const tree = try parseToml(memory, text);
+    const root = tree.object;
+    var compiler: Compiler = .{ .memory = memory };
+    // as entradas
+    const entries = root.get("entradas") orelse return error.NoInputs;
+    if (entries != .array or entries.array.items.len == 0) return error.NoInputs;
+    var quantities: std.ArrayList(Quantity) = .empty;
+    for (entries.array.items) |entry| {
+        if (entry != .string) return error.NoInputs;
+        try quantities.append(memory, Quantity.named(entry.string) orelse return error.UnknownInput);
+        _ = try compiler.slot(entry.string);
+    }
+    compiler.program.n_inputs = @intCast(quantities.items.len);
+    // as constantes
+    if (root.get("constantes")) |constants| if (constants == .object) {
+        var it = constants.object.iterator();
+        while (it.next()) |entry| {
+            const number = numberOf(entry.value_ptr.*) orelse return error.BadToml;
+            compiler.emit(.@"const", try compiler.constant(number), 1);
+            _ = try compiler.store(entry.key_ptr.*);
+        }
+    };
+    // as faixas
+    if (root.get("faixas")) |tiers| if (tiers == .object) {
+        var it = tiers.object.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* != .object) return error.BadTier;
+            const tier_object = entry.value_ptr.object;
+            const limits = tier_object.get("limites") orelse return error.BadTier;
+            const values = tier_object.get("valores") orelse return error.BadTier;
+            if (limits != .array or values != .array or limits.array.items.len != values.array.items.len or limits.array.items.len == 0) return error.BadTier;
+            if (limits.array.items.len > types.max_steps) return error.TooBig;
+            const index: usize = @intCast(compiler.program.n_tiers);
+            if (index == types.max_tiers) return error.TooBig;
+            var tier: types.Tier = .{ .n = @intCast(limits.array.items.len), .outside = if (tier_object.get("fora")) |outside| numberOf(outside) orelse 0 else 0 };
+            for (limits.array.items, values.array.items, 0..) |limit, value, k| {
+                tier.limits[k] = numberOf(limit) orelse return error.BadTier;
+                tier.values[k] = numberOf(value) orelse return error.BadTier;
+                if (k > 0 and tier.limits[k] < tier.limits[k - 1]) return error.BadTier;
+            }
+            compiler.program.tiers[index] = tier;
+            compiler.program.n_tiers += 1;
+            try compiler.expression(textOf(tier_object, "grandeza") orelse return error.BadTier);
+            compiler.emit(.tier, index, 0);
+            _ = try compiler.store(entry.key_ptr.*);
+        }
+    };
+    // os termos
+    var terms: std.ArrayList(usize) = .empty;
+    if (root.get("termos")) |list| if (list == .object) {
+        var it = list.object.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* != .string) return error.BadExpression;
+            try compiler.expression(entry.value_ptr.string);
+            try terms.append(memory, try compiler.store(entry.key_ptr.*));
+        }
+    };
+    // a nota
+    const score = root.get("nota") orelse return error.NoScore;
+    if (score != .object) return error.NoScore;
+    try compiler.expression(textOf(score.object, "expressao") orelse return error.NoScore);
+    const score_slot = try compiler.store("nota");
+    // as condições de voo válido
+    var validity: std.ArrayList(Validity) = .empty;
+    if (root.get("validade")) |list| if (list == .array) for (list.array.items, 0..) |item, k| {
+        if (item != .object) return error.BadToml;
+        const text_expression = textOf(item.object, "expressao") orelse return error.BadExpression;
+        try compiler.expression(text_expression);
+        const name = try std.fmt.allocPrint(memory, "validade_{d}", .{k + 1});
+        try validity.append(memory, .{
+            .slot = try compiler.store(name),
+            .comparison = Comparison.fromSymbol(textOf(item.object, "op") orelse "") orelse return error.BadComparison,
+            .value = if (item.object.get("valor")) |limit| numberOf(limit) orelse return error.BadToml else return error.BadToml,
+            .text = text_expression,
+            .source = textOf(item.object, "fonte") orelse "",
+        });
+    };
+    if (compiler.too_big) return error.TooBig;
+    compiler.program.n_slots = @intCast(compiler.slots.items.len);
+    if (expr.check(&compiler.program) != .ok) return error.BadExpression;
+    return .{
+        .name = textOf(root, "nome") orelse "",
+        .source = textOf(root, "fonte") orelse "",
+        .program = compiler.program,
+        .slot_names = compiler.slots.items,
+        .inputs = quantities.items,
+        .score_slot = score_slot,
+        .terms = terms.items,
+        .validity = validity.items,
+    };
+}
+
+test "a nota da Micro 2026 de um avião, conferida à mão" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const scoring = try compile(arena.allocator(), bundled[0].text);
+    try std.testing.expectEqual(@as(usize, 6), scoring.inputs.len);
+    var values = std.EnumArray(Quantity, f64).initFill(0);
+    values.set(.c_lapes, 0.6);
+    values.set(.c_liq, 0.6);
+    values.set(.pv, 1.0);
+    values.set(.m_bat, 0.3);
+    values.set(.s_to, 3.0);
+    values.set(.b, 1.8);
+    const result = scoring.evaluate(values);
+    // à mão (eq. 9.1 a 9.4): CP_M = 2 · 0,6 = 1,2; EE = 1,2; F_Bat com P_Bat = 300 g; F_Dec = 170 (3 m entre 1 e 4 m);
+    // F_PV = 1,05 e F_PQ = 1; PD = 0 (b = 1800 mm)
+    const battery_factor = 0.85 / (0.85 + @exp((300.0 - 298.0) / 37.7 - 4.8));
+    const expected = 1.05 * battery_factor * 170.0 * std.math.pow(f64, 1.2, 0.08) * (0.095 / (0.1 + @exp(-1.2)) + 0.4);
+    try std.testing.expectApproxEqRel(expected, result.score, 1e-12);
+    try std.testing.expect(result.valid);
+    // a envergadura 60 mm acima do limite: o voo não vale (NC[9.6.0.1]) e perde 0,4 por mm acima de 1800
+    values.set(.b, 1.86);
+    const wide = scoring.evaluate(values);
+    try std.testing.expect(!wide.valid);
+    try std.testing.expectApproxEqAbs(expected - 0.4 * 60.0, wide.score, 1e-9);
+}
+
+test "a Regular 2026 compila e o MTOW é um objetivo simples" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const regular = try compile(arena.allocator(), bundled[1].text);
+    try std.testing.expectEqual(@as(usize, 2), regular.validity.len);
+    const simple = try objective(arena.allocator(), .mtow);
+    var values = std.EnumArray(Quantity, f64).initFill(0);
+    values.set(.mtow, 7.5);
+    try std.testing.expectEqual(@as(f64, 7.5), simple.evaluate(values).score);
+}
+
+test "expressões erradas são recusadas" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    try std.testing.expectError(error.UnknownName, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"b + x\"\n"));
+    try std.testing.expectError(error.BadExpression, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"sqrt(b)\"\n"));
+    try std.testing.expectError(error.UnknownInput, compile(memory, "entradas = [\"altura\"]\n[nota]\nexpressao = \"1\"\n"));
+}

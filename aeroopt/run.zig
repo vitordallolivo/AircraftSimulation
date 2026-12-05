@@ -3,15 +3,17 @@
 //! do laço da tela (`ui.jobs`): ela só escreve nos vetores abaixo e sobe `evaluated` depois de cada avaliação; a
 //! tela lê até `evaluated`, a cada quadro, e nunca escreve. `stop` pede a parada entre duas avaliações.
 //!
-//! Os candidatos de uma geração são avaliados em paralelo (um por thread, cada um com a própria memória). A nota,
-//! enquanto a pontuação do regulamento não chega ao Zig, é o MTOW do avião que fecha; quem não fecha perde
-//! `penalty` por restrição violada, como a penalidade fixa do Python.
+//! Os candidatos de uma geração são avaliados em paralelo (um por thread, cada um com a própria memória). A nota é a
+//! da pontuação do problema (`scoring.zig`: o regulamento, ou MTOW/EE); quem não fecha ou não faz um voo válido perde
+//! `penalty` por motivo, como a penalidade fixa do Python. As restrições do problema vão para o projeto antes da
+//! rodada, e o avaliador as confere.
 const std = @import("std");
 const core = @import("aerosim");
 const evaluate = @import("evaluate.zig");
 const inputs = @import("inputs.zig");
 const problem_mod = @import("problem.zig");
 const design = @import("design");
+const scoring_mod = @import("scoring.zig");
 
 const genetic = core.optim.ga;
 const Value = std.json.Value;
@@ -19,7 +21,7 @@ const Value = std.json.Value;
 pub const max_evaluations = 4096;
 pub const max_genes = genetic.max_genes;
 pub const max_generations = 256;
-pub const why_length = 120;
+pub const why_length = 240;
 /// o maior número de motivos diferentes que o gráfico "Por que não fecha" conta
 pub const max_reasons = 12;
 
@@ -48,13 +50,15 @@ pub const Run = struct {
     seed: i32 = 1,
     penalty: f64 = 10,
     workers: usize = 4,
+    scoring: scoring_mod.Scoring = .{},
 
     // ---- escrito pela rodada; a tela lê até `evaluated`
     values: [max_evaluations][max_genes]f64 = undefined, // o valor de cada gene (lista: o índice da opção)
     mtow: [max_evaluations]f64 = undefined,
     empty: [max_evaluations]f64 = undefined,
     score: [max_evaluations]f64 = undefined,
-    ok: [max_evaluations]bool = undefined,
+    ok: [max_evaluations]bool = undefined, // fecha e faz um voo válido
+    nota: [max_evaluations]f64 = undefined, // a nota do regulamento, sem penalidade
     generation_of: [max_evaluations]u32 = undefined,
     why: [max_evaluations][why_length]u8 = undefined,
     why_len: [max_evaluations]u8 = undefined,
@@ -97,15 +101,20 @@ pub const Run = struct {
     }
 };
 
-pub const PrepareError = error{ NoProject, NoFreeVariable, TooManyVariables, EmptyList, OutOfMemory };
+pub const PrepareError = error{ NoProject, NoFreeVariable, TooManyVariables, EmptyList, NoScoring, OutOfMemory };
 
 /// monta a rodada a partir do problema e do projeto: os genes (as variáveis livres) e as opções da busca
 /// (`params.etapas`: população e gerações; `solver`: semente e penalidade)
-pub fn prepare(run: *Run, problem: *const problem_mod.Problem, project_root: ?Value, lists: anytype) PrepareError!void {
+pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, project_root: ?Value, lists: anytype) PrepareError!void {
     _ = run.arena.reset(.free_all);
     const memory = run.arena.allocator();
     const root = project_root orelse return error.NoProject;
     run.base = try design.stages.clone(memory, root); // a rodada não depende do projeto aberto na tela
+    try writeConstraints(memory, &run.base, problem.constraints);
+    run.scoring = scoring_mod.load(memory, io, problem.scoring) catch |failure| switch (failure) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.NoScoring,
+    };
     run.gene_count = 0;
     for (problem.variables) |variable| {
         if (!variable.free) continue;
@@ -141,6 +150,24 @@ pub fn prepare(run: *Run, problem: *const problem_mod.Problem, project_root: ?Va
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);
     run.failed[0] = 0;
+}
+
+/// as restrições do problema no lugar das do projeto (o avaliador confere as do projeto)
+fn writeConstraints(memory: std.mem.Allocator, root: *Value, constraints: []const problem_mod.Constraint) !void {
+    if (root.* != .object) return;
+    const gop = try root.object.getOrPut(memory, "requirements");
+    if (!gop.found_existing or gop.value_ptr.* != .object) gop.value_ptr.* = .{ .object = .empty };
+    var list = std.json.Array.init(memory);
+    for (constraints) |constraint| {
+        var object: std.json.ObjectMap = .empty;
+        try object.put(memory, "key", .{ .string = constraint.key });
+        try object.put(memory, "op", .{ .string = constraint.comparison.symbol() });
+        try object.put(memory, "value", .{ .float = constraint.value });
+        try object.put(memory, "active", .{ .bool = constraint.active });
+        try object.put(memory, "tol", .{ .float = constraint.tolerance });
+        try list.append(.{ .object = object });
+    }
+    try gop.value_ptr.object.put(memory, "constraints", .{ .array = list });
 }
 
 fn integer(object: Value, name: []const u8, default: usize) usize {
@@ -244,10 +271,36 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
     const result = evaluate.point(std.heap.page_allocator, io, run.base, assignments[0..run.gene_count], memory) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     run.mtow[i] = result.mtow;
     run.empty[i] = result.empty;
-    run.ok[i] = result.ok;
-    run.score[i] = if (std.math.isNan(result.mtow)) std.math.nan(f64) else result.mtow - run.penalty * result.violation;
-    const length = @min(result.why.len, why_length);
-    @memcpy(run.why[i][0..length], result.why[0..length]);
+    // as grandezas da nota (a carga paga dividida igual entre LAPES e líquido quando o avião leva os dois: é o que
+    // dá a maior CP_M = 2·min(C_LAPES, C_Liq))
+    const payload = @max(result.mtow - result.empty, 0);
+    const both = result.lapes and result.liquid;
+    var quantities = std.EnumArray(scoring_mod.Quantity, f64).initFill(std.math.nan(f64));
+    quantities.set(.mtow, result.mtow);
+    quantities.set(.pv, result.empty);
+    quantities.set(.cp, payload);
+    quantities.set(.ee, if (result.empty > 0) payload / result.empty else 0);
+    quantities.set(.c_lapes, if (both) 0.5 * payload else if (result.lapes) payload else 0);
+    quantities.set(.c_liq, if (both) 0.5 * payload else if (result.liquid) payload else 0);
+    quantities.set(.m_bat, result.battery);
+    quantities.set(.s_to, result.takeoff_run);
+    quantities.set(.b, result.span);
+    quantities.set(.n_sup, result.surfaces);
+    const graded = run.scoring.evaluate(quantities);
+    var why: std.ArrayList(u8) = .empty;
+    why.appendSlice(memory, result.why) catch {};
+    if (graded.first_broken) |k| {
+        const condition = run.scoring.validity[k];
+        const rule = condition.source[0 .. std.mem.indexOfScalar(u8, condition.source, ':') orelse condition.source.len];
+        if (why.items.len > 0) why.appendSlice(memory, "; ") catch {};
+        why.print(memory, "voo não vale ({s})", .{if (rule.len > 0) rule else condition.text}) catch {};
+    }
+    run.nota[i] = graded.score;
+    run.ok[i] = result.ok and graded.valid;
+    const missing = result.violation + @as(f64, @floatFromInt(graded.broken));
+    run.score[i] = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - run.penalty * missing;
+    const length = @min(why.items.len, why_length);
+    @memcpy(run.why[i][0..length], why.items[0..length]);
     run.why_len[i] = @intCast(length);
 }
 
@@ -275,7 +328,7 @@ fn reasonName(text: []const u8, out: *[reason_length]u8) usize {
     var skip_unit = false;
     var words = std.mem.tokenizeScalar(u8, text, ' ');
     while (words.next()) |word| {
-        if (std.mem.indexOfAny(u8, word, "0123456789") != null) {
+        if (std.mem.indexOfAny(u8, word, "0123456789") != null and std.mem.indexOfScalar(u8, word, '[') == null) { // a regra (R[9.4.0.1]) fica
             skip_unit = true;
             continue;
         }
@@ -358,7 +411,7 @@ test "uma rodada curta sobre o projeto de exemplo" {
     defer std.testing.allocator.destroy(run);
     run.* = .{};
     defer run.arena.deinit();
-    try prepare(run, &problem, project.root, NoLists{});
+    try prepare(run, io, &problem, project.root, NoLists{});
     run.population = 4;
     run.generations = 2;
     execute(run, io);

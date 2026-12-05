@@ -94,12 +94,13 @@ pub const Screen = struct {
             screen.columns.?.* = .{};
         }
         const run = screen.run.?;
-        run_mod.prepare(run, problem, project.root, Lists{ .project = project }) catch |failure| {
+        run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project }) catch |failure| {
             _ = widgets.format(&panel.message, "a rodada não começou: {s}", .{switch (failure) {
                 error.NoProject => "sem projeto",
                 error.NoFreeVariable => "nenhuma variável livre",
                 error.TooManyVariables => "mais de 32 variáveis livres",
                 error.EmptyList => "uma variável de lista sem opções",
+                error.NoScoring => "a pontuação não abriu",
                 error.OutOfMemory => "sem memória",
             }});
             return;
@@ -126,7 +127,7 @@ pub const Screen = struct {
             for (0..done) |i| feasible += @intFromBool(run.ok[i]);
             const stopped = run.stop.load(.acquire);
             if (run.best(done)) |best| {
-                _ = widgets.format(&panel.message, "{s}: {d} aviões, {d} fecham; melhor MTOW {d:.3} kg", .{ if (stopped) "parada" else "fim", done, feasible, run.mtow[best] });
+                _ = widgets.format(&panel.message, "{s}: {d} aviões, {d} fecham; melhor nota {d:.2} (MTOW {d:.3} kg)", .{ if (stopped) "parada" else "fim", done, feasible, run.nota[best], run.mtow[best] });
             } else {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, nenhum se montou", .{ if (stopped) "parada" else "fim", done });
             }
@@ -308,10 +309,21 @@ pub const Screen = struct {
         rl.drawRectangleRec(.{ .x = inner.x, .y = inner.y + 20, .width = inner.width, .height = 2 }, theme.colors.accent);
         var y = inner.y + 28;
         var buffers: [7][32]u8 = undefined;
-        for (order[0..@min(listed, 12)], 0..) |i, rank| {
+        // o mesmo avião (a elite passa igual de uma geração para a outra) aparece uma vez só
+        var unique: usize = 0;
+        for (order[0..listed]) |i| {
+            const repeated = for (order[0..unique]) |kept| {
+                if (std.mem.eql(f64, run.values[kept][0..run.gene_count], run.values[i][0..run.gene_count])) break true;
+            } else false;
+            if (repeated) continue;
+            order[unique] = i;
+            unique += 1;
+            if (unique == 12) break;
+        }
+        for (order[0..unique], 0..) |i, rank| {
             var cells: [7][:0]const u8 = undefined;
             cells[0] = widgets.format(&buffers[0], "{d}", .{rank + 1});
-            cells[1] = widgets.format(&buffers[1], "{d:.2}", .{run.score[i]});
+            cells[1] = widgets.format(&buffers[1], "{d:.2}", .{run.nota[i]});
             cells[2] = widgets.format(&buffers[2], "{d:.3}", .{run.mtow[i]});
             cells[3] = if (run.ok[i]) "sim" else "não";
             for (0..shown_genes) |j| {

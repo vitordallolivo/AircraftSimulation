@@ -22,7 +22,11 @@ pub const Point = struct {
     empty: f64 = std.math.nan(f64), // o peso vazio (kg)
     battery: f64 = 0, // a massa das baterias (kg)
     span: f64 = std.math.nan(f64), // a envergadura (m)
-    violation: f64 = 0, // 0 quando fecha; senão quanto viola (por enquanto 1)
+    violation: f64 = 0, // 0 quando fecha; senão quanto viola (um por motivo)
+    takeoff_run: f64 = std.math.nan(f64), // a corrida de decolagem com o MTOW (m)
+    lapes: bool = false, // leva a carga LAPES
+    liquid: bool = false, // leva a carga líquida
+    surfaces: f64 = std.math.nan(f64), // as superfícies sustentadoras (asas, mais uma se há EH ou cauda em V)
 };
 
 pub const Error = error{ UnknownInput, NotProject, OutOfMemory };
@@ -72,6 +76,14 @@ pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const As
     const why = try design.study.feasibility(&context, scratch, assembled, found.converged, set_params);
     var battery: f64 = 0;
     for (assembled.plane.propulsion) |unit| battery += unit.battery.mass;
+    var wings: f64 = 0;
+    var tail: f64 = 0;
+    for (assembled.plane.surfaces) |surface| {
+        if (std.mem.eql(u8, surface.role, "wing")) wings += 1;
+        if (std.mem.eql(u8, surface.role, "htail")) tail = 1;
+    }
+    var reasons: f64 = 0;
+    if (why.len > 0) reasons = @floatFromInt(1 + std.mem.count(u8, why, "; "));
     return .{
         .mtow = assembled.runway_mtow,
         .ok = why.len == 0,
@@ -79,7 +91,11 @@ pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const As
         .empty = assembled.empty,
         .battery = battery,
         .span = assembled.built.wing.span,
-        .violation = if (why.len == 0) 0 else 1,
+        .violation = reasons,
+        .takeoff_run = assembled.takeoff_run,
+        .lapes = store.flag(power, "lapes", false),
+        .liquid = store.flag(power, "liquid", false),
+        .surfaces = wings + tail,
     };
 }
 

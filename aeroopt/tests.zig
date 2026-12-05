@@ -7,4 +7,5 @@ test {
     _ = @import("project_link.zig");
     _ = @import("evaluate.zig");
     _ = @import("run.zig");
+    _ = @import("scoring.zig");
 }
