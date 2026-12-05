@@ -24,6 +24,7 @@ pub const Tab = struct {
     settings: sensitivity.Settings = .{},
     asked: ?usize = null, // a avaliação pedida
     plots: ui_kit.scroll.ScrollArea = .{},
+    saved: [300:0]u8 = [_:0]u8{0} ** 300, // onde o CSV do resultado foi gravado (vazio: não gravou)
 
     /// roda a sensibilidade da avaliação `index` (o resultado anterior fica até o novo chegar)
     pub fn request(tab: *Tab, run: *const run_mod.Run, index: usize, settings: sensitivity.Settings) void {
@@ -45,19 +46,20 @@ pub const Tab = struct {
         };
     }
 
-    /// recolhe a conta que acabou (chamar a cada quadro)
-    pub fn update(tab: *Tab) void {
-        if (!tab.job.finished()) return;
-        const fresh = tab.pending orelse return;
+    /// recolhe a conta que acabou (chamar a cada quadro); verdadeiro quando um resultado novo chegou
+    pub fn update(tab: *Tab) bool {
+        if (!tab.job.finished()) return false;
+        const fresh = tab.pending orelse return false;
         tab.pending = tab.result;
         tab.result = fresh;
+        return true;
     }
 
     /// para a conta (a rodada vai mudar)
     pub fn cancel(tab: *Tab) void {
         tab.stop.store(true, .release);
         tab.job.cancel();
-        tab.update();
+        _ = tab.update();
         if (tab.result) |shown| {
             std.heap.page_allocator.destroy(shown);
             tab.result = null;
@@ -126,7 +128,7 @@ pub const Tab = struct {
         theme.text(ui.fonts.regular, widgets.format(&line, "nota {d:.3} ({s}); {d} pontos da rodada com as mesmas escolhas, {d} avaliados de novo ({d} não fecham), {d} no modelo", .{ result.base_nota, if (result.base_ok) "voo válido" else "voo inválido", result.history, result.fresh, result.failed, result.used }), head.x, head.y + 4, 14, theme.colors.ink);
         const spread = if (std.math.isFinite(result.sigma)) widgets.format(&line, "com {d:.1} % de tolerância em cada variável a nota varia ±{d:.3} (um desvio padrão){s}", .{ result.tolerance * 100, result.sigma, if (result.method == .morris) "" else if (result.quadratic) "; modelo com curvatura em todas" else "; alguma variável sem curvatura (poucos pontos que fecham)" }) else widgets.format(&line, "sem a dispersão da nota", .{});
         theme.text(ui.fonts.regular, spread, head.x, head.y + 28, 14, theme.colors.label);
-        if (result.note().len > 0) theme.text(ui.fonts.regular, widgets.format(&line, "{s}", .{result.note()}), head.x, head.y + 52, 14, theme.hex(0xd62728));
+        if (result.note().len > 0) theme.text(ui.fonts.regular, widgets.format(&line, "{s}", .{result.note()}), head.x, head.y + 52, 14, theme.hex(0xd62728)) else if (tab.saved[0] != 0) theme.text(ui.fonts.regular, widgets.format(&line, "CSV: {s}", .{std.mem.sliceTo(&tab.saved, 0)}), head.x, head.y + 52, 13, theme.colors.muted);
         y += 110 + gap;
         if (rows.len == 0) return;
 

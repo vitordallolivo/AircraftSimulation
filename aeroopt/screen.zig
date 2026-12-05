@@ -23,6 +23,8 @@ const scoring_mod = @import("scoring.zig");
 const best_plots_mod = @import("best_plots.zig");
 const sensitivity_tab = @import("sensitivity_tab.zig");
 const sensitivity_mod = @import("sensitivity.zig");
+const outputs = @import("outputs.zig");
+const places = @import("places");
 
 const panel_mod = @import("problem_panel.zig");
 
@@ -134,6 +136,7 @@ pub const Screen = struct {
     select_best: bool = false, // `acao=melhor`: o print espera o avião e os gráficos do melhor
     best_plots: best_plots_mod.BestPlots = .{},
     sensitivity: sensitivity_tab.Tab = .{},
+    run_folder: outputs.RunFolder = .{}, // onde a rodada grava os CSV e os projetos
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
@@ -215,6 +218,10 @@ pub const Screen = struct {
             return;
         };
         if (screen.generations_override > 0) run.generations = screen.generations_override;
+        const problem_name = if (problem.name.len > 0) problem.name else if (panel.path_len > 0) panel.fileName()[0 .. std.mem.indexOf(u8, panel.fileName(), ".opt") orelse panel.fileName().len] else "rodada";
+        screen.run_folder.begin(ui_kit.system.io(), problem_name) catch {
+            screen.run_folder.path_len = 0;
+        };
         // os eixos do mapa: as duas primeiras contínuas, ou PV × carga paga
         var continuous: [2]?usize = .{ null, null };
         for (run.genes[0..run.gene_count], 0..) |gene, j| {
@@ -237,8 +244,9 @@ pub const Screen = struct {
     /// acompanha a rodada: o andamento na esquerda e o fim
     fn follow(screen: *Screen) void {
         screen.plane_view.update();
-        screen.sensitivity.update();
+        const sensitivity_done = screen.sensitivity.update();
         const run = screen.run orelse return;
+        if (sensitivity_done) screen.saveSensitivity(run);
         screen.best_plots.update(run);
         const panel = &screen.panel;
         const done = run.evaluated.load(.acquire);
@@ -264,9 +272,64 @@ pub const Screen = struct {
             } else {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, nenhum se montou", .{ if (stopped) "parada" else "fim", done });
             }
+            if (screen.run_folder.path_len > 0) {
+                var path_buffer: [300]u8 = undefined;
+                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |path| {
+                    summary.addText(std.fmt.bufPrint(&line, "CSV: {s}", .{path[0..@min(path.len, 100)]}) catch "");
+                } else |_| summary.addText("o CSV da rodada não foi gravado");
+            }
             summary.addButton("Fechar");
             if (!jobs.synchronous) _ = popup.show(summary); // no print, a tela fica sem a janela por cima
         }
+    }
+
+    /// grava o CSV da sensibilidade que acabou de chegar, na pasta da rodada
+    fn saveSensitivity(screen: *Screen, run: *const run_mod.Run) void {
+        const result = screen.sensitivity.result orelse return;
+        screen.sensitivity.saved[0] = 0;
+        if (screen.run_folder.path_len == 0 or result.row_count == 0) return;
+        var path_buffer: [300]u8 = undefined;
+        const path = outputs.saveSensitivityCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, result) catch return;
+        _ = widgets.format(&screen.sensitivity.saved, "{s}", .{path});
+    }
+
+    /// grava o projeto da sprint com o avião `i` na pasta da rodada (`aviao<N>/sprint.json`); devolve o caminho
+    fn saveProject(screen: *Screen, i: usize, buffer: []u8) ?[]const u8 {
+        const run = screen.run orelse return null;
+        if (screen.run_folder.path_len == 0) return null;
+        var folder_buffer: [300]u8 = undefined;
+        const folder = std.fmt.bufPrint(&folder_buffer, "{s}/aviao{d}", .{ screen.run_folder.folder(), i + 1 }) catch return null;
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const path = outputs.saveProject(arena.allocator(), ui_kit.system.io(), run, i, folder) catch |failure| {
+            warn("O projeto não foi gravado", @errorName(failure));
+            return null;
+        };
+        return std.fmt.bufPrint(buffer, "{s}", .{path}) catch null;
+    }
+
+    /// "Gravar projeto com este avião": o projeto vai para a pasta da rodada e o aviso diz onde
+    fn keepProject(screen: *Screen, i: usize) void {
+        var buffer: [300]u8 = undefined;
+        const path = screen.saveProject(i, &buffer) orelse return;
+        var message = popup.Popup.init(.info, "Projeto gravado", popup_tag);
+        message.addText(path);
+        message.addText("os valores do avião estão nos rascunhos das etapas, com a asa e o conjunto já guardados");
+        message.addButton("Fechar");
+        _ = popup.show(message);
+    }
+
+    /// "Abrir no aerosim": grava o projeto do avião e abre o aerosim com ele (todas as análises)
+    fn openInAerosim(screen: *Screen, i: usize) void {
+        var buffer: [300]u8 = undefined;
+        const path = screen.saveProject(i, &buffer) orelse return;
+        const gpa = std.heap.page_allocator;
+        const io = ui_kit.system.io();
+        const exe_dir = std.process.executableDirPathAlloc(io, gpa) catch ".";
+        const root = places.dataRoot(gpa, io, exe_dir);
+        const program = places.find(gpa, io, exe_dir, root, .aerosim) orelse return warn("O aerosim não abriu", "não achei o aerosim ao lado do aeroopt");
+        const argv = [_][]const u8{ program, path };
+        _ = std.process.spawn(io, .{ .argv = &argv }) catch |failure| return warn("O aerosim não abriu", @errorName(failure));
     }
 
     /// as opções da sensibilidade do problema aberto (o menu Configuração)
@@ -395,7 +458,8 @@ pub const Screen = struct {
         // o cartão do avião selecionado cresce com as linhas dele (as variáveis, as vagas da nota, as condições)
         const selected_rows = run.gene_count + 5 + run.scoring.slot_names.len;
         const selected_height = @max(460, plot.tableHeight(selected_rows));
-        const content_height = 4 * (row_height + gap) + selected_height + 2 * gap + 60 + screen.best_plots.height() + gap;
+        const button_row: f32 = 62 + gap;
+        const content_height = 4 * (row_height + gap) + selected_height + 2 * gap + 60 + button_row + screen.best_plots.height() + gap;
         screen.plots.content_height = content_height;
         if (screen.scroll > 0) { // a rolagem pedida na linha de comando (prints)
             screen.plots.offset = screen.scroll;
@@ -447,6 +511,18 @@ pub const Screen = struct {
         const title = if (screen.plane_view.shown) |i| widgets.format(&view_title, "Avião nº {d} (arraste para girar)", .{i + 1}) else widgets.format(&view_title, "Avião selecionado", .{});
         screen.plane_view.draw(ui, .{ .x = x1, .y = y, .width = half, .height = @min(selected_height, 620) }, title);
         y += selected_height + gap;
+
+        // o que sai do avião selecionado: o projeto da sprint com ele e o aerosim aberto nele
+        if (screen.selected) |i| if (!screen.job.running()) {
+            const button_width: f32 = 300;
+            if (dialogs.button(ui, .{ .x = x0, .y = y, .width = button_width, .height = 36 }, "Gravar projeto com este avião")) screen.keepProject(i);
+            if (!ui_kit.system.in_browser and dialogs.button(ui, .{ .x = x0 + button_width + gap, .y = y, .width = button_width, .height = 36 }, "Abrir no aerosim (todas as análises)")) screen.openInAerosim(i);
+            if (screen.run_folder.path_len > 0) {
+                var folder_text: [300:0]u8 = undefined;
+                theme.text(ui.fonts.regular, widgets.format(&folder_text, "pasta da rodada (os CSV da otimização e da sensibilidade e os projetos): {s}", .{screen.run_folder.folder()}), x0, y + 44, 13, theme.colors.muted);
+            }
+        };
+        y += button_row;
 
         // os gráficos do avião selecionado (o melhor, no fim da rodada)
         screen.best_plots.draw(ui, .{ .x = x0, .y = y, .width = width, .height = 0 });

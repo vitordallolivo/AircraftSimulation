@@ -9,4 +9,5 @@ test {
     _ = @import("run.zig");
     _ = @import("scoring.zig");
     _ = @import("sensitivity.zig");
+    _ = @import("outputs.zig");
 }

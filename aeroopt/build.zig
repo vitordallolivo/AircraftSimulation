@@ -49,6 +49,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raygui", .module = raygui },
         },
     });
+    // onde estão os programas (o aerosim, para "Abrir no aerosim"), o mesmo da tela inicial
+    const places = b.createModule(.{ .root_source_file = b.path("../launcher/places.zig"), .target = target, .optimize = optimize });
     const program = b.createModule(.{
         .root_source_file = b.path("main.zig"),
         .target = target,
@@ -61,6 +63,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft_model", .module = aircraft_model },
             .{ .name = "manager", .module = manager },
+            .{ .name = "places", .module = places },
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);

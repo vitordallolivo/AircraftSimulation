@@ -1,0 +1,218 @@
+//! O que sai de uma rodada, gravado sozinho na pasta dela (`rodadas_aeroopt/<problema>_<data>/`):
+//!
+//! - `otimizacao_<problema>_<data>.csv`: cada avião avaliado (as variáveis, as massas, as entradas e os fatores da
+//!   nota, a nota e por que não fecha), no fim da rodada;
+//! - `sensibilidade_<problema>_aviao<N>_<método>_<data>.csv`: uma linha por variável, cada vez que a sensibilidade
+//!   termina. Os prefixos diferentes deixam separar os dois mesmo fora da pasta;
+//! - o projeto da sprint com o avião escolhido (os valores dele nos rascunhos das etapas, a asa e o conjunto já
+//!   guardados), que o aerosim abre com todas as análises.
+const std = @import("std");
+const evaluate = @import("evaluate.zig");
+const run_mod = @import("run.zig");
+const sensitivity = @import("sensitivity.zig");
+
+
+/// escreve o CSV das `count` primeiras avaliações da rodada
+pub fn writeCsv(writer: *std.Io.Writer, run: *const run_mod.Run, count: usize) !void {
+    const scoring = &run.scoring;
+    try writer.writeAll("nº,geração");
+    for (run.genes[0..run.gene_count]) |gene| {
+        try writer.writeByte(',');
+        var name: [96]u8 = undefined;
+        try csvText(writer, if (gene.unit.len > 0) std.fmt.bufPrint(&name, "{s} ({s})", .{ gene.label, gene.unit }) catch gene.label else gene.label);
+    }
+    try writer.writeAll(",MTOW (kg),PV (kg),carga paga (kg),envergadura (m),baterias (kg)");
+    for (scoring.slot_names, 0..) |name, k| if (shownSlot(scoring, k)) {
+        try writer.writeByte(',');
+        try csvText(writer, name);
+    };
+    try writer.writeAll(",nota,nota com penalidade,fecha,motivo\n");
+    var value_text: [64]u8 = undefined;
+    for (0..count) |i| {
+        try writer.print("{d},{d}", .{ i + 1, run.generation_of[i] + 1 });
+        for (0..run.gene_count) |j| {
+            try writer.writeByte(',');
+            if (run.genes[j].kind == .list) try csvText(writer, run.valueText(&value_text, i, j)) else try writer.print("{d}", .{run.values[i][j]});
+        }
+        for ([_]f64{ run.mtow[i], run.empty[i], run.mtow[i] - run.empty[i], run.span[i], run.battery[i] }) |value| try number(writer, value);
+        for (0..scoring.slot_names.len) |k| if (shownSlot(scoring, k)) try number(writer, run.slots[i][k]);
+        try number(writer, run.nota[i]);
+        try number(writer, run.score[i]);
+        try writer.writeAll(if (run.ok[i]) ",sim," else ",não,");
+        try csvText(writer, run.reason(i));
+        try writer.writeByte('\n');
+    }
+}
+
+/// a pasta da rodada e o carimbo da data nos nomes
+pub const RunFolder = struct {
+    path: [256]u8 = undefined,
+    path_len: usize = 0,
+    name: [96]u8 = undefined, // o nome do problema, só com letras, números, - e _
+    name_len: usize = 0,
+    stamp: [20]u8 = undefined, // AAAA-MM-DD_HHMMSS
+    stamp_len: usize = 0,
+
+    /// a pasta (vazia: nenhuma rodada ainda)
+    pub fn folder(run_folder: *const RunFolder) []const u8 {
+        return run_folder.path[0..run_folder.path_len];
+    }
+
+    /// cria a pasta da rodada do problema `problem_name`, com a hora de agora
+    pub fn begin(run_folder: *RunFolder, io: std.Io, problem_name: []const u8) !void {
+        const nanoseconds = std.Io.Clock.real.now(io).nanoseconds;
+        const epoch: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@max(@divFloor(nanoseconds, std.time.ns_per_s), 0)) };
+        const year_day = epoch.getEpochDay().calculateYearDay();
+        const month_day = year_day.calculateMonthDay();
+        const day = epoch.getDaySeconds();
+        run_folder.stamp_len = (try std.fmt.bufPrint(&run_folder.stamp, "{d}-{d:0>2}-{d:0>2}_{d:0>2}{d:0>2}{d:0>2}", .{ year_day.year, month_day.month.numeric(), month_day.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() })).len;
+        run_folder.name_len = 0;
+        for (if (problem_name.len > 0) problem_name else "rodada") |byte| {
+            if (run_folder.name_len == 60) break;
+            const ascii = std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_';
+            run_folder.name[run_folder.name_len] = if (ascii) byte else '_';
+            run_folder.name_len += 1;
+        }
+        run_folder.path_len = (try std.fmt.bufPrint(&run_folder.path, "rodadas_aeroopt/{s}_{s}", .{ run_folder.name[0..run_folder.name_len], run_folder.stamp[0..run_folder.stamp_len] })).len;
+        try std.Io.Dir.cwd().createDirPath(io, run_folder.folder());
+    }
+
+    /// o caminho de um arquivo da rodada: `<pasta>/<prefixo>_<problema>[_<meio>]_<data>.csv`
+    pub fn file(run_folder: *const RunFolder, buffer: []u8, prefix: []const u8, middle: []const u8) ![]const u8 {
+        return std.fmt.bufPrint(buffer, "{s}/{s}_{s}{s}{s}_{s}.csv", .{ run_folder.folder(), prefix, run_folder.name[0..run_folder.name_len], if (middle.len > 0) "_" else "", middle, run_folder.stamp[0..run_folder.stamp_len] });
+    }
+};
+
+fn writeFile(io: std.Io, path: []const u8, bytes: []const u8) !void {
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+}
+
+/// um texto numa célula do CSV: entre aspas (com as aspas dobradas) quando tem vírgula, aspas ou quebra de linha
+fn csvText(writer: *std.Io.Writer, text: []const u8) !void {
+    if (std.mem.indexOfAny(u8, text, ",\"\n\r") == null) return writer.writeAll(text);
+    try writer.writeByte('"');
+    for (text) |byte| {
+        if (byte == '"') try writer.writeByte('"');
+        try writer.writeByte(byte);
+    }
+    try writer.writeByte('"');
+}
+
+/// grava o CSV da rodada na pasta dela; devolve o caminho (em `buffer`)
+pub fn saveRunCsv(io: std.Io, run_folder: *const RunFolder, buffer: []u8, run: *const run_mod.Run, count: usize) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
+    defer out.deinit();
+    try writeCsv(&out.writer, run, count);
+    const path = try run_folder.file(buffer, "otimizacao", "");
+    try writeFile(io, path, out.written());
+    return path;
+}
+
+/// escreve o CSV da sensibilidade: uma linha por variável
+pub fn writeSensitivityCsv(writer: *std.Io.Writer, run: *const run_mod.Run, result: *const sensitivity.Result) !void {
+    try writer.writeAll("avião,método,nota do avião,voo válido,variável,unidade,valor,dN/dx,d2N/dx2,mu*,sigma,x em -h,nota em -h,x em +h,nota em +h,fecha em -h,fecha em +h,motivo,tolerância,dN com -tolerância,dN com +tolerância,elasticidade,pontos perto,pontos novos,dispersão da nota\n");
+    for (result.rows[0..result.row_count]) |*row| {
+        const gene = run.genes[row.gene];
+        try writer.print("{d},", .{result.index + 1});
+        try csvText(writer, result.method.label());
+        try number(writer, result.base_nota);
+        try writer.writeAll(if (result.base_ok) ",sim," else ",não,");
+        try csvText(writer, gene.label);
+        try writer.writeByte(',');
+        try csvText(writer, gene.unit);
+        for ([_]f64{ row.x0, row.slope, row.curvature, row.mustar, row.sigma, row.x_minus, row.minus, row.x_plus, row.plus }) |value| try number(writer, value);
+        try writer.writeAll(if (row.blocked[0]) ",não" else ",sim");
+        try writer.writeAll(if (row.blocked[1]) ",não," else ",sim,");
+        try csvText(writer, row.why());
+        for ([_]f64{ row.tol_delta, row.tol_minus, row.tol_plus, row.elasticity }) |value| try number(writer, value);
+        try writer.print(",{d},{d}", .{ row.near, row.fresh });
+        try number(writer, result.sigma);
+        try writer.writeByte('\n');
+    }
+}
+
+/// grava o CSV da sensibilidade na pasta da rodada; devolve o caminho (em `buffer`)
+pub fn saveSensitivityCsv(io: std.Io, run_folder: *const RunFolder, buffer: []u8, run: *const run_mod.Run, result: *const sensitivity.Result) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
+    defer out.deinit();
+    try writeSensitivityCsv(&out.writer, run, result);
+    var middle: [48]u8 = undefined;
+    const method: []const u8 = switch (result.method) {
+        .local => "modelo-local",
+        .eixos => "um-por-vez",
+        .morris => "morris",
+    };
+    const path = try run_folder.file(buffer, "sensibilidade", try std.fmt.bufPrint(&middle, "aviao{d}_{s}", .{ result.index + 1, method }));
+    try writeFile(io, path, out.written());
+    return path;
+}
+
+/// as vagas da nota que vão para o CSV: as entradas e os fatores (as contas do meio e a validade, não)
+fn shownSlot(scoring: anytype, k: usize) bool {
+    if (k == scoring.score_slot) return false;
+    if (k < scoring.inputs.len) return true;
+    for (scoring.terms) |slot| if (slot == k) return true;
+    return false;
+}
+
+fn number(writer: *std.Io.Writer, value: f64) !void {
+    try writer.writeByte(',');
+    if (std.math.isFinite(value)) try writer.print("{d}", .{value});
+}
+
+/// grava o projeto da sprint com o avião `index` na pasta `folder` (o `sprint.json` e um arquivo por asa) e devolve
+/// o caminho do `sprint.json` (em `memory`)
+pub fn saveProject(memory: std.mem.Allocator, io: std.Io, run: *const run_mod.Run, index: usize, folder: []const u8) ![]const u8 {
+    var listed: [run_mod.max_genes]evaluate.Assignment = undefined;
+    var designed = try evaluate.assemble(std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed));
+    defer designed.deinit();
+    designed.project.folder = folder;
+    try designed.project.save(io);
+    return std.fs.path.join(memory, &.{ folder, "sprint.json" });
+}
+
+test "o CSV de uma rodada curta tem uma linha por avião e as colunas do cabeçalho" {
+    const design = @import("design");
+    const problem_mod = @import("problem.zig");
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var variables = [_]problem_mod.Variable{
+        .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
+        .{ .key = "wing.area", .lower = 0.5, .upper = 0.9, .free = true },
+    };
+    const problem: problem_mod.Problem = .{ .variables = &variables };
+    const NoLists = struct {
+        pub fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(run_mod.Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try run_mod.prepare(run, io, &problem, project.root, NoLists{});
+    run.population = 4;
+    run.generations = 1;
+    run_mod.execute(run, io);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try writeCsv(&out.writer, run, 4);
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, out.written(), "\n"), '\n');
+    const header = lines.next().?;
+    try std.testing.expect(std.mem.startsWith(u8, header, "nº,geração,envergadura (m),área da asa (m²),MTOW (kg)"));
+    var rows: usize = 0;
+    while (lines.next()) |line| : (rows += 1) try std.testing.expect(std.mem.startsWith(u8, line, std.fmt.comptimePrint("{d},1,", .{1})) or rows > 0);
+    try std.testing.expectEqual(@as(usize, 4), rows);
+
+    // o projeto com o primeiro avião: abre de novo com a envergadura dele no rascunho da asa
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const folder = "zig-cache-teste-projeto";
+    defer std.Io.Dir.cwd().deleteTree(io, folder) catch {};
+    const path = try saveProject(arena.allocator(), io, run, 0, folder);
+    var reopened = try design.store.open(std.heap.page_allocator, io, path);
+    defer reopened.deinit();
+    const draft = design.store.child(&reopened.root.object, "wing_draft").?;
+    try std.testing.expectApproxEqAbs(run.values[0][0], design.store.number(draft, "span", 0), 1e-9);
+}
