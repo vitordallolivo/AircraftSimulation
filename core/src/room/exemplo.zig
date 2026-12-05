@@ -33,8 +33,10 @@ pub fn main(init: std.process.Init) !void {
     if (as_guest) try guest_session.find(io);
 
     var transmitted = false;
+    // sozinho (mestre ou entrar) roda até a pessoa fechar com Ctrl+C; os dois juntos acabam sozinhos, no máximo em 30 s
     var steps: usize = 0;
-    while (steps < 30_000) : (steps += 1) {
+    const limit: usize = if (as_host and as_guest) 30_000 else std.math.maxInt(usize);
+    while (steps < limit) : (steps += 1) {
         if (as_host) {
             host_session.poll();
             while (host_session.nextEvent()) |event| switch (event) {
@@ -63,7 +65,7 @@ pub fn main(init: std.process.Init) !void {
             }
             while (guest_session.nextEvent()) |event| switch (event) {
                 .snapshot_done => {
-                    std.debug.print("ana: recebi a sala; envergadura = {f}\n", .{fmt(guest_table.get("variante", "Variante B", "envergadura").?)});
+                    std.debug.print("ana: recebi a sala; envergadura = {f}\n", .{fmt(guest_table.get("variante", "Variante B", "envergadura") orelse .none)});
                     try guest_session.room.record(try guest_table.edit("variante", "Variante B", "envergadura", .{ .number = 1.62 }));
                     try guest_session.room.record(try guest_table.edit("variante", "Variante B", "corda", .{ .number = 0.32 }));
                     try printPending(&guest_session);
@@ -88,8 +90,8 @@ pub fn main(init: std.process.Init) !void {
     }
     if (as_host) {
         std.debug.print("mestre: envergadura = {f}, corda = {f}\n", .{
-            fmt(host_table.get("variante", "Variante B", "envergadura").?),
-            fmt(host_table.get("variante", "Variante B", "corda").?),
+            fmt(host_table.get("variante", "Variante B", "envergadura") orelse .none),
+            fmt(host_table.get("variante", "Variante B", "corda") orelse .none),
         });
         host_session.deinit();
     }
