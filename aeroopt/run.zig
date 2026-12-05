@@ -258,17 +258,21 @@ fn evaluateBatch(run: *Run, io: std.Io, first: usize, count: usize) void {
     if (!run.stop.load(.acquire)) run.evaluated.store(first + count, .release);
 }
 
-/// avalia o candidato `i` (os valores já estão em `run.values[i]`)
-fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
-    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer scratch.deinit();
-    const memory = scratch.allocator();
+/// a avaliação de um conjunto de valores dos genes, com a nota do regulamento e a penalidade
+pub const Graded = struct {
+    point: evaluate.Point,
+    nota: f64, // a nota do regulamento, sem penalidade
+    score: f64, // a nota com a penalidade (NaN: não montou)
+    ok: bool, // fecha e faz um voo válido
+    why: []const u8, // na memória de quem chamou
+    slots: [core.optim.types.max_slots]f64,
+};
+
+/// monta e dá a nota de um avião com os valores `values` dos genes (lista: o índice da opção); `memory` guarda o
+/// motivo e o que o avaliador alocou
+pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.Allocator) Graded {
     var listed: [max_genes]evaluate.Assignment = undefined;
-    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignments(run, i, &listed), memory) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
-    run.mtow[i] = result.mtow;
-    run.empty[i] = result.empty;
-    run.span[i] = result.span;
-    run.battery[i] = result.battery;
+    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     // as grandezas da nota (a carga paga dividida igual entre LAPES e líquido quando o avião leva os dois: é o que
     // dá a maior CP_M = 2·min(C_LAPES, C_Liq))
     const payload = @max(result.mtow - result.empty, 0);
@@ -293,20 +297,45 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
         if (why.items.len > 0) why.appendSlice(memory, "; ") catch {};
         why.print(memory, "voo não vale ({s})", .{if (rule.len > 0) rule else condition.text}) catch {};
     }
-    run.nota[i] = graded.score;
-    run.ok[i] = result.ok and graded.valid;
     const missing = result.violation + @as(f64, @floatFromInt(graded.broken));
-    run.score[i] = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - run.penalty * missing;
-    const length = @min(why.items.len, why_length);
-    @memcpy(run.why[i][0..length], why.items[0..length]);
+    return .{
+        .point = result,
+        .nota = graded.score,
+        .score = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - run.penalty * missing,
+        .ok = result.ok and graded.valid,
+        .why = why.items,
+        .slots = graded.slots,
+    };
+}
+
+/// avalia o candidato `i` (os valores já estão em `run.values[i]`)
+fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const graded = grade(run, io, run.values[i][0..run.gene_count], scratch.allocator());
+    const result = graded.point;
+    run.mtow[i] = result.mtow;
+    run.empty[i] = result.empty;
+    run.span[i] = result.span;
+    run.battery[i] = result.battery;
+    run.nota[i] = graded.nota;
+    run.ok[i] = graded.ok;
+    run.score[i] = graded.score;
+    const length = @min(graded.why.len, why_length);
+    @memcpy(run.why[i][0..length], graded.why[0..length]);
     run.why_len[i] = @intCast(length);
     run.slots[i] = graded.slots;
 }
 
 /// os valores do candidato `i` como o avaliador lê (`out` tem `max_genes` lugares)
 pub fn assignments(run: *const Run, i: usize, out: *[max_genes]evaluate.Assignment) []evaluate.Assignment {
+    return assignmentsOf(run, run.values[i][0..run.gene_count], out);
+}
+
+/// os valores `values` dos genes como o avaliador lê
+pub fn assignmentsOf(run: *const Run, values: []const f64, out: *[max_genes]evaluate.Assignment) []evaluate.Assignment {
     for (run.genes[0..run.gene_count], 0..) |gene, j| {
-        const value = run.values[i][j];
+        const value = values[j];
         out[j] = .{ .key = gene.key, .value = switch (gene.kind) {
             .list => .{ .string = gene.options[@min(@as(usize, @intFromFloat(@max(value, 0))), gene.options.len - 1)] },
             .continuous, .integer => .{ .float = value },
@@ -333,7 +362,8 @@ pub const Reasons = struct {
 
 /// o motivo sem os números: tira cada palavra com algarismo e a unidade logo depois (kg, m, %), e uma palavra que
 /// fica repetida ("precisa de 0.01 kg de lastro" → "precisa de lastro")
-fn reasonName(text: []const u8, out: *[reason_length]u8) usize {
+/// o motivo sem os números e as unidades (para juntar os iguais); devolve o tamanho em `out`
+pub fn reasonName(text: []const u8, out: *[reason_length]u8) usize {
     var length: usize = 0;
     var last: []const u8 = "";
     var skip_unit = false;

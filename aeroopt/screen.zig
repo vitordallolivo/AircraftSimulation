@@ -21,6 +21,8 @@ const inputs = @import("inputs.zig");
 const plane_view_mod = @import("plane_view.zig");
 const scoring_mod = @import("scoring.zig");
 const best_plots_mod = @import("best_plots.zig");
+const sensitivity_tab = @import("sensitivity_tab.zig");
+const sensitivity_mod = @import("sensitivity.zig");
 
 const panel_mod = @import("problem_panel.zig");
 
@@ -131,6 +133,7 @@ pub const Screen = struct {
     plane_view: plane_view_mod.PlaneView = .{},
     select_best: bool = false, // `acao=melhor`: o print espera o avião e os gráficos do melhor
     best_plots: best_plots_mod.BestPlots = .{},
+    sensitivity: sensitivity_tab.Tab = .{},
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
@@ -144,7 +147,7 @@ pub const Screen = struct {
 
     /// verdadeiro enquanto a rodada anda ou o avião selecionado monta (o print espera)
     pub fn busy(screen: *Screen) bool {
-        return screen.job.running() or screen.plane_view.busy() or screen.best_plots.busy() or (screen.select_best and screen.run != null and screen.selected == null);
+        return screen.job.running() or screen.plane_view.busy() or screen.best_plots.busy() or screen.sensitivity.busy() or (screen.select_best and screen.run != null and screen.selected == null);
     }
 
     /// os prints: `acao=pontuacao`, `variaveis`, `restricoes`, `categorias` ou `configuracao` abre o submenu;
@@ -160,6 +163,7 @@ pub const Screen = struct {
         if (std.mem.startsWith(u8, action, "eixo_y=")) screen.axis_y = std.fmt.parseInt(usize, action[7..], 10) catch 1;
         if (std.mem.eql(u8, action, "otimizar")) screen.optimize();
         if (std.mem.eql(u8, action, "melhor")) screen.select_best = true;
+        if (std.mem.eql(u8, action, "sensibilidade")) screen.tab = 1;
         if (std.mem.startsWith(u8, action, "graficos=")) screen.best_plots.tab = @min(std.fmt.parseInt(usize, action[9..], 10) catch 0, screen.best_plots.tabs.len - 1);
     }
 
@@ -196,6 +200,7 @@ pub const Screen = struct {
         }
         screen.plane_view.job.cancel(); // a montagem do avião selecionado e os gráficos leem a rodada que vai mudar
         screen.best_plots.cancel();
+        screen.sensitivity.cancel();
         screen.selected = null;
         const run = screen.run.?;
         run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project }) catch |failure| {
@@ -232,6 +237,7 @@ pub const Screen = struct {
     /// acompanha a rodada: o andamento na esquerda e o fim
     fn follow(screen: *Screen) void {
         screen.plane_view.update();
+        screen.sensitivity.update();
         const run = screen.run orelse return;
         screen.best_plots.update(run);
         const panel = &screen.panel;
@@ -253,12 +259,19 @@ pub const Screen = struct {
                 summary.addText(std.fmt.bufPrint(&line, "melhor: nº {d}, nota {d:.2}, MTOW {d:.3} kg, PV {d:.3} kg", .{ best + 1, run.nota[best], run.mtow[best], run.empty[best] }) catch "");
                 summary.addText(if (run.ok[best]) "o melhor fecha e faz um voo válido" else "o melhor ainda não fecha: veja \"Por que não fecha\"");
                 screen.select(best); // o melhor fica selecionado: o 3D e os gráficos são dele
+                const settings = screen.sensitivitySettings();
+                if (settings.on) screen.sensitivity.request(run, best, settings);
             } else {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, nenhum se montou", .{ if (stopped) "parada" else "fim", done });
             }
             summary.addButton("Fechar");
             if (!jobs.synchronous) _ = popup.show(summary); // no print, a tela fica sem a janela por cima
         }
+    }
+
+    /// as opções da sensibilidade do problema aberto (o menu Configuração)
+    fn sensitivitySettings(screen: *const Screen) sensitivity_mod.Settings {
+        return if (screen.panel.problem) |*opened| sensitivity_mod.Settings.fromProblem(opened) else .{};
     }
 
     /// seleciona a avaliação `i`: o mapa e a tabela marcam, e o avião monta em 3D
@@ -293,9 +306,12 @@ pub const Screen = struct {
             screen.drawResults(ui, .{ .x = sidebar_width, .y = top, .width = width - sidebar_width, .height = height - top });
             screen.sidebar.draw(0, top, height - top);
         } else {
-            const box: rl.Rectangle = .{ .x = 40, .y = top + 40, .width = 620, .height = 150 };
-            const inner = widgets.labeledCard(ui, box, "Sensibilidade");
-            theme.text(ui.fonts.regular, "esta aba ainda não foi feita; o desenho segue o mesmo tema", inner.x, inner.y + 10, 15, theme.colors.label);
+            const running = screen.job.running();
+            if (screen.scroll > 0 and screen.sensitivity.result != null) { // a rolagem pedida na linha de comando (prints)
+                screen.sensitivity.plots.offset = screen.scroll;
+                screen.scroll = 0;
+            }
+            screen.sensitivity.draw(ui, .{ .x = 0, .y = top, .width = width, .height = height - top }, if (running) null else screen.run, screen.selected, screen.sensitivitySettings());
         }
         var subtitle_buffer: [160]u8 = undefined;
         const subtitle = if (screen.panel.path_len > 0)
@@ -708,7 +724,7 @@ fn drawPaths(ui: *widgets.Ui, rect: rl.Rectangle, run: *const run_mod.Run, colum
 
 /// barras horizontais retas, de uma cor só, todas a partir do zero (o comprimento é o valor), com a escala embaixo
 /// e o valor no fim de cada barra
-fn bars(ui: *widgets.Ui, rect: rl.Rectangle, title: [:0]const u8, labels: []const [:0]const u8, values: []const f64, comptime value_format: []const u8) void {
+pub fn bars(ui: *widgets.Ui, rect: rl.Rectangle, title: [:0]const u8, labels: []const [:0]const u8, values: []const f64, comptime value_format: []const u8) void {
     const inner = widgets.card(ui, rect, title);
     var high: f64 = 0;
     for (values) |v| high = @max(high, v);

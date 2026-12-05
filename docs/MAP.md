@@ -716,13 +716,19 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
 - `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Gene:29`, `Run:42`, `Reasons:322`
-  fn `prepare:111`, `execute:203`, `assignments:307`, `reasons:367`
+  tipos `Gene:29`, `Run:42`, `Graded:262`, `Reasons:351`
+  fn `prepare:111`, `execute:203`, `grade:273`, `assignments:331`, `assignmentsOf:336`, `reasonName:366`, `reasons:397`
 - `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
   tipos `Quantity:27`, `Validity:46`, `Comparison:54`, `Scoring:78`
   fn `objective:129`, `load:141`, `parseToml:158`, `compile:443`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:118`
+  tipos `Screen:120`
+  fn `bars:727`
+- `aeroopt/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
+  tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
+  fn `compute:281`
+- `aeroopt/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
+  tipos `Tab:19`
 - `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:44`
   fn `isolate:70`, `categoryLabel:79`, `hasCategory:84`, `choiceList:92`, `methodIndex:100`, `methodLabel:105`, `section_of:110`, `text:115`, `number:120`, `boolean:129`, `writeSummary:152`
