@@ -715,7 +715,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `VariableKind:15`, `Comparison:40`, `Variable:65`, `Constraint:76`, `Problem:85`
   fn `parse:127`, `load:153`, `write:159`
 - `aeroopt/problem_panel.zig` — A esquerda do aeroopt: o projeto da sprint, abrir e gravar o problema (`.opt.json`), um botão por parte do
-  tipos `Request:44`, `Panel:49`
+  tipos `Request:45`, `Panel:50`
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
 - `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
@@ -734,7 +734,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Tab:19`
 - `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:44`
-  fn `isolate:70`, `categoryLabel:79`, `hasCategory:84`, `choiceList:92`, `methodIndex:100`, `methodLabel:105`, `section_of:110`, `text:115`, `number:120`, `boolean:129`, `writeSummary:152`
+  fn `isolate:77`, `categoryLabel:86`, `hasCategory:91`, `choiceList:99`, `methodIndex:107`, `methodLabel:112`, `section_of:117`, `text:122`, `number:127`, `boolean:136`, `writeSummary:159`
 - `aeroopt/tests.zig` — Os testes sem janela da interface do aeroopt: a rodada, o problema (`.opt.json`), o catálogo das
 
 

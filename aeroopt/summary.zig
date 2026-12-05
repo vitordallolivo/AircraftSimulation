@@ -57,6 +57,13 @@ pub const surface_methods = [_]Method{
     .{ .key = "substituto", .label = "substituto" },
 };
 pub const takeoff_methods = [_]Method{ .{ .key = "6gdl", .label = "6GDL" }, .{ .key = "pista", .label = "pista" } };
+/// as pontuações que vêm com o programa: os objetivos simples e os regulamentos da pasta `pontuacao/` (um arquivo
+/// de fora entra pela última opção, com o nome digitado)
+pub const scoring_choices = [_]Method{
+    .{ .key = "MTOW", .label = "maior MTOW" },                         .{ .key = "EE", .label = "eficiência estrutural (EE)" },
+    .{ .key = "sae_br_2026_micro", .label = "SAE Brasil 2026 Micro" }, .{ .key = "sae_br_2026_regular", .label = "SAE Brasil 2026 Regular" },
+    .{ .key = "", .label = "outro arquivo (.toml)" },
+};
 pub const sensitivity_methods = [_]Method{ .{ .key = "local", .label = "modelo local" }, .{ .key = "eixos", .label = "um por vez" }, .{ .key = "morris", .label = "Morris" } };
 
 /// as categorias de avião que a busca conhece (os nomes antigos, de problemas gravados, aparecem só se o arquivo
@@ -151,7 +158,7 @@ const ShortNumber = struct {
 /// o resumo de uma parte do problema (o texto ao lado do botão), como a tela antiga mostrava
 pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !void {
     switch (part) {
-        .score => try out.print("{s}", .{opened.scoring}),
+        .score => try out.print("{s}", .{methodLabel(&scoring_choices, opened.scoring)}),
         .variables => {
             var any = false;
             for (opened.variables) |variable| {

@@ -27,6 +27,7 @@ const fly_methods = summaries.fly_methods;
 const surface_methods = summaries.surface_methods;
 const takeoff_methods = summaries.takeoff_methods;
 const sensitivity_methods = summaries.sensitivity_methods;
+const scoring_choices = summaries.scoring_choices;
 const categories = summaries.categories;
 const legacy_categories = summaries.legacy_categories;
 const isolate = summaries.isolate;
@@ -301,7 +302,7 @@ pub const Panel = struct {
             return;
         }
         switch (part) {
-            .score => opened.scoring = panel.memory().dupe(u8, panel.menu_fields[0].textValue()) catch opened.scoring,
+            .score => panel.applyScore(opened),
             .categories => panel.applyCategories(opened),
             .settings => panel.applySettings(opened),
             .constraints => panel.applyConstraintForm(opened),
@@ -565,9 +566,22 @@ pub const Panel = struct {
 
     fn fillScore(panel: *Panel, opened: *const Problem) void {
         panel.menu_groups[0] = .{ .title = "Pontuação" };
-        panel.menu_fields[0] = .{ .label = "arquivo do regulamento ou objetivo", .group = 0, .kind = .text, .help = "o nome do arquivo de pontuação, ou MTOW, EE" };
-        panel.menu_fields[0].setText(opened.scoring);
-        panel.menu_form = .{ .groups = panel.menu_groups[0..1], .fields = panel.menu_fields[0..1] };
+        const other = scoring_choices.len - 1;
+        var chosen: usize = other;
+        for (scoring_choices[0..other], 0..) |choice, i| if (std.ascii.eqlIgnoreCase(choice.key, opened.scoring)) {
+            chosen = i;
+        };
+        panel.menu_fields[0] = .{ .label = "nota pela qual a busca escolhe", .group = 0, .kind = .choice, .choices = comptime choiceList(&scoring_choices), .choice = @intCast(chosen) };
+        panel.menu_fields[1] = .{ .label = "outro arquivo (só com a última opção)", .group = 0, .kind = .text, .help = "o nome do arquivo .toml de pontuação, na pasta pontuacao/" };
+        panel.menu_fields[1].setText(if (chosen == other) opened.scoring else "");
+        panel.menu_form = .{ .groups = panel.menu_groups[0..1], .fields = panel.menu_fields[0..2] };
+    }
+
+    fn applyScore(panel: *Panel, opened: *Problem) void {
+        const chosen: usize = @intCast(panel.menu_fields[0].choice);
+        const key = if (chosen + 1 < scoring_choices.len) scoring_choices[chosen].key else panel.menu_fields[1].textValue();
+        if (key.len == 0) return; // "outro arquivo" sem nome: fica o de antes
+        opened.scoring = panel.memory().dupe(u8, key) catch opened.scoring;
     }
 
     fn fillCategories(panel: *Panel, opened: *const Problem) void {
@@ -608,7 +622,12 @@ pub const Panel = struct {
         panel.menu_fields[7] = .{ .label = "método", .group = 3, .kind = .choice, .choices = comptime choiceList(&takeoff_methods), .choice = methodIndex(&takeoff_methods, text(stages, "decolagem", "6gdl")) };
         panel.menu_fields[8] = .{ .label = "ligada", .group = 4, .kind = .toggle, .checked = boolean(sensitivity, "ligada", true) };
         panel.menu_fields[9] = .{ .label = "método", .group = 4, .kind = .choice, .choices = comptime choiceList(&sensitivity_methods), .choice = methodIndex(&sensitivity_methods, text(sensitivity, "método", "local")) };
-        panel.menu_form = .{ .groups = panel.menu_groups[0..5], .fields = panel.menu_fields[0..10] };
+        panel.menu_fields[10] = .{ .label = "passo (% da faixa)", .group = 4, .number = 100 * number(sensitivity, "passo", 0.10), .minimum = 1, .maximum = 50 };
+        panel.menu_fields[11] = .{ .label = "tolerância de fabricação (% do valor)", .group = 4, .number = 100 * number(sensitivity, "tolerância", 0.01), .minimum = 0, .maximum = 50 };
+        panel.menu_fields[12] = .{ .label = "Morris: trajetórias", .group = 4, .number = number(sensitivity, "trajetórias", 6), .minimum = 1, .maximum = 64 };
+        panel.menu_fields[13] = .{ .label = "Morris: níveis da grade (par)", .group = 4, .number = number(sensitivity, "níveis", 4), .minimum = 2, .maximum = 20 };
+        panel.menu_fields[14] = .{ .label = "Morris: semente", .group = 4, .number = number(sensitivity, "semente", 1), .minimum = 0, .maximum = 1e6 };
+        panel.menu_form = .{ .groups = panel.menu_groups[0..5], .fields = panel.menu_fields[0..15] };
     }
 
     fn applySettings(panel: *Panel, opened: *Problem) void {
@@ -623,6 +642,12 @@ pub const Panel = struct {
         panel.put(opened, "etapas", "decolagem", .{ .string = takeoff_methods[@intCast(fields[7].choice)].key });
         panel.put(opened, "sensibilidade", "ligada", .{ .bool = fields[8].checked });
         panel.put(opened, "sensibilidade", "método", .{ .string = sensitivity_methods[@intCast(fields[9].choice)].key });
+        panel.put(opened, "sensibilidade", "passo", .{ .float = fields[10].number / 100 });
+        panel.put(opened, "sensibilidade", "tolerância", .{ .float = fields[11].number / 100 });
+        panel.put(opened, "sensibilidade", "trajetórias", .{ .integer = @intFromFloat(@round(fields[12].number)) });
+        const levels: i64 = @intFromFloat(@round(fields[13].number));
+        panel.put(opened, "sensibilidade", "níveis", .{ .integer = levels + @mod(levels, 2) });
+        panel.put(opened, "sensibilidade", "semente", .{ .integer = @intFromFloat(@round(fields[14].number)) });
     }
 
     // ---- params do arquivo
