@@ -704,9 +704,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Group:8`, `Source:37`, `Input:40`
   fn `find:150`, `label:156`, `groupOf:161`
 - `aeroopt/main.zig` — A interface do aeroopt em Zig (raylib e raygui), com as peças da interface do aerosim.
-- `aeroopt/opt_example.zig` — Dados de exemplo da tela do aeroopt enquanto ela não roda a busca: uma rodada inventada, sempre a mesma (semente
-  tipos `Run:16`
-  fn `syntheticScore:31`, `generate:38`
 - `aeroopt/problem.zig` — O problema do aeroopt como arquivo (`.opt.json`, formato "aeroopt/1"): o que pode variar no avião e entre que
   tipos `VariableKind:15`, `Comparison:40`, `Variable:65`, `Constraint:76`, `Problem:85`
   fn `parse:127`, `load:153`, `write:159`
@@ -714,12 +711,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:44`, `Panel:49`
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
+- `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
+  tipos `Gene:27`, `Run:40`, `Reasons:258`
+  fn `prepare:104`, `execute:173`, `reasons:303`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:18`
+  tipos `Screen:35`
 - `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:44`
   fn `isolate:70`, `categoryLabel:79`, `hasCategory:84`, `choiceList:92`, `methodIndex:100`, `methodLabel:105`, `section_of:110`, `text:115`, `number:120`, `boolean:129`, `writeSummary:152`
-- `aeroopt/tests.zig` — Os testes sem janela da interface do aeroopt: a rodada de exemplo, o problema (`.opt.json`), o catálogo das
+- `aeroopt/tests.zig` — Os testes sem janela da interface do aeroopt: a rodada, o problema (`.opt.json`), o catálogo das
 
 
 ## Zig · tela inicial do pacote (`launcher`)

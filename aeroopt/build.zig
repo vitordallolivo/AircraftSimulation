@@ -17,13 +17,14 @@ pub fn build(b: *std.Build) void {
     // avião do AeroDrive, o contrato das análises, o manager, o catálogo e os modelos padrão (como no aerosim)
     const design = designModule(b, target, optimize);
     const catalog = design.import_table.get("catalog").?;
+    const core = design.import_table.get("aerosim").?;
 
-    // ---- testes: só o que não abre janela (a rodada de exemplo, o problema, o catálogo e os resumos)
+    // ---- testes: só o que não abre janela (a rodada, o problema, o catálogo e os resumos)
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tests.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "design", .module = design }, .{ .name = "catalog", .module = catalog } },
+        .imports = &.{ .{ .name = "design", .module = design }, .{ .name = "catalog", .module = catalog }, .{ .name = "aerosim", .module = core } },
     }) });
     b.step("test", "Testes (sem janela)").dependOn(&b.addRunArtifact(tests).step);
 
@@ -55,6 +56,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui", .module = ui },
             .{ .name = "design", .module = design },
             .{ .name = "catalog", .module = catalog },
+            .{ .name = "aerosim", .module = core },
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);
