@@ -89,8 +89,9 @@ pub const View = struct {
         const arena = view.arena.allocator();
         var http = view.client(arena);
         defer http.deinit();
-        const url = if (view.environ) |environ| environ.get(updater.releases_env) orelse updater.releases_url else updater.releases_url;
-        view.pending_releases = updater.fetchReleases(&http, arena, url) catch |err| {
+        // a lista de teste (variável de ambiente) pode ter http; a do GitHub, só https
+        const test_url: ?[]const u8 = if (view.environ) |environ| environ.get(updater.releases_env) else null;
+        view.pending_releases = updater.fetchReleases(&http, arena, test_url orelse updater.releases_url, test_url != null) catch |err| {
             view.pending_error = err;
             return;
         };
@@ -330,6 +331,7 @@ fn describe(err: anyerror) []const u8 {
         error.ManifestoNaoBate => "um arquivo não bate com o manifesto",
         error.ChecksumInvalido => "o arquivo .sha256 publicado não é válido",
         error.RespostaRuim => "o servidor não entregou o arquivo",
+        error.ArquivoGrandeDemais => "o arquivo passa do tamanho máximo",
         else => @errorName(err),
     };
 }

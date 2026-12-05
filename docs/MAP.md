@@ -704,8 +704,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Screen:43`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
-  tipos `Channel:38`, `Release:49`, `Progress:146`, `Verdict:242`, `Store:280`
-  fn `validTag:69`, `isBetaTag:79`, `parseReleases:85`, `shows:108`, `newest:113`, `parseChecksum:119`, `fileChecksum:128`, `download:152`, `downloadAlloc:178`, `extractZip:187`, `writeManifest:212`, `verifyManifest:261`, `fetchReleases:436`
+  tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:267`, `Store:305`
+  fn `validTag:74`, `isBetaTag:84`, `parseReleases:91`, `secureUrl:117`, `shows:122`, `newest:127`, `parseChecksum:133`, `fileChecksum:142`, `download:166`, `downloadAlloc:197`, `extractZip:206`, `writeManifest:237`, `verifyManifest:286`, `fetchReleases:461`
 - `launcher/versions_screen.zig` — A tela "Versões" da tela inicial: escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma
   tipos `View:31`
 

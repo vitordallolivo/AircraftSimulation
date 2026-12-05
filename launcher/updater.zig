@@ -35,6 +35,11 @@ pub const releases_env = "AIRCRAFTSIMULATION_RELEASES";
 /// o zip deste sistema, como está nos Releases
 pub const asset_name = "AircraftSimulation-" ++ (if (builtin.os.tag == .windows) "windows" else "linux") ++ ".zip";
 
+/// o maior download aceito (o zip de uma versão, com o Python dos métodos de fora, fica bem abaixo disso)
+pub const max_download: u64 = 2 << 30;
+/// o maior tamanho extraído aceito (contra um zip que, aberto, encheria o disco)
+pub const max_extracted: u64 = 4 << 30;
+
 pub const Channel = enum {
     oficial,
     beta,
@@ -81,8 +86,9 @@ pub fn isBetaTag(tag: []const u8) bool {
 }
 
 /// lê a lista de versões do GitHub: só as que têm o zip deste sistema e o SHA-256 dele, na ordem do GitHub (as mais
-/// novas primeiro). Rascunhos e tags que não servem de nome de pasta ficam de fora
-pub fn parseReleases(arena: std.mem.Allocator, json: []const u8) ![]Release {
+/// novas primeiro). Rascunhos, tags que não servem de nome de pasta e links que não são `https://` ficam de fora
+/// (`allow_http`: aceita `http://`, só para o servidor de teste de `releases_env`)
+pub fn parseReleases(arena: std.mem.Allocator, json: []const u8, allow_http: bool) ![]Release {
     const parsed = try std.json.parseFromSliceLeaky([]const ApiRelease, arena, json, .{ .ignore_unknown_fields = true });
     var list: std.ArrayList(Release) = .empty;
     const checksum_name = asset_name ++ ".sha256";
@@ -94,14 +100,22 @@ pub fn parseReleases(arena: std.mem.Allocator, json: []const u8) ![]Release {
             if (std.mem.eql(u8, asset.name, asset_name)) zip_url = asset.browser_download_url;
             if (std.mem.eql(u8, asset.name, checksum_name)) checksum_url = asset.browser_download_url;
         }
+        const zip_link = zip_url orelse continue;
+        const checksum_link = checksum_url orelse continue;
+        if (!secureUrl(zip_link, allow_http) or !secureUrl(checksum_link, allow_http)) continue;
         try list.append(arena, .{
             .tag = release.tag_name,
             .beta = release.prerelease or isBetaTag(release.tag_name),
-            .zip_url = zip_url orelse continue,
-            .checksum_url = checksum_url orelse continue,
+            .zip_url = zip_link,
+            .checksum_url = checksum_link,
         });
     }
     return list.toOwnedSlice(arena);
+}
+
+/// verdadeiro se o link é `https://` (ou `http://`, quando `allow_http`)
+pub fn secureUrl(url: []const u8, allow_http: bool) bool {
+    return std.mem.startsWith(u8, url, "https://") or (allow_http and std.mem.startsWith(u8, url, "http://"));
 }
 
 /// verdadeiro se a versão aparece no canal: o oficial só mostra as oficiais; o beta mostra todas
@@ -160,15 +174,20 @@ pub fn download(client: *std.http.Client, url: []const u8, out: *Io.Writer, prog
     var redirect_buffer: [8 * 1024]u8 = undefined;
     var response = try request.receiveHead(&redirect_buffer);
     if (response.head.status != .ok) return error.RespostaRuim;
-    if (progress) |counter| counter.total.store(response.head.content_length orelse 0, .release);
+    const announced = response.head.content_length orelse 0;
+    if (announced > max_download) return error.ArquivoGrandeDemais;
+    if (progress) |counter| counter.total.store(announced, .release);
+    var received: u64 = 0;
     var transfer: [64 * 1024]u8 = undefined;
     const body = response.reader(&transfer);
     while (true) {
-        const count = body.stream(out, .unlimited) catch |err| switch (err) {
+        const count = body.stream(out, .limited(256 * 1024)) catch |err| switch (err) {
             error.EndOfStream => break,
             error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
             error.WriteFailed => return error.WriteFailed,
         };
+        received += count;
+        if (received > max_download) return error.ArquivoGrandeDemais; // o servidor não disse o tamanho, ou mentiu
         if (progress) |counter| _ = counter.received.fetchAdd(count, .acq_rel);
     }
     try out.flush();
@@ -182,13 +201,19 @@ pub fn downloadAlloc(client: *std.http.Client, gpa: std.mem.Allocator, url: []co
     return out.toOwnedSlice();
 }
 
-/// extrai o zip `path` para `dest`. No Linux, devolve o bit de executável a quem o tinha (o zip guarda o modo do
+/// extrai o zip `path` para `dest`, recusando o que aberto passa de `max_extracted`. No Linux, devolve o bit de executável a quem o tinha (o zip guarda o modo do
 /// Unix nos 16 bits de cima dos atributos externos; o extrator da biblioteca padrão não o aplica)
 pub fn extractZip(io: Io, dir: Io.Dir, path: []const u8, dest: Io.Dir) !void {
     const file = try dir.openFile(io, path, .{});
     defer file.close(io);
     var buffer: [16 * 1024]u8 = undefined;
     var reader = file.reader(io, &buffer);
+    var total: u64 = 0;
+    var sizes = try std.zip.Iterator.init(&reader);
+    while (try sizes.next()) |entry| {
+        total += entry.uncompressed_size;
+        if (total > max_extracted) return error.ArquivoGrandeDemais;
+    }
     var entries = try std.zip.Iterator.init(&reader);
     var name_buffer: [std.fs.max_path_bytes]u8 = undefined;
     while (try entries.next()) |entry| {
@@ -432,10 +457,10 @@ pub const Store = struct {
     }
 };
 
-/// a lista de versões do GitHub (ou de `releases_env`, se definida)
-pub fn fetchReleases(client: *std.http.Client, arena: std.mem.Allocator, url: []const u8) ![]Release {
+/// a lista de versões do GitHub (ou de `releases_env`, se definida); `allow_http` só para o servidor de teste
+pub fn fetchReleases(client: *std.http.Client, arena: std.mem.Allocator, url: []const u8, allow_http: bool) ![]Release {
     const json = try downloadAlloc(client, arena, url);
-    return parseReleases(arena, json);
+    return parseReleases(arena, json, allow_http);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -466,7 +491,7 @@ const sample_json =
 test "a lista do GitHub: só versões com o zip e o SHA-256 deste sistema, e o canal escolhe quais aparecem" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
-    const releases = try parseReleases(arena_state.allocator(), sample_json);
+    const releases = try parseReleases(arena_state.allocator(), sample_json, false);
     // a v0.3.1 não tem zip, o rascunho fica de fora e "../fora" não serve de nome de pasta
     try std.testing.expectEqual(@as(usize, 2), releases.len);
     try std.testing.expectEqualStrings("v0.3.3-beta.1", releases[0].tag);
@@ -645,7 +670,7 @@ test "o fluxo inteiro contra um servidor local: lista, baixa, confere o SHA-256,
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     var url_buffer: [64]u8 = undefined;
-    const releases = try fetchReleases(&client, arena_state.allocator(), try std.fmt.bufPrint(&url_buffer, "http://127.0.0.1:{d}/releases", .{port}));
+    const releases = try fetchReleases(&client, arena_state.allocator(), try std.fmt.bufPrint(&url_buffer, "http://127.0.0.1:{d}/releases", .{port}), true);
     try std.testing.expectEqual(@as(usize, 2), releases.len);
 
     // antes de tudo: nenhuma versão baixada, abre a do instalador
@@ -718,4 +743,18 @@ test "o manifesto: grava o SHA-256 de cada arquivo e acusa o que mudou ou sumiu"
     // sem manifesto (o programa do repositório): segue
     try tmp.dir.deleteFile(io, manifest_name);
     try std.testing.expect((try verifyManifest(gpa, io, tmp.dir, null)).status == .sem_manifesto);
+}
+
+test "só links https: um http na lista do GitHub fica de fora" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const json =
+        \\[{"tag_name":"v1.0.0","assets":[
+        \\ {"name":"AircraftSimulation-linux.zip","browser_download_url":"http://x/l.zip"},
+        \\ {"name":"AircraftSimulation-linux.zip.sha256","browser_download_url":"https://x/l.sha256"},
+        \\ {"name":"AircraftSimulation-windows.zip","browser_download_url":"http://x/w.zip"},
+        \\ {"name":"AircraftSimulation-windows.zip.sha256","browser_download_url":"https://x/w.sha256"}]}]
+    ;
+    try std.testing.expectEqual(@as(usize, 0), (try parseReleases(arena_state.allocator(), json, false)).len);
+    try std.testing.expectEqual(@as(usize, 1), (try parseReleases(arena_state.allocator(), json, true)).len);
 }
