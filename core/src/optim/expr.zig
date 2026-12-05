@@ -45,15 +45,14 @@ pub fn check(program: *const types.Program) Error {
                 written[@intCast(arg)] = true;
                 depth -= 1;
             },
-            .add, .sub, .mul, .div, .pow, .min, .max => depth -= 1,
-            .neg, .exp, .abs => {},
             .tier => if (arg < 0 or arg >= program.n_tiers) return .bad_index,
+            .select => depth -= 2,
+            else => if (op.binary()) {
+                depth -= 1;
+            } else if (!op.unary()) return .bad_op,
         }
-        const need: i32 = switch (op) {
-            .@"const", .load => 0,
-            .add, .sub, .mul, .div, .pow, .min, .max => 1, // depois de tirar um, sobra pelo menos um
-            else => 0,
-        };
+        // depois de tirar os operandos, sobra pelo menos o resultado
+        const need: i32 = if (op.binary() or op.unary() or op == .select or op == .tier) 1 else 0;
         if (depth < need or depth > types.max_stack) return .stack;
         if (op != .@"const" and op != .load and depth < 0) return .stack;
     }
@@ -65,6 +64,50 @@ fn tier(tier_def: *const types.Tier, value: f64) f64 {
         if (value <= lim) return tier_value;
     }
     return tier_def.outside;
+}
+
+fn truth(condition: bool) f64 {
+    return if (condition) 1 else 0;
+}
+
+fn binaryValue(op: types.Op, lhs: f64, rhs: f64) f64 {
+    return switch (op) {
+        .add => lhs + rhs,
+        .sub => lhs - rhs,
+        .mul => lhs * rhs,
+        .div => lhs / rhs,
+        .pow => std.math.pow(f64, lhs, rhs),
+        .min => @min(lhs, rhs),
+        .max => @max(lhs, rhs),
+        .atan2 => std.math.atan2(lhs, rhs),
+        .less => truth(lhs < rhs),
+        .less_equal => truth(lhs <= rhs),
+        .greater => truth(lhs > rhs),
+        .greater_equal => truth(lhs >= rhs),
+        .equal => truth(lhs == rhs),
+        .not_equal => truth(lhs != rhs),
+        else => unreachable,
+    };
+}
+
+fn unaryValue(op: types.Op, value: f64) f64 {
+    return switch (op) {
+        .neg => -value,
+        .exp => @exp(value),
+        .abs => @abs(value),
+        .log => @log(value),
+        .sqrt => @sqrt(value),
+        .sin => @sin(value),
+        .cos => @cos(value),
+        .tan => @tan(value),
+        .asin => std.math.asin(value),
+        .acos => std.math.acos(value),
+        .atan => std.math.atan(value),
+        .log10 => @log10(value),
+        .floor => @floor(value),
+        .ceil => @ceil(value),
+        else => unreachable,
+    };
 }
 
 /// calcula todas as vagas; `slots[0..n_inputs]` já trazem as entradas. O programa tem de ter passado no `check`
@@ -87,25 +130,17 @@ pub fn run(program: *const types.Program, slots: *[types.max_slots]f64) void {
                 top -= 1;
                 slots[arg_index] = stack[top];
             },
-            .add, .sub, .mul, .div, .pow, .min, .max => {
-                top -= 1;
-                const rhs = stack[top];
-                const lhs = stack[top - 1];
-                stack[top - 1] = switch (op) {
-                    .add => lhs + rhs,
-                    .sub => lhs - rhs,
-                    .mul => lhs * rhs,
-                    .div => lhs / rhs,
-                    .pow => std.math.pow(f64, lhs, rhs),
-                    .min => @min(lhs, rhs),
-                    .max => @max(lhs, rhs),
-                    else => unreachable,
-                };
-            },
-            .neg => stack[top - 1] = -stack[top - 1],
-            .exp => stack[top - 1] = @exp(stack[top - 1]),
-            .abs => stack[top - 1] = @abs(stack[top - 1]),
             .tier => stack[top - 1] = tier(&program.tiers[arg_index], stack[top - 1]),
+            .select => {
+                top -= 2;
+                stack[top - 1] = if (stack[top - 1] != 0) stack[top] else stack[top + 1];
+            },
+            else => if (op.binary()) {
+                top -= 1;
+                stack[top - 1] = binaryValue(op, stack[top - 1], stack[top]);
+            } else {
+                stack[top - 1] = unaryValue(op, stack[top - 1]);
+            },
         }
     }
 }
@@ -173,6 +208,38 @@ test "faixa: primeiro limite que cabe, fora acima de todos e com NaN" {
         run(&prog, &slots);
         try testing.expectEqual(case[1], slots[1]);
     }
+}
+
+test "funções, comparações e o se: sin(π/6) = 0,5, log(e²) = 2, se(2 > 1, 10, 20) = 10" {
+    var program: types.Program = .{};
+    const pi: f64 = std.math.pi;
+    program.consts[0] = pi / 6;
+    program.consts[1] = @exp(2.0);
+    program.consts[2] = 2;
+    program.consts[3] = 1;
+    program.consts[4] = 10;
+    program.consts[5] = 20;
+    program.n_consts = 6;
+    const Step = struct { types.Op, i32 };
+    const steps = [_]Step{
+        .{ .@"const", 0 }, .{ .sin, 0 },  .{ .store, 0 },
+        .{ .@"const", 1 }, .{ .log, 0 },  .{ .store, 1 },
+        .{ .@"const", 2 }, .{ .@"const", 3 }, .{ .greater, 0 }, .{ .@"const", 4 }, .{ .@"const", 5 }, .{ .select, 0 }, .{ .store, 2 },
+        .{ .@"const", 3 }, .{ .@"const", 3 }, .{ .atan2, 0 }, .{ .store, 3 },
+    };
+    for (steps, 0..) |step, k| {
+        program.ops[k] = @intFromEnum(step[0]);
+        program.args[k] = step[1];
+    }
+    program.n_ops = steps.len;
+    program.n_slots = 4;
+    try std.testing.expectEqual(Error.ok, check(&program));
+    var slots: [types.max_slots]f64 = undefined;
+    run(&program, &slots);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), slots[0], 1e-15);
+    try std.testing.expectApproxEqAbs(@as(f64, 2), slots[1], 1e-15);
+    try std.testing.expectEqual(@as(f64, 10), slots[2]);
+    try std.testing.expectApproxEqAbs(pi / 4, slots[3], 1e-15);
 }
 
 test "check recusa programa malformado" {

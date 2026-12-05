@@ -206,7 +206,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `main:6`
 - `core/src/optim/expr.zig` — Executa o programa de pilha da pontuação (`types.Program`): as entradas de um candidato entram nas
   tipos `Error:11`
-  fn `check:22`, `run:71`, `runMany:115`
+  fn `check:22`, `run:114`, `runMany:150`
 - `core/src/optim/ga.zig` — Gerações de aviões: o algoritmo genético que escolhe as configurações do aeroopt no lugar de varrer todas as
   tipos `GaCfg:21`
   fn `init:47`, `next:64`
@@ -227,7 +227,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/optim/topology.zig` — A árvore de topologias: uma busca só para várias configurações do avião (as da tabela de asas do projeto, de
   tipos `Layout:17`, `Archive:55`
 - `core/src/optim/types.zig` — Tipos do aeroopt no núcleo: o programa de pilha que calcula a nota de um candidato. O Python traduz o
-  tipos `Op:12`, `Tier:30`, `Program:37`
+  tipos `Op:12`, `Tier:65`, `Program:72`
 
 **core/src/physics/**
 
@@ -723,7 +723,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `prepare:111`, `execute:203`, `grade:273`, `assignments:331`, `assignmentsOf:336`, `reasonName:366`, `reasons:397`
 - `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
   tipos `Quantity:27`, `Validity:46`, `Comparison:54`, `Scoring:78`
-  fn `objective:129`, `load:141`, `parseToml:158`, `compile:443`
+  fn `objective:129`, `load:141`, `parseToml:158`, `compile:501`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:122`
   fn `bars:803`

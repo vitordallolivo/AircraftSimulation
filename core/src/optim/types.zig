@@ -24,6 +24,41 @@ pub const Op = enum(i32) {
     exp = 11,
     abs = 12,
     tier = 13, // troca o topo pelo valor da faixa tiers[arg]
+    log = 14, // logaritmo natural
+    sqrt = 15,
+    sin = 16, // ângulos em radianos
+    cos = 17,
+    tan = 18,
+    asin = 19,
+    acos = 20,
+    atan = 21,
+    atan2 = 22, // atan2(y, x): y embaixo, x no topo
+    less = 23, // as comparações dão 1 (verdade) ou 0
+    less_equal = 24,
+    greater = 25,
+    greater_equal = 26,
+    equal = 27,
+    not_equal = 28,
+    select = 29, // se(c, a, b): a com c ≠ 0, senão b (c, a, b empilhados nessa ordem)
+    log10 = 30,
+    floor = 31,
+    ceil = 32,
+
+    /// as que tiram dois da pilha e põem um
+    pub fn binary(op: Op) bool {
+        return switch (op) {
+            .add, .sub, .mul, .div, .pow, .min, .max, .atan2, .less, .less_equal, .greater, .greater_equal, .equal, .not_equal => true,
+            else => false,
+        };
+    }
+
+    /// as que trocam o topo da pilha pelo resultado
+    pub fn unary(op: Op) bool {
+        return switch (op) {
+            .neg, .exp, .abs, .log, .sqrt, .sin, .cos, .tan, .asin, .acos, .atan, .log10, .floor, .ceil => true,
+            else => false,
+        };
+    }
 };
 
 /// degraus: o primeiro limite com x ≤ limite dá o valor; acima de todos (ou NaN), `outside`

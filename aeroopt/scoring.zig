@@ -310,7 +310,7 @@ const Compiler = struct {
     /// traduz uma expressão do arquivo (o resultado fica no topo da pilha)
     fn expression(compiler: *Compiler, text: []const u8) Error!void {
         var parser: Parser = .{ .text = text, .compiler = compiler };
-        try parser.sum();
+        try parser.comparison();
         parser.skipSpace();
         if (parser.at != text.len) return error.BadExpression;
     }
@@ -331,6 +331,24 @@ const Parser = struct {
     fn peek(parser: *Parser) u8 {
         parser.skipSpace();
         return if (parser.at < parser.text.len) parser.text[parser.at] else 0;
+    }
+
+    /// soma (< ≤ > ≥ == != soma)?: a comparação dá 1 ou 0 (para o `se` e para multiplicar um termo)
+    fn comparison(parser: *Parser) Error!void {
+        try parser.sum();
+        parser.skipSpace();
+        const rest = parser.text[parser.at..];
+        const operators = [_]struct { []const u8, types.Op }{
+            .{ "<=", .less_equal }, .{ ">=", .greater_equal }, .{ "==", .equal }, .{ "!=", .not_equal },
+            .{ "≤", .less_equal },  .{ "≥", .greater_equal }, .{ "≠", .not_equal }, .{ "<", .less },
+            .{ ">", .greater },
+        };
+        for (operators) |entry| if (std.mem.startsWith(u8, rest, entry[0])) {
+            parser.at += entry[0].len;
+            try parser.sum();
+            parser.compiler.emit(entry[1], 0, -1);
+            return;
+        };
     }
 
     fn sum(parser: *Parser) Error!void {
@@ -379,7 +397,7 @@ const Parser = struct {
         const first = parser.peek();
         if (first == '(') {
             parser.at += 1;
-            try parser.sum();
+            try parser.comparison();
             if (parser.peek() != ')') return error.BadExpression;
             parser.at += 1;
             return;
@@ -401,30 +419,70 @@ const Parser = struct {
         const name = parser.text[start..parser.at];
         if (parser.peek() == '(') {
             parser.at += 1;
-            const functions = [_]struct { []const u8, types.Op }{ .{ "min", .min }, .{ "max", .max }, .{ "exp", .exp }, .{ "abs", .abs } };
-            const op = for (functions) |entry| {
-                if (std.mem.eql(u8, entry[0], name)) break entry[1];
-            } else return error.BadExpression;
+            const function = findFunction(name) orelse return error.BadExpression;
             var count: usize = 0;
             while (true) {
-                try parser.sum();
+                try parser.comparison();
                 count += 1;
-                if (count > 1) parser.compiler.emit(op, 0, -1);
+                // mín e máx aceitam quantos argumentos vierem: cada um a mais é mais um mín/máx com o de antes
+                if (function.arity == 0 and count > 1) parser.compiler.emit(function.op, 0, -1);
                 const next = parser.peek();
                 parser.at += 1;
                 if (next == ')') break;
                 if (next != ',') return error.BadExpression;
             }
-            const unary = op == .exp or op == .abs;
-            if (unary and count != 1) return error.BadExpression;
-            if (!unary and count < 2) return error.BadExpression;
-            if (unary) parser.compiler.emit(op, 0, 0);
+            switch (function.arity) {
+                0 => if (count < 2) return error.BadExpression,
+                1 => {
+                    if (count != 1) return error.BadExpression;
+                    parser.compiler.emit(function.op, 0, 0);
+                },
+                2 => {
+                    if (count != 2) return error.BadExpression;
+                    parser.compiler.emit(function.op, 0, -1);
+                },
+                else => {
+                    if (count != 3) return error.BadExpression;
+                    parser.compiler.emit(function.op, 0, -2);
+                },
+            }
             return;
         }
-        const index = parser.compiler.find(name) orelse return error.UnknownName;
+        const index = parser.compiler.find(name) orelse {
+            // as constantes da matemática, se o arquivo não tem um nome igual
+            const known = [_]struct { []const u8, f64 }{ .{ "pi", std.math.pi }, .{ "e", std.math.e } };
+            for (known) |entry| if (std.mem.eql(u8, entry[0], name)) {
+                parser.compiler.emit(.@"const", try parser.compiler.constant(entry[1]), 1);
+                return;
+            };
+            return error.UnknownName;
+        };
         parser.compiler.emit(.load, index, 1);
     }
 };
+
+/// uma função que a expressão aceita: `arity` 0 = mín/máx (dois ou mais argumentos), 1, 2 ou 3 (o `se`)
+const Function = struct { name: []const u8, op: types.Op, arity: u8 };
+
+/// as funções, com os nomes em inglês e em português; ângulos em radianos
+pub const functions = [_]Function{
+    .{ .name = "min", .op = .min, .arity = 0 },     .{ .name = "max", .op = .max, .arity = 0 },
+    .{ .name = "exp", .op = .exp, .arity = 1 },     .{ .name = "abs", .op = .abs, .arity = 1 },
+    .{ .name = "log", .op = .log, .arity = 1 },     .{ .name = "ln", .op = .log, .arity = 1 },
+    .{ .name = "log10", .op = .log10, .arity = 1 }, .{ .name = "sqrt", .op = .sqrt, .arity = 1 },
+    .{ .name = "raiz", .op = .sqrt, .arity = 1 },   .{ .name = "sin", .op = .sin, .arity = 1 },
+    .{ .name = "sen", .op = .sin, .arity = 1 },     .{ .name = "cos", .op = .cos, .arity = 1 },
+    .{ .name = "tan", .op = .tan, .arity = 1 },     .{ .name = "asin", .op = .asin, .arity = 1 },
+    .{ .name = "acos", .op = .acos, .arity = 1 },   .{ .name = "atan", .op = .atan, .arity = 1 },
+    .{ .name = "atan2", .op = .atan2, .arity = 2 }, .{ .name = "floor", .op = .floor, .arity = 1 },
+    .{ .name = "ceil", .op = .ceil, .arity = 1 },   .{ .name = "se", .op = .select, .arity = 3 },
+    .{ .name = "if", .op = .select, .arity = 3 },
+};
+
+fn findFunction(name: []const u8) ?Function {
+    for (functions) |function| if (std.mem.eql(u8, function.name, name)) return function;
+    return null;
+}
 
 fn textOf(object: ObjectMap, key: []const u8) ?[]const u8 {
     const value = object.get(key) orelse return null;
@@ -570,11 +628,37 @@ test "a Regular 2026 compila e o MTOW é um objetivo simples" {
     try std.testing.expectEqual(@as(f64, 7.5), simple.evaluate(values).score);
 }
 
+test "qualquer álgebra: trigonometria, log, raiz, comparação e se" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\entradas = ["b", "mtow"]
+        \\[termos]
+        \\angulo = "atan2(1, 1)"
+        \\onda = "sen(pi / 6) + cos(0) + tan(angulo)"
+        \\escala = "log(e ^ 2) + log10(1000) + raiz(16)"
+        \\grande = "se(b >= 1.8, 100, se(b < 1, 0, 50))"
+        \\mista = "(mtow > 2) * 10 + min(3, 1, 2) + max(floor(2.7), ceil(2.1))"
+        \\[nota]
+        \\expressao = "onda + escala + grande + mista"
+    ;
+    const scoring = try compile(arena.allocator(), text);
+    var values = std.EnumArray(Quantity, f64).initFill(0);
+    values.set(.b, 1.5);
+    values.set(.mtow, 2.5);
+    // onda = 0,5 + 1 + 1 = 2,5; escala = 2 + 3 + 4 = 9; grande = 50 (1 ≤ b < 1,8); mista = 10 + 1 + 3 = 14
+    try std.testing.expectApproxEqAbs(@as(f64, 2.5 + 9 + 50 + 14), scoring.evaluate(values).score, 1e-12);
+    values.set(.b, 2.0);
+    values.set(.mtow, 1.0);
+    try std.testing.expectApproxEqAbs(@as(f64, 2.5 + 9 + 100 + 4), scoring.evaluate(values).score, 1e-12);
+}
+
 test "expressões erradas são recusadas" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const memory = arena.allocator();
     try std.testing.expectError(error.UnknownName, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"b + x\"\n"));
-    try std.testing.expectError(error.BadExpression, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"sqrt(b)\"\n"));
+    try std.testing.expectError(error.BadExpression, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"seno(b)\"\n"));
+    try std.testing.expectError(error.BadExpression, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"se(b > 1, 2)\"\n"));
     try std.testing.expectError(error.UnknownInput, compile(memory, "entradas = [\"altura\"]\n[nota]\nexpressao = \"1\"\n"));
 }
