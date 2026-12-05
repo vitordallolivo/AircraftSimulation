@@ -117,3 +117,15 @@ comptime {
         _ = @import("geometry/geometry.zig");
     }
 }
+
+// room: a sala (pacote, mudanças, borda, sala com participantes na memória, rede local de verdade na máquina)
+comptime {
+    if (wanted("room")) {
+        _ = @import("room/packet.zig");
+        _ = @import("room/changes.zig");
+        _ = @import("room/border.zig");
+        _ = @import("room/memory.zig");
+        _ = @import("room/lan.zig");
+        _ = @import("room/session.zig");
+    }
+}

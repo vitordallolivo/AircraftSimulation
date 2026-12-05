@@ -20,6 +20,8 @@ pub const constraints = @import("sizing/constraints.zig");
 /// o dimensionamento inicial (mini-MDO): avaliar um vetor de projeto e otimizar
 pub const sizing = @import("sizing/sizing.zig");
 pub const modifiers = @import("modifiers/mod.zig");
+/// a sala: compartilhar elementos (variantes, regras...) entre programas na rede local
+pub const room = @import("room/mod.zig");
 pub const collision = @import("collision/collision.zig");
 pub const geometry = @import("geometry/geometry.zig");
 pub const llt = @import("loads/llt.zig");

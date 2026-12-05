@@ -66,7 +66,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `core/src/abi.zig` — Esquema das estruturas exportadas, gerado em comptime por reflexão.
 - `core/src/aerosim.zig` — Documentação do núcleo do aerosim (`zig build docs`): todas as pastas de `core/src`, uma por seção.
-  tipos `math:14`, `physics:22`, `modifiers:35`, `collision:45`, `control:50`, `sim:57`, `loads:71`, `structures:83`, `sizing:90`, `optim:104`, `geometry:120`, `util:125`
+  tipos `math:16`, `physics:24`, `modifiers:37`, `collision:47`, `control:52`, `sim:59`, `loads:73`, `structures:85`, `sizing:92`, `optim:106`, `geometry:122`, `util:127`
 - `core/src/bench.zig` — Benchmarks exportados (o Python cronometra): funções matemáticas isoladas com tabelas
   tipos `Kind:9`
   fn `math:80`, `dynamics:98`
@@ -76,7 +76,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:63`, `optim:69`
+  tipos `structures:65`, `optim:71`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -256,6 +256,30 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `stallAngle:46`, `modelPolar:60`, `interpolate:75`, `atReynolds:96`, `parsePolar:212`, `metrics:253`, `reynolds:345`, `dragBranch:371`, `fitted:402`
 - `core/src/physics/terrain.zig` — Terreno: chão plano (h = 0) com mesas/plataformas retangulares elevadas.
   fn `height:9`
+
+**core/src/room/**
+
+- `core/src/room/border.zig` — A borda entre a sala e um programa: é por aqui que o aerosim, o aeroopt ou qualquer outro diz à sala o que
+  tipos `Visitor:28`, `Border:34`
+  fn `SimpleTable:71`
+- `core/src/room/changes.zig` — As mudanças da sala: "no elemento E, o campo C passa de antes para depois". É o formato único que todos os
+  tipos `Value:58`, `Action:107`, `Change:119`, `PendingLine:186`, `Pending:198`, `HistoryLine:257`, `History:264`, `Description:289`
+  fn `Text:26`, `writeBatch:169`, `readBatch:176`, `formatValue:295`, `formatLine:310`
+- `core/src/room/exemplo.zig` — O exemplo do README de `room/`: um mestre abre a sala, a Ana acha a sala na rede, entra, muda a envergadura e
+  fn `main:20`
+- `core/src/room/lan.zig` — O canal da rede local (app instalado): o mestre anuncia a sala por UDP e espera conexões TCP; quem entra acha a
+  tipos `Inbox:30`, `Lan:93`, `FoundRoom:284`, `Finder:294`
+- `core/src/room/memory.zig` — O canal na memória: várias salas no mesmo programa, ligadas sem rede. O nó 0 é o mestre e os outros são
+  fn `Network:12`
+- `core/src/room/mod.zig` — A sala: compartilhar elementos (variantes, regras, pontuação...) entre programas na rede local. Ver o README.md
+- `core/src/room/packet.zig` — O pacote da sala: um cabeçalho fixo de 16 bytes e o conteúdo. Tudo o que anda entre os participantes passa por
+  tipos `Kind:22`, `Header:59`, `Frame:85`, `Writer:115`, `Reader:148`
+  fn `readHeader:69`, `decode:91`, `seal:101`
+- `core/src/room/room.zig` — A sala: quem está nela, quem pode entrar e a ordem das mudanças. Não sabe nada de rede: recebe pacotes de um
+  tipos `Transport:28`, `Role:54`, `RefuseReason:57`, `Event:69`, `Refusal:91`, `Applied:106`, `Member:117`, `Identity:126`, `Room:147`
+  fn `passwordHash:529`
+- `core/src/room/session.zig` — A borda pronta para os programas: uma sessão de sala na rede local, com tudo junto (achar salas, abrir, entrar,
+  tipos `Status:22`, `Session:25`
 
 **core/src/sim/**
 
@@ -742,6 +766,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/modifiers/README.md`
 - `core/src/optim/README.md`
 - `core/src/physics/README.md`
+- `core/src/room/README.md`
 - `core/src/sim/README.md`
 - `core/src/sizing/README.md`
 - `core/src/structures/README.md`

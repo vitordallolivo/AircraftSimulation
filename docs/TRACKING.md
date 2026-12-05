@@ -29,7 +29,7 @@ que ela mexe e o progresso.
 4. **Desempenho:** T43 a T46 (a subida simulada está errada), depois T37.
 5. **Aerodinâmica:** a T54 (flape) primeiro; depois T10, T11, T08, T61, T62, T66, T73 e T74.
 6. **Cargas e estruturas:** T16 a T18, T20 a T22, T24, T27 e T39.
-7. **Navegador:** G25, G09 e a sala P2P do aeroopt (O42 a O47); o PWA da W4. Três pendências soltas:
+7. **Navegador:** G25, G09 e a sala na rede local (O43 a O47; a O42 está feita); o PWA da W4. Três pendências soltas:
    - o Zig 0.16.0 não compila `std.Io.Threaded` para o emscripten; o AeroDrive contorna com
      `aerodrive/src/sys/browser_io.zig`. Conferir se o 0.16.1 ou o 0.17 corrige e, se corrigir, tirar o contorno;
    - o Decolar ainda leva ~0,5 s no navegador (`peakCL`; o `-Dopt=peak` resolve, mas muda os números: decisão do dono);
@@ -313,12 +313,12 @@ O otimizador genérico (MDO) que monta um problema a partir de peças trocáveis
 | O35 | Tandem: a opção "profundor na frente, aileron atrás" (como no Quickie, a conferir no PDF) | Análise | O31 | — | Não iniciado |
 | O36 | Otimizador padrão, sem o usuário escolher: MAP-Elites por categoria e cauda (Mouret e Clune, 2015) e o "automático" (halving entre configurações, fase guiada pela falha, fase memética) | Análise | O41 | — | Não iniciado |
 | O37 | Funil das etapas na janela: quantos passaram e caíram em cada etapa, e por quê | Análise | O41 | — | Não iniciado |
-| O42 | Sala P2P (WebRTC), 1: a sala e o link. A sala nasce com 32 bytes aleatórios (`std.crypto.random`) e vira o link `…/aeroopt#sala=<base64url>` (o que vem depois do `#` não sai do navegador); deles saem o tópico no relay (um hash) e a chave que cifra a sinalização (ChaCha20-Poly1305). Sinalização por relays públicos Nostr, como a Trystero (plano B: um relay pequeno nosso; para teste, copiar e colar a oferta). Cada sessão tem um link novo e fechar a sala apaga a chave. No navegador, `RTCPeerConnection`; no PC, a `libdatachannel` (LGPL, ligada como `.so`/`.dll`) | Fundação | O41 | — | Não iniciado |
-| O43 | Sala P2P, 2: quem é quem. Quem abre a sala é o mestre; cada participante assina a oferta com a chave Ed25519 dele, o mestre confere a impressão digital do DTLS que veio na oferta assinada (fecha a porta para um relay no meio), vê quem entrou e pode recusar | Fundação | O42 | — | Não iniciado |
-| O44 | Sala P2P, 3: o que trafega. Só dados no formato binário do projeto, com tamanho máximo e verificados como o `.bin`: a pontuação, o problema, o projeto, os pedidos e os resultados; nada vira código. Antes de começar, cada um manda o hash da versão do núcleo, e versão diferente fica de fora (o resultado tem de sair bit a bit igual) | Fundação | O43 | — | Não iniciado |
-| O45 | Sala P2P, 4: a divisão das contas. O mestre mantém a fila de candidatos de cada etapa; cada participante pede trabalho quando fica livre, e o item de quem demora volta para a fila. O mestre escolhe: tudo dividido, só a etapa cara (6GDL) ou ele sozinho | Cálculo | O44 | — | Não iniciado |
-| O46 | Sala P2P, 5: confiar nos resultados. Uma parte dos itens (por exemplo 10 %, sorteados) vai para duas pessoas e é comparada bit a bit; quem diverge sai da sala e os itens dele são refeitos | Cálculo | O45 | — | Não iniciado |
-| O47 | Sala P2P, 6: o mesmo canal para trocar aviões (`.aero`) no aerosim e arquivos em geral | Interface | O44 | — | Não iniciado |
+| O42 | Sala, 1: a infraestrutura no núcleo (`core/src/room`), só rede local. O mestre anuncia a sala por UDP e espera TCP; quem entra acha na lista, manda nome, programa, versão, impressão dos fontes e a senha resumida, e o mestre aceita ou recusa (versão diferente é recusada, e os dois lados ficam sabendo a versão do outro). Pacote conferido (marca, protocolo, tamanho máximo antes de ler, CRC-32); só dado, nunca código. Mudanças "elemento · campo: antes → depois", lista "a transmitir" que junta o mesmo campo, histórico, ordem dada pelo mestre e conflito sem atropelar quem está mexendo. Borda genérica (`Border`) para os programas e a sessão pronta (`Session`) | Fundação | — | — | Terminado |
+| O43 | Sala, 2: o aerosim compartilhando variantes ao vivo pela sala. Popups: a lista "a transmitir" (antes → depois, tirar linha, Transmitir), o histórico, quem pediu para entrar e o aviso de versão diferente (com o botão para a tela Versões) | Interface | O42 | — | Não iniciado |
+| O44 | Sala, 3: o navegador entra pela página servida pelo próprio mestre (`http://<ip>:<porta>`, com QR code) e fala com ele por WebSocket, no mesmo protocolo; o mestre é sempre o app instalado | Fundação | O42 | — | Não iniciado |
+| O45 | Sala, 4: os tipos do aeroopt na sala: pontuação, regras, restrições, variáveis e a lista de cálculos (sempre como dado) | Interface | O42, O41 | — | Não iniciado |
+| O46 | Sala, 5: mandar arquivos (`.aero` e outros) pelo mesmo canal, em pedaços conferidos | Interface | O42 | — | Não iniciado |
+| O47 | Sala, 6: dividir as contas de uma otimização entre os computadores da sala (cada um pede trabalho quando fica livre; item atrasado volta para a fila; uma parte vai para dois e é comparada). Antes, conferir se o mesmo candidato dá o mesmo número no navegador e no app | Cálculo | O42, O41 | — | Não iniciado |
 | O38 | Tandem: conferir no Kryvokhatko (2025, pp. 201–211) a faixa de recuo de 3 a 5 cordas e passar a variável de metros para cordas | Análise | O31 | — | Não iniciado |
 | T59 | Otimização de perfis (CST com o NeuralFoil ou o XFOIL), objetivo e restrições do usuário. Primeiro o plano com as fontes | Cálculo | — | — | Não iniciado |
 

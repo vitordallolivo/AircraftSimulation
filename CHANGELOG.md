@@ -17,6 +17,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - A tela inicial ganhou "Versões": dá para escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma anterior sem reinstalar. Ela avisa quando sai versão nova no canal escolhido.
 - Toda versão baixada é conferida pelo SHA-256 antes de entrar em uso, e cada programa é conferido de novo antes de abrir: um arquivo corrompido ou alterado não abre, e a versão em uso não muda.
 - A tela inicial mostra a versão em uso e de qual código ela foi compilada.
+- Começo das salas: os programas na mesma rede passam a poder se achar e compartilhar mudanças entre si, com a lista do que muda (antes → depois), a ordem dada por quem abriu a sala e a recusa de quem está em outra versão. Ainda não aparece nas telas.
 
 ## v0.3.1 (na `0.3_dev`, fechada em 2026-11-20)
 
