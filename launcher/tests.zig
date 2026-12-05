@@ -1,4 +1,5 @@
-//! Os testes sem janela da tela inicial: onde estão os programas e os dados.
+//! Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 test {
     _ = @import("places.zig");
+    _ = @import("updater.zig");
 }

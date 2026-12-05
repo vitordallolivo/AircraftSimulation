@@ -12,6 +12,6 @@ pub const std_options_debug_threaded_io: ?*std.Io.Threaded = std.Io.Threaded.glo
 
 /// abre a tela inicial
 pub fn main(init: std.process.Init) !void {
-    var screen: screen_mod.Screen = .{};
+    var screen: screen_mod.Screen = .{ .environ = init.environ_map };
     try ui.app.run(init, "AircraftSimulation", &screen);
 }

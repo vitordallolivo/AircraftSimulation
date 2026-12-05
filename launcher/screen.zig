@@ -9,6 +9,9 @@ const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
 const places = @import("places.zig");
+const updater = @import("updater.zig");
+const versions_screen = @import("versions_screen.zig");
+const build_info = @import("build_info");
 
 // as cores do site (web/index.html)
 const blue = theme.hex(0x0000aa);
@@ -16,7 +19,7 @@ const gray = theme.hex(0xc0c0c0);
 const white = theme.hex(0xffffff);
 const faded = theme.hex(0x7f7fd4);
 
-const Action = enum { aerosim, aeroopt, aerodrive, load, docs, quit };
+const Action = enum { aerosim, aeroopt, aerodrive, load, versions, docs, quit };
 
 const Item = struct {
     caption: [:0]const u8,
@@ -29,6 +32,7 @@ const items = [_]Item{
     .{ .caption = "aeroopt — otimizar", .help = "Otimização do projeto para a competição.", .action = .aeroopt },
     .{ .caption = "AeroDrive — pilotar o avião", .help = "Simulação em tempo real: escolha um avião e pilote com teclado ou controle.", .action = .aerodrive },
     .{ .caption = "Carregar avião (.aero)", .help = "Escolha o .aero de um avião feito no aerosim; o AeroDrive abre já com ele.", .action = .load },
+    .{ .caption = "Versões (atualizar, beta, voltar)", .help = "Escolha o canal (oficial ou beta), baixe uma versão nova ou volte para uma anterior.", .action = .versions },
     .{ .caption = "Documentação", .help = "Abre no navegador o livro com todos os .md, o mapa do código e o tracking.", .action = .docs },
     .{ .caption = "Sair", .help = "Fecha a tela inicial (os programas abertos continuam).", .action = .quit },
 };
@@ -44,6 +48,11 @@ pub const Screen = struct {
     message: [300:0]u8 = [_:0]u8{0} ** 300,
     files: ui_kit.dialogs.FilePicker = .{},
     io: ?std.Io = null, // o Io do processo (abrir outro programa precisa dele); o laço comum preenche
+    environ: ?*const std.process.Environ.Map = null, // as variáveis de ambiente (a pasta do usuário, o proxy); o main preenche
+    store: ?updater.Store = null, // onde ficam as versões baixadas
+    versions: versions_screen.View = .{},
+    showing_versions: bool = false,
+    update_notice: bool = false, // o aviso de versão nova já foi dado
 
     /// acha a pasta do executável e a dos dados
     pub fn start(screen: *Screen) void {
@@ -52,6 +61,20 @@ pub const Screen = struct {
         screen.exe_dir = std.process.executableDirPathAlloc(io(), gpa) catch ".";
         screen.root = places.dataRoot(gpa, io(), screen.exe_dir);
         if (screen.root == null) screen.setMessage("não achei a pasta data/ (os exemplos de avião)", .{});
+        if (screen.environ) |environ| screen.store = updater.Store.fromEnvironment(gpa, environ);
+        screen.versions.start(screen.io.?, screen.store, screen.environ);
+        // procura versão nova em segundo plano; o aviso aparece quando a lista chega
+        if (screen.store != null) screen.versions.refresh();
+    }
+
+    /// `acao=versoes` (no print): abre a tela "Versões"
+    pub fn command(screen: *Screen, name: []const u8) void {
+        if (std.mem.eql(u8, name, "versoes")) screen.showing_versions = true;
+    }
+
+    /// verdadeiro enquanto procura ou baixa uma versão (o print espera a lista chegar)
+    pub fn busy(screen: *const Screen) bool {
+        return screen.versions.busy();
     }
 
     fn setMessage(screen: *Screen, comptime format: []const u8, args: anytype) void {
@@ -61,15 +84,27 @@ pub const Screen = struct {
     /// abre o programa `program` (com o avião `file`, se houver) num processo próprio
     fn launch(screen: *Screen, program: places.Program, file: ?[]const u8) void {
         const gpa = std.heap.page_allocator;
-        const path = places.find(gpa, io(), screen.exe_dir, screen.root, program) orelse
+        // a versão em uso: a baixada que está ativa ou a do instalador, ao lado da tela inicial
+        const folder = if (screen.store) |store| store.programDir(gpa, io(), screen.exe_dir) else screen.exe_dir;
+        const data = places.dataRoot(gpa, io(), folder) orelse screen.root;
+        const path = places.find(gpa, io(), folder, data, program) orelse
             return screen.setMessage("não achei o {s} ao lado da tela inicial", .{@tagName(program)});
+        // antes de abrir: o executável confere com o manifesto da versão (se ela tem um)
+        if (std.Io.Dir.cwd().openDir(io(), folder, .{})) |dir| {
+            defer dir.close(io());
+            var name: [64]u8 = undefined;
+            const exe_name = std.fmt.bufPrint(&name, "{s}{s}", .{ @tagName(program), places.exe_suffix }) catch "";
+            const verdict = updater.verifyManifest(gpa, io(), dir, exe_name) catch updater.Verdict{};
+            if (verdict.status == .alterado or verdict.status == .faltando)
+                return screen.setMessage("o {s} desta versão foi alterado ou corrompido: em Versões, Enter nela baixa de novo", .{@tagName(program)});
+        } else |_| {}
         var argv: [2][]const u8 = .{ path, "" };
         var count: usize = 1;
         if (file) |chosen| {
             argv[1] = chosen;
             count = 2;
         }
-        _ = std.process.spawn(screen.io orelse io(), .{ .argv = argv[0..count], .cwd = if (screen.root) |folder| .{ .path = folder } else .inherit }) catch |err|
+        _ = std.process.spawn(screen.io orelse io(), .{ .argv = argv[0..count], .cwd = if (data) |where| .{ .path = where } else .inherit }) catch |err|
             return screen.setMessage("não abriu o {s}: {s}", .{ @tagName(program), @errorName(err) });
         screen.setMessage("abrindo o {s}...", .{@tagName(program)});
     }
@@ -79,8 +114,8 @@ pub const Screen = struct {
         const gpa = std.heap.page_allocator;
         const page = places.findDocs(gpa, io(), screen.exe_dir, screen.root) orelse
             return screen.setMessage("não achei a documentação: rode python -m ziglang build docs", .{});
-        const command = places.opener(page);
-        _ = std.process.spawn(screen.io orelse io(), .{ .argv = command[0..places.opener_len] }) catch |err|
+        const opener_command = places.opener(page);
+        _ = std.process.spawn(screen.io orelse io(), .{ .argv = opener_command[0..places.opener_len] }) catch |err|
             return screen.setMessage("não abriu o navegador: {s}", .{@errorName(err)});
         screen.setMessage("abrindo a documentação no navegador...", .{});
     }
@@ -95,6 +130,10 @@ pub const Screen = struct {
                 const folder = if (screen.root) |root| std.fmt.bufPrint(&buffer, "{s}/data/aircraft", .{root}) catch "." else ".";
                 screen.files.show("Carregar avião (.aero)", folder, &.{ ".aero", ".json" });
             },
+            .versions => {
+                screen.showing_versions = true;
+                screen.versions.reloadInstalled();
+            },
             .docs => screen.openDocs(),
             .quit => std.process.exit(0),
         }
@@ -104,6 +143,15 @@ pub const Screen = struct {
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
         rl.clearBackground(blue);
         const font = ui.fonts.mono;
+        if (screen.showing_versions) {
+            if (screen.versions.draw(ui, width, height)) screen.showing_versions = false;
+            return;
+        }
+        screen.versions.poll();
+        if (!screen.update_notice and screen.versions.fetched) {
+            screen.update_notice = true;
+            if (screen.versions.newer()) |tag| screen.setMessage("versão nova no canal {s}: {s} (abra Versões)", .{ @tagName(screen.versions.channel), tag });
+        }
         if (!screen.files.open) {
             if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) screen.selected = (screen.selected + 1) % items.len;
             if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) screen.selected = (screen.selected + items.len - 1) % items.len;
@@ -112,7 +160,7 @@ pub const Screen = struct {
         }
         // a moldura dupla, no meio da janela
         const box_width = @min(width - 32, 760);
-        const box_height: f32 = 150 + row_height * @as(f32, @floatFromInt(items.len)) + 70;
+        const box_height: f32 = 150 + row_height * @as(f32, @floatFromInt(items.len)) + 94;
         const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
         rl.drawRectangleLinesEx(box, 2, white);
         rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
@@ -135,6 +183,14 @@ pub const Screen = struct {
         }
         theme.text(font, items[screen.selected].help, box.x + 36, y + 22, 14, gray);
         theme.text(font, std.mem.sliceTo(&screen.message, 0), box.x + 36, y + 46, 14, faded);
+        var version_line: [96:0]u8 = undefined;
+        const current = screen.versions.currentTag();
+        defer if (current.owned) std.heap.page_allocator.free(current.tag);
+        const version_text = if (current.owned)
+            widgets.format(&version_line, "em uso: {s}  ·  tela inicial {s}", .{ current.tag, build_info.tag })
+        else
+            widgets.format(&version_line, "versão {s}", .{build_info.tag});
+        centered(font, version_text, box, box.y + box.height - 28, 13, faded);
         // o rodapé com as teclas
         const footer = "setas: escolher    Enter: abrir    Esc: voltar ao começo";
         centered(font, footer, .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, gray);

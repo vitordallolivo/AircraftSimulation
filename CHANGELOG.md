@@ -14,6 +14,9 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Num avião sem projeto, as etapas avisam que não mexem nele e oferecem começar ou abrir um projeto.
 - As variantes ficam salvas dentro do `.aero`, e a Montagem tem a lista delas para ver cada uma e voltar ao avião montado.
 - O instalador do Windows não pede mais administrador: instala na pasta do usuário, com os mesmos atalhos e o desinstalador.
+- A tela inicial ganhou "Versões": dá para escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma anterior sem reinstalar. Ela avisa quando sai versão nova no canal escolhido.
+- Toda versão baixada é conferida pelo SHA-256 antes de entrar em uso, e cada programa é conferido de novo antes de abrir: um arquivo corrompido ou alterado não abre, e a versão em uso não muda.
+- A tela inicial mostra a versão em uso e de qual código ela foi compilada.
 
 ## v0.3.1 (na `0.3_dev`, fechada em 2026-11-20)
 

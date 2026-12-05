@@ -379,7 +379,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/app/**
 
 - `aerodrive/src/app/app.zig` — O jogo inteiro: o que as telas dividem (fontes, widgets, configurações, o avião carregado, som,
-  tipos `Id:51`, `Next:53`, `Plane:62`, `Screens:81`, `App:96`
+  tipos `Id:53`, `Next:55`, `Plane:64`, `Screens:83`, `App:98`
 - `aerodrive/src/app/library.zig` — Biblioteca de aviões: os `.aero` (e os `.json` antigos) das pastas de exemplos e de "meus aviões" (os salvos pela
   tipos `Group:19`, `Entry:31`, `Library:39`
   fn `scan:54`, `fingerprint:92`, `safeFileName:130`, `entryName:151`
@@ -581,7 +581,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
-  tipos `Screen:36`
+  tipos `Screen:37`
 - `aerosim/gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
   tipos `Place:31`, `SheetWindow:40`, `Choice:925`
   fn `saveWhenReady:959`, `previewData:989`, `previewWorkbook:995`, `previewWorkbookWithChoices:1009`
@@ -596,8 +596,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/ui/**
 
 - `aerosim/gui/ui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
-  tipos `Args:16`, `Click:31`
-  fn `parseArgs:38`, `run:84`, `runBrowser:193`, `openFromPage:223`
+  tipos `Args:17`, `Click:33`
+  fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -642,7 +642,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/ui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `aerosim/gui/ui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:43`, `Fonts:243`, `Logo:293`
+  tipos `Palette:19`, `Mode:43`, `Fonts:243`, `Program:293`, `Logo:296`
   fn `hex:9`, `withAlpha:14`, `setMode:103`, `readable:112`, `plotColor:120`, `spacing:276`, `text:281`, `textWidth:287`
 - `aerosim/gui/ui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
   fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
@@ -654,8 +654,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:238`, `shaded:262`, `triangle:270`, `gradientTriangle:280`, `litTriangle:292`, `quad:298`, `segment:315`, `arrow:320`, `floor:332`, `bodyAxes:344`
 - `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:13`, `Splitter:250`, `HeightGrip:283`, `Status:595`
-  fn `paragraph:187`, `paragraphHeight:192`, `caretToEnd:238`, `replaceOnType:330`, `helpMark:355`, `checkBox:364`, `disclosure:380`, `glow:424`, `rounded:434`, `roundedLines:439`, `header:445`, `shimmer:469`, `switchMark:503`, `modeButton:511`, `tabBar:523`, `primaryButton:549`, `progressBar:560`, `card:571`, `labeledCard:579`, `statusColor:585`, `tableRow:598`, `format:605`
+  tipos `Ui:13`, `Splitter:250`, `HeightGrip:283`, `Status:617`
+  fn `paragraph:187`, `paragraphHeight:192`, `caretToEnd:238`, `replaceOnType:330`, `helpMark:355`, `checkBox:364`, `disclosure:380`, `glow:424`, `rounded:434`, `roundedLines:439`, `header:445`, `programName:468`, `clock:485`, `shimmer:491`, `switchMark:525`, `modeButton:533`, `tabBar:545`, `primaryButton:571`, `progressBar:582`, `card:593`, `labeledCard:601`, `statusColor:607`, `tableRow:620`, `format:627`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)
@@ -694,15 +694,20 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **launcher/**
 
 - `launcher/build.zig` — A tela inicial do programa instalado (o menu do site, no PC), em Zig com raylib. Usa as peças comuns das telas
-  fn `build:10`
+  fn `build:14`
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:14`
 - `launcher/places.zig` — Onde estão os programas e os dados, vistos da tela inicial. No pacote instalado (o .exe do Windows, o
   tipos `Program:9`
   fn `dataRoot:15`, `candidates:28`, `find:37`, `docsCandidates:43`, `findDocs:50`, `opener:72`
 - `launcher/screen.zig` — A tela inicial do programa instalado: a mesma do site (`web/index.html`), no estilo de uma BIOS (fundo azul,
-  tipos `Screen:39`
-- `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados.
+  tipos `Screen:43`
+- `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
+- `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
+  tipos `Channel:38`, `Release:49`, `Progress:146`, `Verdict:242`, `Store:280`
+  fn `validTag:69`, `isBetaTag:79`, `parseReleases:85`, `shows:108`, `newest:113`, `parseChecksum:119`, `fileChecksum:128`, `download:152`, `downloadAlloc:178`, `extractZip:187`, `writeManifest:212`, `verifyManifest:261`, `fetchReleases:436`
+- `launcher/versions_screen.zig` — A tela "Versões" da tela inicial: escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma
+  tipos `View:31`
 
 
 ## Ferramentas (`tools/`)

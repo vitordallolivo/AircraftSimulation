@@ -11,5 +11,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "screen.zig", "places.zig", "tests.zig" },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "screen.zig", "places.zig", "tests.zig", "updater.zig", "versions_screen.zig" },
 }

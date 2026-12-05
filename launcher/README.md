@@ -25,12 +25,35 @@ o mapa do código leva o grafo embutido na página.
 Escolhe-se com as setas ou passando o mouse, e abre-se com Enter ou clique. Esc volta ao primeiro item e "Sair"
 fecha a tela inicial (os programas abertos continuam). As cores são as do site.
 
+## As versões (`updater.zig`, `versions_screen.zig`)
+
+O item "Versões" troca a versão do programa sem reinstalar. As versões vêm dos Releases do GitHub: a tag `vX.Y.Z` é
+oficial e `vX.Y.Z-beta.N` é beta. No canal oficial aparecem só as oficiais, no beta aparecem todas. Escolher uma versão
+baixa o zip dela, confere o SHA-256 contra o `.sha256` publicado, extrai numa pasta própria e passa a usá-la. As versões
+ficam na pasta do usuário (`%LOCALAPPDATA%\AircraftSimulation\versoes` no Windows, `~/.local/share/AircraftSimulation/versoes`
+no Linux), e o arquivo `versao_ativa.txt` ao lado diz qual delas abre. Para voltar a uma anterior, ou à que veio com o
+instalador, basta escolhê-la de novo, porque nada é apagado. Cada versão traz um `manifesto.sha256` com o SHA-256 de
+cada arquivo. Ele é conferido inteiro ao baixar, e antes de abrir um programa a tela confere o executável dele contra o
+manifesto. Isso pega um arquivo corrompido ou trocado, mas não é uma assinatura. A cada compilação, o build gera
+o módulo `build_info` com a versão, o `git describe` e o SHA-256 dos fontes, e a tela mostra esses dados para dizer de que
+código o programa saiu. Para publicar, basta empurrar a tag: o `.github/workflows/pacotes.yml` monta os zips e cria o
+Release (beta se a tag tiver `-beta`).
+
+```mermaid
+flowchart LR
+    tag[tag vX.Y.Z ou vX.Y.Z-beta.N] --> ci[pacote: zip + .sha256 + manifesto] --> rel[Release no GitHub]
+    rel --> lista[Versões: lista do canal] --> baixa[baixa e confere o SHA-256] --> pasta["versoes/&lt;tag&gt;"] --> ativa[versao_ativa.txt]
+    ativa --> abre[tela inicial confere o executável e abre]
+```
+
 ## Como chamar
 
 ```sh
 python -m ziglang build launcher       # da raiz: monta a documentação, compila e abre
 python -m ziglang build docs           # só a documentação, em zig-out/site (-Ddocs=false a tira do build)
-cd launcher && python -m ziglang build test
+cd launcher && python -m ziglang build test         # inclui o fluxo das versões contra um servidor local
+cd launcher && AIRCRAFTSIMULATION_RELEASES=http://127.0.0.1:8765/releases python -m ziglang build run   # outra lista de versões (teste)
+git tag v0.3.3-beta.1 && git push origin v0.3.3-beta.1   # publica uma beta (o Actions monta e cria o Release)
 python -m ziglang build pacote         # o AppImage (Linux); -- --alvo windows faz o instalador .exe
 ```
 
