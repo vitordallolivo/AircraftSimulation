@@ -65,10 +65,12 @@ pub fn build(b: *std.Build) void {
     // as ferramentas de tools/ (programas em Zig que rodam da raiz)
     _ = tool(b, "mapa", "codemap.zig", "Refaz docs/MAP.md (o mapa do código); -- --check só confere");
     // o instalável e o site (tools/pacote.zig): chamam o mesmo zig que roda este build
+    // o pacote usa o manifesto e o SHA-256 da tela inicial (launcher/updater.zig), os mesmos que ela confere
     const package = b.addExecutable(.{ .name = "pacote", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/pacote.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "updater", .module = b.createModule(.{ .root_source_file = b.path("launcher/updater.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) }},
     }) });
     const package_run = toolRun(b, package);
     package_run.setEnvironmentVariable("ZIG", b.graph.zig_exe);
