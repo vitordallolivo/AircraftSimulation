@@ -272,7 +272,9 @@ pub const Graded = struct {
 /// motivo e o que o avaliador alocou
 pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.Allocator) Graded {
     var listed: [max_genes]evaluate.Assignment = undefined;
-    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
+    var path_values: [core.optim.types.max_slots]f64 = undefined;
+    const paths = run.scoring.path_names[0..@min(run.scoring.path_names.len, path_values.len)];
+    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len]) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     // as grandezas da nota (a carga paga dividida igual entre LAPES e líquido quando o avião leva os dois: é o que
     // dá a maior CP_M = 2·min(C_LAPES, C_Liq))
     const payload = @max(result.mtow - result.empty, 0);
@@ -288,7 +290,7 @@ pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.A
     quantities.set(.s_to, result.takeoff_run);
     quantities.set(.b, result.span);
     quantities.set(.n_sup, result.surfaces);
-    const graded = run.scoring.evaluate(quantities);
+    const graded = run.scoring.evaluate(quantities, path_values[0..paths.len]);
     var why: std.ArrayList(u8) = .empty;
     why.appendSlice(memory, result.why) catch {};
     if (graded.first_broken) |k| {

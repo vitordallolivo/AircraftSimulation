@@ -53,6 +53,8 @@ pub const zip = @import("util/zip.zig");
 pub const zon_json = @import("util/zon_json.zig");
 /// a polar de avião exportada pelo XFLR5
 pub const xflr5 = @import("util/xflr5.zig");
+/// qualquer número dentro de um struct pelo caminho (`plane.surfaces.wing.span`), achado na compilação
+pub const paths = @import("util/paths.zig");
 pub const autotune = @import("control/autotune.zig");
 pub const linear = @import("sim/linear.zig");
 pub const static_stability = @import("sim/static.zig");

@@ -11,6 +11,7 @@
 //! lista), `[tabela]`, `[tabela.sub]`, `[[lista]]` e os comentários com `#`.
 const std = @import("std");
 const core = @import("aerosim");
+const aircraft_values = @import("aircraft_values.zig");
 
 const expr = core.optim.expr;
 const types = core.optim.types;
@@ -40,6 +41,13 @@ pub const Quantity = enum {
     pub fn named(name: []const u8) ?Quantity {
         return std.meta.stringToEnum(Quantity, name);
     }
+};
+
+/// uma entrada da nota: uma grandeza do avaliador ou um número do avião montado pelo caminho
+/// (`aircraft_values.zig`; o índice é o de `Scoring.path_names`)
+pub const Input = union(enum) {
+    quantity: Quantity,
+    path: usize,
 };
 
 /// uma condição de voo válido
@@ -80,7 +88,8 @@ pub const Scoring = struct {
     source: []const u8 = "",
     program: types.Program = .{},
     slot_names: []const []const u8 = &.{},
-    inputs: []const Quantity = &.{},
+    inputs: []const Input = &.{},
+    path_names: []const []const u8 = &.{}, // os caminhos dos números do avião que a nota lê (o avaliador entrega na ordem)
     score_slot: usize = 0,
     terms: []const usize = &.{}, // as vagas dos termos (os fatores da nota)
     validity: []const Validity = &.{},
@@ -94,10 +103,13 @@ pub const Scoring = struct {
         slots: [types.max_slots]f64,
     };
 
-    /// a nota de um avião: `values` dá cada grandeza do avaliador
-    pub fn evaluate(scoring: *const Scoring, values: std.EnumArray(Quantity, f64)) Result {
+    /// a nota de um avião: `values` dá cada grandeza do avaliador e `path_values` os números de `path_names`
+    pub fn evaluate(scoring: *const Scoring, values: std.EnumArray(Quantity, f64), path_values: []const f64) Result {
         var slots: [types.max_slots]f64 = @splat(std.math.nan(f64));
-        for (scoring.inputs, 0..) |quantity, k| slots[k] = values.get(quantity);
+        for (scoring.inputs, 0..) |input, k| slots[k] = switch (input) {
+            .quantity => |quantity| values.get(quantity),
+            .path => |index| if (index < path_values.len) path_values[index] else std.math.nan(f64),
+        };
         expr.run(&scoring.program, &slots);
         var broken: usize = 0;
         var first: ?usize = null;
@@ -133,7 +145,7 @@ pub fn objective(memory: std.mem.Allocator, quantity: Quantity) Error!Scoring {
     program.ops[1] = @intFromEnum(types.Op.store);
     program.args[1] = 1;
     const names = try memory.dupe([]const u8, &.{ @tagName(quantity), "nota" });
-    return .{ .name = try std.fmt.allocPrint(memory, "maximizar {s}", .{@tagName(quantity)}), .program = program, .slot_names = names, .inputs = try memory.dupe(Quantity, &.{quantity}), .score_slot = 1 };
+    return .{ .name = try std.fmt.allocPrint(memory, "maximizar {s}", .{@tagName(quantity)}), .program = program, .slot_names = names, .inputs = try memory.dupe(Input, &.{.{ .quantity = quantity }}), .score_slot = 1 };
 }
 
 /// a pontuação do problema: "MTOW" e "EE" são objetivos simples; senão, o nome de um arquivo (sem `.toml`) em
@@ -415,7 +427,9 @@ const Parser = struct {
             return;
         }
         if (!(std.ascii.isAlphabetic(first) or first == '_')) return error.BadExpression;
-        while (parser.at < parser.text.len and (std.ascii.isAlphanumeric(parser.text[parser.at]) or parser.text[parser.at] == '_')) parser.at += 1;
+        // um nome pode ter pontos (o caminho de um número do avião: plane.surfaces.wing.x)
+        while (parser.at < parser.text.len and (std.ascii.isAlphanumeric(parser.text[parser.at]) or parser.text[parser.at] == '_' or
+            (parser.text[parser.at] == '.' and parser.at + 1 < parser.text.len and (std.ascii.isAlphanumeric(parser.text[parser.at + 1]) or parser.text[parser.at + 1] == '_')))) parser.at += 1;
         const name = parser.text[start..parser.at];
         if (parser.peek() == '(') {
             parser.at += 1;
@@ -505,10 +519,16 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
     // as entradas
     const entries = root.get("entradas") orelse return error.NoInputs;
     if (entries != .array or entries.array.items.len == 0) return error.NoInputs;
-    var quantities: std.ArrayList(Quantity) = .empty;
+    var quantities: std.ArrayList(Input) = .empty;
+    var paths: std.ArrayList([]const u8) = .empty;
     for (entries.array.items) |entry| {
         if (entry != .string) return error.NoInputs;
-        try quantities.append(memory, Quantity.named(entry.string) orelse return error.UnknownInput);
+        if (Quantity.named(entry.string)) |quantity| {
+            try quantities.append(memory, .{ .quantity = quantity });
+        } else if (aircraft_values.valid(entry.string)) {
+            try quantities.append(memory, .{ .path = paths.items.len });
+            try paths.append(memory, try memory.dupe(u8, entry.string));
+        } else return error.UnknownInput;
         _ = try compiler.slot(entry.string);
     }
     compiler.program.n_inputs = @intCast(quantities.items.len);
@@ -585,6 +605,7 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
         .program = compiler.program,
         .slot_names = compiler.slots.items,
         .inputs = quantities.items,
+        .path_names = paths.items,
         .score_slot = score_slot,
         .terms = terms.items,
         .validity = validity.items,
@@ -603,7 +624,7 @@ test "a nota da Micro 2026 de um avião, conferida à mão" {
     values.set(.m_bat, 0.3);
     values.set(.s_to, 3.0);
     values.set(.b, 1.8);
-    const result = scoring.evaluate(values);
+    const result = scoring.evaluate(values, &.{});
     // à mão (eq. 9.1 a 9.4): CP_M = 2 · 0,6 = 1,2; EE = 1,2; F_Bat com P_Bat = 300 g; F_Dec = 170 (3 m entre 1 e 4 m);
     // F_PV = 1,05 e F_PQ = 1; PD = 0 (b = 1800 mm)
     const battery_factor = 0.85 / (0.85 + @exp((300.0 - 298.0) / 37.7 - 4.8));
@@ -612,7 +633,7 @@ test "a nota da Micro 2026 de um avião, conferida à mão" {
     try std.testing.expect(result.valid);
     // a envergadura 60 mm acima do limite: o voo não vale (NC[9.6.0.1]) e perde 0,4 por mm acima de 1800
     values.set(.b, 1.86);
-    const wide = scoring.evaluate(values);
+    const wide = scoring.evaluate(values, &.{});
     try std.testing.expect(!wide.valid);
     try std.testing.expectApproxEqAbs(expected - 0.4 * 60.0, wide.score, 1e-9);
 }
@@ -625,7 +646,7 @@ test "a Regular 2026 compila e o MTOW é um objetivo simples" {
     const simple = try objective(arena.allocator(), .mtow);
     var values = std.EnumArray(Quantity, f64).initFill(0);
     values.set(.mtow, 7.5);
-    try std.testing.expectEqual(@as(f64, 7.5), simple.evaluate(values).score);
+    try std.testing.expectEqual(@as(f64, 7.5), simple.evaluate(values, &.{}).score);
 }
 
 test "qualquer álgebra: trigonometria, log, raiz, comparação e se" {
@@ -647,10 +668,29 @@ test "qualquer álgebra: trigonometria, log, raiz, comparação e se" {
     values.set(.b, 1.5);
     values.set(.mtow, 2.5);
     // onda = 0,5 + 1 + 1 = 2,5; escala = 2 + 3 + 4 = 9; grande = 50 (1 ≤ b < 1,8); mista = 10 + 1 + 3 = 14
-    try std.testing.expectApproxEqAbs(@as(f64, 2.5 + 9 + 50 + 14), scoring.evaluate(values).score, 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 2.5 + 9 + 50 + 14), scoring.evaluate(values, &.{}).score, 1e-12);
     values.set(.b, 2.0);
     values.set(.mtow, 1.0);
-    try std.testing.expectApproxEqAbs(@as(f64, 2.5 + 9 + 100 + 4), scoring.evaluate(values).score, 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 2.5 + 9 + 100 + 4), scoring.evaluate(values, &.{}).score, 1e-12);
+}
+
+test "entradas pelo caminho do avião montado: campo, papel e índice" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\entradas = ["mtow", "plane.surfaces.wing.x", "plane.surfaces.1.z"]
+        \\[termos]
+        \\braco = "plane.surfaces.wing.x * 10 + se(plane.surfaces.1.z > 0, 1, 0)"
+        \\[nota]
+        \\expressao = "mtow + braco"
+    ;
+    const scoring = try compile(arena.allocator(), text);
+    try std.testing.expectEqual(@as(usize, 2), scoring.path_names.len);
+    try std.testing.expectEqualStrings("plane.surfaces.wing.x", scoring.path_names[0]);
+    var values = std.EnumArray(Quantity, f64).initFill(0);
+    values.set(.mtow, 3.0);
+    try std.testing.expectApproxEqAbs(@as(f64, 3 + 2.5 + 1), scoring.evaluate(values, &.{ 0.25, 0.1 }).score, 1e-12);
+    try std.testing.expectError(error.UnknownInput, compile(arena.allocator(), "entradas = [\"plane.nada\"]\n[nota]\nexpressao = \"1\"\n"));
 }
 
 test "expressões erradas são recusadas" {

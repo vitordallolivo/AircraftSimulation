@@ -101,6 +101,7 @@ comptime {
         _ = @import("util/zip.zig");
         _ = @import("util/zon_json.zig");
         _ = @import("util/xflr5.zig");
+        _ = @import("util/paths.zig");
         _ = @import("structures/buckling.zig");
         _ = @import("structures/gear.zig");
         _ = @import("loads/vn.zig");

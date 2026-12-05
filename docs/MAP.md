@@ -76,7 +76,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:65`, `optim:71`
+  tipos `structures:67`, `optim:73`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -374,6 +374,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/util/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:60`, `checkScaled:69`
+- `core/src/util/paths.zig` — Qualquer número dentro de um struct, pelo caminho: `stall_speed`, `plane.fuselage.length`,
+  tipos `Entry:13`
+  fn `Catalog:16`
 - `core/src/util/plot.zig` — Gráficos de linha em SVG, sem nenhuma dependência: os testes do núcleo desenham o que calcularam, para o dono
   tipos `Series:11`, `Style:18`, `Figure:21`
   fn `writeSvg:63`, `save:156`, `fromTest:167`
@@ -695,13 +698,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **aeroopt/**
 
+- `aeroopt/aircraft_values.zig` — Qualquer número do avião montado, pelo caminho (`stall_speed`, `plane.surfaces.wing.span`...). A busca é a do
 - `aeroopt/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
   tipos `BestPlots:53`
 - `aeroopt/build.zig` — Interface do aeroopt em Zig (raylib e raygui). As peças comuns das telas vêm da interface do aerosim
   fn `build:12`
 - `aeroopt/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
-  tipos `Assignment:15`, `Point:18`, `Designed:60`
-  fn `assign:35`, `assemble:72`, `point:126`
+  tipos `Assignment:16`, `Point:19`, `Designed:61`
+  fn `assign:36`, `assemble:73`, `point:128`
 - `aeroopt/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
   tipos `Group:8`, `Source:37`, `Input:40`
   fn `find:150`, `label:156`, `groupOf:161`
@@ -719,11 +723,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
 - `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Gene:29`, `Run:42`, `Graded:262`, `Reasons:351`
-  fn `prepare:111`, `execute:203`, `grade:273`, `assignments:331`, `assignmentsOf:336`, `reasonName:366`, `reasons:397`
+  tipos `Gene:29`, `Run:42`, `Graded:262`, `Reasons:353`
+  fn `prepare:111`, `execute:203`, `grade:273`, `assignments:333`, `assignmentsOf:338`, `reasonName:368`, `reasons:399`
 - `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
-  tipos `Quantity:27`, `Validity:46`, `Comparison:54`, `Scoring:78`
-  fn `objective:129`, `load:141`, `parseToml:158`, `compile:501`
+  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Scoring:86`
+  fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:122`
   fn `bars:803`

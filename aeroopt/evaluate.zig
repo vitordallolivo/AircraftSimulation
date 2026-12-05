@@ -6,6 +6,7 @@
 const std = @import("std");
 const design = @import("design");
 const inputs = @import("inputs.zig");
+const aircraft_values = @import("aircraft_values.zig");
 
 const store = design.store;
 const stages = design.stages;
@@ -122,10 +123,15 @@ pub fn assemble(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const
     return designed;
 }
 
-/// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado
-pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator) !Point {
+/// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado.
+/// `path_values[k]` recebe o número do avião montado no caminho `paths[k]` (NaN se não montou ou não existe)
+pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64) !Point {
+    @memset(path_values, std.math.nan(f64));
     var designed = try assemble(gpa, io, base, values);
     defer designed.deinit();
+    if (designed.plane) |plane| for (paths, path_values) |path, *out| {
+        out.* = aircraft_values.lookup(plane, path) orelse std.math.nan(f64);
+    };
     var result = designed.result;
     result.why = try memory.dupe(u8, result.why);
     return result;
@@ -138,7 +144,7 @@ test "um candidato do projeto de exemplo" {
     var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();
     const values = [_]Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
-    const result = try point(std.heap.page_allocator, io, project.root, &values, arena.allocator());
+    const result = try point(std.heap.page_allocator, io, project.root, &values, arena.allocator(), &.{}, &.{});
     // o projeto de exemplo com b = 2 m e S = 0,6 m²: MTOW 7,4156 kg, vazio 3,4553 kg, duas baterias de 0,4 kg;
     // não fecha porque a restrição de estol do projeto (≤ 11 m/s) pede mais área
     try std.testing.expectApproxEqAbs(@as(f64, 7.4156), result.mtow, 1e-4);
