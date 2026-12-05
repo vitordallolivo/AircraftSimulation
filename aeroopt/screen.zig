@@ -20,6 +20,7 @@ const link = @import("project_link.zig");
 const inputs = @import("inputs.zig");
 const plane_view_mod = @import("plane_view.zig");
 const scoring_mod = @import("scoring.zig");
+const best_plots_mod = @import("best_plots.zig");
 
 const panel_mod = @import("problem_panel.zig");
 
@@ -128,7 +129,8 @@ pub const Screen = struct {
     axis_x: usize = 0,
     axis_y: usize = 1,
     plane_view: plane_view_mod.PlaneView = .{},
-    select_best: bool = false, // `acao=melhor`: seleciona o melhor quando a rodada acabar
+    select_best: bool = false, // `acao=melhor`: o print espera o avião e os gráficos do melhor
+    best_plots: best_plots_mod.BestPlots = .{},
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
@@ -142,7 +144,7 @@ pub const Screen = struct {
 
     /// verdadeiro enquanto a rodada anda ou o avião selecionado monta (o print espera)
     pub fn busy(screen: *Screen) bool {
-        return screen.job.running() or screen.plane_view.busy() or (screen.select_best and screen.run != null);
+        return screen.job.running() or screen.plane_view.busy() or screen.best_plots.busy() or (screen.select_best and screen.run != null and screen.selected == null);
     }
 
     /// os prints: `acao=pontuacao`, `variaveis`, `restricoes`, `categorias` ou `configuracao` abre o submenu;
@@ -158,6 +160,7 @@ pub const Screen = struct {
         if (std.mem.startsWith(u8, action, "eixo_y=")) screen.axis_y = std.fmt.parseInt(usize, action[7..], 10) catch 1;
         if (std.mem.eql(u8, action, "otimizar")) screen.optimize();
         if (std.mem.eql(u8, action, "melhor")) screen.select_best = true;
+        if (std.mem.startsWith(u8, action, "graficos=")) screen.best_plots.tab = @min(std.fmt.parseInt(usize, action[9..], 10) catch 0, screen.best_plots.tabs.len - 1);
     }
 
     /// as opções das variáveis de lista (os perfis, motores, hélices... do projeto e do catálogo)
@@ -191,7 +194,8 @@ pub const Screen = struct {
             screen.columns = std.heap.page_allocator.create(Columns) catch return;
             screen.columns.?.* = .{};
         }
-        screen.plane_view.job.cancel(); // a montagem do avião selecionado lê a rodada que vai mudar
+        screen.plane_view.job.cancel(); // a montagem do avião selecionado e os gráficos leem a rodada que vai mudar
+        screen.best_plots.cancel();
         screen.selected = null;
         const run = screen.run.?;
         run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project }) catch |failure| {
@@ -229,6 +233,7 @@ pub const Screen = struct {
     fn follow(screen: *Screen) void {
         screen.plane_view.update();
         const run = screen.run orelse return;
+        screen.best_plots.update(run);
         const panel = &screen.panel;
         const done = run.evaluated.load(.acquire);
         if (screen.job.running()) {
@@ -247,11 +252,10 @@ pub const Screen = struct {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, {d} fecham; melhor nota {d:.2} (MTOW {d:.3} kg)", .{ if (stopped) "parada" else "fim", done, feasible, run.nota[best], run.mtow[best] });
                 summary.addText(std.fmt.bufPrint(&line, "melhor: nº {d}, nota {d:.2}, MTOW {d:.3} kg, PV {d:.3} kg", .{ best + 1, run.nota[best], run.mtow[best], run.empty[best] }) catch "");
                 summary.addText(if (run.ok[best]) "o melhor fecha e faz um voo válido" else "o melhor ainda não fecha: veja \"Por que não fecha\"");
-                if (screen.select_best) screen.select(best);
+                screen.select(best); // o melhor fica selecionado: o 3D e os gráficos são dele
             } else {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, nenhum se montou", .{ if (stopped) "parada" else "fim", done });
             }
-            screen.select_best = false;
             summary.addButton("Fechar");
             if (!jobs.synchronous) _ = popup.show(summary); // no print, a tela fica sem a janela por cima
         }
@@ -262,6 +266,7 @@ pub const Screen = struct {
         const run = screen.run orelse return;
         screen.selected = i;
         screen.plane_view.show(run, i);
+        if (!screen.job.running()) screen.best_plots.request(run, i); // no meio da rodada, só no fim
     }
 
     /// desenha a tela inteira e trata o mouse
@@ -374,7 +379,7 @@ pub const Screen = struct {
         // o cartão do avião selecionado cresce com as linhas dele (as variáveis, as vagas da nota, as condições)
         const selected_rows = run.gene_count + 5 + run.scoring.slot_names.len;
         const selected_height = @max(460, plot.tableHeight(selected_rows));
-        const content_height = 4 * (row_height + gap) + selected_height + 3 * gap + 60;
+        const content_height = 4 * (row_height + gap) + selected_height + 2 * gap + 60 + screen.best_plots.height() + gap;
         screen.plots.content_height = content_height;
         if (screen.scroll > 0) { // a rolagem pedida na linha de comando (prints)
             screen.plots.offset = screen.scroll;
@@ -425,6 +430,10 @@ pub const Screen = struct {
         var view_title: [80:0]u8 = undefined;
         const title = if (screen.plane_view.shown) |i| widgets.format(&view_title, "Avião nº {d} (arraste para girar)", .{i + 1}) else widgets.format(&view_title, "Avião selecionado", .{});
         screen.plane_view.draw(ui, .{ .x = x1, .y = y, .width = half, .height = @min(selected_height, 620) }, title);
+        y += selected_height + gap;
+
+        // os gráficos do avião selecionado (o melhor, no fim da rodada)
+        screen.best_plots.draw(ui, .{ .x = x0, .y = y, .width = width, .height = 0 });
     }
 
     /// o mapa: os pontos coloridos pela nota (roxo → amarelo), borda vermelha no voo inválido, anel preto no melhor e

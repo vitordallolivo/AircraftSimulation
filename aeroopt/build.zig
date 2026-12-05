@@ -19,6 +19,7 @@ pub fn build(b: *std.Build) void {
     const catalog = design.import_table.get("catalog").?;
     const core = design.import_table.get("aerosim").?;
     const aircraft_model = design.import_table.get("aircraft_model").?;
+    const manager = design.import_table.get("manager").?;
 
     // ---- testes: só o que não abre janela (a rodada, o problema, o catálogo e os resumos)
     const tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -59,6 +60,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "catalog", .module = catalog },
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft_model", .module = aircraft_model },
+            .{ .name = "manager", .module = manager },
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);

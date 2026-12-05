@@ -601,7 +601,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `buildMesh:150`, `balance:248`, `loadAircraft:260`, `loadAircraftText:268`, `readAircraftText:277`, `load:299`, `fromBytes:307`, `fillAirfoilFiles:325`, `parseDat:360`, `findExample:392`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
-  tipos `Kind:40`, `shared:45`, `Page:407`
+  tipos `Kind:40`, `shared:45`, `Page:401`
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
@@ -655,8 +655,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Symbol:76`, `Mark:89`, `Chips:265`, `Level:326`, `Sheet:342`
   fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
 - `aerosim/gui/ui/plot.zig` — Gráfico de linhas dentro de um cartão: eixos com marcas redondas, grade fraca, as curvas na paleta do tema
-  tipos `Series:24`, `Marker:57`, `Cloud:79`, `Axes:87`, `Frame:97`, `Cell:214`, `ExportKind:293`, `DataExport:301`
-  fn `lines:118`, `table:222`, `tableHeight:259`, `requestExport:296`, `pickGroup:360`, `clearPick:366`, `overlayActive:514`, `overlay:519`, `drawMarker:873`, `cloud:927`, `ramp:946`, `colorBar:962`, `drawFrame:982`
+  tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:399`, `DataExport:407`
+  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:365`, `requestExport:402`, `pickGroup:466`, `clearPick:472`, `overlayActive:620`, `overlay:625`, `drawMarker:979`, `cloud:1033`, `ramp:1052`, `colorBar:1068`, `drawFrame:1088`
 - `aerosim/gui/ui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
 - `aerosim/gui/ui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
@@ -695,6 +695,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **aeroopt/**
 
+- `aeroopt/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
+  tipos `BestPlots:53`
 - `aeroopt/build.zig` — Interface do aeroopt em Zig (raylib e raygui). As peças comuns das telas vêm da interface do aerosim
   fn `build:12`
 - `aeroopt/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
@@ -720,7 +722,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Quantity:27`, `Validity:46`, `Comparison:54`, `Scoring:78`
   fn `objective:129`, `load:141`, `parseToml:158`, `compile:443`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:117`
+  tipos `Screen:118`
 - `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:44`
   fn `isolate:70`, `categoryLabel:79`, `hasCategory:84`, `choiceList:92`, `methodIndex:100`, `methodLabel:105`, `section_of:110`, `text:115`, `number:120`, `boolean:129`, `writeSummary:152`

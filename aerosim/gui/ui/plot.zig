@@ -84,6 +84,112 @@ pub const Cloud = struct {
     highlight: ?usize = null, // um ponto marcado (o melhor)
 };
 
+/// um gráfico 2D do resultado de uma análise (o JSON `{"kind": "2d", "title", "xlabel", "ylabel", "curves": [...]}`
+/// que as análises escrevem): os textos, as curvas e a escala pedida
+pub const Chart = struct {
+    title: [:0]const u8,
+    x_label: [:0]const u8,
+    y_label: [:0]const u8,
+    series: []Series,
+    x_limits: ?numbers.Range = null, // a escala que o resultado pediu (`_xlim`, `_ylim`)
+    y_limits: ?numbers.Range = null,
+};
+
+/// lê um gráfico 2D do JSON de um resultado; nulo quando o item não é 2D ou não tem curvas
+pub fn readChart(memory: std.mem.Allocator, item: std.json.Value) error{ OutOfMemory, BadReply }!?Chart {
+    if (item != .object or !std.mem.eql(u8, jsonText(item, "kind"), "2d")) return null;
+    const curves_value = item.object.get("curves") orelse return null;
+    if (curves_value != .array or curves_value.array.items.len == 0) return null;
+    const curves = curves_value.array.items;
+    const series = try memory.alloc(Series, curves.len);
+    for (curves, 0..) |curve, k| {
+        if (curve != .object) return error.BadReply;
+        const xs_value = curve.object.get("x") orelse return error.BadReply;
+        const ys_value = curve.object.get("y") orelse return error.BadReply;
+        if (xs_value != .array or ys_value != .array) return error.BadReply;
+        const xs_json = xs_value.array.items;
+        const ys_json = ys_value.array.items;
+        // um valor que não é número fica NaN: corta a linha ali, como na GUI PyQt, e mantém os índices alinhados com
+        // a outra borda da sombra
+        const count = @min(xs_json.len, ys_json.len);
+        const xs = try memory.alloc(f64, count);
+        const ys = try memory.alloc(f64, count);
+        for (0..count) |i| {
+            xs[i] = jsonNumber(xs_json[i]) orelse std.math.nan(f64);
+            ys[i] = jsonNumber(ys_json[i]) orelse std.math.nan(f64);
+        }
+        series[k] = .{
+            .name = try memory.dupeZ(u8, jsonText(curve, "name")),
+            .xs = xs,
+            .ys = ys,
+            .dashed = jsonFlag(curve, "dashed"),
+            .in_legend = curve.object.get("legend") == null or jsonFlag(curve, "legend"),
+            .color = hexColor(jsonText(curve, "color")),
+            .width = if (curve.object.get("width")) |w| @floatCast(jsonNumber(w) orelse 2.2) else 2.2,
+            .fill_ys = try jsonNumbers(memory, curve.object.get("fill"), count),
+            .fill_xs = try jsonNumbers(memory, curve.object.get("fill_x"), count),
+            .strong = jsonFlag(curve, "strong"),
+            .marker = Marker.named(jsonText(curve, "marker")),
+            .marker_size = if (curve.object.get("size")) |size| @floatCast(jsonNumber(size) orelse 0) else 0,
+            .marker_line = jsonFlag(curve, "line"),
+            .span = jsonFlag(curve, "vspan"),
+            .pick = pickGroup(jsonText(curve, "pick")),
+            .ids = try jsonNumbers(memory, curve.object.get("ids"), count),
+            .shows = if (curve.object.get("shows")) |id| jsonNumber(id) else null,
+        };
+    }
+    return .{ .title = try memory.dupeZ(u8, jsonText(item, "title")), .x_label = try memory.dupeZ(u8, jsonText(item, "xlabel")), .y_label = try memory.dupeZ(u8, jsonText(item, "ylabel")), .series = series, .x_limits = jsonLimits(item.object.get("xlim")), .y_limits = jsonLimits(item.object.get("ylim")) };
+}
+
+/// o gráfico lido, desenhado no cartão `rect`
+pub fn drawChart(ui: *widgets.Ui, rect: rl.Rectangle, read: Chart) void {
+    lines(ui, rect, .{ .title = read.title, .x_label = read.x_label, .y_label = read.y_label, .x_limits = read.x_limits, .y_limits = read.y_limits }, read.series);
+}
+
+fn jsonText(value: std.json.Value, key: []const u8) []const u8 {
+    if (value != .object) return "";
+    const found = value.object.get(key) orelse return "";
+    return if (found == .string) found.string else "";
+}
+
+fn jsonFlag(value: std.json.Value, key: []const u8) bool {
+    if (value != .object) return false;
+    const found = value.object.get(key) orelse return false;
+    return found == .bool and found.bool;
+}
+
+fn jsonNumber(value: std.json.Value) ?f64 {
+    return switch (value) {
+        .float => |f| f,
+        .integer => |i| @floatFromInt(i),
+        else => null,
+    };
+}
+
+/// uma lista de números do JSON com `count` itens (o que não é número vira NaN); vazia se não veio
+fn jsonNumbers(memory: std.mem.Allocator, value: ?std.json.Value, count: usize) ![]const f64 {
+    const list = value orelse return &.{};
+    if (list != .array) return &.{};
+    const out = try memory.alloc(f64, count);
+    for (out, 0..) |*v, i| v.* = if (i < list.array.items.len) jsonNumber(list.array.items[i]) orelse std.math.nan(f64) else std.math.nan(f64);
+    return out;
+}
+
+/// [mín, máx] do JSON → faixa do eixo
+fn jsonLimits(value: ?std.json.Value) ?numbers.Range {
+    const list = value orelse return null;
+    if (list != .array or list.array.items.len < 2) return null;
+    const low = jsonNumber(list.array.items[0]) orelse return null;
+    const high = jsonNumber(list.array.items[1]) orelse return null;
+    return if (high > low) .{ .low = low, .high = high } else null;
+}
+
+fn hexColor(text: []const u8) ?rl.Color {
+    if (text.len != 7 or text[0] != '#') return null;
+    const value = std.fmt.parseInt(u32, text[1..], 16) catch return null;
+    return .{ .r = @intCast(value >> 16), .g = @intCast((value >> 8) & 0xff), .b = @intCast(value & 0xff), .a = 255 };
+}
+
 pub const Axes = struct {
     title: [:0]const u8,
     x_label: [:0]const u8,

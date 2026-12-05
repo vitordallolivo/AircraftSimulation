@@ -145,14 +145,8 @@ const Action = struct {
 };
 
 /// um gráfico pronto para desenhar
-const Chart = struct {
-    title: [:0]const u8,
-    x_label: [:0]const u8,
-    y_label: [:0]const u8,
-    series: []plot.Series,
-    x_limits: ?numbers_mod.Range = null, // a escala que o resultado pediu (`_xlim`, `_ylim`)
-    y_limits: ?numbers_mod.Range = null,
-};
+/// um gráfico do resultado (lido pela peça comum dos gráficos, `plot.readChart`)
+const Chart = plot.Chart;
 
 /// uma tabela de texto (massas, dimensões)
 const Table = struct {
@@ -1506,42 +1500,7 @@ pub const Page = struct {
                 page.skipped_charts += 1;
                 continue;
             }
-            const curves = (item.object.get("curves") orelse continue).array.items;
-            if (curves.len == 0) continue;
-            const series = try memory.alloc(plot.Series, curves.len);
-            for (curves, 0..) |curve, k| {
-                const xs_json = (curve.object.get("x") orelse return error.BadReply).array.items;
-                const ys_json = (curve.object.get("y") orelse return error.BadReply).array.items;
-                // um valor que não é número fica NaN: corta a linha ali, como na GUI PyQt, e mantém os índices
-                // alinhados com a outra borda da sombra
-                const count = @min(xs_json.len, ys_json.len);
-                const xs = try memory.alloc(f64, count);
-                const ys = try memory.alloc(f64, count);
-                for (0..count) |i| {
-                    xs[i] = number(xs_json[i]) orelse std.math.nan(f64);
-                    ys[i] = number(ys_json[i]) orelse std.math.nan(f64);
-                }
-                series[k] = .{
-                    .name = try memory.dupeZ(u8, stringField(curve, "name")),
-                    .xs = xs,
-                    .ys = ys,
-                    .dashed = flag(curve, "dashed"),
-                    .in_legend = curve.object.get("legend") == null or flag(curve, "legend"),
-                    .color = hexColor(stringField(curve, "color")),
-                    .width = if (curve.object.get("width")) |w| @floatCast(number(w) orelse 2.2) else 2.2,
-                    .fill_ys = try numberList(memory, curve.object.get("fill"), count),
-                    .fill_xs = try numberList(memory, curve.object.get("fill_x"), count),
-                    .strong = flag(curve, "strong"),
-                    .marker = plot.Marker.named(stringField(curve, "marker")),
-                    .marker_size = if (curve.object.get("size")) |size| @floatCast(number(size) orelse 0) else 0,
-                    .marker_line = flag(curve, "line"),
-                    .span = flag(curve, "vspan"),
-                    .pick = plot.pickGroup(stringField(curve, "pick")),
-                    .ids = try numberList(memory, curve.object.get("ids"), count),
-                    .shows = if (curve.object.get("shows")) |id| number(id) else null,
-                };
-            }
-            try charts.append(memory, .{ .title = try memory.dupeZ(u8, stringField(item, "title")), .x_label = try memory.dupeZ(u8, stringField(item, "xlabel")), .y_label = try memory.dupeZ(u8, stringField(item, "ylabel")), .series = series, .x_limits = limits(item.object.get("xlim")), .y_limits = limits(item.object.get("ylim")) });
+            if (try plot.readChart(memory, item)) |chart| try charts.append(memory, chart);
         };
         page.summary = rows.items;
         page.checks = found.items;
