@@ -360,7 +360,7 @@ pub const Screen = struct {
             columns.index[i] = @floatFromInt(i + 1);
             const nota = run.nota[i];
             if (i > 0 and run.phase_of[i] != run.phase_of[i - 1]) best = -std.math.inf(f64); // outra Busca do pipeline: outra nota
-            if (!std.math.isNan(run.score[i]) and run.score[i] > best) {
+            if (run.ok[i] and !std.math.isNan(run.score[i]) and run.score[i] > best) { // a linha do melhor só passa por quem fecha
                 best = run.score[i];
                 columns.path[columns.path_count] = i;
                 columns.path_count += 1;

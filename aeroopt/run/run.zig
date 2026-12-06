@@ -836,7 +836,7 @@ pub fn phaseMeasures(run: *const Run) [@typeInfo(Condition.Measure).@"enum".fiel
     var best_score = std.math.nan(f64);
     for (first..done) |i| {
         if (run.ok[i]) feasible += 1;
-        if (!std.math.isNan(run.score[i]) and (std.math.isNan(best_score) or run.score[i] > best_score)) best_score = run.score[i];
+        if (run.ok[i] and !std.math.isNan(run.nota[i]) and (std.math.isNan(best_score) or run.nota[i] > best_score)) best_score = run.nota[i];
     }
     // a última geração: as `population` avaliações mais novas da busca
     const last_count = @min(run.population, done - first);
@@ -884,9 +884,11 @@ fn recordGeneration(run: *Run, generation: usize, first: usize, count: usize, fi
     for (0..count) |k| {
         const score = run.score[first + k];
         fitness[k] = score;
-        if (std.math.isNan(score)) continue;
-        best_so_far.* = @max(best_so_far.*, score);
-        sum += score;
+        // o gráfico mostra a nota do regulamento, e só de quem fecha
+        if (std.math.isNan(score) or !run.ok[first + k]) continue;
+        const nota = run.nota[first + k];
+        best_so_far.* = if (std.math.isNan(best_so_far.*)) nota else @max(best_so_far.*, nota);
+        sum += nota;
         counted += 1;
     }
     const global = run.generation_offset + generation;
@@ -932,7 +934,7 @@ fn executeCmaEs(run: *Run, io: std.Io) void {
     const count: usize = @intCast(state.lambda);
     var points: [cmaes.max_lambda * max_genes]f64 = undefined;
     var fitness: [cmaes.max_lambda]f64 = undefined;
-    var best_so_far = -std.math.inf(f64);
+    var best_so_far = std.math.nan(f64);
     for (0..run.generations) |generation| {
         cmaes.ask(state, points[0 .. count * run.active_count]);
         if (!evaluateNormalized(run, io, generation, points[0 .. count * run.active_count], count, fitness[0..count], &best_so_far)) break;
@@ -953,7 +955,7 @@ fn executeDifferential(run: *Run, io: std.Io) void {
     var trial_fitness: [differential.max_np]f64 = undefined;
     const middle: [max_genes]f64 = @splat(0.5);
     if (!differential.initPop(gene_count, count, middle[0..gene_count], seed, population[0 .. count * gene_count])) return;
-    var best_so_far = -std.math.inf(f64);
+    var best_so_far = std.math.nan(f64);
     if (!evaluateNormalized(run, io, 0, population[0 .. count * gene_count], count, fitness[0..count], &best_so_far)) return;
     if (phaseShouldEnd(run)) return;
     for (1..run.generations) |generation| {
@@ -982,7 +984,7 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     const failed: []f64 = std.heap.page_allocator.alloc(f64, max_evaluations * @max(gene_count, 1)) catch &.{};
     defer if (failed.len > 0) std.heap.page_allocator.free(failed);
     var failed_rows: usize = 0;
-    var best_so_far = -std.math.inf(f64);
+    var best_so_far = std.math.nan(f64);
     for (0..run.generations) |generation| {
         const first = run.evaluated.load(.acquire);
         if (first + population > max_evaluations or run.stop.load(.acquire)) break;
@@ -1096,11 +1098,21 @@ pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.m
         // voo que não vale não pontua (o regulamento dá zero na bateria); a busca continua vendo o quanto ele perde
         // (`score`), para andar para onde o voo passa a valer
         .nota = if (graded.valid) graded.score else 0,
-        .score = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - penalty * missing,
+        .score = if (std.math.isNan(result.mtow)) std.math.nan(f64) else rankedScore(graded.score - penalty * missing, result.ok and graded.valid),
         .ok = result.ok and graded.valid,
         .why = why.items,
         .slots = graded.slots,
     };
+}
+
+/// quanto um avião que não fecha fica abaixo de qualquer um que fecha (regra de viabilidade de Deb, 2000: o viável
+/// sempre ganha do inviável; entre inviáveis, ganha quem perde menos)
+const invalid_offset: f64 = 1e6;
+
+/// a nota que a busca compara: a do avião que fecha fica como está; a do que não fecha desce `invalid_offset`, para
+/// nenhum inválido passar à frente de um válido
+fn rankedScore(score: f64, ok: bool) f64 {
+    return if (ok) score else score - invalid_offset;
 }
 
 /// avalia o candidato `i` (os valores já estão em `run.values[i]`)
