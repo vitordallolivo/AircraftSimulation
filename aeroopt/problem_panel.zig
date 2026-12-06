@@ -615,13 +615,29 @@ pub const Panel = struct {
             .{ .title = "valor", .kind = .number, .width = 0.18 },
             .{ .title = "tolerância", .kind = .number, .help = "só no \"=\": a diferença relativa aceita" },
         };
-        const max_rows = 64;
+        // todas as grandezas do registro aparecem; as que o problema não tem ficam desligadas e entram ao marcar
+        const max_rows = 96;
         var rows: [max_rows][columns.len]table.Cell = undefined;
         var row_slices: [max_rows][]const table.Cell = undefined;
         var texts: [max_rows][120]u8 = undefined;
-        const count = @min(opened.constraints.len, max_rows);
-        for (opened.constraints[0..count], 0..) |item, i| {
-            const quantity = registry.quantity(item.key);
+        var keys: [max_rows][]const u8 = undefined;
+        var count: usize = 0;
+        for (opened.constraints) |item| {
+            if (count == max_rows) break;
+            keys[count] = item.key;
+            count += 1;
+        }
+        for (registry.quantities) |item| {
+            if (count == max_rows) break;
+            if (findConstraint(opened, item.key) == null) {
+                keys[count] = item.key;
+                count += 1;
+            }
+        }
+        for (keys[0..count], 0..) |key, i| {
+            const quantity = registry.quantity(key);
+            const present = findConstraint(opened, key);
+            const item: problem_mod.Constraint = if (present) |index| opened.constraints[index] else .{ .key = key, .active = false };
             rows[i] = .{
                 .{ .checked = item.active },
                 .{ .text = if (quantity.unit.len > 0) widgets.format(&texts[i], "{s} ({s})", .{ quantity.label, quantity.unit }) else widgets.format(&texts[i], "{s}", .{quantity.label}) },
@@ -637,8 +653,20 @@ pub const Panel = struct {
         const edit = panel.constraint_table.draw(ui, area.x, top, area.width - 12, &columns, row_slices[0..count]);
         panel.menu_scroll.end(ui, area, top + panel.menu_scroll.content_height);
         _ = panel.menu_form.drawOpen(ui);
-        if (panel.constraint_table.drawOpen(ui, &columns)) |open_edit| applyConstraintEdit(&opened.constraints[open_edit.row], open_edit);
-        if (edit) |made| applyConstraintEdit(&opened.constraints[made.row], made);
+        if (panel.constraint_table.drawOpen(ui, &columns)) |open_edit| panel.editConstraint(opened, keys[open_edit.row], open_edit);
+        if (edit) |made| panel.editConstraint(opened, keys[made.row], made);
+    }
+
+    /// muda a restrição desta grandeza; uma que o problema ainda não tem entra na lista (marcada)
+    fn editConstraint(panel: *Panel, opened: *Problem, key: []const u8, edit: table.Edit) void {
+        const index = findConstraint(opened, key) orelse blk: {
+            const grown = panel.memory().alloc(problem_mod.Constraint, opened.constraints.len + 1) catch return;
+            @memcpy(grown[0..opened.constraints.len], opened.constraints);
+            grown[opened.constraints.len] = .{ .key = key };
+            opened.constraints = grown;
+            break :blk grown.len - 1;
+        };
+        applyConstraintEdit(&opened.constraints[index], edit);
     }
 
     // ---- Pontuação, Categorias, Configuração (formulários)
@@ -753,6 +781,12 @@ fn section(ui: *widgets.Ui, title: [:0]const u8, x: f32, y: f32, width: f32) f32
     theme.text(ui.fonts.bold, title, x, y, 14, theme.colors.accent);
     rl.drawRectangleRec(.{ .x = x, .y = y + 20, .width = width, .height = 1 }, theme.colors.line);
     return y + 28;
+}
+
+/// a posição da restrição desta grandeza no problema
+fn findConstraint(opened: *const Problem, key: []const u8) ?usize {
+    for (opened.constraints, 0..) |item, i| if (std.mem.eql(u8, item.key, key)) return i;
+    return null;
 }
 
 fn applyConstraintEdit(constraint: *problem_mod.Constraint, edit: table.Edit) void {

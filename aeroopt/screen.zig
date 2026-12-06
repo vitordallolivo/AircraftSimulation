@@ -466,7 +466,7 @@ pub const Screen = struct {
     fn drawResults(screen: *Screen, ui: *widgets.Ui, rect: rl.Rectangle) void {
         const run = screen.run orelse {
             const inner = widgets.labeledCard(ui, .{ .x = rect.x + 20, .y = rect.y + 20, .width = @min(rect.width - 40, 640), .height = 120 }, "Rodada");
-            theme.text(ui.fonts.regular, "abra o projeto da sprint e aperte Otimizar: os gráficos aparecem enquanto os aviões são avaliados", inner.x, inner.y + 10, 15, theme.colors.label);
+            _ = widgets.paragraph(ui.fonts.regular, "Abra o projeto da sprint e aperte Otimizar: os gráficos aparecem enquanto os aviões são avaliados.", inner.x, inner.y + 10, inner.width, 15, theme.colors.label);
             return;
         };
         const count = run.evaluated.load(.acquire);
@@ -658,7 +658,7 @@ pub const Screen = struct {
         widgets.tableRow(ui, inner.y, &columns, &head, &head_colors, 13);
         rl.drawRectangleRec(.{ .x = inner.x, .y = inner.y + 20, .width = inner.width, .height = 2 }, theme.colors.accent);
         var y = inner.y + 28;
-        var buffers: [7][48]u8 = undefined;
+        var buffers: [7][96]u8 = undefined;
         for (columns_data.order[0..columns_data.order_count], 0..) |i, rank| {
             if (y > inner.y + inner.height - 20) break;
             const row: rl.Rectangle = .{ .x = inner.x - 4, .y = y - 4, .width = inner.width + 8, .height = 24 };
@@ -679,7 +679,7 @@ pub const Screen = struct {
                 widgets.format(&buffers[3], "{d:.2}", .{run.nota[i]}),
                 widgets.format(&buffers[4], "{d:.3}", .{run.mtow[i]}),
                 widgets.format(&buffers[5], "{d:.3}", .{run.empty[i]}),
-                if (run.ok[i]) "voo válido" else widgets.format(&buffers[6], "{s}", .{reason[0..@min(reason.len, 40)]}),
+                if (run.ok[i]) "voo válido" else widgets.fitted(ui.fonts.regular, reason, 13, inner.x + inner.width - columns[6], &buffers[6]),
             };
             const colors = [_]rl.Color{ theme.colors.muted, theme.colors.label, theme.colors.label, if (rank == 0) theme.colors.accent else theme.colors.ink, theme.colors.label, theme.colors.label, if (run.ok[i]) theme.hex(0x2ca02c) else theme.hex(0xd62728) };
             widgets.tableRow(ui, y, &columns, &cells, &colors, 13);
@@ -806,7 +806,8 @@ fn drawPaths(ui: *widgets.Ui, rect: rl.Rectangle, run: *const run_mod.Run, colum
         const x = area.x + step * @as(f32, @floatFromInt(axis));
         rl.drawLineEx(.{ .x = x, .y = area.y }, .{ .x = x, .y = area.y + area.height }, 1.5, theme.colors.line);
         const name: []const u8 = if (axis == run.gene_count) "nota" else run.genes[axis].label;
-        const shown = widgets.format(&buffer, "{s}", .{name[0..@min(name.len, 18)]});
+        // o nome cabe nas três alturas alternadas (cortado com "…" sem partir um acento)
+        const shown = widgets.fitted(ui.fonts.regular, name, 12, @max(step * 3 - 10, 40), &buffer);
         const text_width = theme.textWidth(ui.fonts.regular, shown, 12);
         const label_x = std.math.clamp(x - text_width / 2, inner.x, inner.x + inner.width - text_width);
         // os nomes alternam em duas alturas para não se encostarem

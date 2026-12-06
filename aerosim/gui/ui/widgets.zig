@@ -636,10 +636,25 @@ pub fn modeButton(ui: *Ui, right: f32, y: f32, height: f32) void {
 /// mudou
 pub fn tabBar(ui: *Ui, rect: rl.Rectangle, labels: []const [:0]const u8, active: *usize, size: f32) bool {
     rl.drawRectangleRec(rect, theme.colors.panel);
+    // as abas cabem na largura: primeiro com folga, depois com menos folga, e por fim todas da mesma largura com o
+    // texto cortado com "…"
+    const space: f32 = 4;
+    const usable = rect.width - 24;
+    var padding: f32 = 32;
+    var total: f32 = 0;
+    for (labels) |caption| total += theme.textWidth(ui.fonts.regular, caption, size) + padding + space;
+    if (total > usable) {
+        padding = 14;
+        total = 0;
+        for (labels) |caption| total += theme.textWidth(ui.fonts.regular, caption, size) + padding + space;
+    }
+    const even: ?f32 = if (total > usable and labels.len > 0) (usable - space * @as(f32, @floatFromInt(labels.len - 1))) / @as(f32, @floatFromInt(labels.len)) else null;
     var x = rect.x + 12;
     var changed = false;
+    var buffer: [128]u8 = undefined;
     for (labels, 0..) |caption, i| {
-        const w = theme.textWidth(ui.fonts.regular, caption, size) + 32;
+        const w = even orelse theme.textWidth(ui.fonts.regular, caption, size) + padding;
+        const shown = if (even != null) fitted(ui.fonts.regular, caption, size, w - 10, &buffer) else caption;
         const tab: rl.Rectangle = .{ .x = x, .y = rect.y + 4, .width = w, .height = rect.height - 8 };
         const is_active = i == active.*;
         if (is_active) {
@@ -648,12 +663,13 @@ pub fn tabBar(ui: *Ui, rect: rl.Rectangle, labels: []const [:0]const u8, active:
             glow(underline, 1.5);
             rl.drawRectangleRec(underline, theme.colors.accent);
         } else if (ui.hovering(tab)) rounded(tab, 7, theme.colors.hover);
-        theme.text(ui.fonts.regular, caption, tab.x + 16, tab.y + (tab.height - size) / 2, size, if (is_active) theme.colors.accent else theme.colors.ink);
+        const text_width = theme.textWidth(ui.fonts.regular, shown, size);
+        theme.text(ui.fonts.regular, shown, tab.x + (w - text_width) / 2, tab.y + (tab.height - size) / 2, size, if (is_active) theme.colors.accent else theme.colors.ink);
         if (ui.clickedIn(tab) and !is_active) {
             active.* = i;
             changed = true;
         }
-        x += w + 4;
+        x += w + space;
     }
     rl.drawRectangleRec(.{ .x = rect.x, .y = rect.y + rect.height - 1, .width = rect.width, .height = 1 }, theme.colors.line);
     return changed;
