@@ -15,6 +15,7 @@ const problem_mod = @import("../../problem/problem.zig");
 const inputs = @import("../../problem/inputs.zig");
 const summaries = @import("../../problem/summary.zig");
 const link = @import("../../problem/project_link.zig");
+const variables_io = @import("../../problem/variables_io.zig");
 const store = design.store;
 const ScoreEditor = @import("../editors/score_editor.zig").ScoreEditor;
 const FlowEditor = @import("../editors/flow_editor.zig").FlowEditor;
@@ -52,7 +53,7 @@ pub const Panel = struct {
     project: [std.fs.max_path_bytes]u8 = undefined,
     project_len: usize = 0,
     picker: dialogs.FilePicker = .{},
-    pending: enum { none, open_problem, save_problem, open_project } = .none,
+    pending: enum { none, open_problem, save_problem, open_project, export_variables, import_variables } = .none,
     menu: ?Part = null,
     before: []const u8 = "", // o problema ao abrir o submenu (Cancelar volta a ele)
     group_tab: usize = 0, // a aba de grupo do submenu Variáveis
@@ -106,6 +107,7 @@ pub const Panel = struct {
         panel.arena = fresh;
         panel.problem = opened;
         _ = link.foldBounds(&panel.problem.?); // o que é variável não fica também como restrição
+        _ = variables_io.applyMasses(&panel.problem.?, panel.projectPointer(), ui_kit.system.io()); // as massas do ano
         panel.menu = null;
         const length = @min(path.len, panel.path.len);
         @memcpy(panel.path[0..length], path[0..length]);
@@ -128,6 +130,47 @@ pub const Panel = struct {
         @memcpy(panel.path[0..length], path[0..length]);
         panel.path_len = length;
         panel.say("gravado em {s}", .{std.fs.path.basename(path)});
+    }
+
+    /// grava as variáveis, as restrições e as massas padrão por ano numa planilha ou num JSON (pela extensão)
+    pub fn exportVariables(panel: *Panel, path: []const u8) void {
+        const opened = &(panel.problem orelse return);
+        const format = variables_io.Format.of(path) orelse .xlsx;
+        const io = ui_kit.system.io();
+        const bytes = variables_io.exportBytes(panel.memory(), io, opened, panel.projectPointer(), format) catch {
+            panel.say("não deu para montar o arquivo das variáveis", .{});
+            return;
+        };
+        var with_extension: [std.fs.max_path_bytes]u8 = undefined;
+        const target = if (variables_io.Format.of(path) == null) std.fmt.bufPrint(&with_extension, "{s}.xlsx", .{path}) catch path else path;
+        std.Io.Dir.cwd().writeFile(io, .{ .sub_path = target, .data = bytes }) catch {
+            panel.say("não deu para gravar {s}", .{std.fs.path.basename(target)});
+            return;
+        };
+        panel.say("variáveis gravadas em {s}", .{std.fs.path.basename(target)});
+    }
+
+    /// traz de volta as variáveis, as restrições e as massas padrão de uma planilha ou de um JSON
+    pub fn importVariables(panel: *Panel, path: []const u8) void {
+        const opened = &(panel.problem orelse return);
+        const format = variables_io.Format.of(path) orelse {
+            panel.say("{s}: use uma planilha .xlsx ou um .json", .{std.fs.path.basename(path)});
+            return;
+        };
+        const io = ui_kit.system.io();
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, panel.memory(), .limited(64 << 20)) catch {
+            panel.say("não deu para ler {s}", .{std.fs.path.basename(path)});
+            return;
+        };
+        const imported = variables_io.importBytes(panel.memory(), io, opened, panel.projectPointer(), bytes, format) catch {
+            panel.say("{s} não tem as abas Variáveis, Restrições ou Massas padrão que o aeroopt grava", .{std.fs.path.basename(path)});
+            return;
+        };
+        if (panel.menu != null and panel.menu.? == .variables) panel.fillConstraintForm(opened);
+        if (imported.year.len > 0)
+            panel.say("{s}: {d} variáveis, {d} restrições e as massas de {s} no avião", .{ std.fs.path.basename(path), imported.variables, imported.constraints, imported.year })
+        else
+            panel.say("{s}: {d} variáveis e {d} restrições", .{ std.fs.path.basename(path), imported.variables, imported.constraints });
     }
 
     /// começa do zero, sem arquivo nenhum: o avião de partida é o projeto em branco (os valores padrão de cada etapa)
@@ -292,6 +335,8 @@ pub const Panel = struct {
                 .open_problem => panel.openFile(path),
                 .save_problem => panel.saveFile(path),
                 .open_project => panel.openProject(path),
+                .export_variables => panel.exportVariables(path),
+                .import_variables => panel.importVariables(path),
                 .none => {},
             }
         }
@@ -386,7 +431,7 @@ pub const Panel = struct {
     }
 
     fn drawMenu(panel: *Panel, ui: *widgets.Ui, whole: rl.Rectangle, part: Part) void {
-        const covered = panel.list_item != null; // a lista marcável por cima fica com o clique
+        const covered = panel.list_item != null or panel.picker.open; // a lista marcável ou o arquivo por cima fica com o clique
         const clicked = ui.clicked;
         const wheel = ui.wheel;
         if (covered) {
@@ -413,6 +458,16 @@ pub const Panel = struct {
             .score, .categories, .settings => _ = panel.menu_form.draw(ui, body),
         }
         if (part == .score and widgets.primaryButton(ui, .{ .x = box.x + 20, .y = box.y + box.height - 46, .width = 250, .height = 32 }, "Criar ou editar em blocos", true)) return panel.openScoreEditor();
+        if (part == .variables) {
+            if (dialogs.button(ui, .{ .x = box.x + 20, .y = box.y + box.height - 46, .width = 130, .height = 32 }, "Importar…")) {
+                panel.pending = .import_variables;
+                panel.picker.show("Importar variáveis (.xlsx ou .json)", "data", &.{ ".xlsx", ".json" });
+            }
+            if (dialogs.button(ui, .{ .x = box.x + 160, .y = box.y + box.height - 46, .width = 130, .height = 32 }, "Exportar…")) {
+                panel.pending = .export_variables;
+                panel.picker.showSave("Exportar variáveis, restrições e massas (.xlsx ou .json)", "data", &.{ ".xlsx", ".json" }, "variaveis.xlsx");
+            }
+        }
         if (part != .variables) _ = panel.menu_form.drawOpen(ui);
         if (dialogs.button(ui, .{ .x = box.x + box.width - 250, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "Cancelar")) return panel.closeMenu(false);
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 130, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "OK", true)) return panel.closeMenu(true);

@@ -88,6 +88,8 @@ pub const Screen = struct {
         const names = [_][]const u8{ "pontuacao", "variaveis", "categorias", "configuracao" };
         for (names, 0..) |name, i| if (std.mem.eql(u8, name, action)) screen.panel.openPart(@enumFromInt(i));
         if (std.mem.eql(u8, action, "restricoes")) screen.panel.openConstraints(); // a aba Restrições das Variáveis
+        if (std.mem.startsWith(u8, action, "exportar=")) screen.panel.exportVariables(action[9..]); // a planilha das variáveis
+        if (std.mem.startsWith(u8, action, "importar=")) screen.panel.importVariables(action[9..]);
         if (std.mem.startsWith(u8, action, "lista:")) screen.panel.openListByKey(action[6..]); // a lista marcável de uma variável
         if (std.mem.startsWith(u8, action, "geracoes=")) screen.generations_override = std.fmt.parseInt(usize, action[9..], 10) catch 0;
         if (std.mem.startsWith(u8, action, "problema=")) screen.panel.openFile(action[9..]); // o .opt.json, com o projeto já aberto
