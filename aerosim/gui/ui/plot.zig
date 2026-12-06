@@ -345,7 +345,13 @@ pub fn table(ui: *widgets.Ui, rect: rl.Rectangle, title: [:0]const u8, headers: 
     for (headers[0..count], 0..) |header, k| theme.text(ui.fonts.regular, header, columns[k], inner.y, 13, theme.colors.accent);
     var y = inner.y + 24;
     for (rows) |row| {
-        for (row[0..@min(row.len, count)], 0..) |cell, k| theme.text(ui.fonts.regular, cell.text, columns[k], y, 14, cell.color orelse (if (k == 0) theme.colors.label else theme.colors.ink));
+        for (row[0..@min(row.len, count)], 0..) |cell, k| {
+            // o texto fica dentro da coluna (e do cartão): o que não cabe acaba em "…"
+            const right = if (k + 1 < count) columns[k + 1] else inner.x + inner.width;
+            var buffer: [256]u8 = undefined;
+            const shown = widgets.fitted(ui.fonts.regular, cell.text, 14, right - columns[k] - 6, &buffer);
+            theme.text(ui.fonts.regular, shown, columns[k], y, 14, cell.color orelse (if (k == 0) theme.colors.label else theme.colors.ink));
+        }
         y += 24;
         rl.drawRectangleRec(.{ .x = inner.x, .y = y - 5, .width = inner.width, .height = 1 }, theme.colors.grid);
     }

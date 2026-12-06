@@ -88,10 +88,14 @@ pub const PlaneView = struct {
         const center: view3d.Body = .{ (built.low[0] + built.high[0]) / 2, (built.low[1] + built.high[1]) / 2, (built.low[2] + built.high[2]) / 2 };
         var size: f64 = 0.2;
         for (0..3) |k| size = @max(size, built.high[k] - built.low[k]);
+        // a textura do 3D não pode herdar o recorte da página rolada: senão só a parte dela que cai dentro do
+        // recorte (em coordenadas da tela) é desenhada, e o avião aparece cortado
+        const clips = ui.suspendClips();
         if (plane_view.view.begin(inner, center, 1.6 * size)) {
             for (built.triangles) |triangle| view3d.triangle(triangle.a, triangle.b, triangle.c, triangle.color);
             plane_view.view.end();
         }
+        ui.resumeClips(clips);
         plane_view.view.blit(ui, inner);
         if (plane_view.busy()) theme.text(ui.fonts.regular, "montando o avião...", inner.x + 8, inner.y + 6, 13, theme.colors.muted);
     }
