@@ -155,6 +155,7 @@ pub const Run = struct {
     generation_best: [max_generations]f64 = undefined, // a melhor nota até a geração
     generation_mean: [max_generations]f64 = undefined, // a média das notas da geração (quem montou)
     evaluated: std.atomic.Value(usize) = .init(0),
+    finished: [max_evaluations]std.atomic.Value(bool) = undefined, // a avaliação acabou (`evaluated` anda por cima)
     generations_done: std.atomic.Value(usize) = .init(0),
     stop: std.atomic.Value(bool) = .init(false),
     failed: [160]u8 = [_]u8{0} ** 160, // erro que parou a rodada (vazio: nenhum)
@@ -251,7 +252,6 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         clipToModules(&run.genes[run.gene_count], run.scoring.modules);
         run.gene_count += 1;
     }
-    try addCategoryGene(run, memory, problem, lists);
     if (run.gene_count == 0) return error.NoFreeVariable;
     const stages = if (problem.param("etapas")) |value| value else Value.null;
     run.population = std.math.clamp(integer(stages, "população", 16), 4, genetic.max_pop);
@@ -379,28 +379,6 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
     }
     run.phases[run.phase_count] = phase;
     run.phase_count += 1;
-}
-
-/// as categorias (`params.categorias`): as configurações das asas do projeto que a busca experimenta viram um gene
-/// de lista em `tail.config`, se ele já não é uma variável livre; um nome que não é configuração do projeto fica de
-/// fora
-fn addCategoryGene(run: *Run, memory: std.mem.Allocator, problem: *const problem_mod.Problem, lists: anytype) !void {
-    for (run.genes[0..run.gene_count]) |gene| if (std.mem.eql(u8, gene.key, "tail.config")) return;
-    const marked = problem.param("categorias") orelse return;
-    if (marked != .array) return;
-    const known = try lists.optionsOf(memory, "tail.config");
-    var options: std.ArrayList([]const u8) = .empty;
-    for (marked.array.items) |item| {
-        if (item != .string) continue;
-        for (known) |name| if (std.mem.eql(u8, name, item.string)) {
-            try options.append(memory, try memory.dupe(u8, name));
-            break;
-        };
-    }
-    if (options.items.len == 0) return;
-    if (run.gene_count == max_genes) return error.TooManyVariables;
-    run.genes[run.gene_count] = .{ .key = "tail.config", .label = "configuração das asas", .unit = "", .kind = .list, .lower = 0, .upper = @floatFromInt(options.items.len - 1), .options = options.items };
-    run.gene_count += 1;
 }
 
 /// a entrada do avião que é a própria grandeza de uma regra (a busca não passa do limite dela)
@@ -676,7 +654,7 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     }
 }
 
-/// avalia as avaliações `first .. first + count` em paralelo; `evaluated` sobe na ordem, quando todas acabam
+/// avalia as avaliações `first .. first + count` em paralelo; `evaluated` sobe na ordem, a cada uma que acaba
 fn evaluateBatch(run: *Run, io: std.Io, first: usize, count: usize) void {
     var next = std.atomic.Value(usize).init(first);
     const Worker = struct {
@@ -685,15 +663,27 @@ fn evaluateBatch(run: *Run, io: std.Io, first: usize, count: usize) void {
                 const i = cursor.fetchAdd(1, .monotonic);
                 if (i >= end) return;
                 evaluateOne(owner, worker_io, i, cursor_start);
+                owner.finished[i].store(true, .release);
+                advance(owner, end);
             }
         }
     };
+    for (run.finished[first .. first + count]) |*flag| flag.store(false, .release);
     var threads: [16]?std.Thread = @splat(null);
     const extra = @min(run.workers, count) -| 1;
     for (threads[0..extra]) |*thread| thread.* = std.Thread.spawn(.{}, Worker.work, .{ run, io, &next, first + count, first }) catch null;
     Worker.work(run, io, &next, first + count, first);
     for (threads[0..extra]) |thread| if (thread) |started| started.join();
     if (!run.stop.load(.acquire)) run.evaluated.store(first + count, .release);
+}
+
+/// sobe `evaluated` por cima das avaliações já acabadas em ordem: a tela mostra cada avião assim que ele e os de
+/// antes dele terminam, sem esperar a geração inteira
+fn advance(run: *Run, end: usize) void {
+    var current = run.evaluated.load(.acquire);
+    while (current < end and run.finished[current].load(.acquire)) {
+        current = if (run.evaluated.cmpxchgWeak(current, current + 1, .acq_rel, .acquire)) |seen| seen else current + 1;
+    }
 }
 
 /// a avaliação de um conjunto de valores dos genes, com a nota do regulamento e a penalidade

@@ -1,5 +1,5 @@
-//! A esquerda do aeroopt: o projeto da sprint, abrir e gravar o problema (`.opt.json`), um botão por parte do
-//! problema (pontuação, variáveis, restrições, categorias e configuração) com o resumo ao lado, e Otimizar/Parar.
+//! A esquerda do aeroopt: abrir e gravar o problema (`.opt.json`, com o avião de partida dentro), um botão por parte do
+//! problema (pontuação, variáveis e restrições, configuração) com o resumo ao lado, e Otimizar/Parar.
 //! Cada botão abre o submenu por cima da tela; OK fica com o que mudou, Cancelar volta ao que era.
 const std = @import("std");
 const rl = @import("raylib");
@@ -19,6 +19,7 @@ const variables_io = @import("../../problem/variables_io.zig");
 const LibraryTab = @import("library_tab.zig").LibraryTab;
 const scoring = @import("../../scoring/scoring.zig");
 const store = design.store;
+const stages = design.stages;
 const ScoreEditor = @import("../editors/score_editor.zig").ScoreEditor;
 const FlowEditor = @import("../editors/flow_editor.zig").FlowEditor;
 const flow_blocks = @import("../../flow/flow_blocks.zig");
@@ -29,11 +30,7 @@ const Value = std.json.Value;
 pub const Part = summaries.Part;
 const Method = summaries.Method;
 const scoring_choices = summaries.scoring_choices;
-const categories = summaries.categories;
-const legacy_categories = summaries.legacy_categories;
 const isolate = summaries.isolate;
-const hasCategory = summaries.hasCategory;
-const categoryLabel = summaries.categoryLabel;
 const choiceList = summaries.choiceList;
 const section_of = summaries.section_of;
 const text = summaries.text;
@@ -55,7 +52,7 @@ pub const Panel = struct {
     project: [std.fs.max_path_bytes]u8 = undefined,
     project_len: usize = 0,
     picker: dialogs.FilePicker = .{},
-    pending: enum { none, open_problem, save_problem, open_project, export_variables, import_variables, add_library } = .none,
+    pending: enum { none, open_problem, save_problem, export_variables, import_variables, add_library } = .none,
     /// a aba Biblioteca das Variáveis (perfis, motores, hélices, baterias e equipamentos)
     library_tab: LibraryTab = .{},
     library_kind: design.library.Kind = .airfoils, // o que o arquivo escolhido vai ser na biblioteca
@@ -74,7 +71,6 @@ pub const Panel = struct {
     menu_groups: [6]form_mod.Group = undefined,
     menu_fields: [16]form_mod.Field = undefined,
     menu_form: form_mod.Form = undefined,
-    menu_keys: [16][]const u8 = undefined, // a categoria de cada campo do submenu Categorias
     project_data: ?store.Project = null, // o projeto da sprint aberto (os valores do avião e os perfis dele)
     list_item: ?*const inputs.Input = null, // a lista marcável aberta (por cima do submenu Variáveis)
     list_names: []const []const u8 = &.{},
@@ -113,9 +109,12 @@ pub const Panel = struct {
             } });
             return;
         };
+        // o avião de partida vem dentro do mesmo arquivo (`params.projeto`): um arquivo só abre tudo
+        if (embeddedProject(&opened)) |root| panel.useEmbedded(root, path);
         panel.arena.deinit();
         panel.arena = fresh;
         panel.problem = opened;
+        summaries.migrateCategories(panel.memory(), &panel.problem.?) catch {}; // as categorias antigas viram a variável
         _ = link.foldBounds(&panel.problem.?); // o que é variável não fica também como restrição
         _ = variables_io.applyMasses(&panel.problem.?, panel.projectPointer(), ui_kit.system.io()); // as massas do ano
         _ = variables_io.applyEquipment(&panel.problem.?, panel.projectPointer()); // a soma dos equipamentos
@@ -129,6 +128,12 @@ pub const Panel = struct {
     /// grava o problema em `path`
     pub fn saveFile(panel: *Panel, path: []const u8) void {
         const opened = &(panel.problem orelse return);
+        // o avião de partida vai dentro do mesmo arquivo: abrir ele abre tudo
+        if (panel.project_data) |*project| {
+            if (opened.params != .object) opened.params = .{ .object = .empty };
+            const copy = stages.clone(panel.memory(), project.root) catch Value.null;
+            if (copy == .object) opened.params.object.put(panel.memory(), "projeto", copy) catch {};
+        }
         const bytes = problem_mod.write(panel.memory(), opened) catch {
             panel.say("falta memória para gravar", .{});
             return;
@@ -217,16 +222,7 @@ pub const Panel = struct {
     /// abre o projeto da sprint (o avião de partida e os valores de cada entrada) e monta o problema a partir das
     /// variáveis dele, como a tela antiga
     pub fn openProject(panel: *Panel, path: []const u8) void {
-        const io = ui_kit.system.io();
-        const opened = store.open(std.heap.page_allocator, io, path) catch {
-            panel.say("não deu para abrir o projeto {s}", .{std.fs.path.basename(path)});
-            return;
-        };
-        if (panel.project_data) |*old| old.deinit();
-        panel.project_data = opened;
-        const length = @min(path.len, panel.project.len);
-        @memcpy(panel.project[0..length], path[0..length]);
-        panel.project_len = length;
+        if (!panel.loadProject(path)) return;
         var fresh = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         const name = std.fs.path.stem(path);
         const built = link.fromProject(fresh.allocator(), &panel.project_data.?, name) catch {
@@ -241,6 +237,42 @@ pub const Panel = struct {
         panel.menu = null;
         panel.path_len = 0;
         panel.say("projeto {s}: {d} variáveis livres de {d}", .{ std.fs.path.basename(path), built.freeCount(), built.variables.len });
+    }
+
+    /// lê o projeto da sprint sem mexer no problema; falso se não abriu
+    fn loadProject(panel: *Panel, path: []const u8) bool {
+        const opened = store.open(std.heap.page_allocator, ui_kit.system.io(), path) catch {
+            panel.say("não deu para abrir o projeto {s}", .{std.fs.path.basename(path)});
+            return false;
+        };
+        if (panel.project_data) |*old| old.deinit();
+        panel.project_data = opened;
+        const length = @min(path.len, panel.project.len);
+        @memcpy(panel.project[0..length], path[0..length]);
+        panel.project_len = length;
+        return true;
+    }
+
+    /// o projeto que o arquivo do problema leva dentro (`params.projeto`), se levar
+    fn embeddedProject(opened: *const problem_mod.Problem) ?Value {
+        if (opened.params != .object) return null;
+        const stored = opened.params.object.get("projeto") orelse return null;
+        return if (stored == .object) stored else null;
+    }
+
+    /// passa a usar o projeto que veio dentro do arquivo `path` (o nome mostrado é o do arquivo)
+    fn useEmbedded(panel: *Panel, root: Value, path: []const u8) void {
+        var project = store.empty(std.heap.page_allocator, "") catch return panel.say("falta memória para o projeto", .{});
+        project.root = stages.clone(project.memory(), root) catch {
+            project.deinit();
+            return panel.say("falta memória para o projeto", .{});
+        };
+        project.reserve() catch {};
+        if (panel.project_data) |*old| old.deinit();
+        panel.project_data = project;
+        const length = @min(path.len, panel.project.len);
+        @memcpy(panel.project[0..length], path[0..length]);
+        panel.project_len = length;
     }
 
     /// abre um arquivo da linha de comando ou da página: o projeto da sprint (tem os rascunhos) ou o problema
@@ -275,26 +307,17 @@ pub const Panel = struct {
         var request: Request = .none;
         var buffer: [std.fs.max_path_bytes + 32]u8 = undefined;
 
-        y = section(ui, "Projeto da sprint", x, y, width);
-        const project_name = if (panel.project_len > 0) std.fs.path.basename(panel.project[0..panel.project_len]) else if (panel.project_data != null) "em branco (os valores padrão de cada etapa)" else "nenhum (o avião de partida vem dele)";
-        theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{project_name}), x, y, 14, if (panel.project_len > 0) theme.colors.ink else theme.colors.muted);
-        y += 22;
-        if (dialogs.button(ui, .{ .x = x, .y = y, .width = width, .height = 30 }, "Abrir projeto…")) {
-            panel.pending = .open_project;
-            panel.picker.show("Abrir projeto: o sprint.json da pasta", "data", &.{".json"});
-        }
-        y += 40;
-
+        y = section(ui, "Problema (o avião de partida vai junto)", x, y, width);
         const half = (width - 8) / 2;
-        if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 30 }, "Abrir problema…")) {
+        if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 30 }, "Abrir…")) {
             panel.pending = .open_problem;
-            panel.picker.show("Abrir problema (.opt.json)", "data", &.{".json"});
+            panel.picker.show("Abrir: o problema (.opt.json) ou o projeto de uma sprint", "data", &.{".json"});
         }
-        if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 30 }, "Gravar problema…")) {
+        if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 30 }, "Gravar…")) {
             if (panel.problem == null) panel.say("abra um problema antes de gravar", .{}) else {
                 panel.pending = .save_problem;
                 const name = if (panel.path_len > 0) panel.fileName() else "problema.opt.json";
-                panel.picker.showSave("Gravar problema (.opt.json)", "data", &.{".json"}, name);
+                panel.picker.showSave("Gravar o problema com o avião de partida (.opt.json)", "data", &.{".json"}, name);
             }
         }
         y += 40;
@@ -302,6 +325,9 @@ pub const Panel = struct {
             theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{if (opened.name.len > 0) opened.name else panel.fileName()}), x, y, 15, theme.colors.ink);
             y += 18;
             theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{panel.fileName()}), x, y, 13, theme.colors.muted);
+            y += 18;
+            const plane = if (panel.project_data == null) "avião de partida: nenhum" else if (panel.project_len > 0) "avião de partida: o do arquivo" else "avião de partida: em branco (os valores padrão de cada etapa)";
+            theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{plane}), x, y, 13, theme.colors.muted);
             y += 24;
         }
 
@@ -343,9 +369,8 @@ pub const Panel = struct {
             const what = panel.pending;
             panel.pending = .none;
             switch (what) {
-                .open_problem => panel.openFile(path),
+                .open_problem => panel.openAny(path), // um projeto que veio por aqui abre como projeto
                 .save_problem => panel.saveFile(path),
-                .open_project => panel.openProject(path),
                 .export_variables => panel.exportVariables(path),
                 .import_variables => panel.importVariables(path),
                 .add_library => panel.library_tab.addFile(panel.memory(), panel.library_kind, path),
@@ -397,7 +422,6 @@ pub const Panel = struct {
                 const rules = panel.rulesOf(opened.scoring);
                 if (rules.len > 0) out.print("\no regulamento muda nas etapas: {s}", .{rules}) catch {};
             },
-            else => writeSummary(&out, opened, part) catch {},
         }
         const written = out.buffered();
         return if (written.len == 0) "—" else written;
@@ -466,7 +490,6 @@ pub const Panel = struct {
         switch (part) {
             .variables => panel.fillConstraintForm(opened), // a aba Restrições
             .score => panel.fillScore(opened),
-            .categories => panel.fillCategories(opened),
             .settings => {}, // o fluxo abre no editor de blocos
         }
     }
@@ -483,7 +506,6 @@ pub const Panel = struct {
         }
         switch (part) {
             .score => panel.applyScore(opened),
-            .categories => panel.applyCategories(opened),
             .variables => panel.applyConstraintForm(opened),
             .settings => {},
         }
@@ -514,7 +536,7 @@ pub const Panel = struct {
         const opened = &(panel.problem orelse return);
         switch (part) {
             .variables => panel.drawVariables(ui, body, opened),
-            .score, .categories, .settings => _ = panel.menu_form.draw(ui, body),
+            .score, .settings => _ = panel.menu_form.draw(ui, body),
         }
         if (part == .score and widgets.primaryButton(ui, .{ .x = box.x + 20, .y = box.y + box.height - 46, .width = 250, .height = 32 }, "Criar ou editar em blocos", true)) return panel.openScoreEditor();
         if (part == .variables) {
@@ -797,7 +819,7 @@ pub const Panel = struct {
         applyConstraintEdit(&opened.constraints[index], edit);
     }
 
-    // ---- Pontuação, Categorias, Configuração (formulários)
+    // ---- Pontuação e Configuração (formulários)
 
     fn fillScore(panel: *Panel, opened: *const Problem) void {
         panel.menu_groups[0] = .{ .title = "Pontuação" };
@@ -817,38 +839,6 @@ pub const Panel = struct {
         const key = if (chosen + 1 < scoring_choices.len) scoring_choices[chosen].key else panel.menu_fields[1].textValue();
         if (key.len == 0) return; // "outro arquivo" sem nome: fica o de antes
         opened.scoring = panel.memory().dupe(u8, key) catch opened.scoring;
-    }
-
-    /// as categorias são as configurações das asas do projeto (a tabela de Projetar e as guardadas lá): a busca
-    /// experimenta cada uma marcada. Um nome antigo que o arquivo tem (monoplano, asa alta...) aparece para desmarcar
-    fn fillCategories(panel: *Panel, opened: *const Problem) void {
-        panel.menu_groups[0] = .{ .title = "As configurações das asas (de Projetar) que a busca experimenta" };
-        const no_names: []const []const u8 = &.{};
-        const names = link.configurationNames(panel.memory(), panel.projectPointer()) catch no_names;
-        var count: usize = 0;
-        for (names) |name| {
-            if (count == panel.menu_fields.len) break;
-            panel.menu_keys[count] = name;
-            panel.menu_fields[count] = .{ .label = panel.memory().dupeZ(u8, name) catch "?", .group = 0, .kind = .toggle, .checked = hasCategory(opened, name) };
-            count += 1;
-        }
-        for (categories ++ legacy_categories) |name| {
-            if (count == panel.menu_fields.len) break;
-            const listed = for (names) |known| {
-                if (std.mem.eql(u8, known, name)) break true;
-            } else false;
-            if (listed or !hasCategory(opened, name)) continue;
-            panel.menu_keys[count] = name;
-            panel.menu_fields[count] = .{ .label = categoryLabel(name), .group = 0, .kind = .toggle, .checked = true, .help = "nome antigo: não é uma configuração do projeto" };
-            count += 1;
-        }
-        panel.menu_form = .{ .groups = panel.menu_groups[0..1], .fields = panel.menu_fields[0..count] };
-    }
-
-    fn applyCategories(panel: *Panel, opened: *Problem) void {
-        var list = std.json.Array.init(panel.memory());
-        for (panel.menu_form.fields, 0..) |field, i| if (field.checked) list.append(.{ .string = panel.menu_keys[i] }) catch return;
-        panel.putTop(opened, "categorias", .{ .array = list });
     }
 
     // ---- params do arquivo

@@ -83,11 +83,11 @@ pub const Screen = struct {
         return screen.job.running() or screen.plane_view.busy() or screen.best_plots.busy() or screen.sensitivity.busy() or (screen.select_best and screen.run != null and screen.selected == null);
     }
 
-    /// os prints: `acao=pontuacao`, `variaveis`, `restricoes`, `categorias` ou `configuracao` (o fluxo) abre o submenu;
+    /// os prints: `acao=pontuacao`, `variaveis`, `restricoes` ou `configuracao` (o fluxo) abre o submenu;
     /// `problema=<arquivo>` abre o problema; `geracoes=N`; `otimizar` começa a rodada; `melhor` seleciona o melhor
     /// no fim; `eixos=X,Y` escolhe os eixos do mapa (os números da lista)
     pub fn command(screen: *Screen, action: []const u8) void {
-        const names = [_][]const u8{ "pontuacao", "variaveis", "categorias", "configuracao" };
+        const names = [_][]const u8{ "pontuacao", "variaveis", "configuracao" };
         for (names, 0..) |name, i| if (std.mem.eql(u8, name, action)) screen.panel.openPart(@enumFromInt(i));
         if (std.mem.eql(u8, action, "restricoes")) screen.panel.openConstraints(); // a aba Restrições das Variáveis
         if (std.mem.eql(u8, action, "biblioteca")) screen.panel.openLibrary(); // a aba Biblioteca das Variáveis

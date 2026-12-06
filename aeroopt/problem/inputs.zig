@@ -51,8 +51,14 @@ pub const Input = struct {
     choices: []const []const u8 = &.{},
 };
 
+/// os tipos de avião que a variável "categoria" escolhe: cada um vira as linhas da tabela de asas de Projetar
+pub const categories = [_][]const u8{ "monoplano", "biplano", "tandem", "asa voadora" };
+
 /// todas as entradas, na ordem da tela
 pub const all = [_]Input{
+    .{ .key = "wing.category", .path = "wing_draft.categoria", .label = "categoria (tipo de avião)", .kind = .list, .group = .wing, .source = .choices, .choices = &categories },
+    .{ .key = "wing.gap", .path = "wing_draft.vao", .label = "vão do biplano (fração da envergadura)", .lower = 0.1, .upper = 0.5, .step = 0.01, .group = .wing },
+    .{ .key = "wing.stagger", .path = "wing_draft.distancia_tandem", .label = "distância das asas do tandem (fração da envergadura)", .lower = 0.3, .upper = 1.5, .step = 0.05, .group = .wing },
     .{ .key = "wing.span", .path = "wing_draft.span", .label = "envergadura", .unit = "m", .lower = 1.0, .upper = 3.0, .step = 0.02, .group = .wing },
     .{ .key = "wing.area", .path = "wing_draft.area", .label = "área da asa", .unit = "m²", .lower = 0.3, .upper = 1.5, .step = 0.01, .group = .wing },
     .{ .key = "wing.taper", .path = "wing_draft.taper", .label = "afilamento", .lower = 0.3, .upper = 1.0, .step = 0.02, .group = .wing },

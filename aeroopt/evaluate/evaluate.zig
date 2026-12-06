@@ -50,6 +50,39 @@ pub fn assign(project: *store.Project, values: []const Assignment) Error!void {
         };
         try section.put(project.memory(), try project.memory().dupe(u8, field), value);
     }
+    try applyCategory(project);
+}
+
+/// a categoria escolhida (`wing_draft.categoria`) vira a tabela de asas de Projetar: o monoplano é a asa do
+/// rascunho sozinha, o biplano duas iguais uma acima da outra (o vão é uma fração da envergadura), o tandem duas
+/// iguais uma atrás da outra e a asa voadora uma asa sem cauda. Sem categoria fica a tabela do projeto
+pub fn applyCategory(project: *store.Project) Error!void {
+    const wing = project.section("wing_draft");
+    const category = store.text(wing, "categoria", "");
+    if (category.len == 0) return;
+    const memory = project.memory();
+    if (store.text(wing, "name", "").len == 0) try wing.put(memory, "name", .{ .string = "asa 1" });
+    const name = store.text(wing, "name", "asa 1");
+    const span = store.number(wing, "span", 1.5);
+    var rows = std.json.Array.init(memory);
+    try rows.append(try layoutRow(memory, name, 0, 0));
+    if (std.mem.eql(u8, category, "biplano")) try rows.append(try layoutRow(memory, name, 0, store.number(wing, "vao", 0.2) * span));
+    if (std.mem.eql(u8, category, "tandem")) try rows.append(try layoutRow(memory, name, store.number(wing, "distancia_tandem", 0.6) * span, 0));
+    try project.root.object.put(memory, "wing_layout", .{ .array = rows });
+    const tail = project.section("tail_draft");
+    try tail.put(memory, "config", .{ .string = "a tabela de Projetar" });
+    if (std.mem.eql(u8, category, "asa voadora")) try tail.put(memory, "layout", .{ .string = "sem cauda" });
+}
+
+fn layoutRow(memory: std.mem.Allocator, name: []const u8, dx: f64, dz: f64) !Value {
+    var row: std.json.ObjectMap = .empty;
+    try row.put(memory, "wing", .{ .string = name });
+    try row.put(memory, "dx", .{ .float = dx });
+    try row.put(memory, "dy", .{ .float = 0 });
+    try row.put(memory, "dz", .{ .float = dz });
+    try row.put(memory, "di", .{ .float = 0 });
+    try row.put(memory, "join", .{ .bool = false });
+    return .{ .object = row };
 }
 
 fn numberOf(value: Value) f64 {
@@ -359,6 +392,30 @@ test "um projeto em branco também monta um avião (o regulamento acabou de sair
     defer designed.deinit();
     try std.testing.expect(designed.plane != null);
     try std.testing.expect(designed.result.mtow > 0);
+}
+
+test "a categoria monta o avião: biplano e tandem com duas asas, asa voadora sem cauda" {
+    const io = std.testing.io;
+    var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    const kinds = [_][]const u8{ "monoplano", "biplano", "tandem", "asa voadora" };
+    const wings_expected = [_]usize{ 1, 2, 2, 1 };
+    for (kinds, wings_expected) |kind, expected| {
+        const values = [_]Assignment{ .{ .key = "wing.category", .value = .{ .string = kind } }, .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
+        var designed = try assemble(std.heap.page_allocator, io, project.root, &values);
+        defer designed.deinit();
+        const plane = designed.plane orelse return error.TestUnexpectedResult;
+        var wings: usize = 0;
+        var tails: usize = 0;
+        for (plane.plane.surfaces) |surface| {
+            if (std.mem.eql(u8, surface.role, "wing")) wings += 1 else tails += 1;
+        }
+        std.testing.expectEqual(expected, wings) catch |failure| {
+            std.debug.print("{s}: {d} asas\n", .{ kind, wings });
+            return failure;
+        };
+        if (std.mem.eql(u8, kind, "asa voadora")) try std.testing.expectEqual(@as(usize, 0), tails) else try std.testing.expect(tails > 0);
+    }
 }
 
 test "a etapa Voa confere o avião na massa de projeto, com e sem a estabilidade" {

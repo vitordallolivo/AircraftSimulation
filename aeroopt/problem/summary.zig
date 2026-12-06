@@ -13,7 +13,6 @@ const Problem = problem_mod.Problem;
 pub const Part = enum {
     score,
     variables,
-    categories,
     settings,
 
     /// o texto do botão
@@ -21,7 +20,6 @@ pub const Part = enum {
         return switch (part) {
             .score => "Pontuação…",
             .variables => "Variáveis…",
-            .categories => "Categorias…",
             .settings => "Configuração…", // o fluxo da otimização, no editor de blocos
         };
     }
@@ -31,7 +29,6 @@ pub const Part = enum {
         return switch (part) {
             .score => "Pontuação: o arquivo do regulamento ou um objetivo simples",
             .variables => "Variáveis e restrições: o que a busca escolhe (livre, limites ou a lista marcada) e o que o avião cumpre",
-            .categories => "Categorias: os tipos de avião que a busca experimenta",
             .settings => "Configuração: o fluxo da otimização",
         };
     }
@@ -72,11 +69,32 @@ pub const scoring_choices = [_]Method{
 };
 pub const sensitivity_methods = [_]Method{ .{ .key = "local", .label = "modelo local" }, .{ .key = "eixos", .label = "um por vez" }, .{ .key = "morris", .label = "Morris" } };
 
-/// as categorias de avião que a busca conhece (os nomes antigos, de problemas gravados, aparecem só se o arquivo
-/// tiver)
-pub const categories = [_][]const u8{ "monoplano", "biplano", "tandem", "asa voadora" };
-pub const legacy_categories = [_][]const u8{ "asa alta", "asa média", "asa baixa", "parasol", "cauda em V" };
-pub const max_category_fields = categories.len + legacy_categories.len;
+/// um problema antigo que marcava categorias (`params.categorias`: monoplano, biplano, tandem, asa voadora) passa a
+/// ter a variável de lista "categoria" livre com elas; as outras marcas antigas saem
+pub fn migrateCategories(memory: std.mem.Allocator, opened: *Problem) !void {
+    const marked = opened.param("categorias") orelse return;
+    if (opened.params == .object) _ = opened.params.object.orderedRemove("categorias");
+    if (marked != .array or opened.variable("wing.category") != null) return;
+    var options: std.ArrayList([]const u8) = .empty;
+    for (marked.array.items) |item| if (item == .string) for (inputs.categories) |known| if (std.mem.eql(u8, known, item.string)) try options.append(memory, known);
+    if (options.items.len == 0) return;
+    const item = inputs.find("wing.category").?;
+    const grown = try memory.alloc(problem_mod.Variable, opened.variables.len + 1);
+    @memcpy(grown[0..opened.variables.len], opened.variables);
+    grown[opened.variables.len] = .{ .key = item.key, .kind = .list, .options = options.items, .group = item.group.label(), .free = true };
+    opened.variables = grown;
+}
+
+test "as categorias antigas viram a variável categoria" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var opened = try problem_mod.parse(arena.allocator(), "{\"variables\":[],\"params\":{\"categorias\":[\"monoplano\",\"asa alta\",\"tandem\"]}}");
+    try migrateCategories(arena.allocator(), &opened);
+    const variable = opened.variable("wing.category").?;
+    try std.testing.expect(variable.free and variable.options.len == 2);
+    try std.testing.expectEqualStrings("tandem", variable.options[1]);
+    try std.testing.expect(opened.param("categorias") == null);
+}
 
 /// isola um grupo: as numéricas dele ficam livres e as dos outros presas (`null`: todas presas); as listas não
 /// mudam
@@ -85,18 +103,6 @@ pub fn isolate(opened: *Problem, group: ?inputs.Group) void {
         if (variable.kind == .list) continue;
         variable.free = group != null and inputs.groupOf(variable) == group.?;
     }
-}
-
-pub fn categoryLabel(name: []const u8) [:0]const u8 {
-    inline for (categories ++ legacy_categories) |known| if (std.mem.eql(u8, known, name)) return known ++ "";
-    return "?";
-}
-
-pub fn hasCategory(opened: *const Problem, name: []const u8) bool {
-    const list = opened.param("categorias") orelse return false;
-    if (list != .array) return false;
-    for (list.array.items) |item| if (item == .string and std.mem.eql(u8, item.string, name)) return true;
-    return false;
 }
 
 /// as opções de um menu de métodos no formato do raygui ("a;b;c"), montadas na compilação
@@ -177,16 +183,6 @@ pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !vo
             }
             if (!any) try out.writeAll("nenhuma livre: o avião como está");
         },
-        .categories => {
-            const list = opened.param("categorias");
-            var any = false;
-            if (list) |value| if (value == .array) for (value.array.items) |item| if (item == .string) {
-                if (any) try out.writeAll(", ");
-                any = true;
-                try out.writeAll(item.string);
-            };
-            if (!any) try out.writeAll("o avião dos rascunhos");
-        },
         .settings => {
             const stages = section_of(opened, "etapas");
             const search = text(stages, "configurações", "gerações");
@@ -237,7 +233,7 @@ test "resumos do problema Micro" {
         \\  {"key":"power.motor","kind":"lista","options":["A","B"],"group":"propulsão","free":true},
         \\  {"key":"tail.arm","kind":"contínua","lo":0.5,"hi":1.2,"group":"empenagem","free":true}],
         \\ "constraints":[{"key":"V_S","op":"≤","value":13,"active":true},{"key":"RC","op":"≥","value":1,"active":false}],
-        \\ "params":{"categorias":["monoplano","tandem"],"geometria":{"ligada":true,"rotação":12},
+        \\ "params":{"geometria":{"ligada":true,"rotação":12},
         \\  "etapas":{"configurações":"gerações","população":16,"gerações":20,"voa":"buscar","superfícies":"de","avaliações":24,"decolagem":"6gdl"}}}
     ;
     var opened = try problem_mod.parse(arena.allocator(), sample);
