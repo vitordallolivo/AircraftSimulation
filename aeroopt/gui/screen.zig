@@ -412,7 +412,7 @@ pub const Screen = struct {
         const selected_rows = run.gene_count + 5 + run.scoring.slot_names.len;
         const selected_height = @max(460, plot.tableHeight(selected_rows));
         const button_row: f32 = 62 + gap;
-        const content_height = 4 * (row_height + gap) + selected_height + 2 * gap + 60 + button_row + screen.best_plots.height() + gap;
+        const content_height = 5 * (row_height + gap) + selected_height + 2 * gap + 60 + button_row + screen.best_plots.height() + gap;
         screen.plots.content_height = content_height;
         if (screen.scroll > 0) { // a rolagem pedida na linha de comando (prints)
             screen.plots.offset = screen.scroll;
@@ -446,6 +446,20 @@ pub const Screen = struct {
 
         // o caminho da busca
         drawPaths(ui, .{ .x = x0, .y = y, .width = width, .height = row_height }, run, columns, screen.selected);
+        y += row_height + gap;
+
+        // por geração: a diversidade da população (1 = espalhada como sorteada, 0 = todos iguais) e a melhor e a
+        // média das notas
+        const generations = @min(run.generations_done.load(.acquire), run_mod.max_generations);
+        var generation_x: [run_mod.max_generations]f64 = undefined;
+        for (0..generations) |k| generation_x[k] = @floatFromInt(k + 1);
+        plot.lines(ui, .{ .x = x0, .y = y, .width = half, .height = row_height }, .{ .title = "Diversidade", .x_label = "geração", .y_label = "diversidade" }, &.{
+            .{ .name = "diversidade da população", .xs = generation_x[0..generations], .ys = run.generation_diversity[0..generations], .points = true, .color = theme.hex(0x1f77b4) },
+        });
+        plot.lines(ui, .{ .x = x1, .y = y, .width = half, .height = row_height }, .{ .title = "Nota por geração", .x_label = "geração", .y_label = "nota" }, &.{
+            .{ .name = "melhor até aqui", .xs = generation_x[0..generations], .ys = run.generation_best[0..generations], .color = theme.colors.ink },
+            .{ .name = "média da geração", .xs = generation_x[0..generations], .ys = run.generation_mean[0..generations], .points = true, .color = theme.hex(0xff7f0e) },
+        });
         y += row_height + gap;
 
         // a tabela dos aviões e por que não fecham

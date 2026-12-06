@@ -52,12 +52,27 @@ const kinds = [_]blocks.Kind{
         .{ .name = "minimo", .label = "mínimo", .default = "1" },
         .{ .name = "maximo", .label = "máximo", .default = "3" },
     } },
-    .{ .id = "busca", .label = "Busca", .group = "Busca", .inputs = &.{"partida"}, .optional = &.{"partida"}, .variadic = "variável", .outputs = &.{"candidatos"}, .help = "Escolhe os valores das variáveis ligadas, geração por geração, e manda cada avião para a avaliação. Com a partida solta, começa do avião do projeto; ligada na Maior nota de outra Busca, começa do melhor avião dela e mexe só nas variáveis que estão ligadas aqui (um pipeline).", .params = &.{
+    .{ .id = "busca", .label = "Busca", .group = "Busca", .inputs = &.{"partida"}, .optional = &.{"partida"}, .variadic = "variável", .outputs = &.{"candidatos"}, .help = "Escolhe os valores das variáveis ligadas, geração por geração, e manda cada avião para a avaliação. Com a partida solta, começa do avião do projeto; ligada na Maior nota de outra Busca, começa do melhor avião dela e mexe só nas variáveis que estão ligadas aqui (um pipeline). Os campos \"genético\" valem só com o algoritmo genético; os padrões são a configuração especializada (a que achou mais nas funções de teste).", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.configuration_methods), .default = summary.configuration_methods[0].label },
         .{ .name = "populacao", .label = "aviões por geração", .default = "16" },
         .{ .name = "geracoes", .label = "gerações", .default = "8" },
         .{ .name = "semente", .label = "semente (a mesma semente repete a rodada)", .default = "1" },
         .{ .name = "processos", .label = "aviões avaliados ao mesmo tempo (0 = um por núcleo)", .default = "0" },
+        .{ .name = "ga_selecao", .label = "genético: seleção", .kind = .choice, .choices = labelsOf(&summary.ga_selections), .default = summary.ga_selections[0].label },
+        .{ .name = "ga_cruzamento", .label = "genético: cruzamento", .kind = .choice, .choices = labelsOf(&summary.ga_crossovers), .default = summary.ga_crossovers[0].label },
+        .{ .name = "ga_mutacao", .label = "genético: mutação", .kind = .choice, .choices = labelsOf(&summary.ga_mutations), .default = summary.ga_mutations[0].label },
+        .{ .name = "ga_diversidade", .label = "genético: mutação guiada pela diversidade (curva esperada)", .kind = .choice, .choices = labelsOf(&summary.ga_curves), .default = summary.ga_curves[0].label },
+        .{ .name = "ga_tabu", .label = "genético: tabu (filho igual a um que falhou é mutado de novo)", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = summary.yes_no[0].label },
+        .{ .name = "ga_elite_unica", .label = "genético: elite sem repetidos", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = summary.yes_no[0].label },
+        .{ .name = "ga_latino", .label = "genético: primeira geração por hipercubo latino", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = summary.yes_no[0].label },
+        .{ .name = "ga_p_mut", .label = "genético: chance de mutação por gene (%)", .default = "25" },
+        .{ .name = "ga_p_mut_fim", .label = "genético: chance de mutação na última geração (%; −1 = não cai)", .default = "5" },
+        .{ .name = "ga_borda", .label = "genético: mutação que leva o gene ao limite (% das mutações)", .default = "10" },
+        .{ .name = "ga_elite", .label = "genético: elite (passam iguais)", .default = "2" },
+        .{ .name = "ga_torneio", .label = "genético: tamanho do torneio", .default = "3" },
+        .{ .name = "ga_eta_sbx", .label = "genético: espalhamento do SBX (η; maior = mais perto dos pais)", .default = "15" },
+        .{ .name = "ga_eta_mutacao", .label = "genético: espalhamento da polinomial (η; maior = passo menor)", .default = "20" },
+        .{ .name = "ga_sigma", .label = "genético: passo da gaussiana (fração da faixa)", .default = "0.1" },
     } },
     .{ .id = "montar", .label = "Montar o avião", .group = "Avaliação", .inputs = &.{"candidatos"}, .outputs = &.{"avião"}, .requires = &.{"asa"}, .provides = &.{"avião montado"}, .help = "Põe os valores nos rascunhos do projeto, guarda a asa e a empenagem e acha o ponto de projeto: o MTOW na pista, o peso vazio e a bateria." },
     .{ .id = "parte", .label = "Otimizar uma parte", .group = "Avaliação", .inputs = &.{"avião"}, .variadic = "variável", .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Uma busca pequena dentro de cada avião: parte dos valores do candidato, muda só as variáveis ligadas aqui (a cauda, o motor, o que for) e fica com o melhor pela nota deste bloco. Custa (1 + aviões × gerações) avaliações a mais por avião. Pode repetir o bloco para otimizar partes diferentes, uma depois da outra.", .params = &.{
@@ -164,6 +179,21 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     try graph.setParam(search, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{branch.population}));
     try graph.setParam(search, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{branch.generations}));
     try graph.setParam(search, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{branch.seed}));
+    try graph.setParam(search, "ga_selecao", summary.methodLabel(&summary.ga_selections, summary.text(stages, "ga_seleção", summary.ga_selections[0].key)));
+    try graph.setParam(search, "ga_cruzamento", summary.methodLabel(&summary.ga_crossovers, summary.text(stages, "ga_cruzamento", summary.ga_crossovers[0].key)));
+    try graph.setParam(search, "ga_mutacao", summary.methodLabel(&summary.ga_mutations, summary.text(stages, "ga_mutação", summary.ga_mutations[0].key)));
+    try graph.setParam(search, "ga_diversidade", summary.methodLabel(&summary.ga_curves, summary.text(stages, "ga_diversidade", summary.ga_curves[0].key)));
+    try graph.setParam(search, "ga_tabu", summary.methodLabel(&summary.yes_no, summary.text(stages, "ga_tabu", summary.yes_no[0].key)));
+    try graph.setParam(search, "ga_elite_unica", summary.methodLabel(&summary.yes_no, summary.text(stages, "ga_elite_única", summary.yes_no[0].key)));
+    try graph.setParam(search, "ga_latino", summary.methodLabel(&summary.yes_no, summary.text(stages, "ga_latino", summary.yes_no[0].key)));
+    try graph.setParam(search, "ga_p_mut", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_p_mut", 25)}));
+    try graph.setParam(search, "ga_p_mut_fim", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_p_mut_fim", 5)}));
+    try graph.setParam(search, "ga_borda", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_borda", 10)}));
+    try graph.setParam(search, "ga_elite", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_elite", 2)}));
+    try graph.setParam(search, "ga_torneio", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_torneio", 3)}));
+    try graph.setParam(search, "ga_eta_sbx", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_sbx", 15)}));
+    try graph.setParam(search, "ga_eta_mutacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_mutação", 20)}));
+    try graph.setParam(search, "ga_sigma", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_sigma", 0.1)}));
     if (partida) |from| try graph.connect(from, 0, search, 0);
     var row: f32 = top;
     for (variables) |variable| {
@@ -625,6 +655,21 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try put(memory, problem, "etapas", "gerações", whole(graph.getParam(search, "geracoes").?, 8));
     try putSolver(memory, problem, "seed", whole(graph.getParam(search, "semente").?, 1));
     try put(memory, problem, "etapas", "processos", whole(graph.getParam(search, "processos").?, 0));
+    try put(memory, problem, "etapas", "ga_seleção", .{ .string = keyOf(&summary.ga_selections, graph.getParam(search, "ga_selecao") orelse summary.ga_selections[0].label) });
+    try put(memory, problem, "etapas", "ga_cruzamento", .{ .string = keyOf(&summary.ga_crossovers, graph.getParam(search, "ga_cruzamento") orelse summary.ga_crossovers[0].label) });
+    try put(memory, problem, "etapas", "ga_mutação", .{ .string = keyOf(&summary.ga_mutations, graph.getParam(search, "ga_mutacao") orelse summary.ga_mutations[0].label) });
+    try put(memory, problem, "etapas", "ga_diversidade", .{ .string = keyOf(&summary.ga_curves, graph.getParam(search, "ga_diversidade") orelse summary.ga_curves[0].label) });
+    try put(memory, problem, "etapas", "ga_tabu", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_tabu") orelse summary.yes_no[0].label) });
+    try put(memory, problem, "etapas", "ga_elite_única", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_elite_unica") orelse summary.yes_no[0].label) });
+    try put(memory, problem, "etapas", "ga_latino", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_latino") orelse summary.yes_no[0].label) });
+    try put(memory, problem, "etapas", "ga_p_mut", .{ .float = parsed(graph.getParam(search, "ga_p_mut") orelse "25", 25) });
+    try put(memory, problem, "etapas", "ga_p_mut_fim", .{ .float = parsed(graph.getParam(search, "ga_p_mut_fim") orelse "5", 5) });
+    try put(memory, problem, "etapas", "ga_borda", .{ .float = parsed(graph.getParam(search, "ga_borda") orelse "10", 10) });
+    try put(memory, problem, "etapas", "ga_elite", .{ .float = parsed(graph.getParam(search, "ga_elite") orelse "2", 2) });
+    try put(memory, problem, "etapas", "ga_torneio", .{ .float = parsed(graph.getParam(search, "ga_torneio") orelse "3", 3) });
+    try put(memory, problem, "etapas", "ga_eta_sbx", .{ .float = parsed(graph.getParam(search, "ga_eta_sbx") orelse "15", 15) });
+    try put(memory, problem, "etapas", "ga_eta_mutação", .{ .float = parsed(graph.getParam(search, "ga_eta_mutacao") orelse "20", 20) });
+    try put(memory, problem, "etapas", "ga_sigma", .{ .float = parsed(graph.getParam(search, "ga_sigma") orelse "0.1", 0.1) });
 
     // as etapas: sem o bloco, desligada
     if (find(graph, "voa")) |node| {

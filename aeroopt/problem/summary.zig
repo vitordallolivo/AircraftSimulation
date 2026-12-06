@@ -71,6 +71,13 @@ pub const scoring_choices = [_]Method{
     .{ .key = "sae_br_2026_regular", .label = "SAE Brasil 2026 Regular" },
     .{ .key = "", .label = "outro arquivo (.toml)" },
 };
+/// as opções do algoritmo genético (as do AeroGA): a primeira de cada lista é a da configuração especializada
+pub const ga_selections = [_]Method{ .{ .key = "torneio", .label = "torneio (o melhor de k sorteados)" }, .{ .key = "posição", .label = "posição (peso pela ordem)" }, .{ .key = "roleta", .label = "roleta (peso pela nota)" } };
+pub const ga_crossovers = [_]Method{ .{ .key = "sbx", .label = "SBX (filho perto de um dos pais)" }, .{ .key = "1 ponto", .label = "1 ponto de corte" }, .{ .key = "2 pontos", .label = "2 pontos de corte" } };
+pub const ga_mutations = [_]Method{ .{ .key = "polinomial", .label = "polinomial (passo de Deb)" }, .{ .key = "gaussiana", .label = "gaussiana (passo normal)" } };
+pub const ga_curves = [_]Method{ .{ .key = "reta", .label = "reta (da sorteada a 0 no fim)" }, .{ .key = "sigmoide invertida", .label = "sigmoide invertida (cai no meio)" }, .{ .key = "sigmoide", .label = "sigmoide (sobe no meio)" }, .{ .key = "desligada", .label = "desligada (mutação fixa)" } };
+pub const yes_no = [_]Method{ .{ .key = "sim", .label = "sim" }, .{ .key = "não", .label = "não" } };
+
 pub const sensitivity_methods = [_]Method{ .{ .key = "local", .label = "modelo local" }, .{ .key = "eixos", .label = "um por vez" }, .{ .key = "morris", .label = "Morris" } };
 
 /// um problema antigo que marcava categorias (`params.categorias`: monoplano, biplano, tandem, asa voadora) passa a

@@ -118,6 +118,10 @@ pub const Run = struct {
     seed: i32 = 1,
     penalty: f64 = 10,
     method: Method = .genetic,
+    ga_options: genetic.Options = genetic.specialized, // as opções do algoritmo genético (as do AeroGA)
+    ga_p_mut: f64 = genetic.specialized_p_mut,
+    ga_sigma: f64 = 0.1,
+    ga_elite: usize = 2,
     workers: usize = 4,
     scoring: scoring_mod.Scoring = .{},
     /// a primeira busca é a dos campos de cima (a tela pode mudar as gerações); as outras (o pipeline) vêm daqui
@@ -155,6 +159,7 @@ pub const Run = struct {
     slots: [max_evaluations][core.optim.types.max_slots]f64 = undefined, // as vagas da pontuação (entradas, fatores, condições)
     generation_best: [max_generations]f64 = undefined, // a melhor nota até a geração
     generation_mean: [max_generations]f64 = undefined, // a média das notas da geração (quem montou)
+    generation_diversity: [max_generations]f64 = @splat(std.math.nan(f64)), // a diversidade da geração (1 sorteada, 0 iguais)
     evaluated: std.atomic.Value(usize) = .init(0),
     finished: [max_evaluations]std.atomic.Value(bool) = undefined, // a avaliação acabou (`evaluated` anda por cima)
     generations_done: std.atomic.Value(usize) = .init(0),
@@ -258,6 +263,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     run.population = std.math.clamp(integer(stages, "população", 16), 4, genetic.max_pop);
     run.generations = std.math.clamp(integer(stages, "gerações", 20), 1, max_generations);
     run.method = Method.fromKey(textOf(stages, "configurações", "gerações"));
+    readGeneticOptions(run, stages);
     // o CMA-ES e a evolução diferencial guardam no máximo 64 aviões por geração
     if (run.method != .genetic) run.population = @min(run.population, @min(cmaes.max_lambda, differential.max_np));
     if (run.method == .differential) run.population = @max(run.population, 4);
@@ -485,8 +491,33 @@ fn number(object: Value, name: []const u8, default: f64) f64 {
 }
 
 /// a configuração do algoritmo genético para os genes da rodada
+/// as opções do algoritmo genético (`etapas.ga_*`); sem elas, a configuração especializada do núcleo
+fn readGeneticOptions(run: *Run, stages: Value) void {
+    var options = genetic.specialized;
+    const selection = textOf(stages, "ga_seleção", "torneio");
+    options.selection = if (std.mem.eql(u8, selection, "posição")) .rank else if (std.mem.eql(u8, selection, "roleta")) .roulette else .tournament;
+    options.tournament_size = std.math.clamp(integer(stages, "ga_torneio", 3), 2, 16);
+    const crossover = textOf(stages, "ga_cruzamento", "sbx");
+    options.crossover = if (std.mem.eql(u8, crossover, "1 ponto")) .one_point else if (std.mem.eql(u8, crossover, "2 pontos")) .two_point else .sbx;
+    options.sbx_eta = number(stages, "ga_eta_sbx", 15);
+    options.mutation = if (std.mem.eql(u8, textOf(stages, "ga_mutação", "polinomial"), "gaussiana")) .gaussian else .polynomial;
+    options.polynomial_eta = number(stages, "ga_eta_mutação", 20);
+    options.edge_probability = std.math.clamp(number(stages, "ga_borda", 10) / 100, 0, 1);
+    const curve = textOf(stages, "ga_diversidade", "reta");
+    options.diversity_curve = if (std.mem.eql(u8, curve, "desligada")) .off else if (std.mem.eql(u8, curve, "sigmoide")) .sigmoid else if (std.mem.eql(u8, curve, "sigmoide invertida")) .inverse_sigmoid else .linear;
+    const last = number(stages, "ga_p_mut_fim", 5);
+    options.p_mut_end = if (last < 0) null else last / 100;
+    options.unique_elite = !std.mem.eql(u8, textOf(stages, "ga_elite_única", "sim"), "não");
+    options.tabu_on = !std.mem.eql(u8, textOf(stages, "ga_tabu", "sim"), "não");
+    options.latin_start = !std.mem.eql(u8, textOf(stages, "ga_latino", "sim"), "não");
+    run.ga_options = options;
+    run.ga_p_mut = std.math.clamp(number(stages, "ga_p_mut", 100 * genetic.specialized_p_mut) / 100, 0, 1);
+    run.ga_sigma = number(stages, "ga_sigma", 0.1);
+    run.ga_elite = std.math.clamp(integer(stages, "ga_elite", 2), 0, 16);
+}
+
 fn geneticConfig(run: *const Run, generation: usize) genetic.GaCfg {
-    var config: genetic.GaCfg = .{ .n_genes = @intCast(run.active_count), .pop = @intCast(run.population), .elite = 2, .seed = run.seed, .generation = @intCast(generation) };
+    var config: genetic.GaCfg = .{ .n_genes = @intCast(run.active_count), .pop = @intCast(run.population), .elite = @intCast(run.ga_elite), .seed = run.seed, .generation = @intCast(generation), .p_mut = run.ga_p_mut, .sigma = run.ga_sigma };
     for (run.active[0..run.active_count], 0..) |gene_index, j| {
         const gene = run.genes[gene_index];
         config.card[j] = if (gene.kind == .list) @intCast(gene.options.len) else 0;
@@ -641,7 +672,11 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     const gene_count = run.active_count;
     const population = run.population;
     var config = geneticConfig(run, 0);
-    genetic.init(&config, genes[0 .. population * gene_count]);
+    genetic.initWith(&config, run.ga_options, genes[0 .. population * gene_count]);
+    // os que não fecharam (os genes que a busca propôs): o tabu da geração seguinte
+    const failed: []f64 = std.heap.page_allocator.alloc(f64, max_evaluations * @max(gene_count, 1)) catch &.{};
+    defer if (failed.len > 0) std.heap.page_allocator.free(failed);
+    var failed_rows: usize = 0;
     var best_so_far = -std.math.inf(f64);
     for (0..run.generations) |generation| {
         const first = run.evaluated.load(.acquire);
@@ -651,8 +686,16 @@ fn executeGenetic(run: *Run, io: std.Io) void {
         const done = run.evaluated.load(.acquire);
         if (done < first + population) break; // parou no meio da geração
         recordGeneration(run, generation, first, population, &fitness, &best_so_far);
+        run.generation_diversity[run.generation_offset + generation] = genetic.diversity(&config, genes[0 .. population * gene_count]);
+        for (0..population) |k| if (!run.ok[first + k] and (failed_rows + 1) * gene_count <= failed.len) {
+            @memcpy(failed[failed_rows * gene_count .. (failed_rows + 1) * gene_count], genes[k * gene_count .. (k + 1) * gene_count]);
+            failed_rows += 1;
+        };
         config = geneticConfig(run, generation + 1);
-        genetic.next(&config, genes[0 .. population * gene_count], fitness[0..population], children[0 .. population * gene_count]);
+        var options = run.ga_options;
+        options.total_generations = run.generations;
+        if (options.tabu_on) options.tabu = failed[0 .. failed_rows * gene_count];
+        genetic.nextWith(&config, options, genes[0 .. population * gene_count], fitness[0..population], children[0 .. population * gene_count]);
         @memcpy(genes[0 .. population * gene_count], children[0 .. population * gene_count]);
     }
 }
