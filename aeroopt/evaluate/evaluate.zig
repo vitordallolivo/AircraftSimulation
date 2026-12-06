@@ -167,6 +167,36 @@ pub const Checks = struct {
     takeoff_steps: usize = 5, // passos da bisseção da massa quando o MTOW da pista não decola no 6GDL
     takeoff_simple: ?SimpleTakeoff = null, // a decolagem simplificada: o profundor num ponto fixo, uma simulação por massa
     geometry: ?geometry_check.Settings = null, // as peças cabem: hélice, carga, uma peça só, chão parado e girado
+    limits: []const Limit = &.{}, // as restrições sobre qualquer número do avião (as do catálogo único)
+};
+
+/// uma restrição sobre um número do avião montado (um caminho do catálogo único): `value` com a comparação
+pub const Limit = struct {
+    path: []const u8,
+    comparison: enum { at_most, at_least, equal } = .at_most,
+    value: f64,
+    tolerance: f64 = 0.02, // "=": a diferença relativa aceita
+    label: []const u8 = "", // o nome para o motivo (vazio: o caminho)
+
+    /// o quanto `found` passa do limite, relativo ao limite (0: cumpre)
+    pub fn excess(limit: Limit, found: f64) f64 {
+        if (std.math.isNan(found)) return 0; // o avião não tem esse número: não há o que conferir
+        const scale = @max(@abs(limit.value), 1e-9);
+        return switch (limit.comparison) {
+            .at_most => @max(found - limit.value, 0) / scale,
+            .at_least => @max(limit.value - found, 0) / scale,
+            .equal => @max(@abs(found - limit.value) / scale - limit.tolerance, 0),
+        };
+    }
+
+    /// o sinal para o motivo
+    pub fn symbol(limit: Limit) []const u8 {
+        return switch (limit.comparison) {
+            .at_most => "≤",
+            .at_least => "≥",
+            .equal => "=",
+        };
+    }
 };
 
 /// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado.
@@ -195,6 +225,16 @@ pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []cons
                 if (why.items.len > 0) try why.appendSlice(memory, "; ");
                 try why.print(memory, "geometria: {s}", .{outcome.why()});
             }
+        }
+        // as restrições do catálogo: baratas, antes da estabilidade e do 6GDL
+        for (checks.limits) |limit| {
+            const found = aircraft_values.lookup(plane, limit.path) orelse continue;
+            const over = limit.excess(found);
+            if (over <= 0) continue;
+            result.ok = false;
+            result.violation += over;
+            if (why.items.len > 0) try why.appendSlice(memory, "; ");
+            try why.print(memory, "{s} {s} {d:.3} ({d:.3})", .{ if (limit.label.len > 0) limit.label else limit.path, limit.symbol(), limit.value, found });
         }
         if (checks.stability_level) |level| if (result.ok) {
             var terms: Terms = .{ .memory = memory, .why = &why };

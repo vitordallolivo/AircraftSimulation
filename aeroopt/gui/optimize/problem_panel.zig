@@ -23,6 +23,10 @@ const stages = design.stages;
 const ScoreEditor = @import("../editors/score_editor.zig").ScoreEditor;
 const FlowEditor = @import("../editors/flow_editor.zig").FlowEditor;
 const flow_blocks = @import("../../flow/flow_blocks.zig");
+const QuantityPicker = @import("quantity_picker.zig").QuantityPicker;
+const catalog = @import("../../evaluate/catalog.zig");
+const evaluate = @import("../../evaluate/evaluate.zig");
+const aircraft_values = @import("../../evaluate/aircraft_values.zig");
 
 const Problem = problem_mod.Problem;
 const Value = std.json.Value;
@@ -73,6 +77,8 @@ pub const Panel = struct {
     menu_form: form_mod.Form = undefined,
     project_data: ?store.Project = null, // o projeto da sprint aberto (os valores do avião e os perfis dele)
     list_item: ?*const inputs.Input = null, // a lista marcável aberta (por cima do submenu Variáveis)
+    quantity_picker: QuantityPicker = .{}, // a lista de grandezas do avião (uma restrição nova)
+    picker_plane: ?evaluate.Designed = null, // o avião de partida montado uma vez, para a lista das grandezas
     list_names: []const []const u8 = &.{},
     list_marks: [max_list]bool = undefined,
     list_scroll: ui_kit.scroll.ScrollArea = .{},
@@ -292,7 +298,7 @@ pub const Panel = struct {
 
     /// verdadeiro com um submenu ou uma janela de arquivo aberta (a tela de baixo não recebe o clique)
     pub fn modal(panel: *const Panel) bool {
-        return panel.menu != null or panel.list_item != null or panel.picker.open or panel.score_editor.active() or panel.flow_editor.active();
+        return panel.menu != null or panel.list_item != null or panel.quantity_picker.open or panel.picker.open or panel.score_editor.active() or panel.flow_editor.active();
     }
 
     /// a coluna da esquerda; devolve o que se pediu (otimizar, parar)
@@ -354,6 +360,7 @@ pub const Panel = struct {
         }
         if (panel.menu) |part| panel.drawMenu(ui, whole, part);
         if (panel.list_item) |item| panel.drawList(ui, whole, item);
+        if (panel.quantity_picker.draw(ui, whole)) |key| if (panel.problem) |*opened| panel.addPathConstraint(opened, key);
         if (panel.picker.draw(ui, whole)) |path| {
             const what = panel.pending;
             panel.pending = .none;
@@ -774,7 +781,11 @@ pub const Panel = struct {
             }
         }
         for (keys[0..count], 0..) |key, i| {
-            const quantity = registry.quantity(key);
+            // uma grandeza do catálogo (caminho do avião) mostra o nome do catálogo; as do registro, o delas
+            var quantity = registry.quantity(key);
+            if (catalog.find(key)) |entry| if (!registry_has(key)) {
+                quantity = .{ .key = key, .label = widgets.format(&texts[i], "{s} · {s}", .{ entry.component.label(), entry.label }), .unit = entry.unit };
+            };
             const present = findConstraint(opened, key);
             const item: problem_mod.Constraint = if (present) |index| opened.constraints[index] else .{ .key = key, .active = false };
             rows[i] = .{
@@ -786,7 +797,9 @@ pub const Panel = struct {
             };
             row_slices[i] = &rows[i];
         }
-        const area: rl.Rectangle = .{ .x = body.x + form_width + 12, .y = body.y + 4, .width = body.width - form_width - 12, .height = body.height - 4 };
+        // qualquer grandeza do avião vira restrição (o catálogo único)
+        if (dialogs.button(ui, .{ .x = body.x + form_width + 12, .y = body.y + 4, .width = 240, .height = 30 }, "Restringir outra grandeza…")) panel.openQuantityPicker();
+        const area: rl.Rectangle = .{ .x = body.x + form_width + 12, .y = body.y + 42, .width = body.width - form_width - 12, .height = body.height - 42 };
         panel.menu_scroll.content_height = panel.constraint_table.fullHeight(count) + 8;
         const top = panel.menu_scroll.begin(ui, area);
         const edit = panel.constraint_table.draw(ui, area.x, top, area.width - 12, &columns, row_slices[0..count]);
@@ -794,6 +807,26 @@ pub const Panel = struct {
         _ = panel.menu_form.drawOpen(ui);
         if (panel.constraint_table.drawOpen(ui, &columns)) |open_edit| panel.editConstraint(opened, keys[open_edit.row], open_edit);
         if (edit) |made| panel.editConstraint(opened, keys[made.row], made);
+    }
+
+    /// abre a lista das grandezas do avião (montado uma vez, na primeira vez que abre)
+    pub fn openQuantityPicker(panel: *Panel) void {
+        if (panel.picker_plane == null) if (panel.project_data) |project| {
+            panel.picker_plane = evaluate.assemble(std.heap.page_allocator, ui_kit.system.io(), project.root, &.{}) catch null;
+        };
+        const plane = if (panel.picker_plane) |designed| designed.plane else null;
+        panel.quantity_picker.show("Restringir uma grandeza do avião", plane, true);
+    }
+
+    /// uma restrição nova sobre a grandeza `key` do catálogo, ligada, com o valor do avião de partida como limite
+    fn addPathConstraint(panel: *Panel, opened: *Problem, chosen: []const u8) void {
+        const key = panel.memory().dupe(u8, chosen) catch return; // a lista solta a memória dela ao abrir de novo
+        panel.editConstraint(opened, key, .{ .row = 0, .column = 0, .value = .{ .check = true } });
+        const plane = if (panel.picker_plane) |designed| designed.plane else null;
+        const index = findConstraint(opened, key) orelse return;
+        if (plane) |found| if (aircraft_values.lookup(found, key)) |value| if (std.math.isFinite(value)) {
+            opened.constraints[index].value = value;
+        };
     }
 
     /// muda a restrição desta grandeza; uma que o problema ainda não tem entra na lista (marcada)
@@ -809,6 +842,12 @@ pub const Panel = struct {
     }
 
     // ---- Pontuação e Configuração (formulários)
+
+    /// verdadeiro se a grandeza é uma das restrições do registro (as que as etapas do projeto conferem)
+    fn registry_has(key: []const u8) bool {
+        for (registry.quantities) |item| if (std.mem.eql(u8, item.key, key)) return true;
+        return false;
+    }
 
     fn fillScore(panel: *Panel, opened: *const Problem) void {
         panel.menu_groups[0] = .{ .title = "Pontuação" };

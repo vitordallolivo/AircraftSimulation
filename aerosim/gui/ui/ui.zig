@@ -25,6 +25,8 @@ pub const phone = @import("phone.zig");
 pub const pointer = @import("pointer.zig");
 /// o editor de blocos (qualquer biblioteca do `core.blocks`), quase em tela cheia; precisa do núcleo no módulo
 pub const blocks_editor = @import("blocks_editor.zig");
+/// o raygui do mesmo build (para os programas que só importam a interface comum)
+pub const raygui = @import("raygui");
 
 test {
     _ = numbers;

@@ -10,6 +10,8 @@
 const std = @import("std");
 const core = @import("aerosim");
 const evaluate = @import("../evaluate/evaluate.zig");
+const aircraft_values = @import("../evaluate/aircraft_values.zig");
+const catalog = @import("../evaluate/catalog.zig");
 const inputs = @import("../problem/inputs.zig");
 const problem_mod = @import("../problem/problem.zig");
 const design = @import("design");
@@ -230,6 +232,7 @@ pub const Run = struct {
     fly: ?Stage = null, // Voa: procura nas contínuas da busca um ponto que voa (`check_only`: só confere)
     surfaces: ?Stage = null, // Superfícies: procura nas contínuas da busca o ponto de maior nota
     checks: evaluate.Checks = .{},
+    path_limits: []const evaluate.Limit = &.{}, // as restrições do problema sobre números do avião (o catálogo único)
     base_constrained: Value = .null, // o projeto com as restrições do problema
     base_plain: Value = .null, // o projeto só com as restrições dele
     // a busca em andamento: os genes que ela muda e os valores dos outros
@@ -328,6 +331,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     run.base_plain = try design.stages.clone(memory, root); // a rodada não depende do projeto aberto na tela
     run.base_constrained = try design.stages.clone(memory, root);
     try writeConstraints(memory, &run.base_constrained, problem.constraints);
+    run.path_limits = try pathLimits(memory, problem.constraints);
     // sem o bloco Restrições no fluxo (`etapas.restrições` falso), valem só as do projeto
     const stage_params = if (problem.param("etapas")) |value| value else Value.null;
     const own_constraints = !(stage_params == .object and if (stage_params.object.get("restrições")) |flag| flag == .bool and !flag.bool else false);
@@ -614,6 +618,7 @@ fn writeConstraints(memory: std.mem.Allocator, root: *Value, constraints: []cons
     if (!gop.found_existing or gop.value_ptr.* != .object) gop.value_ptr.* = .{ .object = .empty };
     var list = std.json.Array.init(memory);
     for (constraints) |constraint| {
+        if (!inRegistry(constraint.key)) continue; // as do catálogo único a rodada confere (`pathLimits`)
         var object: std.json.ObjectMap = .empty;
         try object.put(memory, "key", .{ .string = constraint.key });
         try object.put(memory, "op", .{ .string = constraint.comparison.symbol() });
@@ -623,6 +628,33 @@ fn writeConstraints(memory: std.mem.Allocator, root: *Value, constraints: []cons
         try list.append(.{ .object = object });
     }
     try gop.value_ptr.object.put(memory, "constraints", .{ .array = list });
+}
+
+/// verdadeiro se a grandeza é uma das restrições que as etapas do projeto conferem
+fn inRegistry(key: []const u8) bool {
+    for (design.registry.quantities) |item| if (std.mem.eql(u8, item.key, key)) return true;
+    return false;
+}
+
+/// as restrições ligadas sobre números do avião (os caminhos do catálogo único, fora do registro)
+fn pathLimits(memory: std.mem.Allocator, constraints: []const problem_mod.Constraint) ![]const evaluate.Limit {
+    var limits: std.ArrayList(evaluate.Limit) = .empty;
+    for (constraints) |constraint| {
+        if (!constraint.active or inRegistry(constraint.key) or !aircraft_values.valid(constraint.key)) continue;
+        const entry = catalog.find(constraint.key);
+        try limits.append(memory, .{
+            .path = try memory.dupe(u8, constraint.key),
+            .comparison = switch (constraint.comparison) {
+                .at_most => .at_most,
+                .at_least => .at_least,
+                .equal => .equal,
+            },
+            .value = constraint.value,
+            .tolerance = constraint.tolerance,
+            .label = if (entry) |found| found.label else "",
+        });
+    }
+    return limits.items;
 }
 
 fn textOf(object: Value, name: []const u8, default: []const u8) []const u8 {
@@ -727,6 +759,7 @@ pub fn execute(run: *Run, io: std.Io) void {
         run.fly = phase.fly;
         run.surfaces = phase.surfaces;
         run.checks = phase.checks;
+        run.checks.limits = if (phase.constraints) run.path_limits else &.{};
         run.active_count = 0;
         for (0..run.gene_count) |j| if (phase.active[j]) {
             run.active[run.active_count] = j;
@@ -1619,6 +1652,38 @@ test "uma volta repete a busca: para 3 vezes, com outra semente e o melhor aviã
     // a primeira geração de cada volta começa com o melhor de antes
     const first_best = run.best(4).?;
     try std.testing.expectEqual(run.values[first_best][0], run.values[4][0]);
+}
+
+test "uma restrição do catálogo (um número do avião) reprova quem passa do limite" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    // a envergadura montada tem de ser no máximo 1 m: nenhum avião da faixa cumpre
+    var constraints = [_]problem_mod.Constraint{.{ .key = "built.wing.span", .comparison = .at_most, .value = 1.0 }};
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"}}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .constraints = &constraints, .scoring = "MTOW", .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    try std.testing.expectEqual(@as(usize, 1), run.path_limits.len);
+    run.checks.limits = run.path_limits;
+    var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer scratch.deinit();
+    const graded = grade(run, io, &.{2.0}, scratch.allocator());
+    try std.testing.expect(!graded.ok);
+    try std.testing.expect(std.mem.indexOf(u8, graded.why, "envergadura ≤ 1.000") != null);
 }
 
 test "condição da busca: uma ou duas comparações, juntas por e, ou, e não" {
