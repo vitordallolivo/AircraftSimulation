@@ -206,7 +206,15 @@ pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []cons
         };
         if (checks.takeoff_6dof and result.ok) {
             // o MTOW passa a ser o que decola no 6GDL (no máximo o da pista)
-            const mass = if (checks.takeoff_simple) |simple| simpleMtow(&plane.plane, result.empty, result.mtow, simple) else try sixDofMtow(&plane.plane, result.empty, result.mtow, checks.takeoff_steps);
+            // o acionamento como variável do problema (fração da pista, como o AtivaProfundor do MDO da equipe)
+            var chosen = checks.takeoff_simple;
+            if (chosen) |*simple| {
+                const fraction = store.number(designed.project.section("power_draft"), "acionamento", 0);
+                if (fraction > 0) simple.trigger = fraction * plane.plane.airfield.x_warning;
+                const degrees = store.number(designed.project.section("power_draft"), "deflexao_decolagem", 0);
+                if (degrees > 0) simple.deflection = degrees;
+            }
+            const mass = if (chosen) |simple| simpleMtow(&plane.plane, result.empty, result.mtow, simple) else try sixDofMtow(&plane.plane, result.empty, result.mtow, checks.takeoff_steps);
             if (std.math.isNan(mass)) {
                 result.ok = false;
                 result.violation += 1;
@@ -252,11 +260,14 @@ const default_trigger_fraction = 0.1;
 pub const SimpleTakeoff = struct {
     trigger: f64 = 0, // onde o profundor é acionado (m); 0 = a 10 % do x_warning
     iterations: usize = 20, // passos da bisseção da massa
+    deflection: f64 = 10, // o profundor vai para esta deflexão cabrando (graus) no acionamento e fica lá
 };
 
 /// o MTOW pela decolagem simplificada: a maior massa cuja corrida até passar a altura do obstáculo (z_warning) cabe
 /// no x_warning, por bisseção entre o peso vazio e o dobro do MTOW da pista. O piloto é calibrado uma vez, no MTOW da
-/// pista, e cada massa é uma simulação só; NaN se nem vazio decola
+/// pista, e cada massa é uma simulação só. Como no MDO da equipe: o profundor vai para `deflection` no acionamento
+/// e a decolagem passa quando o avião cruza a altura do obstáculo dentro da pista, sem olhar o voo depois. NaN se
+/// nem vazio decola
 fn simpleMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway_mtow: f64, simple: SimpleTakeoff) f64 {
     if (!(runway_mtow > 0) or !(empty > 0)) return std.math.nan(f64);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -271,23 +282,25 @@ fn simpleMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway
     _ = aircraft_model.params.calibrate(plane, calibrated, &diagnosis) catch return std.math.nan(f64);
     const takeoff_opt = manager.takeoff_opt;
     var takeoffs = takeoff_opt.Takeoffs.init(memory, plane, calibrated.p.ap, plane.airfield.x_warning, plane.airfield.z_warning, 0.01, &diagnosis) catch return std.math.nan(f64);
+    takeoffs.settings.flight_after = false;
+    const deflection = -@min(@abs(simple.deflection), takeoffs.deflection_max);
     const trigger: ?f64 = if (takeoffs.control == null) null else if (simple.trigger > 0) simple.trigger else default_trigger_fraction * plane.airfield.x_warning;
     const base = takeoffs.instance.p;
     const Flyer = struct {
-        fn passes(flyer: *takeoff_opt.Takeoffs, start: core.types.Params, at: ?f64, mass: f64) bool {
+        fn passes(flyer: *takeoff_opt.Takeoffs, start: core.types.Params, at: ?f64, deflection_up: f64, mass: f64) bool {
             flyer.instance.p = start;
             setMass(&flyer.instance.p, mass);
             core.runner.configure(flyer.instance) catch return false;
             flyer.takeoff = flyer.instance.p.takeoff;
-            const result = flyer.evaluate(at, -flyer.deflection_max, null) catch return false;
+            const result = flyer.evaluate(at, deflection_up, null) catch return false;
             return result.ok;
         }
     };
-    if (!Flyer.passes(&takeoffs, base, trigger, empty)) return std.math.nan(f64);
+    if (!Flyer.passes(&takeoffs, base, trigger, deflection, empty)) return std.math.nan(f64);
     var bisection: core.optim.scalar.Bisection = .{ .low = empty, .high = @max(2 * runway_mtow, empty + 1) };
     for (0..simple.iterations) |_| {
         const middle = bisection.middle();
-        bisection.move(middle, if (Flyer.passes(&takeoffs, base, trigger, middle)) .raise else .lower);
+        bisection.move(middle, if (Flyer.passes(&takeoffs, base, trigger, deflection, middle)) .raise else .lower);
     }
     return bisection.low;
 }
@@ -408,7 +421,6 @@ pub fn flight(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const A
         const needed = result.tail_lift_needed;
         if (!(low <= needed and needed <= high)) try terms.add(@min(@abs(needed - low), @abs(needed - high)) / @max(high - low, 0.1), "EH estola no C_L,max", .{});
     }
-    if (!assembled.battery_fits) try terms.add(assembled.ballast / 0.05, "precisa de {d:.2} kg de lastro de equilíbrio", .{assembled.ballast});
     const margin_min = store.number(set_params, "sm_min", 5);
     if (assembled.margin < margin_min) try terms.add((margin_min - assembled.margin) / 5, "margem estática {d:.1} % < {d} %", .{ assembled.margin, margin_min });
     if (assembled.payload_moved and assembled.margin_empty < margin_min) try terms.add((margin_min - assembled.margin_empty) / 5, "sem a carga paga a margem estática cai para {d:.1} %", .{assembled.margin_empty});

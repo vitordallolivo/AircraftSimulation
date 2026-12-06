@@ -96,6 +96,7 @@ const kinds = [_]blocks.Kind{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
         .{ .name = "acionamento", .label = "acionamento do profundor (m; 0 = 10 % do x_warning)", .default = "0" },
         .{ .name = "iteracoes", .label = "iterações da massa (simplificada)", .default = "20" },
+        .{ .name = "deflexao", .label = "deflexão do profundor no acionamento (graus, simplificada)", .default = "10" },
     } },
     .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas na aba Restrições das Variáveis (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },
     .{ .id = "nota", .label = "Nota", .group = "Nota", .inputs = &.{"avião"}, .outputs = &.{"nota"}, .requires = &.{"avião montado"}, .help = "A nota de cada avião: um objetivo simples ou a pontuação de um regulamento (a do menu Pontuação).", .params = &.{
@@ -267,6 +268,7 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
             try graph.setParam(previous, "metodo", summary.methodLabel(&summary.takeoff_methods, takeoff));
             try graph.setParam(previous, "acionamento", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "acionamento", 0)}));
             try graph.setParam(previous, "iteracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "iterações_massa", 20)}));
+            try graph.setParam(previous, "deflexao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "deflexão_decolagem", 10)}));
         }
     }
     if (branch.constraints) previous = try Chain.next(graph, previous, "restricoes", &x, &y);
@@ -684,6 +686,7 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     if (find(graph, "decolagem")) |node| {
         try put(memory, problem, "etapas", "acionamento", .{ .float = @max(parsed(graph.getParam(node, "acionamento") orelse "0", 0), 0) });
         try put(memory, problem, "etapas", "iterações_massa", whole(graph.getParam(node, "iteracoes") orelse "20", 20));
+        try put(memory, problem, "etapas", "deflexão_decolagem", .{ .float = @abs(parsed(graph.getParam(node, "deflexao") orelse "10", 10)) });
     }
     try put(memory, problem, "etapas", "restrições", .{ .bool = first.constraints != null });
 

@@ -48,6 +48,7 @@ pub const Settings = struct {
     hold_count: usize = 2,
     grid_reach: f64 = 0.95, // a grade de acionamento vai de 0 até esta fração do x_warning
     refine_steps: usize = 5, // passos da seção áurea que refina o acionamento em volta do melhor
+    flight_after: bool = true, // voa 4 s depois de decolar e reprova se descer abaixo do obstáculo
     stall_ratio: f64 = 1.0, // C_L/C_Lmax (a superfície mais carregada) que reprova a decolagem
 
     pub const max_levels = 12;
@@ -253,7 +254,7 @@ pub const Takeoffs = struct {
         // a corrida até decolar e mais 4 s de voo
         const run = try runner.fly(instance, .{ .takeoff = true }, takeoffs.memory, &takeoffs.log);
         var status = Status.of(run.status);
-        if (status == .completed) {
+        if (status == .completed and takeoffs.settings.flight_after) {
             const rest = if (takeoffs.log.items.len > 0) takeoffs.log.items[0].h else 0;
             const start = takeoffs.log.items.len;
             const after = try runner.fly(instance, .{ .time = instance.r.t + 4 }, takeoffs.memory, &takeoffs.log);

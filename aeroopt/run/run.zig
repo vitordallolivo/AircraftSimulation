@@ -290,7 +290,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     const stability = if (problem.param("estabilidade")) |value| value else Value.null;
     const takeoff = textOf(stages, "decolagem", summary.takeoff_default);
     run.checks = .{ .takeoff_6dof = std.mem.eql(u8, takeoff, "6gdl") or std.mem.eql(u8, takeoff, "6gdl_simples") };
-    if (std.mem.eql(u8, takeoff, "6gdl_simples")) run.checks.takeoff_simple = .{ .trigger = number(stages, "acionamento", 0), .iterations = @intCast(std.math.clamp(integer(stages, "iterações_massa", 20), 1, 60)) };
+    if (std.mem.eql(u8, takeoff, "6gdl_simples")) run.checks.takeoff_simple = .{ .trigger = number(stages, "acionamento", 0), .iterations = @intCast(std.math.clamp(integer(stages, "iterações_massa", 20), 1, 60)), .deflection = number(stages, "deflexão_decolagem", 10) };
     const geometry = if (problem.param("geometria")) |value| value else Value.null;
     if (geometry == .object) if (geometry.object.get("ligada")) |on| if (on == .bool and on.bool) {
         const one_piece = if (geometry.object.get("uma_peça")) |flag| flag == .bool and flag.bool else false;
