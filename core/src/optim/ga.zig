@@ -31,6 +31,10 @@
 //!   elite       sem repetidos (dois iguais ocupam uma vaga só)
 //!   tabu        o filho igual a um avião que já falhou (ou a outro filho da mesma geração) é mutado de novo
 //!   início      hipercubo latino (cada variável varrida de ponta a ponta) no lugar do sorteio puro
+//!   ilhas       a população dividida em subpopulações com semente própria; a cada `migration_every` gerações o
+//!               melhor de cada ilha vai para a seguinte (em anel)
+//!   imigrantes  uma fração de cada geração nasce sorteada, sem pais (pode ser um avião nada parecido com os irmãos)
+//!   recomeço    depois de `restart_after` gerações sem melhorar, só a elite fica e o resto é sorteado de novo
 const std = @import("std");
 const sampling = @import("sampling.zig");
 
@@ -108,6 +112,11 @@ pub const Options = struct {
     tabu_on: bool = false, // filho igual a um tabu ou a outro filho é mutado de novo
     tabu_tries: usize = 8, // tentativas de mutar de novo
     latin_start: bool = false, // a primeira geração por hipercubo latino
+    islands: usize = 1, // subpopulações que evoluem separadas (modelo de ilhas); 1 = uma população só
+    migration_every: usize = 5, // a cada tantas gerações o melhor de cada ilha vai para a seguinte (em anel)
+    immigrants: f64 = 0, // fração de cada ilha que nasce sorteada, sem pais
+    restart_after: usize = 0, // > 0: depois de tantas gerações sem melhorar, fica só a elite e o resto é sorteado
+    stalled: usize = 0, // gerações sem melhorar até agora (quem chama conta)
 };
 
 /// a distância de dois indivíduos, gene a gene, em frações da faixa (lista: 1 se a opção é outra)
@@ -211,8 +220,52 @@ fn strengthOf(cfg: *const GaCfg, options: Options, genes: []const f64) Strength 
     return strength;
 }
 
-/// a geração seguinte com as opções (`Options{}` = `next`)
+/// a geração seguinte com as opções (`Options{}` = `next`). Com ilhas, imigrantes ou recomeço, cada ilha faz a sua
+/// geração sozinha (semente própria) e depois vêm a migração, os imigrantes e o recomeço (Whitley, Rana e Heckendorn,
+/// "The island model genetic algorithm", 1999; Cobb e Grefenstette, "Genetic algorithms for tracking changing
+/// environments", 1993, para os imigrantes; a conferir nos PDFs)
 pub fn nextWith(cfg: *const GaCfg, options: Options, genes: []const f64, fit: []const f64, out: []f64) void {
+    const pop_size: usize = @intCast(cfg.pop);
+    const restarting = options.restart_after > 0 and options.stalled >= options.restart_after;
+    const island_count = std.math.clamp(options.islands, 1, @max(pop_size / 4, 1));
+    if (island_count == 1 and !(options.immigrants > 0) and !restarting) return nextIsland(cfg, options, genes, fit, out);
+    const gene_count: usize = @intCast(cfg.n_genes);
+    var prng = rng(cfg);
+    const random = prng.random();
+    const size = pop_size / island_count;
+    var bests: [max_pop]usize = undefined;
+    for (0..island_count) |k| {
+        const first = k * size;
+        const count = if (k + 1 == island_count) pop_size - first else size;
+        var island = cfg.*;
+        island.pop = @intCast(count);
+        island.elite = @intCast(@min(@as(usize, @intCast(@max(cfg.elite, 0))), count -| 1));
+        island.seed = cfg.seed +% @as(i32, @intCast(k)) *% 7919;
+        nextIsland(&island, options, genes[first * gene_count .. (first + count) * gene_count], fit[first .. first + count], out[first * gene_count .. (first + count) * gene_count]);
+        var best = first;
+        for (first..first + count) |i| if (better(fit, i, best)) {
+            best = i;
+        };
+        bests[k] = best;
+        const elite: usize = @intCast(island.elite);
+        // recomeço: só a elite fica, o resto é sorteado de novo
+        // imigrantes: as últimas vagas da ilha nascem sorteadas
+        const fresh = if (restarting) count - elite else @min(@as(usize, @intFromFloat(@round(options.immigrants * @as(f64, @floatFromInt(count))))), count - elite);
+        for (first + count - fresh..first + count) |i| {
+            for (0..gene_count) |j| out[i * gene_count + j] = randomGene(cfg, random, j);
+        }
+    }
+    // migração em anel: o melhor da ilha k entra na última vaga da ilha k + 1
+    const every = @max(options.migration_every, 1);
+    if (island_count > 1 and @as(usize, @intCast(@max(cfg.generation, 0))) % every == 0) for (0..island_count) |k| {
+        const target = (k + 1) % island_count;
+        const last = if (target + 1 == island_count) pop_size - 1 else (target + 1) * size - 1;
+        @memcpy(out[last * gene_count .. (last + 1) * gene_count], genes[bests[k] * gene_count .. (bests[k] + 1) * gene_count]);
+    };
+}
+
+/// a geração seguinte de uma população só (uma ilha)
+fn nextIsland(cfg: *const GaCfg, options: Options, genes: []const f64, fit: []const f64, out: []f64) void {
     var prng = rng(cfg);
     const random = prng.random();
     const gene_count: usize = @intCast(cfg.n_genes);
@@ -483,7 +536,9 @@ fn bestAfter(benchmark: Benchmark, options: Options, base: GaCfg, generations: u
     var failed_rows: usize = 0;
     initWith(&cfg, options, genes[0 .. pop_size * gene_count]);
     var best = -std.math.inf(f64);
+    var stalled: usize = 0;
     for (0..generations) |generation| {
+        const before = best;
         for (0..pop_size) |i| {
             const row = genes[i * gene_count .. (i + 1) * gene_count];
             fit[i] = benchmark.score(row);
@@ -496,6 +551,9 @@ fn bestAfter(benchmark: Benchmark, options: Options, base: GaCfg, generations: u
         var with = options;
         with.total_generations = generations;
         if (options.tabu_on) with.tabu = failed[0 .. failed_rows * gene_count];
+        stalled = if (best > before) 0 else stalled + 1;
+        with.stalled = stalled;
+        if (options.restart_after > 0 and stalled >= options.restart_after) stalled = 0;
         nextWith(&cfg, with, genes[0 .. pop_size * gene_count], fit[0..pop_size], out[0 .. pop_size * gene_count]);
         @memcpy(genes[0 .. pop_size * gene_count], out[0 .. pop_size * gene_count]);
     }
@@ -547,4 +605,25 @@ test "a diversidade é 1 numa população sorteada e 0 com todos iguais" {
     try std.testing.expectApproxEqAbs(@as(f64, 1), diversity(&cfg, &genes), 0.05);
     for (1..200) |i| @memcpy(genes[i * 4 .. i * 4 + 4], genes[0..4]);
     try std.testing.expectEqual(@as(f64, 0), diversity(&cfg, &genes));
+}
+
+test "sair do vale: ilhas, imigrantes e recomeço contra a especializada" {
+    // 32 aviões × 80 gerações, média da melhor nota em 60 sementes na rastrigin (o máximo é 0). Nas funções de teste
+    // a especializada já não fica presa (a mutação guiada pela diversidade faz esse papel), e dividir a população
+    // custa avaliações: por isso as três ficam desligadas no padrão e são opções do bloco Busca.
+    //   especializada −0,678   2 ilhas −0,998   10 % imigrantes −1,135   recomeço em 6 −0,802   as três −1,439
+    const seeds = 60;
+    var variants: [5]Options = @splat(specialized);
+    variants[1].islands = 2;
+    variants[2].immigrants = 0.1;
+    variants[3].restart_after = 6;
+    variants[4].islands = 2;
+    variants[4].immigrants = 0.1;
+    variants[4].restart_after = 6;
+    const expected = [_]f64{ -0.678, -0.998, -1.135, -0.802, -1.439 };
+    for (variants, expected) |options, number| {
+        var sum: f64 = 0;
+        for (0..seeds) |seed| sum += bestAfter(.rastrigin, options, .{ .pop = 32, .elite = 2, .p_mut = specialized_p_mut }, 80, @intCast(seed + 1));
+        try std.testing.expectApproxEqAbs(number, sum / seeds, 1e-3);
+    }
 }

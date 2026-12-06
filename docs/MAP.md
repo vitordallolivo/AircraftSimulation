@@ -208,8 +208,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Error:11`
   fn `check:22`, `run:114`, `runMany:150`
 - `core/src/optim/ga.zig` — Gerações de aviões: o algoritmo genético que escolhe as configurações do aeroopt no lugar de varrer todas as
-  tipos `GaCfg:40`, `Selection:66`, `Crossover:68`, `Mutation:70`, `DiversityCurve:72`, `Options:92`
-  fn `diversity:139`, `initWith:153`, `init:170`, `next:187`, `nextWith:215`
+  tipos `GaCfg:44`, `Selection:70`, `Crossover:72`, `Mutation:74`, `DiversityCurve:76`, `Options:96`
+  fn `diversity:148`, `initWith:162`, `init:179`, `next:196`, `nextWith:227`
 - `core/src/optim/guided.zig` — Busca guiada pela falha: as peças que deixam o otimizador usar o MOTIVO de um avião não voar, e não só o quanto
   fn `repairStep:50`, `epsLevel:76`, `epsWorse:83`, `stagedViolation:96`, `banditInit:114`, `banditPick:131`, `banditUpdate:150`, `normative:193`, `lemBox:212`, `boxSample:253`
 - `core/src/optim/localfit.zig` — Modelo local por mínimos quadrados ponderados: a partir de pontos já avaliados em volta de um ponto x₀, a
@@ -722,8 +722,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Component:13`, `Entry:51`, `Listed:223`
   fn `find:195`, `componentOf:201`, `textOf:226`, `list:234`, `keysAndTexts:272`
 - `aeroopt/evaluate/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
-  tipos `Assignment:20`, `Point:23`, `Designed:98`, `Checks:164`, `Limit:174`, `SimpleTakeoff:300`, `Flight:424`
-  fn `assign:40`, `applyCategory:59`, `assemble:110`, `point:204`, `pointWith:209`, `flight:432`
+  tipos `Assignment:20`, `Point:23`, `Designed:98`, `Checks:164`, `Limit:174`, `SimpleTakeoff:305`, `Flight:442`
+  fn `assign:40`, `applyCategory:59`, `assemble:110`, `point:204`, `pointWith:209`, `flight:450`
 - `aeroopt/evaluate/geometry_check.zig` — A geometria de um avião montado antes da nota: se as peças cabem juntas. O avião vira uma cena de caixas, discos
   tipos `Settings:17`, `Outcome:25`
   fn `sceneOf:57`, `check:115`
@@ -731,8 +731,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/flow/**
 
 - `aeroopt/flow/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:472`
-  fn `fromProblem:332`, `check:649`, `toProblem:756`, `planeTags:908`, `writeSummary:952`
+  tipos `Fault:480`
+  fn `fromProblem:340`, `check:657`, `toProblem:764`, `planeTags:920`, `writeSummary:964`
 
 **aeroopt/gui/**
 
@@ -781,8 +781,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `RunFolder:48`
   fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:40`, `Loop:62`, `Outcome:76`, `Condition:89`, `Part:153`, `Stage:165`, `Gene:182`, `Method:193`, `Run:209`, `Graded:1042`, `Reasons:1349`
-  fn `prepare:328`, `additionsOf:649`, `execute:753`, `phaseMeasures:831`, `quantitiesOf:1052`, `grade:1073`, `gradeWith:1078`, `sameValues:1317`, `assignments:1326`, `assignmentsOf:1331`, `reasonName:1364`, `reasons:1395`
+  tipos `Phase:40`, `Loop:62`, `Outcome:76`, `Condition:89`, `Part:153`, `Stage:165`, `Gene:182`, `Method:193`, `Run:209`, `Graded:1053`, `Reasons:1370`
+  fn `prepare:328`, `additionsOf:649`, `execute:757`, `phaseMeasures:835`, `quantitiesOf:1063`, `grade:1084`, `gradeWith:1089`, `sameValues:1338`, `assignments:1347`, `assignmentsOf:1352`, `reasonName:1385`, `reasons:1416`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

@@ -732,6 +732,10 @@ fn readGeneticOptions(run: *Run, stages: Value) void {
     options.unique_elite = !std.mem.eql(u8, textOf(stages, "ga_elite_única", "sim"), "não");
     options.tabu_on = !std.mem.eql(u8, textOf(stages, "ga_tabu", "sim"), "não");
     options.latin_start = !std.mem.eql(u8, textOf(stages, "ga_latino", "sim"), "não");
+    options.islands = std.math.clamp(integer(stages, "ga_ilhas", 1), 1, 16);
+    options.migration_every = std.math.clamp(integer(stages, "ga_migração", 5), 1, 1000);
+    options.immigrants = std.math.clamp(number(stages, "ga_imigrantes", 0) / 100, 0, 0.9);
+    options.restart_after = std.math.clamp(integer(stages, "ga_recomeço", 0), 0, 1000);
     run.ga_options = options;
     run.ga_p_mut = std.math.clamp(number(stages, "ga_p_mut", 100 * genetic.specialized_p_mut) / 100, 0, 1);
     run.ga_sigma = number(stages, "ga_sigma", 0.1);
@@ -985,9 +989,11 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     defer if (failed.len > 0) std.heap.page_allocator.free(failed);
     var failed_rows: usize = 0;
     var best_so_far = std.math.nan(f64);
+    var stalled: usize = 0; // gerações sem a melhor nota subir (para o recomeço)
     for (0..run.generations) |generation| {
         const first = run.evaluated.load(.acquire);
         if (first + population > max_evaluations or run.stop.load(.acquire)) break;
+        const before = best_so_far;
         for (0..population) |k| writeRow(run, first + k, genes[k * gene_count .. (k + 1) * gene_count], generation);
         evaluateBatch(run, io, first, population);
         const done = run.evaluated.load(.acquire);
@@ -1003,6 +1009,9 @@ fn executeGenetic(run: *Run, io: std.Io) void {
         var options = run.ga_options;
         options.total_generations = run.generations;
         if (options.tabu_on) options.tabu = failed[0 .. failed_rows * gene_count];
+        stalled = if (best_so_far > before or (std.math.isNan(before) and !std.math.isNan(best_so_far))) 0 else stalled + 1;
+        options.stalled = stalled;
+        if (options.restart_after > 0 and stalled >= options.restart_after) stalled = 0;
         genetic.nextWith(&config, options, genes[0 .. population * gene_count], fitness[0..population], children[0 .. population * gene_count]);
         @memcpy(genes[0 .. population * gene_count], children[0 .. population * gene_count]);
     }

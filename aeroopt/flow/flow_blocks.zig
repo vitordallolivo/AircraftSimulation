@@ -73,6 +73,10 @@ const kinds = [_]blocks.Kind{
         .{ .name = "ga_eta_sbx", .label = "genético: espalhamento do SBX (η; maior = mais perto dos pais)", .default = "15" },
         .{ .name = "ga_eta_mutacao", .label = "genético: espalhamento da polinomial (η; maior = passo menor)", .default = "20" },
         .{ .name = "ga_sigma", .label = "genético: passo da gaussiana (fração da faixa)", .default = "0.1" },
+        .{ .name = "ga_ilhas", .label = "genético: ilhas (populações separadas)", .default = "1" },
+        .{ .name = "ga_migracao", .label = "genético: migração entre ilhas a cada (gerações)", .default = "5" },
+        .{ .name = "ga_imigrantes", .label = "genético: imigrantes sorteados por geração (%)", .default = "0" },
+        .{ .name = "ga_recomeco", .label = "genético: recomeça depois de tantas gerações sem melhorar (0 = não)", .default = "0" },
     } },
     .{ .id = "condicao", .label = "Se … (condição da busca)", .group = "Busca", .inputs = &.{"melhor avião"}, .outputs = &.{ "sim", "não" }, .help = "Ligue na Maior nota de uma Busca. Depois de cada geração dela, confere a condição (contada só dentro dessa Busca): verdadeira, a Busca para e a rodada segue pela Busca ligada no \"sim\"; se a Busca roda todas as gerações sem a condição ficar verdadeira, segue pela ligada no \"não\". Uma saída sem nada ligado termina a rodada. Serve para trocar de método, de variáveis ou de etapas no meio da rodada (ex.: depois de 64 aviões, se nenhum fecha, passa para uma Busca só com a cauda).", .params = &.{
         .{ .name = "medida", .label = "se", .kind = .choice, .choices = labelsOf(&summary.condition_measures), .default = summary.condition_measures[0].label },
@@ -210,6 +214,10 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     try graph.setParam(search, "ga_eta_sbx", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_sbx", 15)}));
     try graph.setParam(search, "ga_eta_mutacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_mutação", 20)}));
     try graph.setParam(search, "ga_sigma", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_sigma", 0.1)}));
+    try graph.setParam(search, "ga_ilhas", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_ilhas", 1)}));
+    try graph.setParam(search, "ga_migracao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_migração", 5)}));
+    try graph.setParam(search, "ga_imigrantes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_imigrantes", 0)}));
+    try graph.setParam(search, "ga_recomeco", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_recomeço", 0)}));
     if (partida) |from| try graph.connect(from.from, from.from_port, search, 0);
     var row: f32 = top;
     for (variables) |variable| {
@@ -804,6 +812,10 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try put(memory, problem, "etapas", "ga_eta_sbx", .{ .float = parsed(graph.getParam(search, "ga_eta_sbx") orelse "15", 15) });
     try put(memory, problem, "etapas", "ga_eta_mutação", .{ .float = parsed(graph.getParam(search, "ga_eta_mutacao") orelse "20", 20) });
     try put(memory, problem, "etapas", "ga_sigma", .{ .float = parsed(graph.getParam(search, "ga_sigma") orelse "0.1", 0.1) });
+    try put(memory, problem, "etapas", "ga_ilhas", .{ .float = parsed(graph.getParam(search, "ga_ilhas") orelse "1", 1) });
+    try put(memory, problem, "etapas", "ga_migração", .{ .float = parsed(graph.getParam(search, "ga_migracao") orelse "5", 5) });
+    try put(memory, problem, "etapas", "ga_imigrantes", .{ .float = parsed(graph.getParam(search, "ga_imigrantes") orelse "0", 0) });
+    try put(memory, problem, "etapas", "ga_recomeço", .{ .float = parsed(graph.getParam(search, "ga_recomeco") orelse "0", 0) });
 
     // as etapas da primeira Busca: sem o bloco no ramo dela, desligada
     var first_stages: std.json.ObjectMap = .empty;
