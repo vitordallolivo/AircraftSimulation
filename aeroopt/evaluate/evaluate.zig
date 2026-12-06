@@ -260,7 +260,12 @@ pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []cons
                 result.violation += 1;
                 if (why.items.len > 0) try why.appendSlice(memory, "; ");
                 try why.appendSlice(memory, "não decola no 6GDL");
-            } else result.mtow = mass;
+            } else {
+                result.mtow = mass;
+                // o MTOW do 6GDL é a massa que passa a altura do obstáculo dentro do x_warning: essa é a corrida que
+                // vale na nota (a corrida da conta da pista era de outro MTOW e reprovava avião que decola)
+                result.takeoff_run = plane.plane.airfield.x_warning;
+            }
         }
     };
     result.why = why.items;
