@@ -712,10 +712,10 @@ pub const Panel = struct {
         const stability = section_of(opened, "estabilidade");
         panel.menu_groups[0] = .{ .title = "Geometria (o avião cabe e gira na decolagem)" };
         panel.menu_groups[1] = .{ .title = "Estabilidade (modelo linear do núcleo)" };
-        panel.menu_fields[0] = .{ .label = "conferir a geometria", .group = 0, .kind = .toggle, .checked = boolean(geometry, "ligada", true) };
+        panel.menu_fields[0] = .{ .label = "conferir a geometria", .group = 0, .kind = .toggle, .checked = boolean(geometry, "ligada", false) };
         panel.menu_fields[1] = .{ .label = "rotação na decolagem", .unit = "°", .group = 0, .number = number(geometry, "rotação", 12), .minimum = 0, .maximum = 30 };
-        panel.menu_fields[2] = .{ .label = "folga", .unit = "%", .group = 0, .number = 100 * number(geometry, "folga", 0), .minimum = 0, .maximum = 50 };
-        panel.menu_fields[3] = .{ .label = "folga da hélice", .unit = "%", .group = 0, .number = 100 * number(geometry, "folga_hélice", 0.02), .minimum = 0, .maximum = 50 };
+        panel.menu_fields[2] = .{ .label = "folga das peças ao chão, da envergadura", .unit = "%", .group = 0, .number = 100 * number(geometry, "folga", 0), .minimum = 0, .maximum = 50 };
+        panel.menu_fields[3] = .{ .label = "folga da hélice ao chão, do diâmetro", .unit = "%", .group = 0, .number = 100 * number(geometry, "folga_hélice", 0.02), .minimum = 0, .maximum = 50 };
         panel.menu_fields[4] = .{ .label = "uma peça só", .group = 0, .kind = .toggle, .checked = boolean(geometry, "uma_peça", false) };
         panel.menu_fields[5] = .{ .label = "conferir a estabilidade", .group = 1, .kind = .toggle, .checked = boolean(stability, "ligada", false) };
         panel.menu_fields[6] = .{ .label = "até o nível", .group = 1, .number = number(stability, "nível", 2), .minimum = 1, .maximum = 3 };
@@ -819,15 +819,27 @@ pub const Panel = struct {
         opened.scoring = panel.memory().dupe(u8, key) catch opened.scoring;
     }
 
+    /// as categorias são as configurações das asas do projeto (a tabela de Projetar e as guardadas lá): a busca
+    /// experimenta cada uma marcada. Um nome antigo que o arquivo tem (monoplano, asa alta...) aparece para desmarcar
     fn fillCategories(panel: *Panel, opened: *const Problem) void {
-        panel.menu_groups[0] = .{ .title = "Categorias" };
+        panel.menu_groups[0] = .{ .title = "As configurações das asas (de Projetar) que a busca experimenta" };
+        const no_names: []const []const u8 = &.{};
+        const names = link.configurationNames(panel.memory(), panel.projectPointer()) catch no_names;
         var count: usize = 0;
-        for (categories ++ legacy_categories, 0..) |name, i| {
-            const marked = hasCategory(opened, name);
-            if (i >= categories.len and !marked) continue; // nome antigo: só se o arquivo tiver
+        for (names) |name| {
+            if (count == panel.menu_fields.len) break;
             panel.menu_keys[count] = name;
-            panel.menu_fields[count] = .{ .label = "", .group = 0, .kind = .toggle, .checked = marked };
-            panel.menu_fields[count].label = categoryLabel(name);
+            panel.menu_fields[count] = .{ .label = panel.memory().dupeZ(u8, name) catch "?", .group = 0, .kind = .toggle, .checked = hasCategory(opened, name) };
+            count += 1;
+        }
+        for (categories ++ legacy_categories) |name| {
+            if (count == panel.menu_fields.len) break;
+            const listed = for (names) |known| {
+                if (std.mem.eql(u8, known, name)) break true;
+            } else false;
+            if (listed or !hasCategory(opened, name)) continue;
+            panel.menu_keys[count] = name;
+            panel.menu_fields[count] = .{ .label = categoryLabel(name), .group = 0, .kind = .toggle, .checked = true, .help = "nome antigo: não é uma configuração do projeto" };
             count += 1;
         }
         panel.menu_form = .{ .groups = panel.menu_groups[0..1], .fields = panel.menu_fields[0..count] };

@@ -251,6 +251,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         clipToModules(&run.genes[run.gene_count], run.scoring.modules);
         run.gene_count += 1;
     }
+    try addCategoryGene(run, memory, problem, lists);
     if (run.gene_count == 0) return error.NoFreeVariable;
     const stages = if (problem.param("etapas")) |value| value else Value.null;
     run.population = std.math.clamp(integer(stages, "população", 16), 4, genetic.max_pop);
@@ -281,6 +282,11 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     run.surfaces = stageOf(textOf(stages, "superfícies", "coordenadas"), budget);
     const stability = if (problem.param("estabilidade")) |value| value else Value.null;
     run.checks = .{ .takeoff_6dof = std.mem.eql(u8, textOf(stages, "decolagem", "6gdl"), "6gdl") };
+    const geometry = if (problem.param("geometria")) |value| value else Value.null;
+    if (geometry == .object) if (geometry.object.get("ligada")) |on| if (on == .bool and on.bool) {
+        const one_piece = if (geometry.object.get("uma_peça")) |flag| flag == .bool and flag.bool else false;
+        run.checks.geometry = .{ .rotation = number(geometry, "rotação", 12), .clearance = number(geometry, "folga", 0), .prop_clearance = number(geometry, "folga_hélice", 0.02), .one_piece = one_piece };
+    };
     if (stability == .object) if (stability.object.get("ligada")) |on| if (on == .bool and on.bool) {
         run.checks.stability_level = @intCast(std.math.clamp(integer(stability, "nível", 2), 1, 4));
     };
@@ -373,6 +379,28 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
     }
     run.phases[run.phase_count] = phase;
     run.phase_count += 1;
+}
+
+/// as categorias (`params.categorias`): as configurações das asas do projeto que a busca experimenta viram um gene
+/// de lista em `tail.config`, se ele já não é uma variável livre; um nome que não é configuração do projeto fica de
+/// fora
+fn addCategoryGene(run: *Run, memory: std.mem.Allocator, problem: *const problem_mod.Problem, lists: anytype) !void {
+    for (run.genes[0..run.gene_count]) |gene| if (std.mem.eql(u8, gene.key, "tail.config")) return;
+    const marked = problem.param("categorias") orelse return;
+    if (marked != .array) return;
+    const known = try lists.optionsOf(memory, "tail.config");
+    var options: std.ArrayList([]const u8) = .empty;
+    for (marked.array.items) |item| {
+        if (item != .string) continue;
+        for (known) |name| if (std.mem.eql(u8, name, item.string)) {
+            try options.append(memory, try memory.dupe(u8, name));
+            break;
+        };
+    }
+    if (options.items.len == 0) return;
+    if (run.gene_count == max_genes) return error.TooManyVariables;
+    run.genes[run.gene_count] = .{ .key = "tail.config", .label = "configuração das asas", .unit = "", .kind = .list, .lower = 0, .upper = @floatFromInt(options.items.len - 1), .options = options.items };
+    run.gene_count += 1;
 }
 
 /// a entrada do avião que é a própria grandeza de uma regra (a busca não passa do limite dela)

@@ -7,6 +7,7 @@ const std = @import("std");
 const design = @import("design");
 const inputs = @import("../problem/inputs.zig");
 const aircraft_values = @import("aircraft_values.zig");
+const geometry_check = @import("geometry_check.zig");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
 const manager = @import("manager");
@@ -131,6 +132,7 @@ pub const Checks = struct {
     stability_level: ?u8 = null, // o pior nível da MIL-F-8785C aceito em qualquer modo
     takeoff_6dof: bool = false, // o MTOW também tem de decolar no voo simulado (6GDL), com o profundor otimizado
     takeoff_steps: usize = 5, // passos da bisseção da massa quando o MTOW da pista não decola no 6GDL
+    geometry: ?geometry_check.Settings = null, // as peças cabem: hélice, carga, uma peça só, chão parado e girado
 };
 
 /// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado.
@@ -151,14 +153,23 @@ pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []cons
     var why: std.ArrayList(u8) = .empty;
     try why.appendSlice(memory, result.why);
     if (designed.plane) |plane| if (result.ok) {
-        if (checks.stability_level) |level| {
+        if (checks.geometry) |settings| {
+            const outcome = geometry_check.check(&plane.plane, settings);
+            if (outcome.problems > 0) {
+                result.ok = false;
+                result.violation += @floatFromInt(outcome.problems);
+                if (why.items.len > 0) try why.appendSlice(memory, "; ");
+                try why.print(memory, "geometria: {s}", .{outcome.why()});
+            }
+        }
+        if (checks.stability_level) |level| if (result.ok) {
             var terms: Terms = .{ .memory = memory, .why = &why };
             try stabilityTerms(&terms, &plane.plane, cruiseSpeed(&designed.project), level);
             if (terms.total > 0) {
                 result.ok = false;
                 result.violation += terms.total;
             }
-        }
+        };
         if (checks.takeoff_6dof and result.ok) {
             // o MTOW passa a ser o que decola no 6GDL (no máximo o da pista)
             const mass = try sixDofMtow(&plane.plane, result.empty, result.mtow, checks.takeoff_steps);

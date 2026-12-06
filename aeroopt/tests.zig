@@ -14,4 +14,5 @@ test {
     _ = @import("scoring/score_blocks.zig");
     _ = @import("flow/flow_blocks.zig");
     _ = @import("problem/variables_io.zig");
+    _ = @import("evaluate/geometry_check.zig");
 }

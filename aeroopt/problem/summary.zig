@@ -220,7 +220,7 @@ pub fn writeConstraints(out: *std.Io.Writer, opened: *const Problem) !void {
     }
     if (!any) try out.writeAll("nenhuma ligada");
     const geometry = section_of(opened, "geometria");
-    if (boolean(geometry, "ligada", true)) {
+    if (boolean(geometry, "ligada", false)) {
         try out.print("; geometria com rotação de {f}°", .{short(number(geometry, "rotação", 12))});
         if (boolean(geometry, "uma_peça", false)) try out.writeAll("; uma peça só");
     }

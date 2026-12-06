@@ -60,8 +60,25 @@ pub fn available(memory: std.mem.Allocator, io: std.Io, project: ?*store.Project
         .motors => try catalog.motorNames(memory),
         .propellers => try catalog.propellerNames(memory),
         .batteries => try catalog.batteryNames(memory),
+        .configurations => try configurationNames(memory, project),
         .airfoils => try airfoilNames(memory, io, project),
     };
+}
+
+/// a tabela de asas de Projetar como está (o nome que a etapa Conjunto usa para ela)
+pub const live_layout = "a tabela de Projetar";
+
+/// as configurações das asas que o projeto tem: a tabela de Projetar e as guardadas lá (as categorias da busca)
+pub fn configurationNames(memory: std.mem.Allocator, project: ?*store.Project) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(memory, live_layout);
+    const opened = project orelse return out.items;
+    if (opened.root.object.get("configs")) |list| if (list == .array) for (list.array.items) |item| {
+        if (item != .object) continue;
+        const name = store.text(&item.object, "name", "");
+        if (name.len > 0 and !contains(out.items, name)) try out.append(memory, name);
+    };
+    return out.items;
 }
 
 /// os perfis: os do projeto (etapa Perfil) e os .dat de `data/airfoils` (o nome é a primeira linha do arquivo)

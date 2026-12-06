@@ -34,7 +34,7 @@ pub const Group = enum {
 };
 
 /// de onde vêm as opções de uma lista
-pub const Source = enum { none, choices, airfoils, yes_no, motors, propellers, batteries };
+pub const Source = enum { none, choices, airfoils, yes_no, motors, propellers, batteries, configurations };
 
 /// uma entrada do projeto que pode virar variável
 pub const Input = struct {
@@ -77,6 +77,7 @@ pub const all = [_]Input{
     .{ .key = "tail.tip_fin", .path = "tail_draft.tip_fin", .label = "deriva na ponta (altura)", .unit = "m", .lower = 0.0, .upper = 0.5, .step = 0.01, .group = .tail },
     .{ .key = "tail.tip_fin_chord", .path = "tail_draft.tip_fin_chord", .label = "deriva na ponta: corda", .lower = 0.2, .upper = 1.2, .step = 0.05, .group = .tail },
     .{ .key = "tail.tip_fin_where", .path = "tail_draft.tip_fin_where", .label = "deriva na ponta: onde", .kind = .list, .group = .tail, .source = .choices, .choices = &.{ "asa de trás", "asa da frente" } },
+    .{ .key = "tail.config", .path = "tail_draft.config", .label = "configuração das asas (categoria)", .kind = .list, .group = .tail, .source = .configurations },
     .{ .key = "tail.layout", .path = "tail_draft.layout", .label = "cauda", .kind = .list, .group = .tail, .source = .choices, .choices = &.{ "convencional", "em V", "sem cauda", "em H" } },
     .{ .key = "tail.arm", .path = "tail_draft.arm", .label = "braço da cauda", .unit = "m", .lower = 0.2, .upper = 3.0, .step = 0.01, .group = .tail },
     .{ .key = "tail.arm_from", .path = "tail_draft.arm_from", .label = "braço medido do", .kind = .list, .group = .tail, .source = .choices, .choices = &.{ "CA da asa", "CG de projeto" } },
