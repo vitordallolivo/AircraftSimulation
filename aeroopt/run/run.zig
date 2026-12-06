@@ -271,7 +271,8 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     };
     // as etapas de cada candidato
     const budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações", 24), 1, 400));
-    run.fly = stageOf(textOf(stages, "voa", "buscar"), budget);
+    const fly_budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações_voa", budget), 1, 400));
+    run.fly = stageOf(textOf(stages, "voa", "buscar"), fly_budget);
     if (run.fly) |*fly| fly.settings.good_enough = 0; // achou um que voa: para
     run.surfaces = stageOf(textOf(stages, "superfícies", "coordenadas"), budget);
     const stability = if (problem.param("estabilidade")) |value| value else Value.null;
@@ -284,7 +285,8 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         if (run.part_count == max_parts or item != .object) break;
         try preparePart(run, memory, io, item, lists);
     };
-    run.workers = std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
+    const processes = integer(stages, "processos", 0); // 0: um por núcleo
+    run.workers = if (processes > 0) @min(processes, 16) else std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
     run.evaluated.store(0, .release);
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);

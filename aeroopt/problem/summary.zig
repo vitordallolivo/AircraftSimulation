@@ -13,7 +13,6 @@ const Problem = problem_mod.Problem;
 pub const Part = enum {
     score,
     variables,
-    constraints,
     categories,
     settings,
 
@@ -22,9 +21,8 @@ pub const Part = enum {
         return switch (part) {
             .score => "Pontuação…",
             .variables => "Variáveis…",
-            .constraints => "Restrições…",
             .categories => "Categorias…",
-            .settings => "Configuração…",
+            .settings => "Configuração…", // o fluxo da otimização, no editor de blocos
         };
     }
 
@@ -32,10 +30,9 @@ pub const Part = enum {
     pub fn title(part: Part) [:0]const u8 {
         return switch (part) {
             .score => "Pontuação: o arquivo do regulamento ou um objetivo simples",
-            .variables => "Variáveis: tudo o que se escolhe nas etapas (livre, limites ou a lista marcada)",
-            .constraints => "Restrições, geometria e estabilidade",
+            .variables => "Variáveis e restrições: o que a busca escolhe (livre, limites ou a lista marcada) e o que o avião cumpre",
             .categories => "Categorias: os tipos de avião que a busca experimenta",
-            .settings => "Configuração: as etapas e o método de cada uma",
+            .settings => "Configuração: o fluxo da otimização",
         };
     }
 };
@@ -44,24 +41,33 @@ pub const Part = enum {
 pub const Method = struct { key: []const u8, label: [:0]const u8 };
 
 pub const configuration_methods = [_]Method{
-    .{ .key = "gerações", .label = "algoritmo genético" }, .{ .key = "cma-es", .label = "CMA-ES" },
-    .{ .key = "de", .label = "evolução diferencial" },     .{ .key = "todas", .label = "todas as combinações" },
+    .{ .key = "gerações", .label = "algoritmo genético" },
+    .{ .key = "cma-es", .label = "CMA-ES" },
+    .{ .key = "de", .label = "evolução diferencial" },
+    .{ .key = "todas", .label = "todas as combinações" },
 };
 pub const fly_methods = [_]Method{
-    .{ .key = "buscar", .label = "gerações" },         .{ .key = "cma-es", .label = "CMA-ES" },
-    .{ .key = "de", .label = "evolução diferencial" }, .{ .key = "coordenadas", .label = "coordenadas" },
-    .{ .key = "conferir", .label = "só conferir" },    .{ .key = "desligada", .label = "desligada" },
+    .{ .key = "buscar", .label = "gerações" },
+    .{ .key = "cma-es", .label = "CMA-ES" },
+    .{ .key = "de", .label = "evolução diferencial" },
+    .{ .key = "coordenadas", .label = "coordenadas" },
+    .{ .key = "conferir", .label = "só conferir" },
+    .{ .key = "desligada", .label = "desligada" },
 };
 pub const surface_methods = [_]Method{
-    .{ .key = "coordenadas", .label = "coordenadas" }, .{ .key = "gerações", .label = "gerações" },
-    .{ .key = "cma-es", .label = "CMA-ES" },           .{ .key = "de", .label = "evolução diferencial" },
+    .{ .key = "coordenadas", .label = "coordenadas" },
+    .{ .key = "gerações", .label = "gerações" },
+    .{ .key = "cma-es", .label = "CMA-ES" },
+    .{ .key = "de", .label = "evolução diferencial" },
 };
 pub const takeoff_methods = [_]Method{ .{ .key = "6gdl", .label = "6GDL" }, .{ .key = "pista", .label = "pista" } };
 /// as pontuações que vêm com o programa: os objetivos simples e os regulamentos da pasta `pontuacao/` (um arquivo
 /// de fora entra pela última opção, com o nome digitado)
 pub const scoring_choices = [_]Method{
-    .{ .key = "MTOW", .label = "maior MTOW" },                         .{ .key = "EE", .label = "eficiência estrutural (EE)" },
-    .{ .key = "sae_br_2026_micro", .label = "SAE Brasil 2026 Micro" }, .{ .key = "sae_br_2026_regular", .label = "SAE Brasil 2026 Regular" },
+    .{ .key = "MTOW", .label = "maior MTOW" },
+    .{ .key = "EE", .label = "eficiência estrutural (EE)" },
+    .{ .key = "sae_br_2026_micro", .label = "SAE Brasil 2026 Micro" },
+    .{ .key = "sae_br_2026_regular", .label = "SAE Brasil 2026 Regular" },
     .{ .key = "", .label = "outro arquivo (.toml)" },
 };
 pub const sensitivity_methods = [_]Method{ .{ .key = "local", .label = "modelo local" }, .{ .key = "eixos", .label = "um por vez" }, .{ .key = "morris", .label = "Morris" } };
@@ -80,8 +86,6 @@ pub fn isolate(opened: *Problem, group: ?inputs.Group) void {
         variable.free = group != null and inputs.groupOf(variable) == group.?;
     }
 }
-
-
 
 pub fn categoryLabel(name: []const u8) [:0]const u8 {
     inline for (categories ++ legacy_categories) |known| if (std.mem.eql(u8, known, name)) return known ++ "";
@@ -173,23 +177,6 @@ pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !vo
             }
             if (!any) try out.writeAll("nenhuma livre: o avião como está");
         },
-        .constraints => {
-            var any = false;
-            for (opened.constraints) |constraint| {
-                if (!constraint.active) continue;
-                if (any) try out.writeAll("; ");
-                any = true;
-                try out.print("{s} {s} {f}", .{ registry.quantity(constraint.key).label, constraint.comparison.symbol(), short(constraint.value) });
-            }
-            if (!any) try out.writeAll("nenhuma ligada");
-            const geometry = section_of(opened, "geometria");
-            if (boolean(geometry, "ligada", true)) {
-                try out.print("; geometria com rotação de {f}°", .{short(number(geometry, "rotação", 12))});
-                if (boolean(geometry, "uma_peça", false)) try out.writeAll("; uma peça só");
-            }
-            const stability = section_of(opened, "estabilidade");
-            if (boolean(stability, "ligada", false)) try out.print("; estabilidade até o nível {f}", .{short(number(stability, "nível", 2))});
-        },
         .categories => {
             const list = opened.param("categorias");
             var any = false;
@@ -222,6 +209,25 @@ pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !vo
     }
 }
 
+/// as restrições ligadas, a geometria e a estabilidade (o resumo da aba Restrições das Variáveis)
+pub fn writeConstraints(out: *std.Io.Writer, opened: *const Problem) !void {
+    var any = false;
+    for (opened.constraints) |constraint| {
+        if (!constraint.active) continue;
+        if (any) try out.writeAll("; ");
+        any = true;
+        try out.print("{s} {s} {f}", .{ registry.quantity(constraint.key).label, constraint.comparison.symbol(), short(constraint.value) });
+    }
+    if (!any) try out.writeAll("nenhuma ligada");
+    const geometry = section_of(opened, "geometria");
+    if (boolean(geometry, "ligada", true)) {
+        try out.print("; geometria com rotação de {f}°", .{short(number(geometry, "rotação", 12))});
+        if (boolean(geometry, "uma_peça", false)) try out.writeAll("; uma peça só");
+    }
+    const stability = section_of(opened, "estabilidade");
+    if (boolean(stability, "ligada", false)) try out.print("; estabilidade até o nível {f}", .{short(number(stability, "nível", 2))});
+}
+
 test "resumos do problema Micro" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -240,7 +246,7 @@ test "resumos do problema Micro" {
     try writeSummary(&out, &opened, .variables);
     try std.testing.expectEqualStrings("envergadura 1.4…1.85; motor: A, B; braço da cauda 0.5…1.2", out.buffered());
     out = .fixed(&buffer);
-    try writeSummary(&out, &opened, .constraints);
+    try writeConstraints(&out, &opened);
     try std.testing.expectEqualStrings("velocidade de estol ≤ 13; geometria com rotação de 12°", out.buffered());
     out = .fixed(&buffer);
     try writeSummary(&out, &opened, .settings);

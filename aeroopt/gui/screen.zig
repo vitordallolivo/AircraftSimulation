@@ -81,12 +81,13 @@ pub const Screen = struct {
         return screen.job.running() or screen.plane_view.busy() or screen.best_plots.busy() or screen.sensitivity.busy() or (screen.select_best and screen.run != null and screen.selected == null);
     }
 
-    /// os prints: `acao=pontuacao`, `variaveis`, `restricoes`, `categorias` ou `configuracao` abre o submenu;
+    /// os prints: `acao=pontuacao`, `variaveis`, `restricoes`, `categorias` ou `configuracao` (o fluxo) abre o submenu;
     /// `problema=<arquivo>` abre o problema; `geracoes=N`; `otimizar` começa a rodada; `melhor` seleciona o melhor
     /// no fim; `eixos=X,Y` escolhe os eixos do mapa (os números da lista)
     pub fn command(screen: *Screen, action: []const u8) void {
-        const names = [_][]const u8{ "pontuacao", "variaveis", "restricoes", "categorias", "configuracao" };
+        const names = [_][]const u8{ "pontuacao", "variaveis", "categorias", "configuracao" };
         for (names, 0..) |name, i| if (std.mem.eql(u8, name, action)) screen.panel.openPart(@enumFromInt(i));
+        if (std.mem.eql(u8, action, "restricoes")) screen.panel.openConstraints(); // a aba Restrições das Variáveis
         if (std.mem.startsWith(u8, action, "lista:")) screen.panel.openListByKey(action[6..]); // a lista marcável de uma variável
         if (std.mem.startsWith(u8, action, "geracoes=")) screen.generations_override = std.fmt.parseInt(usize, action[9..], 10) catch 0;
         if (std.mem.startsWith(u8, action, "problema=")) screen.panel.openFile(action[9..]); // o .opt.json, com o projeto já aberto

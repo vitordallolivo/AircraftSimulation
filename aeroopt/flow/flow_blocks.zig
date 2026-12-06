@@ -46,7 +46,6 @@ const fly_choices = blk: {
 /// os métodos de "Otimizar uma parte" (os do núcleo que rodam dentro de cada candidato)
 const part_methods = [_]summary.Method{ .{ .key = "cma-es", .label = "CMA-ES" }, .{ .key = "de", .label = "evolução diferencial" } };
 
-
 const kinds = [_]blocks.Kind{
     .{ .id = "variavel", .label = "Variável livre", .group = "Variáveis", .outputs = &.{"valor"}, .help = "Uma entrada do avião que a busca muda entre o mínimo e o máximo. Ligue na Busca. Numa lista (motor, perfil...) a busca escolhe entre as opções, e os limites não contam.", .params = &.{
         .{ .name = "entrada", .label = "entrada do avião", .kind = .path, .default = "wing.span" },
@@ -58,6 +57,7 @@ const kinds = [_]blocks.Kind{
         .{ .name = "populacao", .label = "aviões por geração", .default = "16" },
         .{ .name = "geracoes", .label = "gerações", .default = "8" },
         .{ .name = "semente", .label = "semente (a mesma semente repete a rodada)", .default = "1" },
+        .{ .name = "processos", .label = "aviões avaliados ao mesmo tempo (0 = um por núcleo)", .default = "0" },
     } },
     .{ .id = "montar", .label = "Montar o avião", .group = "Avaliação", .inputs = &.{"candidatos"}, .outputs = &.{"avião"}, .requires = &.{"asa"}, .provides = &.{"avião montado"}, .help = "Põe os valores nos rascunhos do projeto, guarda a asa e a empenagem e acha o ponto de projeto: o MTOW na pista, o peso vazio e a bateria." },
     .{ .id = "parte", .label = "Otimizar uma parte", .group = "Avaliação", .inputs = &.{"avião"}, .variadic = "variável", .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Uma busca pequena dentro de cada avião: parte dos valores do candidato, muda só as variáveis ligadas aqui (a cauda, o motor, o que for) e fica com o melhor pela nota deste bloco. Custa (1 + aviões × gerações) avaliações a mais por avião. Pode repetir o bloco para otimizar partes diferentes, uma depois da outra.", .params = &.{
@@ -69,17 +69,18 @@ const kinds = [_]blocks.Kind{
         .{ .name = "penalidade", .label = "penalidade por motivo", .default = "10" },
         .{ .name = "semente", .label = "semente", .default = "1" },
     } },
-    .{ .id = "voa", .label = "Voa (estabilidade e controle)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"voa"}, .help = "Antes da nota: o avião na massa de projeto trima, o profundor roda na pista, equilibra sem lastro e tem a margem estática (e a estabilidade dinâmica, se ligada em Restrições). Se não voa, procura nas variáveis contínuas da Busca um ponto que voa, com as avaliações da Configuração; se nenhum voa, o avião fica sem nota.", .params = &.{
+    .{ .id = "voa", .label = "Voa (estabilidade e controle)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"voa"}, .help = "Antes da nota: o avião na massa de projeto trima, o profundor roda na pista, equilibra sem lastro e tem a margem estática (e a estabilidade dinâmica, se ligada na aba Restrições das Variáveis). Se não voa, procura nas variáveis contínuas da Busca um ponto que voa, com as avaliações deste bloco; se nenhum voa, o avião fica sem nota.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&fly_choices), .default = fly_choices[0].label },
+        .{ .name = "avaliacoes", .label = "avaliações para achar um que voa", .default = "24" },
     } },
-    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "cauda" }, .provides = &.{"cauda dimensionada"}, .help = "Dentro de cada avião, procura nas variáveis contínuas da Busca o ponto de maior nota, partindo do que voou (uma busca local; as avaliações ficam na Configuração).", .params = &.{
+    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "cauda" }, .provides = &.{"cauda dimensionada"}, .help = "Dentro de cada avião, procura nas variáveis contínuas da Busca o ponto de maior nota, partindo do que voou (uma busca local, com as avaliações deste bloco).", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.surface_methods), .default = summary.surface_methods[0].label },
         .{ .name = "avaliacoes", .label = "avaliações", .default = "12" },
     } },
     .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "Com o método 6GDL, o MTOW também tem de decolar no voo simulado, com o profundor que a busca da aba Missão acha para a pista do avião; se não decola, a massa cai por bisseção até decolar. Com \"pista\", vale só a corrida calculada (que dá o MTOW). Sem o bloco, também só a corrida.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
     } },
-    .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas no menu Restrições (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },
+    .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas na aba Restrições das Variáveis (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },
     .{ .id = "nota", .label = "Nota", .group = "Nota", .inputs = &.{"avião"}, .outputs = &.{"nota"}, .requires = &.{"avião montado"}, .help = "A nota de cada avião: um objetivo simples ou a pontuação de um regulamento (a do menu Pontuação).", .params = &.{
         .{ .name = "pontuacao", .label = "pontuação", .kind = .choice, .choices = labelsOf(&summary.scoring_choices), .default = summary.scoring_choices[0].label },
         .{ .name = "arquivo", .label = "arquivo (só com \"outro arquivo\")", .kind = .text, .default = "" },
@@ -91,6 +92,10 @@ const kinds = [_]blocks.Kind{
     .{ .id = "sensibilidade", .label = "Sensibilidade", .group = "Depois", .inputs = &.{"melhor avião"}, .outputs = &.{}, .requires = &.{"melhor avião"}, .help = "No fim, mede quanto a nota do melhor avião muda com cada variável (a aba Sensibilidade).", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.sensitivity_methods), .default = summary.sensitivity_methods[0].label },
         .{ .name = "passo", .label = "passo (% da faixa)", .default = "10" },
+        .{ .name = "tolerancia", .label = "tolerância de fabricação (% do valor)", .default = "1" },
+        .{ .name = "trajetorias", .label = "Morris: trajetórias", .default = "6" },
+        .{ .name = "niveis", .label = "Morris: níveis da grade (par)", .default = "4" },
+        .{ .name = "semente", .label = "Morris: semente", .default = "1" },
     } },
 };
 
@@ -216,6 +221,7 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
         if (!std.mem.eql(u8, fly, "desligada")) {
             previous = try Chain.next(graph, previous, "voa", &x, &y);
             try graph.setParam(previous, "metodo", summary.methodLabel(&fly_choices, fly));
+            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "avaliações_voa", summary.number(stages, "avaliações", 24))}));
         }
         const surfaces = summary.text(stages, "superfícies", "coordenadas");
         if (!std.mem.eql(u8, surfaces, "desligada")) {
@@ -304,6 +310,10 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
         try graph.connect(placed.best, 0, node, 0);
         try graph.setParam(node, "metodo", summary.methodLabel(&summary.sensitivity_methods, summary.text(sensitivity, "método", "local")));
         try graph.setParam(node, "passo", try std.fmt.bufPrint(&buffer, "{d}", .{100 * summary.number(sensitivity, "passo", 0.10)}));
+        try graph.setParam(node, "tolerancia", try std.fmt.bufPrint(&buffer, "{d}", .{100 * summary.number(sensitivity, "tolerância", 0.01)}));
+        try graph.setParam(node, "trajetorias", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(sensitivity, "trajetórias", 6)}));
+        try graph.setParam(node, "niveis", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(sensitivity, "níveis", 4)}));
+        try graph.setParam(node, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(sensitivity, "semente", 1)}));
     }
     placeAsSaved(&graph, problem);
     return graph;
@@ -610,9 +620,13 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try put(memory, problem, "etapas", "população", whole(graph.getParam(search, "populacao").?, 16));
     try put(memory, problem, "etapas", "gerações", whole(graph.getParam(search, "geracoes").?, 8));
     try putSolver(memory, problem, "seed", whole(graph.getParam(search, "semente").?, 1));
+    try put(memory, problem, "etapas", "processos", whole(graph.getParam(search, "processos").?, 0));
 
     // as etapas: sem o bloco, desligada
-    try put(memory, problem, "etapas", "voa", .{ .string = if (find(graph, "voa")) |node| keyOf(&fly_choices, graph.getParam(node, "metodo").?) else "desligada" });
+    if (find(graph, "voa")) |node| {
+        try put(memory, problem, "etapas", "voa", .{ .string = keyOf(&fly_choices, graph.getParam(node, "metodo").?) });
+        try put(memory, problem, "etapas", "avaliações_voa", whole(graph.getParam(node, "avaliacoes").?, 24));
+    } else try put(memory, problem, "etapas", "voa", .{ .string = "desligada" });
     if (find(graph, "superficies")) |node| {
         try put(memory, problem, "etapas", "superfícies", .{ .string = keyOf(&summary.surface_methods, graph.getParam(node, "metodo").?) });
         try put(memory, problem, "etapas", "avaliações", whole(graph.getParam(node, "avaliacoes").?, 12));
@@ -662,6 +676,11 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try put(memory, problem, "sensibilidade", "ligada", .{ .bool = true });
         try put(memory, problem, "sensibilidade", "método", .{ .string = keyOf(&summary.sensitivity_methods, graph.getParam(node, "metodo").?) });
         try put(memory, problem, "sensibilidade", "passo", .{ .float = std.math.clamp(parsed(graph.getParam(node, "passo").?, 10), 1, 50) / 100 });
+        try put(memory, problem, "sensibilidade", "tolerância", .{ .float = std.math.clamp(parsed(graph.getParam(node, "tolerancia").?, 1), 0, 50) / 100 });
+        try put(memory, problem, "sensibilidade", "trajetórias", whole(graph.getParam(node, "trajetorias").?, 6));
+        const levels: i64 = @intFromFloat(@max(@round(parsed(graph.getParam(node, "niveis").?, 4)), 2));
+        try put(memory, problem, "sensibilidade", "níveis", .{ .integer = levels + @mod(levels, 2) });
+        try put(memory, problem, "sensibilidade", "semente", whole(graph.getParam(node, "semente").?, 1));
     } else try put(memory, problem, "sensibilidade", "ligada", .{ .bool = false });
 
     // o desenho, para abrir igual (cada bloco com o ramo em que está)
@@ -708,7 +727,8 @@ pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
         if (item != .object) continue;
         const listed = if (item.object.get("variáveis")) |entries| if (entries == .array) entries.array.items.len else 0 else 0;
         try out.print(" → depois {s} em {d} variáveis", .{ summary.methodLabel(&summary.configuration_methods, summary.text(item.object, "método", "gerações")), listed });
-    };    if (problem.param("partes")) |parts| if (parts == .array and parts.array.items.len > 0) {
+    };
+    if (problem.param("partes")) |parts| if (parts == .array and parts.array.items.len > 0) {
         try out.print("; {d} {s} dentro de cada avião", .{ parts.array.items.len, if (parts.array.items.len == 1) "parte otimizada" else "partes otimizadas" });
     };
 }
@@ -741,9 +761,11 @@ test "o fluxo do problema volta igual para o problema" {
     graph.disconnect(find(&graph, "busca").?, 2);
     const constraints = find(&graph, "restricoes").?;
     const before = graph.source(constraints, 0).?.from;
-    const after = graph.links.items[for (graph.links.items, 0..) |link, k| {
-        if (link.from == constraints) break k;
-    } else unreachable].to;
+    const after = graph.links.items[
+        for (graph.links.items, 0..) |link, k| {
+            if (link.from == constraints) break k;
+        } else unreachable
+    ].to;
     graph.remove(constraints);
     try graph.connect(if (before > constraints) before - 1 else before, 0, if (after > constraints) after - 1 else after, 0);
     try graph.setParam(find(&graph, "nota").?, "pontuacao", "maior MTOW");

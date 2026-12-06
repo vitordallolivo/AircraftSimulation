@@ -25,11 +25,6 @@ const Value = std.json.Value;
 
 pub const Part = summaries.Part;
 const Method = summaries.Method;
-const configuration_methods = summaries.configuration_methods;
-const fly_methods = summaries.fly_methods;
-const surface_methods = summaries.surface_methods;
-const takeoff_methods = summaries.takeoff_methods;
-const sensitivity_methods = summaries.sensitivity_methods;
 const scoring_choices = summaries.scoring_choices;
 const categories = summaries.categories;
 const legacy_categories = summaries.legacy_categories;
@@ -37,7 +32,6 @@ const isolate = summaries.isolate;
 const hasCategory = summaries.hasCategory;
 const categoryLabel = summaries.categoryLabel;
 const choiceList = summaries.choiceList;
-const methodIndex = summaries.methodIndex;
 const section_of = summaries.section_of;
 const text = summaries.text;
 const number = summaries.number;
@@ -269,15 +263,6 @@ pub const Panel = struct {
             const used = widgets.paragraph(ui.fonts.regular, part_summary, x + button_width + 10, y + 6, width - button_width - 10, 13, theme.colors.label);
             y += @max(40, used + 14);
         }
-        if (dialogs.button(ui, .{ .x = x, .y = y, .width = button_width, .height = 30 }, "Fluxo…")) {
-            if (panel.problem == null) panel.say("abra um problema primeiro", .{}) else panel.openFlowEditor();
-        }
-        {
-            var out: std.Io.Writer = .fixed(&summary_buffer);
-            if (panel.problem) |*opened| flow_blocks.writeSummary(&out, opened) catch {};
-            const used = widgets.paragraph(ui.fonts.regular, if (out.buffered().len > 0) out.buffered() else "—", x + button_width + 10, y + 6, width - button_width - 10, 13, theme.colors.label);
-            y += @max(40, used + 14);
-        }
         y += 6;
 
         if (widgets.primaryButton(ui, .{ .x = x, .y = y, .width = half, .height = 34 }, "▶ Otimizar", !panel.running and panel.problem != null)) request = .optimize;
@@ -342,12 +327,26 @@ pub const Panel = struct {
     fn summary(panel: *Panel, part: Part, buffer: []u8) []const u8 {
         const opened = &(panel.problem orelse return "—");
         var out: std.Io.Writer = .fixed(buffer);
-        writeSummary(&out, opened, part) catch {}; // o que não couber fica de fora
+        switch (part) { // o que não couber fica de fora
+            .settings => flow_blocks.writeSummary(&out, opened) catch {},
+            .variables => {
+                writeSummary(&out, opened, .variables) catch {};
+                out.writeAll("\nrestrições: ") catch {};
+                summaries.writeConstraints(&out, opened) catch {};
+            },
+            else => writeSummary(&out, opened, part) catch {},
+        }
         const written = out.buffered();
         return if (written.len == 0) "—" else written;
     }
 
     // ------------------------------------------------------------------ submenus
+
+    /// abre as Variáveis na aba Restrições (os prints)
+    pub fn openConstraints(panel: *Panel) void {
+        panel.openPart(.variables);
+        panel.group_tab = std.meta.fields(inputs.Group).len;
+    }
 
     /// abre o submenu de uma parte (se houver problema aberto)
     pub fn openPart(panel: *Panel, part: Part) void {
@@ -355,17 +354,17 @@ pub const Panel = struct {
     }
 
     fn openMenu(panel: *Panel, part: Part) void {
+        if (part == .settings) return panel.openFlowEditor(); // a configuração é o fluxo
         const opened = &(panel.problem orelse return);
         panel.before = problem_mod.write(panel.memory(), opened) catch "";
         panel.menu = part;
         panel.menu_scroll = .{};
         switch (part) {
-            .variables, .constraints => {},
+            .variables => panel.fillConstraintForm(opened), // a aba Restrições
             .score => panel.fillScore(opened),
             .categories => panel.fillCategories(opened),
-            .settings => panel.fillSettings(opened),
+            .settings => {}, // o fluxo abre no editor de blocos
         }
-        if (part == .constraints) panel.fillConstraintForm(opened);
     }
 
     fn closeMenu(panel: *Panel, keep: bool) void {
@@ -381,9 +380,8 @@ pub const Panel = struct {
         switch (part) {
             .score => panel.applyScore(opened),
             .categories => panel.applyCategories(opened),
-            .settings => panel.applySettings(opened),
-            .constraints => panel.applyConstraintForm(opened),
-            .variables => {},
+            .variables => panel.applyConstraintForm(opened),
+            .settings => {},
         }
     }
 
@@ -402,7 +400,7 @@ pub const Panel = struct {
         };
         if (!covered and rl.isKeyPressed(.escape)) return panel.closeMenu(false);
         rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
-        const wide = part == .variables or part == .constraints;
+        const wide = part == .variables;
         const box_width = @min(whole.width - 80, if (wide) @as(f32, 1100) else 640);
         const box_height = @min(whole.height - 80, if (wide) @as(f32, 760) else 560);
         const box: rl.Rectangle = .{ .x = whole.x + (whole.width - box_width) / 2, .y = whole.y + (whole.height - box_height) / 2, .width = box_width, .height = box_height };
@@ -412,11 +410,10 @@ pub const Panel = struct {
         const opened = &(panel.problem orelse return);
         switch (part) {
             .variables => panel.drawVariables(ui, body, opened),
-            .constraints => panel.drawConstraints(ui, body, opened),
             .score, .categories, .settings => _ = panel.menu_form.draw(ui, body),
         }
         if (part == .score and widgets.primaryButton(ui, .{ .x = box.x + 20, .y = box.y + box.height - 46, .width = 250, .height = 32 }, "Criar ou editar em blocos", true)) return panel.openScoreEditor();
-        if (part != .variables and part != .constraints) _ = panel.menu_form.drawOpen(ui);
+        if (part != .variables) _ = panel.menu_form.drawOpen(ui);
         if (dialogs.button(ui, .{ .x = box.x + box.width - 250, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "Cancelar")) return panel.closeMenu(false);
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 130, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "OK", true)) return panel.closeMenu(true);
         ui.click_taken = true;
@@ -505,13 +502,17 @@ pub const Panel = struct {
         }
         if (dialogs.button(ui, .{ .x = x, .y = y, .width = 80, .height = 28 }, "nenhuma")) isolate(opened, null);
 
-        var labels: [std.meta.fields(inputs.Group).len][:0]const u8 = undefined;
-        var label_buffers: [labels.len][48]u8 = undefined;
+        // uma aba por grupo e, por último, as restrições (o que o avião tem de cumprir)
+        const group_count = std.meta.fields(inputs.Group).len;
+        var labels: [group_count + 1][:0]const u8 = undefined;
+        var label_buffers: [group_count][48]u8 = undefined;
         inline for (std.meta.fields(inputs.Group), 0..) |field, i| {
             const group: inputs.Group = @enumFromInt(field.value);
             labels[i] = widgets.format(&label_buffers[i], "{s}", .{group.label()});
         }
+        labels[group_count] = "Restrições";
         _ = widgets.tabBar(ui, .{ .x = body.x, .y = y + 38, .width = body.width, .height = 34 }, &labels, &panel.group_tab, 14);
+        if (panel.group_tab == group_count) return panel.drawConstraints(ui, .{ .x = body.x, .y = y + 80, .width = body.width, .height = body.y + body.height - (y + 80) }, opened);
         const group: inputs.Group = @enumFromInt(panel.group_tab);
 
         const columns = [_]table.Column{
@@ -709,52 +710,6 @@ pub const Panel = struct {
         var list = std.json.Array.init(panel.memory());
         for (panel.menu_form.fields, 0..) |field, i| if (field.checked) list.append(.{ .string = panel.menu_keys[i] }) catch return;
         panel.putTop(opened, "categorias", .{ .array = list });
-    }
-
-    fn fillSettings(panel: *Panel, opened: *const Problem) void {
-        const stages = section_of(opened, "etapas");
-        const sensitivity = section_of(opened, "sensibilidade");
-        panel.menu_groups[0] = .{ .title = "configurações" };
-        panel.menu_groups[1] = .{ .title = "voa (eficiência e carga)" };
-        panel.menu_groups[2] = .{ .title = "superfícies" };
-        panel.menu_groups[3] = .{ .title = "decolagem" };
-        panel.menu_groups[4] = .{ .title = "sensibilidade" };
-        panel.menu_fields[0] = .{ .label = "método", .group = 0, .kind = .choice, .choices = comptime choiceList(&configuration_methods), .choice = methodIndex(&configuration_methods, text(stages, "configurações", "gerações")) };
-        panel.menu_fields[1] = .{ .label = "população", .group = 0, .number = number(stages, "população", 16), .minimum = 2, .maximum = 400 };
-        panel.menu_fields[2] = .{ .label = "gerações", .group = 0, .number = number(stages, "gerações", 8), .minimum = 1, .maximum = 500 };
-        panel.menu_fields[3] = .{ .label = "método", .group = 1, .kind = .choice, .choices = comptime choiceList(&fly_methods), .choice = methodIndex(&fly_methods, text(stages, "voa", "buscar")) };
-        panel.menu_fields[4] = .{ .label = "método", .group = 2, .kind = .choice, .choices = comptime choiceList(&surface_methods), .choice = methodIndex(&surface_methods, text(stages, "superfícies", "coordenadas")) };
-        panel.menu_fields[5] = .{ .label = "avaliações", .group = 2, .number = number(stages, "avaliações", 12), .minimum = 1, .maximum = 1000 };
-        panel.menu_fields[6] = .{ .label = "processos (0 = um por núcleo)", .group = 2, .number = number(stages, "processos", 0), .minimum = 0, .maximum = 64 };
-        panel.menu_fields[7] = .{ .label = "método", .group = 3, .kind = .choice, .choices = comptime choiceList(&takeoff_methods), .choice = methodIndex(&takeoff_methods, text(stages, "decolagem", "6gdl")) };
-        panel.menu_fields[8] = .{ .label = "ligada", .group = 4, .kind = .toggle, .checked = boolean(sensitivity, "ligada", true) };
-        panel.menu_fields[9] = .{ .label = "método", .group = 4, .kind = .choice, .choices = comptime choiceList(&sensitivity_methods), .choice = methodIndex(&sensitivity_methods, text(sensitivity, "método", "local")) };
-        panel.menu_fields[10] = .{ .label = "passo (% da faixa)", .group = 4, .number = 100 * number(sensitivity, "passo", 0.10), .minimum = 1, .maximum = 50 };
-        panel.menu_fields[11] = .{ .label = "tolerância de fabricação (% do valor)", .group = 4, .number = 100 * number(sensitivity, "tolerância", 0.01), .minimum = 0, .maximum = 50 };
-        panel.menu_fields[12] = .{ .label = "Morris: trajetórias", .group = 4, .number = number(sensitivity, "trajetórias", 6), .minimum = 1, .maximum = 64 };
-        panel.menu_fields[13] = .{ .label = "Morris: níveis da grade (par)", .group = 4, .number = number(sensitivity, "níveis", 4), .minimum = 2, .maximum = 20 };
-        panel.menu_fields[14] = .{ .label = "Morris: semente", .group = 4, .number = number(sensitivity, "semente", 1), .minimum = 0, .maximum = 1e6 };
-        panel.menu_form = .{ .groups = panel.menu_groups[0..5], .fields = panel.menu_fields[0..15] };
-    }
-
-    fn applySettings(panel: *Panel, opened: *Problem) void {
-        const fields = &panel.menu_fields;
-        panel.put(opened, "etapas", "configurações", .{ .string = configuration_methods[@intCast(fields[0].choice)].key });
-        panel.put(opened, "etapas", "população", .{ .integer = @intFromFloat(@round(fields[1].number)) });
-        panel.put(opened, "etapas", "gerações", .{ .integer = @intFromFloat(@round(fields[2].number)) });
-        panel.put(opened, "etapas", "voa", .{ .string = fly_methods[@intCast(fields[3].choice)].key });
-        panel.put(opened, "etapas", "superfícies", .{ .string = surface_methods[@intCast(fields[4].choice)].key });
-        panel.put(opened, "etapas", "avaliações", .{ .integer = @intFromFloat(@round(fields[5].number)) });
-        panel.put(opened, "etapas", "processos", .{ .integer = @intFromFloat(@round(fields[6].number)) });
-        panel.put(opened, "etapas", "decolagem", .{ .string = takeoff_methods[@intCast(fields[7].choice)].key });
-        panel.put(opened, "sensibilidade", "ligada", .{ .bool = fields[8].checked });
-        panel.put(opened, "sensibilidade", "método", .{ .string = sensitivity_methods[@intCast(fields[9].choice)].key });
-        panel.put(opened, "sensibilidade", "passo", .{ .float = fields[10].number / 100 });
-        panel.put(opened, "sensibilidade", "tolerância", .{ .float = fields[11].number / 100 });
-        panel.put(opened, "sensibilidade", "trajetórias", .{ .integer = @intFromFloat(@round(fields[12].number)) });
-        const levels: i64 = @intFromFloat(@round(fields[13].number));
-        panel.put(opened, "sensibilidade", "níveis", .{ .integer = levels + @mod(levels, 2) });
-        panel.put(opened, "sensibilidade", "semente", .{ .integer = @intFromFloat(@round(fields[14].number)) });
     }
 
     // ---- params do arquivo

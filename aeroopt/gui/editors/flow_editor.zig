@@ -25,7 +25,7 @@ pub const FlowEditor = struct {
     /// abre o editor com o fluxo do problema
     pub fn open(flow_editor: *FlowEditor, problem: *const problem_mod.Problem, base: ?std.json.Value) void {
         var graph = flow_blocks.fromProblem(std.heap.page_allocator, problem) catch return;
-        flow_editor.editor.begin(std.heap.page_allocator, &flow_blocks.library, "", "Fluxo da otimização") catch {
+        flow_editor.editor.begin(std.heap.page_allocator, &flow_blocks.library, "", "Configuração: o fluxo da otimização") catch {
             graph.deinit();
             return;
         };
