@@ -5,7 +5,7 @@
 //! restrições, outro método de busca) vendo o que roda.
 //!
 //! Várias Buscas formam um pipeline: ligar a Maior nota de uma na partida de outra faz a segunda começar do melhor
-//! avião da primeira, mexendo só nas variáveis dela, com a nota, a penalidade e as restrições do próprio ramo.
+//! avião da primeira, mexendo só nas variáveis dela, com a nota, a penalidade, as restrições e as etapas (Voa, Superfícies, Decolagem) do próprio ramo.
 //!
 //! O fluxo não guarda nada à parte: ele é feito a partir do problema (`fromProblem`) e escrito de volta nele
 //! (`toProblem`): variáveis, `params.etapas`, a pontuação e o `solver`. O desenho (onde cada bloco está) vai junto,
@@ -180,9 +180,11 @@ const BranchSettings = struct {
 
 /// desenha uma Busca com as suas variáveis e o ramo dela (montar → [etapas] → [restrições] → nota → [penalidade] →
 /// maior nota) a partir de `top`; devolve a Maior nota e onde o próximo ramo pode começar
-fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, with_stages: bool, partida: ?blocks.Link, top: f32, phase: i64) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
+fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, own_stages: ?std.json.ObjectMap, partida: ?blocks.Link, top: f32, phase: i64) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
     var buffer: [64]u8 = undefined;
     const stages = summary.section_of(problem, "etapas");
+    // as etapas do ramo: as dele (`fases[k].etapas`); sem elas, as da primeira Busca (os arquivos de antes)
+    const branch_stages = own_stages orelse stages;
     const column: f32 = 240;
     const search = try graph.add("busca", column, top);
     try graph.setParam(search, "metodo", summary.methodLabel(&summary.configuration_methods, branch.method));
@@ -258,26 +260,26 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
             row += 80;
         };
     };
-    if (with_stages) {
-        const fly = summary.text(stages, "voa", "buscar");
+    {
+        const fly = summary.text(branch_stages, "voa", "buscar");
         if (!std.mem.eql(u8, fly, "desligada")) {
             previous = try Chain.next(graph, previous, "voa", &x, &y);
             try graph.setParam(previous, "metodo", summary.methodLabel(&fly_choices, fly));
-            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "avaliações_voa", summary.number(stages, "avaliações", 24))}));
+            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "avaliações_voa", summary.number(branch_stages, "avaliações", 24))}));
         }
-        const surfaces = summary.text(stages, "superfícies", "coordenadas");
+        const surfaces = summary.text(branch_stages, "superfícies", "coordenadas");
         if (!std.mem.eql(u8, surfaces, "desligada")) {
             previous = try Chain.next(graph, previous, "superficies", &x, &y);
             try graph.setParam(previous, "metodo", summary.methodLabel(&summary.surface_methods, surfaces));
-            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "avaliações", 12)}));
+            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "avaliações", 12)}));
         }
-        const takeoff = summary.text(stages, "decolagem", summary.takeoff_default);
+        const takeoff = summary.text(branch_stages, "decolagem", summary.takeoff_default);
         if (!std.mem.eql(u8, takeoff, "desligada")) {
             previous = try Chain.next(graph, previous, "decolagem", &x, &y);
             try graph.setParam(previous, "metodo", summary.methodLabel(&summary.takeoff_methods, takeoff));
-            try graph.setParam(previous, "acionamento", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "acionamento", 0)}));
-            try graph.setParam(previous, "iteracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "iterações_massa", 20)}));
-            try graph.setParam(previous, "deflexao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "deflexão_decolagem", 10)}));
+            try graph.setParam(previous, "acionamento", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "acionamento", 0)}));
+            try graph.setParam(previous, "iteracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "iterações_massa", 20)}));
+            try graph.setParam(previous, "deflexao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "deflexão_decolagem", 10)}));
         }
     }
     if (branch.constraints) previous = try Chain.next(graph, previous, "restricoes", &x, &y);
@@ -344,7 +346,7 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
         .constraints = summary.boolean(stages, "restrições", true),
         .scoring = problem.scoring,
         .penalty = solverNumber(problem, "penalty", 10),
-    }, free[0..free_count], true, null, 0, 0);
+    }, free[0..free_count], null, null, 0, 0);
     // cada busca: a Maior nota e o "Se …" dela (as de depois saem daqui)
     var bests: [max_searches]u32 = undefined;
     var ifs: [max_searches]?u32 = @splat(null);
@@ -377,7 +379,7 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
             .constraints = summary.boolean(item.object, "restrições", true),
             .scoring = summary.text(item.object, "pontuação", "MTOW"),
             .penalty = summary.number(item.object, "penalidade", 10),
-        }, own[0..own_count], false, partida, bottom + 60, phase_index);
+        }, own[0..own_count], summary.section_of_object(item.object, "etapas"), partida, bottom + 60, phase_index);
         bests[@intCast(phase_index)] = placed.best;
         ifs[@intCast(phase_index)] = try addCondition(&graph, problem, phase_index, placed.best);
         bottom = placed.bottom;
@@ -488,6 +490,9 @@ const Branch = struct {
     best: u32,
     penalty: ?u32 = null,
     constraints: ?u32 = null,
+    fly: ?u32 = null, // as etapas deste ramo (cada Busca tem as dela; sem o bloco, desligada)
+    surfaces: ?u32 = null,
+    takeoff: ?u32 = null,
     parts: [max_parts]u32 = undefined, // os blocos "Otimizar uma parte", na ordem do ramo
     part_count: u8 = 0,
     members: [16]u32 = undefined, // os blocos do ramo (sem as variáveis)
@@ -515,6 +520,9 @@ fn walk(graph: *const blocks.Graph, search: u32) union(enum) { branch: Branch, f
         if (std.mem.eql(u8, id, "nota") and score == null) score = node;
         if (std.mem.eql(u8, id, "penalidade")) branch.penalty = node;
         if (std.mem.eql(u8, id, "restricoes")) branch.constraints = node;
+        if (std.mem.eql(u8, id, "voa")) branch.fly = node;
+        if (std.mem.eql(u8, id, "superficies")) branch.surfaces = node;
+        if (std.mem.eql(u8, id, "decolagem")) branch.takeoff = node;
         if (std.mem.eql(u8, id, "parte")) {
             if (branch.part_count == max_parts) return .{ .fault = .too_many_parts };
             branch.parts[branch.part_count] = node;
@@ -685,6 +693,25 @@ fn variablesOf(memory: std.mem.Allocator, graph: *const blocks.Graph, node: u32)
     return .{ .array = listed };
 }
 
+/// as etapas Voa, Superfícies e Decolagem do ramo `branch` como o problema guarda (`etapas` da primeira Busca,
+/// `fases[k].etapas` das outras); sem o bloco no ramo, a etapa fica desligada
+fn writeStages(memory: std.mem.Allocator, graph: *const blocks.Graph, branch: Branch, out: *std.json.ObjectMap) !void {
+    if (branch.fly) |node| {
+        try out.put(memory, "voa", .{ .string = keyOf(&fly_choices, graph.getParam(node, "metodo").?) });
+        try out.put(memory, "avaliações_voa", whole(graph.getParam(node, "avaliacoes").?, 24));
+    } else try out.put(memory, "voa", .{ .string = "desligada" });
+    if (branch.surfaces) |node| {
+        try out.put(memory, "superfícies", .{ .string = keyOf(&summary.surface_methods, graph.getParam(node, "metodo").?) });
+        try out.put(memory, "avaliações", whole(graph.getParam(node, "avaliacoes").?, 12));
+    } else try out.put(memory, "superfícies", .{ .string = "desligada" });
+    if (branch.takeoff) |node| {
+        try out.put(memory, "decolagem", .{ .string = keyOf(&summary.takeoff_methods, graph.getParam(node, "metodo").?) });
+        try out.put(memory, "acionamento", .{ .float = @max(parsed(graph.getParam(node, "acionamento") orelse "0", 0), 0) });
+        try out.put(memory, "iterações_massa", whole(graph.getParam(node, "iteracoes") orelse "20", 20));
+        try out.put(memory, "deflexão_decolagem", .{ .float = @abs(parsed(graph.getParam(node, "deflexao") orelse "10", 10)) });
+    } else try out.put(memory, "decolagem", .{ .string = "desligada" });
+}
+
 /// escreve o fluxo no problema (as variáveis livres e os limites, a busca, as etapas, a nota, as outras Buscas do
 /// pipeline em `params.fases` e o desenho); devolve o que está errado sem mexer em nada
 pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem: *Problem) !?Fault {
@@ -739,21 +766,11 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try put(memory, problem, "etapas", "ga_eta_mutação", .{ .float = parsed(graph.getParam(search, "ga_eta_mutacao") orelse "20", 20) });
     try put(memory, problem, "etapas", "ga_sigma", .{ .float = parsed(graph.getParam(search, "ga_sigma") orelse "0.1", 0.1) });
 
-    // as etapas: sem o bloco, desligada
-    if (find(graph, "voa")) |node| {
-        try put(memory, problem, "etapas", "voa", .{ .string = keyOf(&fly_choices, graph.getParam(node, "metodo").?) });
-        try put(memory, problem, "etapas", "avaliações_voa", whole(graph.getParam(node, "avaliacoes").?, 24));
-    } else try put(memory, problem, "etapas", "voa", .{ .string = "desligada" });
-    if (find(graph, "superficies")) |node| {
-        try put(memory, problem, "etapas", "superfícies", .{ .string = keyOf(&summary.surface_methods, graph.getParam(node, "metodo").?) });
-        try put(memory, problem, "etapas", "avaliações", whole(graph.getParam(node, "avaliacoes").?, 12));
-    } else try put(memory, problem, "etapas", "superfícies", .{ .string = "desligada" });
-    try put(memory, problem, "etapas", "decolagem", .{ .string = if (find(graph, "decolagem")) |node| keyOf(&summary.takeoff_methods, graph.getParam(node, "metodo").?) else "desligada" });
-    if (find(graph, "decolagem")) |node| {
-        try put(memory, problem, "etapas", "acionamento", .{ .float = @max(parsed(graph.getParam(node, "acionamento") orelse "0", 0), 0) });
-        try put(memory, problem, "etapas", "iterações_massa", whole(graph.getParam(node, "iteracoes") orelse "20", 20));
-        try put(memory, problem, "etapas", "deflexão_decolagem", .{ .float = @abs(parsed(graph.getParam(node, "deflexao") orelse "10", 10)) });
-    }
+    // as etapas da primeira Busca: sem o bloco no ramo dela, desligada
+    var first_stages: std.json.ObjectMap = .empty;
+    try writeStages(memory, graph, first, &first_stages);
+    var stage_entries = first_stages.iterator();
+    while (stage_entries.next()) |entry| try put(memory, problem, "etapas", entry.key_ptr.*, entry.value_ptr.*);
     try put(memory, problem, "etapas", "restrições", .{ .bool = first.constraints != null });
 
     // a nota e a penalidade
@@ -772,6 +789,9 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try item.put(memory, "penalidade", .{ .float = if (branch.penalty) |node| @max(parsed(graph.getParam(node, "por_motivo").?, 10), 0) else 0 });
         try item.put(memory, "restrições", .{ .bool = branch.constraints != null });
         try item.put(memory, "variáveis", try variablesOf(memory, graph, branch.search));
+        var own_stages: std.json.ObjectMap = .empty;
+        try writeStages(memory, graph, branch, &own_stages);
+        try item.put(memory, "etapas", .{ .object = own_stages });
         try item.put(memory, "depois", .{ .integer = branch.parent orelse 0 });
         try item.put(memory, "ramo", .{ .string = branch.ramo });
         try phases.append(.{ .object = item });
@@ -853,22 +873,43 @@ pub fn planeTags(plane: anytype, out: *[4][]const u8) []const []const u8 {
     return out[0..count];
 }
 
-/// o fluxo em uma linha, para o resumo ao lado do botão ("2 variáveis → CMA-ES 8 × 16 → montar → voa → nota")
-pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
-    const stages = summary.section_of(problem, "etapas");
-    try out.print("{d} variáveis → {s} → montar", .{ problem.freeCount(), summary.methodLabel(&summary.configuration_methods, summary.text(stages, "configurações", "gerações")) });
+/// a corrente de etapas de um ramo ("→ voa → superfícies → decolagem → restrições → nota")
+fn writeChain(out: *std.Io.Writer, stages: ?std.json.ObjectMap, constraints: bool) !void {
     if (!std.mem.eql(u8, summary.text(stages, "voa", "buscar"), "desligada")) try out.writeAll(" → voa");
     if (!std.mem.eql(u8, summary.text(stages, "superfícies", "coordenadas"), "desligada")) try out.writeAll(" → superfícies");
     if (!std.mem.eql(u8, summary.text(stages, "decolagem", summary.takeoff_default), "desligada")) try out.writeAll(" → decolagem");
-    if (summary.boolean(stages, "restrições", true)) try out.writeAll(" → restrições");
+    if (constraints) try out.writeAll(" → restrições");
     try out.writeAll(" → nota");
-    if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {
+}
+
+/// o fluxo para o resumo ao lado do botão: a primeira Busca numa linha ("2 variáveis → CMA-ES → montar → voa →
+/// nota") e, com o pipeline, uma linha por Busca, com de onde ela sai (direto ou pelo "sim"/"não" de um "Se …"), as
+/// etapas dela e a condição que a faz parar
+pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
+    const stages = summary.section_of(problem, "etapas");
+    const phases = problem.param("fases");
+    const has_tree = if (phases) |value| value == .array and value.array.items.len > 0 else false;
+    if (has_tree) try out.writeAll("Busca 1: ");
+    try out.print("{d} variáveis → {s} → montar", .{ problem.freeCount(), summary.methodLabel(&summary.configuration_methods, summary.text(stages, "configurações", "gerações")) });
+    try writeChain(out, stages, summary.boolean(stages, "restrições", true));
+    try summary.writeCondition(out, problem, 0);
+    if (has_tree) for (phases.?.array.items, 1..) |item, k| {
         if (item != .object) continue;
+        const parent = summary.number(item.object, "depois", @floatFromInt(k - 1));
+        const ramo = summary.text(item.object, "ramo", "sempre");
+        try out.print("\nBusca {d}", .{k + 1});
+        if (std.mem.eql(u8, ramo, "sempre"))
+            try out.print(" (depois da {d:.0})", .{parent + 1})
+        else
+            try out.print(" (\"{s}\" da {d:.0})", .{ ramo, parent + 1 });
         const listed = if (item.object.get("variáveis")) |entries| if (entries == .array) entries.array.items.len else 0 else 0;
-        try out.print(" → depois {s} em {d} variáveis", .{ summary.methodLabel(&summary.configuration_methods, summary.text(item.object, "método", "gerações")), listed });
+        try out.print(": {d} variáveis → {s} → montar", .{ listed, summary.methodLabel(&summary.configuration_methods, summary.text(item.object, "método", "gerações")) });
+        // sem as etapas próprias (os arquivos de antes), valem as da primeira
+        try writeChain(out, summary.section_of_object(item.object, "etapas") orelse stages, summary.boolean(item.object, "restrições", true));
+        try summary.writeCondition(out, problem, k);
     };
     if (problem.param("partes")) |parts| if (parts == .array and parts.array.items.len > 0) {
-        try out.print("; {d} {s} dentro de cada avião", .{ parts.array.items.len, if (parts.array.items.len == 1) "parte otimizada" else "partes otimizadas" });
+        try out.print("\n{d} {s} dentro de cada avião", .{ parts.array.items.len, if (parts.array.items.len == 1) "parte otimizada" else "partes otimizadas" });
     };
 }
 
@@ -1124,4 +1165,17 @@ test "um \"Se …\" na Maior nota abre dois caminhos e volta igual do problema" 
     try std.testing.expect(branches[0].condition != null);
     try std.testing.expectEqualStrings("sim", branches[1].ramo);
     try std.testing.expectEqualStrings("não", branches[2].ramo);
+
+    // cada Busca com as etapas dela: a primeira tem o Voa, as dos ramos não (e voltam sem ele)
+    try std.testing.expectEqualStrings("desligada", summary.text(summary.section_of_object(phases[0].object, "etapas"), "voa", ""));
+    try std.testing.expect(!std.mem.eql(u8, summary.text(summary.section_of(&problem, "etapas"), "voa", "desligada"), "desligada"));
+    try std.testing.expect(branches[0].fly != null and branches[1].fly == null and branches[2].fly == null);
+
+    // o resumo mostra a árvore: uma linha por Busca, com de onde sai e a condição
+    var buffer: [1024]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buffer);
+    try writeSummary(&out, &problem);
+    try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "(para se aviões avaliados ≥ 32 e aviões que fecham = 0)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "\nBusca 2 (\"sim\" da 1): 1 variáveis → ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "\nBusca 3 (\"não\" da 1)") != null);
 }

@@ -49,6 +49,10 @@ pub const Phase = struct {
     parent: ?u8 = null, // a busca depois da qual esta roda (nula: a primeira)
     branch: Outcome = .always, // em que saída da busca de antes esta roda
     condition: ?Condition = null, // checada a cada geração: verdadeira, a busca para e segue pelo "sim"
+    // as etapas de cada candidato nesta busca (as da primeira valem nas outras que não têm as suas)
+    fly: ?Stage = null,
+    surfaces: ?Stage = null,
+    checks: evaluate.Checks = .{},
 };
 
 /// como uma busca terminou: pela condição dela ("sim") ou rodando todas as gerações ("não")
@@ -351,6 +355,8 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     if (run.method == .differential) run.population = @max(run.population, 4);
     run.seed = @intCast(std.math.clamp(integer(problem.solver, "seed", 1), 0, std.math.maxInt(i32)));
     run.penalty = number(problem.solver, "penalty", 10);
+    // as etapas de cada candidato da primeira busca (as outras partem destas)
+    readStages(run, problem, stages, Value.null);
     // a primeira busca muda todos os genes livres do problema; as do pipeline (`params.fases`) acrescentam os delas
     run.phase_count = 1;
     run.phases[0] = .{ .constraints = own_constraints };
@@ -361,7 +367,9 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     }
     if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {
         if (run.phase_count == max_phases or item != .object) break;
+        const before = run.phase_count;
         try preparePhase(run, memory, io, item, lists);
+        if (run.phase_count > before) phaseStages(run, problem, stages, item, &run.phases[run.phase_count - 1]);
     };
     // as condições das buscas (o bloco "Se …"): `params.condições` [{fase, medida, op, valor, junção, ...}]
     if (problem.param("condições")) |conditions| if (conditions == .array) for (conditions.array.items) |item| {
@@ -370,24 +378,9 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         if (index >= run.phase_count) continue;
         run.phases[index].condition = Condition.fromValue(item);
     };
-    // as etapas de cada candidato
-    const budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações", 24), 1, 400));
-    const fly_budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações_voa", budget), 1, 400));
-    run.fly = stageOf(textOf(stages, "voa", "buscar"), fly_budget);
-    if (run.fly) |*fly| fly.settings.good_enough = 0; // achou um que voa: para
-    run.surfaces = stageOf(textOf(stages, "superfícies", "coordenadas"), budget);
-    const stability = if (problem.param("estabilidade")) |value| value else Value.null;
-    const takeoff = textOf(stages, "decolagem", summary.takeoff_default);
-    run.checks = .{ .takeoff_6dof = std.mem.eql(u8, takeoff, "6gdl") or std.mem.eql(u8, takeoff, "6gdl_simples") };
-    if (std.mem.eql(u8, takeoff, "6gdl_simples")) run.checks.takeoff_simple = .{ .trigger = number(stages, "acionamento", 0), .iterations = @intCast(std.math.clamp(integer(stages, "iterações_massa", 20), 1, 60)), .deflection = number(stages, "deflexão_decolagem", 10) };
-    const geometry = if (problem.param("geometria")) |value| value else Value.null;
-    if (geometry == .object) if (geometry.object.get("ligada")) |on| if (on == .bool and on.bool) {
-        const one_piece = if (geometry.object.get("uma_peça")) |flag| flag == .bool and flag.bool else false;
-        run.checks.geometry = .{ .rotation = number(geometry, "rotação", 12), .clearance = number(geometry, "folga", 0), .prop_clearance = number(geometry, "folga_hélice", 0.02), .one_piece = one_piece };
-    };
-    if (stability == .object) if (stability.object.get("ligada")) |on| if (on == .bool and on.bool) {
-        run.checks.stability_level = @intCast(std.math.clamp(integer(stability, "nível", 2), 1, 4));
-    };
+    run.phases[0].fly = run.fly;
+    run.phases[0].surfaces = run.surfaces;
+    run.phases[0].checks = run.checks;
     run.part_count = 0;
     if (problem.param("partes")) |parts| if (parts == .array) for (parts.array.items) |item| {
         if (run.part_count == max_parts or item != .object) break;
@@ -399,6 +392,33 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);
     run.failed[0] = 0;
+}
+
+/// lê as etapas de cada candidato em `run.fly`, `run.surfaces` e `run.checks`: as chaves de `own` (as de uma busca
+/// do pipeline, `fases[k].etapas`) e, no que faltar, as de `stages` (`params.etapas`, as da primeira busca)
+fn readStages(run: *Run, problem: *const problem_mod.Problem, stages: Value, own: Value) void {
+    const source = if (own == .object) own else stages;
+    const budget: usize = @intCast(std.math.clamp(integer(source, "avaliações", integer(stages, "avaliações", 24)), 1, 400));
+    const fly_budget: usize = @intCast(std.math.clamp(integer(source, "avaliações_voa", integer(stages, "avaliações_voa", budget)), 1, 400));
+    run.fly = stageOf(textOf(source, "voa", textOf(stages, "voa", "buscar")), fly_budget);
+    if (run.fly) |*fly| fly.settings.good_enough = 0; // achou um que voa: para
+    run.surfaces = stageOf(textOf(source, "superfícies", textOf(stages, "superfícies", "coordenadas")), budget);
+    const stability = if (problem.param("estabilidade")) |value| value else Value.null;
+    const takeoff = textOf(source, "decolagem", textOf(stages, "decolagem", summary.takeoff_default));
+    run.checks = .{ .takeoff_6dof = std.mem.eql(u8, takeoff, "6gdl") or std.mem.eql(u8, takeoff, "6gdl_simples") };
+    if (std.mem.eql(u8, takeoff, "6gdl_simples")) run.checks.takeoff_simple = .{
+        .trigger = number(source, "acionamento", number(stages, "acionamento", 0)),
+        .iterations = @intCast(std.math.clamp(integer(source, "iterações_massa", integer(stages, "iterações_massa", 20)), 1, 60)),
+        .deflection = number(source, "deflexão_decolagem", number(stages, "deflexão_decolagem", 10)),
+    };
+    const geometry = if (problem.param("geometria")) |value| value else Value.null;
+    if (geometry == .object) if (geometry.object.get("ligada")) |on| if (on == .bool and on.bool) {
+        const one_piece = if (geometry.object.get("uma_peça")) |flag| flag == .bool and flag.bool else false;
+        run.checks.geometry = .{ .rotation = number(geometry, "rotação", 12), .clearance = number(geometry, "folga", 0), .prop_clearance = number(geometry, "folga_hélice", 0.02), .one_piece = one_piece };
+    };
+    if (stability == .object) if (stability.object.get("ligada")) |on| if (on == .bool and on.bool) {
+        run.checks.stability_level = @intCast(std.math.clamp(integer(stability, "nível", 2), 1, 4));
+    };
 }
 
 /// o gene da entrada `input` (acrescentado se a rodada ainda não tem)
@@ -480,6 +500,20 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
     }
     run.phases[run.phase_count] = phase;
     run.phase_count += 1;
+}
+
+/// as etapas de cada candidato numa busca do pipeline: as do item (`fases[k].etapas`) e, no que faltar, as da primeira
+fn phaseStages(run: *Run, problem: *const problem_mod.Problem, stages: Value, item: Value, phase: *Phase) void {
+    const first_fly = run.fly;
+    const first_surfaces = run.surfaces;
+    const first_checks = run.checks;
+    readStages(run, problem, stages, item.object.get("etapas") orelse Value.null);
+    phase.fly = run.fly;
+    phase.surfaces = run.surfaces;
+    phase.checks = run.checks;
+    run.fly = first_fly;
+    run.surfaces = first_surfaces;
+    run.checks = first_checks;
 }
 
 /// a entrada do avião que é a própria grandeza de uma regra (a busca não passa do limite dela)
@@ -656,6 +690,9 @@ pub fn execute(run: *Run, io: std.Io) void {
         run.scoring = phase.scoring;
         run.penalty = phase.penalty;
         run.base = if (phase.constraints) run.base_constrained else run.base_plain;
+        run.fly = phase.fly;
+        run.surfaces = phase.surfaces;
+        run.checks = phase.checks;
         run.active_count = 0;
         for (0..run.gene_count) |j| if (phase.active[j]) {
             run.active[run.active_count] = j;
@@ -1469,6 +1506,38 @@ test "as etapas Voa e Superfícies mexem nas contínuas dentro da faixa" {
         if (run.ok[i]) try std.testing.expect(!std.math.isNan(run.score[i]));
     }
     try std.testing.expect(moved);
+}
+
+test "cada busca do pipeline com as etapas dela; sem elas, as da primeira" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"etapas":{"voa":"buscar","superfícies":"coordenadas","avaliações":4,"decolagem":"pista"},
+        \\ "fases":[{"método":"de","variáveis":[{"chave":"wing.area"}],"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"6gdl_simples","deflexão_decolagem":15}},
+        \\  {"método":"de","variáveis":[{"chave":"wing.taper"}]}]}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    try std.testing.expectEqual(@as(usize, 3), run.phase_count);
+    try std.testing.expect(run.phases[0].fly != null and run.phases[0].surfaces != null and !run.phases[0].checks.takeoff_6dof);
+    try std.testing.expect(run.phases[1].fly == null and run.phases[1].surfaces == null and run.phases[1].checks.takeoff_6dof);
+    try std.testing.expectEqual(@as(f64, 15), run.phases[1].checks.takeoff_simple.?.deflection);
+    try std.testing.expect(run.phases[2].fly != null and run.phases[2].surfaces != null and !run.phases[2].checks.takeoff_6dof);
+    // a rodada começa com as etapas da primeira
+    try std.testing.expect(run.fly != null and !run.checks.takeoff_6dof);
 }
 
 test "condição da busca: uma ou duas comparações, juntas por e, ou, e não" {

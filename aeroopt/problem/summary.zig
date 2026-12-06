@@ -152,6 +152,12 @@ pub fn section_of(opened: *const Problem, name: []const u8) ?std.json.ObjectMap 
     return if (value == .object) value.object else null;
 }
 
+/// o grupo `name` de um objeto do problema (ex.: `fases[k].etapas`), nulo se faltar
+pub fn section_of_object(object: std.json.ObjectMap, name: []const u8) ?std.json.ObjectMap {
+    const value = object.get(name) orelse return null;
+    return if (value == .object) value.object else null;
+}
+
 pub fn text(object: ?std.json.ObjectMap, key: []const u8, default: []const u8) []const u8 {
     const value = (object orelse return default).get(key) orelse return default;
     return if (value == .string) value.string else default;
@@ -213,22 +219,42 @@ pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !vo
                 try out.writeAll("todas as combinações")
             else
                 try out.print("{s}: {f} gerações × {f}", .{ methodLabel(&configuration_methods, search), short(number(stages, "gerações", 8)), short(number(stages, "população", 16)) });
-            try out.print("; voa: {s}", .{methodLabel(&fly_methods, text(stages, "voa", "buscar"))});
-            if (std.mem.eql(u8, text(stages, "superfícies", "coordenadas"), "desligada"))
-                try out.writeAll("; sem superfícies")
-            else
-                try out.print("; superfícies por {s} ({f} pontos)", .{ methodLabel(&surface_methods, text(stages, "superfícies", "coordenadas")), short(number(stages, "avaliações", 12)) });
-            const takeoff = text(stages, "decolagem", takeoff_default);
-            if (std.mem.eql(u8, takeoff, "6gdl_simples"))
-                try out.print("; decolagem no 6GDL simplificada (acionamento em {f} m)", .{short(number(stages, "acionamento", 0))})
-            else
-                try out.print("; decolagem {s}", .{if (std.mem.eql(u8, takeoff, "6gdl")) "no 6GDL completa" else "só na pista"});
+            try writeStages(out, stages);
             const sensitivity = section_of(opened, "sensibilidade");
             if (boolean(sensitivity, "ligada", true))
                 try out.print("; sensibilidade: {s}", .{methodLabel(&sensitivity_methods, text(sensitivity, "método", "local"))})
             else
                 try out.writeAll("; sem sensibilidade");
         },
+    }
+}
+
+/// as etapas de cada candidato de uma busca (voa, superfícies, decolagem), como "; voa: …; superfícies …"
+fn writeStages(out: *std.Io.Writer, stages: ?std.json.ObjectMap) !void {
+    try out.print("; voa: {s}", .{methodLabel(&fly_methods, text(stages, "voa", "buscar"))});
+    if (std.mem.eql(u8, text(stages, "superfícies", "coordenadas"), "desligada"))
+        try out.writeAll("; sem superfícies")
+    else
+        try out.print("; superfícies por {s} ({f} pontos)", .{ methodLabel(&surface_methods, text(stages, "superfícies", "coordenadas")), short(number(stages, "avaliações", 12)) });
+    const takeoff = text(stages, "decolagem", takeoff_default);
+    if (std.mem.eql(u8, takeoff, "6gdl_simples"))
+        try out.print("; decolagem no 6GDL simplificada (acionamento em {f} m)", .{short(number(stages, "acionamento", 0))})
+    else
+        try out.print("; decolagem {s}", .{if (std.mem.eql(u8, takeoff, "6gdl")) "no 6GDL completa" else "só na pista"});
+}
+
+/// a condição ("Se …") da busca `phase`, como "para se aviões avaliados ≥ 64 e não aviões que fecham = 0"
+pub fn writeCondition(out: *std.Io.Writer, opened: *const Problem, phase: usize) !void {
+    const conditions = opened.param("condições") orelse return;
+    if (conditions != .array) return;
+    for (conditions.array.items) |item| {
+        if (item != .object or number(item.object, "fase", -1) != @as(f64, @floatFromInt(phase))) continue;
+        try out.print(" (para se {s} {s} {f}", .{ methodLabel(&condition_measures, text(item.object, "medida", "avaliados")), methodLabel(&condition_ops, text(item.object, "op", ">=")), short(number(item.object, "valor", 0)) });
+        const join = text(item.object, "junção", "só");
+        if (!std.mem.eql(u8, join, "só"))
+            try out.print(" {s} {s} {s} {f}", .{ join, methodLabel(&condition_measures, text(item.object, "medida2", "fecham")), methodLabel(&condition_ops, text(item.object, "op2", "==")), short(number(item.object, "valor2", 0)) });
+        try out.writeAll(")");
+        return;
     }
 }
 
