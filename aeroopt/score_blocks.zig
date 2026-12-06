@@ -19,28 +19,28 @@ const quantity_names = blk: {
 };
 
 fn unary(comptime id: []const u8, comptime label: []const u8, comptime function: []const u8) blocks.Kind {
-    return .{ .id = id, .label = label, .group = "Funções", .inputs = &.{"x"}, .formulas = &.{function ++ "({0})"} };
+    return .{ .id = id, .label = label, .group = "Funções", .inputs = &.{"x"}, .formulas = &.{function ++ "({0})"}, .precedence = 255 };
 }
 
-fn binary(comptime id: []const u8, comptime label: []const u8, comptime formula: []const u8) blocks.Kind {
-    return .{ .id = id, .label = label, .group = "Contas", .inputs = &.{ "a", "b" }, .formulas = &.{formula} };
+fn binary(comptime id: []const u8, comptime label: []const u8, comptime formula: []const u8, comptime precedence: u8) blocks.Kind {
+    return .{ .id = id, .label = label, .group = "Contas", .inputs = &.{ "a", "b" }, .formulas = &.{formula}, .precedence = precedence };
 }
 
 /// os blocos da pontuação
 pub const library = blocks.Library{ .kinds = &.{
-    .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"} },
-    .{ .id = "valor", .label = "Valor do avião", .group = "Avião", .params = &.{.{ .name = "caminho", .label = "caminho no avião montado", .kind = .path, .default = "stall_speed" }}, .formulas = &.{"{p:caminho}"} },
+    .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
+    .{ .id = "valor", .label = "Valor do avião", .group = "Avião", .params = &.{.{ .name = "caminho", .label = "caminho no avião montado", .kind = .path, .default = "stall_speed" }}, .formulas = &.{"{p:caminho}"}, .precedence = 255 },
     .{ .id = "constante", .label = "Constante", .group = "Números", .params = &.{.{ .name = "valor", .label = "valor", .default = "1" }}, .formulas = &.{"{p:valor}"} },
-    .{ .id = "pi", .label = "π", .group = "Números", .formulas = &.{"pi"} },
-    .{ .id = "euler", .label = "e", .group = "Números", .formulas = &.{"e"} },
-    binary("soma", "Soma", "{0} + {1}"),
-    binary("subtracao", "Subtração", "{0} - {1}"),
-    binary("produto", "Produto", "{0} * {1}"),
-    binary("divisao", "Divisão", "{0} / {1}"),
-    binary("potencia", "Potência", "{0} ^ {1}"),
-    binary("minimo", "Mínimo", "min({0}, {1})"),
-    binary("maximo", "Máximo", "max({0}, {1})"),
-    .{ .id = "negativo", .label = "Negativo", .group = "Contas", .inputs = &.{"x"}, .formulas = &.{"-{0}"} },
+    .{ .id = "pi", .label = "π", .group = "Números", .formulas = &.{"pi"}, .precedence = 255 },
+    .{ .id = "euler", .label = "e", .group = "Números", .formulas = &.{"e"}, .precedence = 255 },
+    binary("soma", "Soma", "{0} + {1}", 2),
+    binary("subtracao", "Subtração", "{0} - {1}", 2),
+    binary("produto", "Produto", "{0} * {1}", 3),
+    binary("divisao", "Divisão", "{0} / {1}", 3),
+    binary("potencia", "Potência", "{0} ^ {1}", 5),
+    binary("minimo", "Mínimo", "min({0}, {1})", 255),
+    binary("maximo", "Máximo", "max({0}, {1})", 255),
+    .{ .id = "negativo", .label = "Negativo", .group = "Contas", .inputs = &.{"x"}, .formulas = &.{"-{0}"}, .precedence = 4 },
     unary("modulo", "Módulo", "abs"),
     unary("exp", "Exponencial", "exp"),
     unary("ln", "Logaritmo natural", "ln"),
@@ -52,25 +52,31 @@ pub const library = blocks.Library{ .kinds = &.{
     unary("arcoseno", "Arco seno", "asin"),
     unary("arcocosseno", "Arco cosseno", "acos"),
     unary("arcotangente", "Arco tangente", "atan"),
-    .{ .id = "atan2", .label = "Arco tangente (y, x)", .group = "Funções", .inputs = &.{ "y", "x" }, .formulas = &.{"atan2({0}, {1})"} },
+    .{ .id = "atan2", .label = "Arco tangente (y, x)", .group = "Funções", .inputs = &.{ "y", "x" }, .formulas = &.{"atan2({0}, {1})"}, .precedence = 255 },
     unary("piso", "Arredondar para baixo", "floor"),
     unary("teto", "Arredondar para cima", "ceil"),
-    .{ .id = "comparacao", .label = "Comparação", .group = "Lógica", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "op", .label = "a ? b (dá 1 ou 0)", .kind = .choice, .default = "<=", .choices = &.{ "<", "<=", ">", ">=", "==", "!=" } }}, .formulas = &.{"{0} {p:op} {1}"} },
-    .{ .id = "se", .label = "Se … então … senão", .group = "Lógica", .inputs = &.{ "se", "então", "senão" }, .formulas = &.{"se({0}, {1}, {2})"} },
+    .{ .id = "comparacao", .label = "Comparação", .group = "Lógica", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "op", .label = "a ? b (dá 1 ou 0)", .kind = .choice, .default = "<=", .choices = &.{ "<", "<=", ">", ">=", "==", "!=" } }}, .formulas = &.{"{0} {p:op} {1}"}, .precedence = 1 },
+    .{ .id = "se", .label = "Se … então … senão", .group = "Lógica", .inputs = &.{ "se", "então", "senão" }, .formulas = &.{"se({0}, {1}, {2})"}, .precedence = 255 },
     .{ .id = "formula", .label = "Fórmula", .group = "Fórmula", .inputs = &.{ "x1", "x2", "x3", "x4" }, .optional_inputs = true, .params = &.{.{ .name = "texto", .label = "fórmula (x1 a x4 são as entradas; vale qualquer nome de entrada ou termo)", .kind = .expression, .default = "x1 + x2" }}, .formulas = &.{"{e:texto}"} },
-    .{ .id = "termo", .label = "Termo", .group = "Pontuação", .inputs = &.{"valor"}, .params = &.{.{ .name = "nome", .label = "nome do termo (vira uma variável)", .kind = .text, .default = "termo" }}, .formulas = &.{"{p:nome}"} },
+    .{ .id = "termo", .label = "Termo", .group = "Pontuação", .inputs = &.{"valor"}, .params = &.{
+        .{ .name = "nome", .label = "nome do termo (vira uma variável)", .kind = .text, .default = "termo" },
+        .{ .name = "fonte", .label = "de onde vem (equação, regra)", .kind = .text, .default = "" },
+    }, .formulas = &.{"{p:nome}"}, .precedence = 255 },
     .{ .id = "faixas", .label = "Faixas", .group = "Pontuação", .inputs = &.{"x"}, .params = &.{
         .{ .name = "limites", .label = "limites (x até cada um; separados por ;)", .default = "1; 4; 8" },
         .{ .name = "valores", .label = "valores de cada faixa (separados por ;)", .default = "250; 170; 110" },
         .{ .name = "fora", .label = "valor acima do último limite", .default = "0" },
         .{ .name = "conta", .label = "", .kind = .hidden, .default = "0" },
-    }, .formulas = &.{"{e:conta}"} },
+    }, .formulas = &.{"{e:conta}"}, .precedence = 255 },
     .{ .id = "condicao", .label = "Condição de voo válido", .group = "Pontuação", .inputs = &.{"valor"}, .outputs = &.{}, .params = &.{
         .{ .name = "op", .label = "o valor tem de ser", .kind = .choice, .default = "<=", .choices = &.{ "<=", ">=", "=" } },
         .{ .name = "limite", .label = "limite", .default = "0" },
         .{ .name = "fonte", .label = "regra (de onde vem)", .kind = .text, .default = "" },
     } },
-    .{ .id = "nota", .label = "Nota", .group = "Pontuação", .inputs = &.{"nota"}, .outputs = &.{} },
+    .{ .id = "nota", .label = "Nota", .group = "Pontuação", .inputs = &.{"nota"}, .outputs = &.{}, .params = &.{
+        .{ .name = "nome", .label = "nome da pontuação", .kind = .text, .default = "" },
+        .{ .name = "fonte", .label = "fonte (regulamento, seção, página)", .kind = .text, .default = "" },
+    } },
 } };
 
 pub const Error = error{ NoScore, TwoScores, BadName, BadTier, OutOfMemory, WriteFailed } || blocks.Error;
@@ -175,7 +181,8 @@ fn writeTerms(memory: std.mem.Allocator, out: *std.Io.Writer, graph: *const Grap
         try seen.append(memory, name);
         if (!any) try out.writeAll("\n[termos]\n");
         any = true;
-        try out.print("{s} = \"{s}\"\n", .{ name, formula });
+        const source = graph.getParam(node, "fonte") orelse "";
+        if (source.len > 0) try out.print("{s} = \"{s}\"    # {s}\n", .{ name, formula, source }) else try out.print("{s} = \"{s}\"\n", .{ name, formula });
     }
 }
 
@@ -191,7 +198,10 @@ pub fn toToml(memory: std.mem.Allocator, graph: *Graph, name: []const u8) Error!
     if (graph.check() != null) return error.Unconnected;
     var text: std.Io.Writer.Allocating = .init(memory);
     const out = &text.writer;
-    try out.print("# feito no editor de blocos (o diagrama fica no .blocos.json ao lado)\nnome = \"{s}\"\n", .{name});
+    const own_name = graph.getParam(score_node, "nome") orelse "";
+    const source = graph.getParam(score_node, "fonte") orelse "";
+    try out.print("# feito no editor de blocos (o diagrama fica no .blocos.json ao lado)\nnome = \"{s}\"\n", .{if (own_name.len > 0) own_name else name});
+    if (source.len > 0) try out.print("fonte = \"{s}\"\n", .{source});
     try writeInputs(out, try inputNames(memory, graph));
     try writeTerms(memory, out, graph, true);
     try out.print("\n[nota]\nexpressao = \"{s}\"\n", .{try inputOf(memory, graph, score_node)});
@@ -227,32 +237,269 @@ pub fn blockValues(memory: std.mem.Allocator, graph: *Graph, quantities: std.Enu
     }
 }
 
-/// um .toml de pontuação aberto como blocos: cada entrada, constante, faixa, termo, a nota e cada condição viram
-/// blocos ligados (as contas ficam em blocos de fórmula, com os nomes dos termos)
+/// uma saída de bloco
+const Out = struct { node: u32, port: u8 = 0 };
+
+/// o que o leitor de expressões precisa: o diagrama, os nomes já ligados (entradas e termos) e onde cada bloco foi
+/// criado (para arrumar só os blocos novos de cada conta)
+const Builder = struct {
+    graph: *Graph,
+    memory: std.mem.Allocator,
+    names: std.StringHashMapUnmanaged(Out) = .empty,
+    next_y: f32 = 0,
+    input_row: f32 = 0,
+
+    fn block(builder: *Builder, id: []const u8) !u32 {
+        return builder.graph.add(id, 0, 0);
+    }
+
+    fn input(builder: *Builder, name: []const u8) !Out {
+        if (builder.names.get(name)) |known| return known;
+        const is_quantity = scoring.Quantity.named(name) != null;
+        const node = try builder.graph.add(if (is_quantity) "grandeza" else "valor", 0, builder.input_row * 100);
+        try builder.graph.setParam(node, if (is_quantity) "nome" else "caminho", name);
+        builder.input_row += 1;
+        try builder.names.put(builder.memory, name, .{ .node = node });
+        return .{ .node = node };
+    }
+
+    /// a expressão inteira em blocos (soma, produto, funções...), ligando os nomes às entradas e aos termos
+    fn explode(builder: *Builder, text: []const u8) !Out {
+        var reader: Reader = .{ .text = text, .builder = builder };
+        const out = try reader.comparison();
+        if (reader.peek() != 0) return error.BadExpression;
+        return out;
+    }
+
+    fn join(builder: *Builder, id: []const u8, inputs: []const Out) !Out {
+        const node = try builder.block(id);
+        for (inputs, 0..) |from, port| try builder.graph.connect(from.node, from.port, node, @intCast(port));
+        return .{ .node = node };
+    }
+
+    /// arruma em árvore os blocos criados desde `first`, da direita (`root`) para a esquerda
+    fn arrange(builder: *Builder, root: u32, first: u32) void {
+        _ = builder.place(root, first, 0);
+    }
+
+    fn place(builder: *Builder, node: u32, first: u32, depth: f32) f32 {
+        const graph = builder.graph;
+        if (node < first) return graph.nodes.items[node].y; // entrada ou termo de antes: fica onde está
+        const kind = graph.kindOf(node);
+        var total: f32 = 0;
+        var count: f32 = 0;
+        for (0..kind.inputs.len) |port| {
+            const link = graph.source(node, @intCast(port)) orelse continue;
+            if (link.from < first) continue;
+            total += builder.place(link.from, first, depth + 1);
+            count += 1;
+        }
+        const y = if (count > 0) total / count else blk: {
+            const slot = builder.next_y;
+            builder.next_y += 110;
+            break :blk slot;
+        };
+        graph.nodes.items[node].x = -depth * 220;
+        graph.nodes.items[node].y = @round(y / 10) * 10;
+        return y;
+    }
+};
+
+const Reader = struct {
+    text: []const u8,
+    at: usize = 0,
+    builder: *Builder,
+
+    fn peek(reader: *Reader) u8 {
+        while (reader.at < reader.text.len and (reader.text[reader.at] == ' ' or reader.text[reader.at] == '\t')) reader.at += 1;
+        return if (reader.at < reader.text.len) reader.text[reader.at] else 0;
+    }
+
+    fn comparison(reader: *Reader) anyerror!Out {
+        const left = try reader.sum();
+        _ = reader.peek();
+        const rest = reader.text[reader.at..];
+        const operators = [_]struct { []const u8, []const u8 }{
+            .{ "<=", "<=" }, .{ ">=", ">=" }, .{ "==", "==" }, .{ "!=", "!=" }, .{ "≤", "<=" }, .{ "≥", ">=" }, .{ "≠", "!=" }, .{ "<", "<" }, .{ ">", ">" },
+        };
+        for (operators) |entry| if (std.mem.startsWith(u8, rest, entry[0])) {
+            reader.at += entry[0].len;
+            const right = try reader.sum();
+            const out = try reader.builder.join("comparacao", &.{ left, right });
+            try reader.builder.graph.setParam(out.node, "op", entry[1]);
+            return out;
+        };
+        return left;
+    }
+
+    fn sum(reader: *Reader) anyerror!Out {
+        var left = try reader.product();
+        while (true) {
+            const sign = reader.peek();
+            if (sign != '+' and sign != '-') return left;
+            reader.at += 1;
+            const right = try reader.product();
+            left = try reader.builder.join(if (sign == '+') "soma" else "subtracao", &.{ left, right });
+        }
+    }
+
+    fn product(reader: *Reader) anyerror!Out {
+        var left = try reader.signed();
+        while (true) {
+            const sign = reader.peek();
+            if (sign != '*' and sign != '/') return left;
+            reader.at += 1;
+            const right = try reader.signed();
+            left = try reader.builder.join(if (sign == '*') "produto" else "divisao", &.{ left, right });
+        }
+    }
+
+    fn signed(reader: *Reader) anyerror!Out {
+        const sign = reader.peek();
+        if (sign == '-' or sign == '+') {
+            reader.at += 1;
+            const inner = try reader.signed();
+            return if (sign == '-') reader.builder.join("negativo", &.{inner}) else inner;
+        }
+        return reader.power();
+    }
+
+    fn power(reader: *Reader) anyerror!Out {
+        const base = try reader.atom();
+        if (reader.peek() != '^') return base;
+        reader.at += 1;
+        const exponent = try reader.signed();
+        return reader.builder.join("potencia", &.{ base, exponent });
+    }
+
+    fn atom(reader: *Reader) anyerror!Out {
+        const first = reader.peek();
+        if (first == '(') {
+            reader.at += 1;
+            const inner = try reader.comparison();
+            if (reader.peek() != ')') return error.BadExpression;
+            reader.at += 1;
+            return inner;
+        }
+        const start = reader.at;
+        if (std.ascii.isDigit(first) or first == '.') {
+            while (reader.at < reader.text.len and (std.ascii.isDigit(reader.text[reader.at]) or reader.text[reader.at] == '.' or
+                ((reader.text[reader.at] == 'e' or reader.text[reader.at] == 'E') and reader.at + 1 < reader.text.len and (std.ascii.isDigit(reader.text[reader.at + 1]) or reader.text[reader.at + 1] == '-'))))
+            {
+                if (reader.text[reader.at] == 'e' or reader.text[reader.at] == 'E') reader.at += 1;
+                reader.at += 1;
+            }
+            const node = try reader.builder.block("constante");
+            try reader.builder.graph.setParam(node, "valor", reader.text[start..reader.at]);
+            return .{ .node = node };
+        }
+        if (!(std.ascii.isAlphabetic(first) or first == '_')) return error.BadExpression;
+        while (reader.at < reader.text.len and (std.ascii.isAlphanumeric(reader.text[reader.at]) or reader.text[reader.at] == '_' or
+            (reader.text[reader.at] == '.' and reader.at + 1 < reader.text.len and (std.ascii.isAlphanumeric(reader.text[reader.at + 1]) or reader.text[reader.at + 1] == '_')))) reader.at += 1;
+        const name = reader.text[start..reader.at];
+        if (reader.peek() == '(') {
+            reader.at += 1;
+            var arguments: std.ArrayList(Out) = .empty;
+            while (true) {
+                try arguments.append(reader.builder.memory, try reader.comparison());
+                const next = reader.peek();
+                reader.at += 1;
+                if (next == ')') break;
+                if (next != ',') return error.BadExpression;
+            }
+            const args = arguments.items;
+            if (std.mem.eql(u8, name, "min") or std.mem.eql(u8, name, "max")) {
+                if (args.len < 2) return error.BadExpression;
+                var out = args[0];
+                for (args[1..]) |next| out = try reader.builder.join(if (name[1] == 'i') "minimo" else "maximo", &.{ out, next });
+                return out;
+            }
+            if (std.mem.eql(u8, name, "se") or std.mem.eql(u8, name, "if")) {
+                if (args.len != 3) return error.BadExpression;
+                return reader.builder.join("se", args);
+            }
+            if (std.mem.eql(u8, name, "atan2")) {
+                if (args.len != 2) return error.BadExpression;
+                return reader.builder.join("atan2", args);
+            }
+            const unary_names = [_]struct { []const u8, []const u8 }{
+                .{ "exp", "exp" },       .{ "abs", "modulo" },  .{ "log", "ln" },          .{ "ln", "ln" },
+                .{ "log10", "log10" },   .{ "sqrt", "raiz" },   .{ "raiz", "raiz" },       .{ "sin", "seno" },
+                .{ "sen", "seno" },      .{ "cos", "cosseno" }, .{ "tan", "tangente" },    .{ "asin", "arcoseno" },
+                .{ "acos", "arcocosseno" }, .{ "atan", "arcotangente" }, .{ "floor", "piso" }, .{ "ceil", "teto" },
+            };
+            for (unary_names) |entry| if (std.mem.eql(u8, entry[0], name)) {
+                if (args.len != 1) return error.BadExpression;
+                return reader.builder.join(entry[1], args);
+            };
+            return error.BadExpression;
+        }
+        if (reader.builder.names.get(name)) |known| return known;
+        if (std.mem.eql(u8, name, "pi")) return .{ .node = try reader.builder.block("pi") };
+        if (std.mem.eql(u8, name, "e")) return .{ .node = try reader.builder.block("euler") };
+        return reader.builder.input(name);
+    }
+};
+
+/// os comentários de fim de linha do .toml (`nome = ... # comentário`), pelo nome
+fn lineComments(memory: std.mem.Allocator, text: []const u8) !std.StringHashMapUnmanaged([]const u8) {
+    var comments: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var above: []const u8 = ""; // o comentário da linha de cima (vale para a tabela [faixas.nome] logo abaixo)
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, trimmed, "#")) {
+            above = std.mem.trim(u8, trimmed[1..], " ");
+            continue;
+        }
+        if (std.mem.startsWith(u8, trimmed, "[faixas.") and std.mem.endsWith(u8, trimmed, "]") and above.len > 0) {
+            try comments.put(memory, trimmed["[faixas.".len .. trimmed.len - 1], above);
+        }
+        above = "";
+        const equal = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const hash = std.mem.lastIndexOfScalar(u8, line, '#') orelse continue;
+        if (hash < equal or std.mem.trim(u8, line, " ").len == 0 or line[0] == '#') continue;
+        if (std.mem.count(u8, line[0..hash], "\"") % 2 != 0) continue; // o # dentro do texto
+        try comments.put(memory, std.mem.trim(u8, line[0..equal], " \t"), std.mem.trim(u8, line[hash + 1 ..], " \t\r"));
+    }
+    return comments;
+}
+
+/// um .toml de pontuação aberto como blocos: cada conta vira os blocos dela (soma, produto, funções, faixas...),
+/// ligados às entradas e aos termos de que dependem; os comentários de cada termo viram a fonte dele
 pub fn fromToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8) !Graph {
     const tree = try scoring.parseToml(memory, text);
     const root = tree.object;
+    const comments = try lineComments(memory, text);
     var graph = Graph.init(gpa, &library);
     errdefer graph.deinit();
-    var row: f32 = 0;
+    var builder: Builder = .{ .graph = &graph, .memory = memory };
     if (root.get("entradas")) |entries| if (entries == .array) for (entries.array.items) |entry| {
-        if (entry != .string) continue;
-        const node = try graph.add(if (scoring.Quantity.named(entry.string) != null) "grandeza" else "valor", 0, row * 100);
-        try graph.setParam(node, if (scoring.Quantity.named(entry.string) != null) "nome" else "caminho", entry.string);
-        row += 1;
+        if (entry == .string) _ = try builder.input(entry.string);
     };
-    row = 0;
-    const formula_x: f32 = 260;
-    const term_x: f32 = 520; // as faixas empurram o termo para term_x + 260
+    const inputs_end: u32 = @intCast(graph.nodes.items.len);
+    // cada conta: os blocos dela e o bloco de destino (termo, nota, condição) na coluna da direita
+    const Target = struct { id: []const u8, name: ?[]const u8 = null };
+    const add = struct {
+        fn run(b: *Builder, expression: []const u8, target: Target) !u32 {
+            const first: u32 = @intCast(b.graph.nodes.items.len);
+            const out = try b.explode(expression);
+            const node = try b.block(target.id);
+            try b.graph.connect(out.node, out.port, node, 0);
+            if (target.name) |name| {
+                try b.graph.setParam(node, "nome", name);
+                try b.names.put(b.memory, name, .{ .node = node });
+            }
+            b.arrange(node, first);
+            b.next_y += 30;
+            return node;
+        }
+    }.run;
     if (root.get("constantes")) |constants| if (constants == .object) {
         var it = constants.object.iterator();
         while (it.next()) |entry| {
-            const constant = try graph.add("constante", formula_x, row * 100);
-            try graph.setParam(constant, "valor", try numberText(memory, entry.value_ptr.*));
-            const term = try graph.add("termo", term_x, row * 100);
-            try graph.setParam(term, "nome", entry.key_ptr.*);
-            try graph.connect(constant, 0, term, 0);
-            row += 1;
+            const node = try add(&builder, try numberText(memory, entry.value_ptr.*), .{ .id = "termo", .name = entry.key_ptr.* });
+            if (comments.get(entry.key_ptr.*)) |comment| try graph.setParam(node, "fonte", comment);
         }
     };
     if (root.get("faixas")) |tiers| if (tiers == .object) {
@@ -260,52 +507,50 @@ pub fn fromToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const
         while (it.next()) |entry| {
             if (entry.value_ptr.* != .object) continue;
             const tier = entry.value_ptr.object;
-            const source = try graph.add("formula", formula_x, row * 100);
-            try graph.setParam(source, "texto", if (tier.get("grandeza")) |value| if (value == .string) value.string else "0" else "0");
-            const steps = try graph.add("faixas", formula_x + 260, row * 100);
+            const source = if (tier.get("grandeza")) |value| if (value == .string) value.string else "0" else "0";
+            const first: u32 = @intCast(graph.nodes.items.len);
+            const out = try builder.explode(source);
+            const steps = try builder.join("faixas", &.{out});
             inline for (.{ "limites", "valores" }) |key| if (tier.get(key)) |list| if (list == .array) {
                 var joined: std.Io.Writer.Allocating = .init(memory);
                 for (list.array.items, 0..) |item, k| try joined.writer.print("{s}{s}", .{ if (k > 0) "; " else "", try numberText(memory, item) });
-                try graph.setParam(steps, key, joined.written());
+                try graph.setParam(steps.node, key, joined.written());
             };
-            if (tier.get("fora")) |outside| try graph.setParam(steps, "fora", try numberText(memory, outside));
-            const term = try graph.add("termo", term_x + 260, row * 100);
-            try graph.setParam(term, "nome", entry.key_ptr.*);
-            try graph.connect(source, 0, steps, 0);
-            try graph.connect(steps, 0, term, 0);
-            row += 1.7;
+            if (tier.get("fora")) |outside| try graph.setParam(steps.node, "fora", try numberText(memory, outside));
+            const term = try builder.join("termo", &.{steps});
+            try graph.setParam(term.node, "nome", entry.key_ptr.*);
+            if (comments.get(entry.key_ptr.*)) |comment| try graph.setParam(term.node, "fonte", comment);
+            try builder.names.put(memory, entry.key_ptr.*, term);
+            builder.arrange(term.node, first);
+            builder.next_y += 30;
         }
     };
     if (root.get("termos")) |terms| if (terms == .object) {
         var it = terms.object.iterator();
         while (it.next()) |entry| {
             if (entry.value_ptr.* != .string) continue;
-            const source = try graph.add("formula", formula_x, row * 100);
-            try graph.setParam(source, "texto", entry.value_ptr.string);
-            const term = try graph.add("termo", term_x, row * 100);
-            try graph.setParam(term, "nome", entry.key_ptr.*);
-            try graph.connect(source, 0, term, 0);
-            row += 1.7;
+            const node = try add(&builder, entry.value_ptr.string, .{ .id = "termo", .name = entry.key_ptr.* });
+            if (comments.get(entry.key_ptr.*)) |comment| try graph.setParam(node, "fonte", comment);
         }
     };
     if (root.get("nota")) |score| if (score == .object) {
-        const source = try graph.add("formula", formula_x, row * 100);
-        if (score.object.get("expressao")) |value| if (value == .string) try graph.setParam(source, "texto", value.string);
-        const node = try graph.add("nota", term_x, row * 100);
-        try graph.connect(source, 0, node, 0);
-        row += 1.7;
+        const expression = if (score.object.get("expressao")) |value| if (value == .string) value.string else "0" else "0";
+        const node = try add(&builder, expression, .{ .id = "nota" });
+        if (root.get("nome")) |value| if (value == .string) try graph.setParam(node, "nome", value.string);
+        if (root.get("fonte")) |value| if (value == .string) try graph.setParam(node, "fonte", value.string);
     };
     if (root.get("validade")) |list| if (list == .array) for (list.array.items) |item| {
         if (item != .object) continue;
-        const source = try graph.add("formula", formula_x, row * 100);
-        if (item.object.get("expressao")) |value| if (value == .string) try graph.setParam(source, "texto", value.string);
-        const condition = try graph.add("condicao", term_x, row * 100);
+        const expression = if (item.object.get("expressao")) |value| if (value == .string) value.string else "0" else "0";
+        const condition = try add(&builder, expression, .{ .id = "condicao" });
         if (item.object.get("op")) |value| if (value == .string) try graph.setParam(condition, "op", if (std.mem.eql(u8, value.string, "≤")) "<=" else if (std.mem.eql(u8, value.string, "≥")) ">=" else value.string);
         if (item.object.get("valor")) |value| try graph.setParam(condition, "limite", try numberText(memory, value));
         if (item.object.get("fonte")) |value| if (value == .string) try graph.setParam(condition, "fonte", value.string);
-        try graph.connect(source, 0, condition, 0);
-        row += 1.7;
     };
+    // as contas ficaram com x ≤ 0 (o destino em 0): empurra para a direita das entradas
+    var left: f32 = 0;
+    for (graph.nodes.items[inputs_end..]) |node| left = @min(left, node.x);
+    for (graph.nodes.items[inputs_end..]) |*node| node.x += 240 - left;
     return graph;
 }
 
@@ -370,25 +615,36 @@ test "o diagrama vira um .toml que compila e dá a mesma nota" {
     try std.testing.expectError(error.NoScore, toToml(memory, &graph, "teste"));
 }
 
-test "a Micro 2026 aberta como blocos volta a dar a mesma nota" {
+test "as pontuações que vêm junto abertas como blocos voltam a dar a mesma nota" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    const original = try scoring.compile(memory, scoring.bundled[0].text);
-    var graph = try fromToml(std.testing.allocator, memory, scoring.bundled[0].text);
-    defer graph.deinit();
-    const text = try toToml(memory, &graph, "Micro");
-    const again = try scoring.compile(memory, text);
-    var quantities = std.EnumArray(scoring.Quantity, f64).initFill(0);
-    quantities.set(.c_lapes, 0.6);
-    quantities.set(.c_liq, 0.6);
-    quantities.set(.pv, 1.0);
-    quantities.set(.m_bat, 0.3);
-    quantities.set(.s_to, 3.0);
-    quantities.set(.b, 1.86);
-    const before = original.evaluate(quantities, &.{});
-    const after = again.evaluate(quantities, &.{});
-    try std.testing.expectApproxEqRel(before.score, after.score, 1e-12);
-    try std.testing.expectEqual(before.valid, after.valid);
-    try std.testing.expectEqual(original.validity.len, again.validity.len);
+    for (scoring.bundled) |file| {
+        const original = try scoring.compile(memory, file.text);
+        var graph = try fromToml(std.testing.allocator, memory, file.text);
+        defer graph.deinit();
+        // cada conta virou blocos (nenhuma fórmula em texto)
+        for (graph.nodes.items) |node| try std.testing.expect(!std.mem.eql(u8, library.kinds[node.kind].id, "formula"));
+        const text = try toToml(memory, &graph, file.name);
+        const again = try scoring.compile(memory, text);
+        var quantities = std.EnumArray(scoring.Quantity, f64).initFill(0);
+        quantities.set(.c_lapes, 0.6);
+        quantities.set(.c_liq, 0.6);
+        quantities.set(.cp, 8.0);
+        quantities.set(.pv, 3.0);
+        quantities.set(.m_bat, 0.3);
+        quantities.set(.s_to, 3.0);
+        quantities.set(.n_sup, 2.0);
+        for ([_]f64{ 1.7, 1.86, 4.03, 4.2 }) |span| {
+            quantities.set(.b, span);
+            const before = original.evaluate(quantities, &.{});
+            const after = again.evaluate(quantities, &.{});
+            try std.testing.expectApproxEqRel(before.score, after.score, 1e-12);
+            try std.testing.expectEqual(before.valid, after.valid);
+        }
+        try std.testing.expectEqual(original.validity.len, again.validity.len);
+        try std.testing.expectEqualStrings(original.name, again.name);
+        try std.testing.expectEqualStrings(original.source, again.source);
+        try std.testing.expect(std.mem.indexOf(u8, text, "# (") != null or std.mem.indexOf(u8, text, "# N") != null);
+    }
 }

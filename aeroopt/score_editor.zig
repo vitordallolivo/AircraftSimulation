@@ -156,7 +156,7 @@ pub const ScoreEditor = struct {
         const memory = score_editor.arena.allocator();
         const path = if (std.mem.endsWith(u8, path_in, ".toml")) path_in else std.fmt.allocPrint(memory, "{s}.toml", .{path_in}) catch return false;
         const name = std.fs.path.stem(path);
-        const toml = score_blocks.toToml(memory, graph, name) catch |failure| {
+        var toml = score_blocks.toToml(memory, graph, name) catch |failure| {
             score_editor.sayFailure(failure);
             return false;
         };
@@ -166,6 +166,16 @@ pub const ScoreEditor = struct {
         };
         const json = score_editor.editor.toJson(memory) catch return false;
         const io = ui_kit.system.io();
+        // o cabeçalho de comentários do arquivo que já existe (as fontes, o que fica de fora da nota) continua em cima
+        if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |old| {
+            var end: usize = 0;
+            var lines = std.mem.splitScalar(u8, old, '\n');
+            while (lines.next()) |line| {
+                if (!std.mem.startsWith(u8, line, "#") or std.mem.startsWith(u8, line, "# feito no editor")) break;
+                end += line.len + 1;
+            }
+            if (end > 0) toml = std.mem.concat(memory, u8, &.{ old[0..end], toml }) catch toml;
+        } else |_| {}
         const json_path = std.fmt.allocPrint(memory, "{s}.blocos.json", .{path[0 .. path.len - 5]}) catch return false;
         std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = toml }) catch {
             _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Não deu para gravar {s}.", .{path}) catch {};
@@ -191,7 +201,8 @@ pub const ScoreEditor = struct {
         _ = std.fmt.bufPrintZ(&score_editor.editor.message, "{s}", .{text}) catch {};
     }
 
-    fn save(score_editor: *ScoreEditor) bool {
+    /// grava no arquivo de onde veio (ou pergunta onde)
+    pub fn save(score_editor: *ScoreEditor) bool {
         if (score_editor.target_len > 0) return score_editor.saveTo(score_editor.target[0..score_editor.target_len]);
         score_editor.pending = .save;
         score_editor.picker.showSave("Gravar a pontuação (.toml)", "aeroopt/pontuacao", &.{".toml"}, "minha_pontuacao.toml");

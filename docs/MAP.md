@@ -372,7 +372,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:47`, `Node:57`, `Link:66`, `Problem:71`, `Graph:77`
+  tipos `ParamDef:13`, `Kind:26`, `Library:51`, `Node:61`, `Link:70`, `Problem:75`, `Graph:81`
 - `core/src/util/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:60`, `checkScaled:69`
@@ -731,7 +731,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Gene:29`, `Run:42`, `Graded:262`, `Reasons:359`
   fn `prepare:111`, `execute:203`, `quantitiesOf:272`, `grade:293`, `assignments:339`, `assignmentsOf:344`, `reasonName:374`, `reasons:405`
 - `aeroopt/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
-  fn `refresh:94`, `toToml:183`, `blockValues:210`, `fromToml:232`
+  fn `refresh:100`, `toToml:190`, `blockValues:220`, `fromToml:470`
 - `aeroopt/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
   tipos `ScoreEditor:20`
 - `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
@@ -739,7 +739,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:122`
-  fn `bars:816`
+  fn `bars:818`
 - `aeroopt/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

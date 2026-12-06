@@ -16,43 +16,33 @@
 #   F_PR (7.4): nota do relatório, entre 0,50 e 1,00 -> constante f_pr
 #   P_AC (7.6), B_PO (7.7), B_RC (7.8), B_CF (7.9): previsão da carga, pouso, retirada da carga e repetibilidade
 #   P_P (eq. de NC[7.2.0.1]): potência acima de 600 W. O avaliador ainda não entrega a potência de pico em voo
-
+# feito no editor de blocos (o diagrama fica no .blocos.json ao lado)
 nome = "SAE BRASIL AeroDesign 2026, classe Regular"
 fonte = "Regulamento SAE BRASIL AeroDesign 2026, seção 7, p. 46-59"
 entradas = ["cp", "pv", "s_to", "b", "n_sup"]
 
-[constantes]
-f_pv = 1.10        # (7.3) com o PV previsto igual ao medido
-f_pr = 1.0         # (7.4) com a nota máxima do relatório
-
-# P_D (NC[7.2.0.1]): passar mais de 50 mm do limite de envergadura soma 20 pontos à penalidade
-[faixas.pd_extra]
-grandeza = "max(b - 4.0, 0)"
-limites = [0.05]
-valores = [0.0]
-fora = 20.0
-
-# Os termos em ordem: cada um pode usar as entradas, as constantes, as faixas e os termos acima dele.
 [termos]
-cp_v = "max(min(cp, 20 - pv), 0)"                                    # NC[7.6.0.1]: o que passa de 20 kg não conta
-ee = "cp_v / pv"                                                     # EE = CP / PV (7.7.1)
-p_ee = "50 * ee"                                                     # (7.2)
-f_n = "0.185 * n_sup ^ 2 - 0.775 * n_sup + 1.81"                     # (7.5): N = 1 dá 1,22; 2 dá 1,00; 3 dá 1,15
-p_voo = "f_pv * f_pr * p_ee * f_n * 1.15 ^ (0 - b)"                  # (7.5)
-pd = "100 * max(b - 4.0, 0) + pd_extra"                              # NC[7.2.0.1], Δd em metros
+f_pv = "1.1"    # (7.3) com o PV previsto igual ao medido
+f_pr = "1"    # (7.4) com a nota máxima do relatório
+pd_extra = "se(max(b - 4.0, 0) <= 0.05, 0, 20)"    # P_D (NC[7.2.0.1]): passar mais de 50 mm do limite de envergadura soma 20 pontos à penalidade
+cp_v = "max(min(cp, 20 - pv), 0)"    # NC[7.6.0.1]: o que passa de 20 kg não conta
+ee = "cp_v / pv"    # EE = CP / PV (7.7.1)
+p_ee = "50 * ee"    # (7.2)
+f_n = "0.185 * n_sup ^ 2 - 0.775 * n_sup + 1.81"    # (7.5): N = 1 dá 1,22; 2 dá 1,00; 3 dá 1,15
+p_voo = "f_pv * f_pr * p_ee * f_n * 1.15 ^ (0 - b)"    # (7.5)
+pd = "100 * max(b - 4.0, 0) + pd_extra"    # NC[7.2.0.1], Δd em metros
 
 [nota]
 expressao = "p_voo - pd"
 
-# Condições de voo válido: entram no problema como restrições
 [[validade]]
 expressao = "s_to"
-op = "≤"
-valor = 55.0
+op = "<="
+valor = 55
 fonte = "R[7.8.0.1]: passar o obstáculo de 0,90 m a 55 m do início da corrida (a corrida da sprint até sair do chão)"
 
 [[validade]]
 expressao = "n_sup"
-op = "≤"
-valor = 3.0
+op = "<="
+valor = 3
 fonte = "7.7.4: N vale no máximo 3"

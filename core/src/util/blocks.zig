@@ -35,6 +35,10 @@ pub const Kind = struct {
     formulas: []const []const u8 = &.{},
     /// pode ficar com entradas soltas (ex.: um bloco de etapa opcional)
     optional_inputs: bool = false,
+    /// a força da operação da fórmula, para pôr parênteses só onde precisa: 0 = desconhecida (a saída vai sempre entre
+    /// parênteses), 1 comparação, 2 soma, 3 produto, 4 sinal, 5 potência, 255 = um nome ou uma chamada `f(...)` (o que
+    /// entra nela já está separado pelos parênteses da chamada)
+    precedence: u8 = 0,
 
     /// o índice do parâmetro `name`
     pub fn param(kind: *const Kind, name: []const u8) ?usize {
@@ -219,7 +223,7 @@ pub const Graph = struct {
             const key = template[k + 1 .. end];
             k = end + 1;
             if (std.fmt.parseInt(u8, key, 10)) |input| {
-                try graph.inputFormula(writer, node, input);
+                try graph.inputFormula(writer, node, input, wrapRule(kind, input));
             } else |_| if (key.len > 2 and key[1] == ':') {
                 const value = graph.getParam(node, key[2..]) orelse return error.BadPort;
                 if (key[0] == 'e') try graph.expression(writer, node, value) else try writer.writeAll(value);
@@ -227,8 +231,31 @@ pub const Graph = struct {
         }
     }
 
-    fn inputFormula(graph: *const Graph, writer: *std.Io.Writer, node: u32, input: u8) Error!void {
+    /// a regra dos parênteses de uma entrada: a força mínima que ela pode ter sem parênteses (0: nunca precisa)
+    fn wrapRule(kind: *const Kind, input: u8) u8 {
+        return switch (kind.precedence) {
+            255 => 0,
+            0 => 255,
+            // à direita de − e /, e à esquerda de ^, a mesma força também precisa (a − (b − c), (a ^ b) ^ c)
+            else => |own| if ((own == 5 and input == 0) or (own != 5 and input > 0)) own + 1 else own,
+        };
+    }
+
+    fn inputFormula(graph: *const Graph, writer: *std.Io.Writer, node: u32, input: u8, minimum: u8) Error!void {
         const link = graph.source(node, input) orelse return error.Unconnected;
+        if (minimum == 0 or graph.kindOf(link.from).precedence >= minimum and graph.kindOf(link.from).precedence != 0) {
+            return graph.formula(writer, link.from, link.from_port);
+        }
+        // um nome ou um número sozinho vai sem parênteses (a fórmula fica legível); o resto vai entre parênteses
+        var buffer: [4096]u8 = undefined;
+        var inner = std.Io.Writer.fixed(&buffer);
+        if (graph.formula(&inner, link.from, link.from_port)) {
+            const text = inner.buffered();
+            if (isAtom(text)) return writer.writeAll(text);
+            try writer.writeByte('(');
+            try writer.writeAll(text);
+            return writer.writeByte(')');
+        } else |failure| if (failure != error.WriteFailed) return failure;
         try writer.writeByte('(');
         try graph.formula(writer, link.from, link.from_port);
         try writer.writeByte(')');
@@ -250,7 +277,7 @@ pub const Graph = struct {
             const input: ?usize = for (inputs, 0..) |input_name, port| {
                 if (std.mem.eql(u8, input_name, name)) break port;
             } else null;
-            if (input) |port| try graph.inputFormula(writer, node, @intCast(port)) else try writer.writeAll(name);
+            if (input) |port| try graph.inputFormula(writer, node, @intCast(port), 255) else try writer.writeAll(name);
             k = end;
         }
     }
@@ -319,6 +346,13 @@ pub const Graph = struct {
     }
 };
 
+/// um nome (com pontos) ou um número sem sinal
+fn isAtom(text: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |char| if (!(std.ascii.isAlphanumeric(char) or char == '_' or char == '.')) return false;
+    return true;
+}
+
 fn isNameStart(char: u8) bool {
     return std.ascii.isAlphabetic(char) or char == '_';
 }
@@ -367,7 +401,7 @@ test "liga, escreve a fórmula, acha a ordem e recusa ciclo" {
     try graph.connect(formula_node, 0, nota, 0);
     try std.testing.expect(graph.check() == null);
     var buffer: [256]u8 = undefined;
-    try std.testing.expectEqualStrings("4/3*pi*(2)^3 + (sin(((2) + (0.5))))", try formulaText(&graph, formula_node, &buffer));
+    try std.testing.expectEqualStrings("4/3*pi*2^3 + (sin((2 + 0.5)))", try formulaText(&graph, formula_node, &buffer));
     // ligar a saída da fórmula de volta na soma fecharia um ciclo
     try std.testing.expectError(error.Cycle, graph.connect(formula_node, 0, soma, 0));
     var order_buffer: [8]u32 = undefined;
@@ -394,7 +428,7 @@ test "grava e abre o mesmo diagrama" {
     try std.testing.expectEqual(@as(usize, 2), back.nodes.items.len);
     try std.testing.expectEqual(@as(f32, 20), back.nodes.items[0].y);
     var text: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("sin((3))", try formulaText(&back, 1, &text));
+    try std.testing.expectEqualStrings("sin(3)", try formulaText(&back, 1, &text));
     try std.testing.expectError(error.BadFile, Graph.load(std.testing.allocator, &test_library, "{\"blocos\": 3}"));
     try std.testing.expectError(error.UnknownKind, Graph.load(std.testing.allocator, &test_library, "{\"blocos\": [{\"tipo\": \"nada\"}]}"));
 }

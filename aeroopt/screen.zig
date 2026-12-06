@@ -169,6 +169,8 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "sensibilidade")) screen.tab = 1;
         if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
         if (std.mem.startsWith(u8, action, "bloco=")) screen.panel.score_editor.editor.selected = std.fmt.parseInt(u32, action[6..], 10) catch null;
+        if (std.mem.startsWith(u8, action, "blocos=")) screen.panel.score_editor.open(action[7..], if (screen.panel.project_data) |project| project.root else null);
+        if (std.mem.eql(u8, action, "salvar_blocos")) _ = screen.panel.score_editor.save();
         if (std.mem.startsWith(u8, action, "novo=")) { // um bloco novo do tipo dado, ao lado dos outros, escolhido
             const editor = &screen.panel.score_editor.editor;
             if (editor.graph) |*graph| if (graph.add(action[5..], 1100, 100)) |node| {

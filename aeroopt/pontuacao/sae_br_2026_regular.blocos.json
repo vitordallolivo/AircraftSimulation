@@ -1,0 +1,787 @@
+{
+  "blocos": [
+    {
+      "tipo": "grandeza",
+      "x": 0,
+      "y": 0,
+      "parametros": {
+        "nome": "cp"
+      }
+    },
+    {
+      "tipo": "grandeza",
+      "x": 0,
+      "y": 100,
+      "parametros": {
+        "nome": "pv"
+      }
+    },
+    {
+      "tipo": "grandeza",
+      "x": 0,
+      "y": 200,
+      "parametros": {
+        "nome": "s_to"
+      }
+    },
+    {
+      "tipo": "grandeza",
+      "x": 0,
+      "y": 300,
+      "parametros": {
+        "nome": "b"
+      }
+    },
+    {
+      "tipo": "grandeza",
+      "x": 0,
+      "y": 400,
+      "parametros": {
+        "nome": "n_sup"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 1120,
+      "y": 0,
+      "parametros": {
+        "valor": "1.1"
+      }
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 0,
+      "parametros": {
+        "nome": "f_pv",
+        "fonte": "(7.3) com o PV previsto igual ao medido"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 1120,
+      "y": 140,
+      "parametros": {
+        "valor": "1"
+      }
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 140,
+      "parametros": {
+        "nome": "f_pr",
+        "fonte": "(7.4) com a nota máxima do relatório"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 460,
+      "y": 280,
+      "parametros": {
+        "valor": "4.0"
+      }
+    },
+    {
+      "tipo": "subtracao",
+      "x": 680,
+      "y": 280,
+      "parametros": {}
+    },
+    {
+      "tipo": "constante",
+      "x": 680,
+      "y": 390,
+      "parametros": {
+        "valor": "0"
+      }
+    },
+    {
+      "tipo": "maximo",
+      "x": 900,
+      "y": 340,
+      "parametros": {}
+    },
+    {
+      "tipo": "faixas",
+      "x": 1120,
+      "y": 340,
+      "parametros": {
+        "limites": "0.05",
+        "valores": "0",
+        "fora": "20",
+        "conta": "se(x <= 0.05, 0, 20)"
+      }
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 340,
+      "parametros": {
+        "nome": "pd_extra",
+        "fonte": "P_D (NC[7.2.0.1]): passar mais de 50 mm do limite de envergadura soma 20 pontos à penalidade"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 460,
+      "y": 530,
+      "parametros": {
+        "valor": "20"
+      }
+    },
+    {
+      "tipo": "subtracao",
+      "x": 680,
+      "y": 530,
+      "parametros": {}
+    },
+    {
+      "tipo": "minimo",
+      "x": 900,
+      "y": 530,
+      "parametros": {}
+    },
+    {
+      "tipo": "constante",
+      "x": 900,
+      "y": 640,
+      "parametros": {
+        "valor": "0"
+      }
+    },
+    {
+      "tipo": "maximo",
+      "x": 1120,
+      "y": 590,
+      "parametros": {}
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 590,
+      "parametros": {
+        "nome": "cp_v",
+        "fonte": "NC[7.6.0.1]: o que passa de 20 kg não conta"
+      }
+    },
+    {
+      "tipo": "divisao",
+      "x": 1120,
+      "y": 780,
+      "parametros": {}
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 780,
+      "parametros": {
+        "nome": "ee",
+        "fonte": "EE = CP / PV (7.7.1)"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 900,
+      "y": 920,
+      "parametros": {
+        "valor": "50"
+      }
+    },
+    {
+      "tipo": "produto",
+      "x": 1120,
+      "y": 920,
+      "parametros": {}
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 920,
+      "parametros": {
+        "nome": "p_ee",
+        "fonte": "(7.2)"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 460,
+      "y": 1060,
+      "parametros": {
+        "valor": "0.185"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 240,
+      "y": 1170,
+      "parametros": {
+        "valor": "2"
+      }
+    },
+    {
+      "tipo": "potencia",
+      "x": 460,
+      "y": 1170,
+      "parametros": {}
+    },
+    {
+      "tipo": "produto",
+      "x": 680,
+      "y": 1120,
+      "parametros": {}
+    },
+    {
+      "tipo": "constante",
+      "x": 460,
+      "y": 1280,
+      "parametros": {
+        "valor": "0.775"
+      }
+    },
+    {
+      "tipo": "produto",
+      "x": 680,
+      "y": 1280,
+      "parametros": {}
+    },
+    {
+      "tipo": "subtracao",
+      "x": 900,
+      "y": 1200,
+      "parametros": {}
+    },
+    {
+      "tipo": "constante",
+      "x": 900,
+      "y": 1390,
+      "parametros": {
+        "valor": "1.81"
+      }
+    },
+    {
+      "tipo": "soma",
+      "x": 1120,
+      "y": 1290,
+      "parametros": {}
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 1290,
+      "parametros": {
+        "nome": "f_n",
+        "fonte": "(7.5): N = 1 dá 1,22; 2 dá 1,00; 3 dá 1,15"
+      }
+    },
+    {
+      "tipo": "produto",
+      "x": 460,
+      "y": 1530,
+      "parametros": {}
+    },
+    {
+      "tipo": "produto",
+      "x": 680,
+      "y": 1530,
+      "parametros": {}
+    },
+    {
+      "tipo": "produto",
+      "x": 900,
+      "y": 1530,
+      "parametros": {}
+    },
+    {
+      "tipo": "constante",
+      "x": 680,
+      "y": 1640,
+      "parametros": {
+        "valor": "1.15"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 460,
+      "y": 1750,
+      "parametros": {
+        "valor": "0"
+      }
+    },
+    {
+      "tipo": "subtracao",
+      "x": 680,
+      "y": 1750,
+      "parametros": {}
+    },
+    {
+      "tipo": "potencia",
+      "x": 900,
+      "y": 1700,
+      "parametros": {}
+    },
+    {
+      "tipo": "produto",
+      "x": 1120,
+      "y": 1610,
+      "parametros": {}
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 1610,
+      "parametros": {
+        "nome": "p_voo",
+        "fonte": "(7.5)"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 680,
+      "y": 1890,
+      "parametros": {
+        "valor": "100"
+      }
+    },
+    {
+      "tipo": "constante",
+      "x": 240,
+      "y": 2000,
+      "parametros": {
+        "valor": "4.0"
+      }
+    },
+    {
+      "tipo": "subtracao",
+      "x": 460,
+      "y": 2000,
+      "parametros": {}
+    },
+    {
+      "tipo": "constante",
+      "x": 460,
+      "y": 2110,
+      "parametros": {
+        "valor": "0"
+      }
+    },
+    {
+      "tipo": "maximo",
+      "x": 680,
+      "y": 2060,
+      "parametros": {}
+    },
+    {
+      "tipo": "produto",
+      "x": 900,
+      "y": 1970,
+      "parametros": {}
+    },
+    {
+      "tipo": "soma",
+      "x": 1120,
+      "y": 1970,
+      "parametros": {}
+    },
+    {
+      "tipo": "termo",
+      "x": 1340,
+      "y": 1970,
+      "parametros": {
+        "nome": "pd",
+        "fonte": "NC[7.2.0.1], Δd em metros"
+      }
+    },
+    {
+      "tipo": "subtracao",
+      "x": 1120,
+      "y": 2250,
+      "parametros": {}
+    },
+    {
+      "tipo": "nota",
+      "x": 1340,
+      "y": 2250,
+      "parametros": {
+        "nome": "SAE BRASIL AeroDesign 2026, classe Regular",
+        "fonte": "Regulamento SAE BRASIL AeroDesign 2026, seção 7, p. 46-59"
+      }
+    },
+    {
+      "tipo": "condicao",
+      "x": 1340,
+      "y": 2390,
+      "parametros": {
+        "op": "<=",
+        "limite": "55",
+        "fonte": "R[7.8.0.1]: passar o obstáculo de 0,90 m a 55 m do início da corrida (a corrida da sprint até sair do chão)"
+      }
+    },
+    {
+      "tipo": "condicao",
+      "x": 1340,
+      "y": 2530,
+      "parametros": {
+        "op": "<=",
+        "limite": "3",
+        "fonte": "7.7.4: N vale no máximo 3"
+      }
+    }
+  ],
+  "ligacoes": [
+    [
+      5,
+      0,
+      6,
+      0
+    ],
+    [
+      7,
+      0,
+      8,
+      0
+    ],
+    [
+      3,
+      0,
+      10,
+      0
+    ],
+    [
+      9,
+      0,
+      10,
+      1
+    ],
+    [
+      10,
+      0,
+      12,
+      0
+    ],
+    [
+      11,
+      0,
+      12,
+      1
+    ],
+    [
+      12,
+      0,
+      13,
+      0
+    ],
+    [
+      13,
+      0,
+      14,
+      0
+    ],
+    [
+      15,
+      0,
+      16,
+      0
+    ],
+    [
+      1,
+      0,
+      16,
+      1
+    ],
+    [
+      0,
+      0,
+      17,
+      0
+    ],
+    [
+      16,
+      0,
+      17,
+      1
+    ],
+    [
+      17,
+      0,
+      19,
+      0
+    ],
+    [
+      18,
+      0,
+      19,
+      1
+    ],
+    [
+      19,
+      0,
+      20,
+      0
+    ],
+    [
+      20,
+      0,
+      21,
+      0
+    ],
+    [
+      1,
+      0,
+      21,
+      1
+    ],
+    [
+      21,
+      0,
+      22,
+      0
+    ],
+    [
+      23,
+      0,
+      24,
+      0
+    ],
+    [
+      22,
+      0,
+      24,
+      1
+    ],
+    [
+      24,
+      0,
+      25,
+      0
+    ],
+    [
+      4,
+      0,
+      28,
+      0
+    ],
+    [
+      27,
+      0,
+      28,
+      1
+    ],
+    [
+      26,
+      0,
+      29,
+      0
+    ],
+    [
+      28,
+      0,
+      29,
+      1
+    ],
+    [
+      30,
+      0,
+      31,
+      0
+    ],
+    [
+      4,
+      0,
+      31,
+      1
+    ],
+    [
+      29,
+      0,
+      32,
+      0
+    ],
+    [
+      31,
+      0,
+      32,
+      1
+    ],
+    [
+      32,
+      0,
+      34,
+      0
+    ],
+    [
+      33,
+      0,
+      34,
+      1
+    ],
+    [
+      34,
+      0,
+      35,
+      0
+    ],
+    [
+      6,
+      0,
+      36,
+      0
+    ],
+    [
+      8,
+      0,
+      36,
+      1
+    ],
+    [
+      36,
+      0,
+      37,
+      0
+    ],
+    [
+      25,
+      0,
+      37,
+      1
+    ],
+    [
+      37,
+      0,
+      38,
+      0
+    ],
+    [
+      35,
+      0,
+      38,
+      1
+    ],
+    [
+      40,
+      0,
+      41,
+      0
+    ],
+    [
+      3,
+      0,
+      41,
+      1
+    ],
+    [
+      39,
+      0,
+      42,
+      0
+    ],
+    [
+      41,
+      0,
+      42,
+      1
+    ],
+    [
+      38,
+      0,
+      43,
+      0
+    ],
+    [
+      42,
+      0,
+      43,
+      1
+    ],
+    [
+      43,
+      0,
+      44,
+      0
+    ],
+    [
+      3,
+      0,
+      47,
+      0
+    ],
+    [
+      46,
+      0,
+      47,
+      1
+    ],
+    [
+      47,
+      0,
+      49,
+      0
+    ],
+    [
+      48,
+      0,
+      49,
+      1
+    ],
+    [
+      45,
+      0,
+      50,
+      0
+    ],
+    [
+      49,
+      0,
+      50,
+      1
+    ],
+    [
+      50,
+      0,
+      51,
+      0
+    ],
+    [
+      14,
+      0,
+      51,
+      1
+    ],
+    [
+      51,
+      0,
+      52,
+      0
+    ],
+    [
+      44,
+      0,
+      53,
+      0
+    ],
+    [
+      52,
+      0,
+      53,
+      1
+    ],
+    [
+      53,
+      0,
+      54,
+      0
+    ],
+    [
+      2,
+      0,
+      55,
+      0
+    ],
+    [
+      4,
+      0,
+      56,
+      0
+    ]
+  ]
+}
