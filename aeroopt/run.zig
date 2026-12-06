@@ -16,6 +16,8 @@ const design = @import("design");
 const scoring_mod = @import("scoring.zig");
 
 const genetic = core.optim.ga;
+const cmaes = core.optim.cmaes;
+const differential = core.optim.de;
 const Value = std.json.Value;
 
 pub const max_evaluations = 4096;
@@ -36,6 +38,20 @@ pub const Gene = struct {
     options: []const []const u8, // lista: as opções que a busca escolhe (o gene é o índice)
 };
 
+/// a busca que escolhe os valores dos genes (`etapas.configurações` do problema)
+pub const Method = enum {
+    genetic, // algoritmo genético (`gerações`; `todas` também cai aqui por enquanto)
+    cma_es, // estratégia evolutiva com covariância adaptada (CMA-ES)
+    differential, // evolução diferencial
+
+    /// o método pelo nome do arquivo
+    pub fn fromKey(key: []const u8) Method {
+        if (std.mem.eql(u8, key, "cma-es")) return .cma_es;
+        if (std.mem.eql(u8, key, "de")) return .differential;
+        return .genetic;
+    }
+};
+
 /// as etapas por onde cada avião passa (o funil)
 pub const stage_names = [_][:0]const u8{ "Avaliados", "Montou", "Fecha" };
 
@@ -49,6 +65,7 @@ pub const Run = struct {
     generations: usize = 20,
     seed: i32 = 1,
     penalty: f64 = 10,
+    method: Method = .genetic,
     workers: usize = 4,
     scoring: scoring_mod.Scoring = .{},
 
@@ -113,7 +130,10 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     const memory = run.arena.allocator();
     const root = project_root orelse return error.NoProject;
     run.base = try design.stages.clone(memory, root); // a rodada não depende do projeto aberto na tela
-    try writeConstraints(memory, &run.base, problem.constraints);
+    // sem o bloco Restrições no fluxo (`etapas.restrições` falso), valem só as do projeto
+    const stage_params = if (problem.param("etapas")) |value| value else Value.null;
+    const own_constraints = !(stage_params == .object and if (stage_params.object.get("restrições")) |flag| flag == .bool and !flag.bool else false);
+    if (own_constraints) try writeConstraints(memory, &run.base, problem.constraints);
     run.scoring = scoring_mod.load(memory, io, problem.scoring) catch |failure| switch (failure) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
@@ -146,6 +166,10 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     const stages = if (problem.param("etapas")) |value| value else Value.null;
     run.population = std.math.clamp(integer(stages, "população", 16), 4, genetic.max_pop);
     run.generations = std.math.clamp(integer(stages, "gerações", 20), 1, max_generations);
+    run.method = Method.fromKey(textOf(stages, "configurações", "gerações"));
+    // o CMA-ES e a evolução diferencial guardam no máximo 64 aviões por geração
+    if (run.method != .genetic) run.population = @min(run.population, @min(cmaes.max_lambda, differential.max_np));
+    if (run.method == .differential) run.population = @max(run.population, 4);
     run.seed = @intCast(std.math.clamp(integer(problem.solver, "seed", 1), 0, std.math.maxInt(i32)));
     run.penalty = number(problem.solver, "penalty", 10);
     run.workers = std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
@@ -171,6 +195,12 @@ fn writeConstraints(memory: std.mem.Allocator, root: *Value, constraints: []cons
         try list.append(.{ .object = object });
     }
     try gop.value_ptr.object.put(memory, "constraints", .{ .array = list });
+}
+
+fn textOf(object: Value, name: []const u8, default: []const u8) []const u8 {
+    if (object != .object) return default;
+    const value = object.object.get(name) orelse return default;
+    return if (value == .string) value.string else default;
 }
 
 fn integer(object: Value, name: []const u8, default: usize) usize {
@@ -199,8 +229,94 @@ fn geneticConfig(run: *const Run, generation: usize) genetic.GaCfg {
     return config;
 }
 
-/// a rodada inteira (chamar fora do laço da tela, por `ui.jobs`)
+/// a rodada inteira (chamar fora do laço da tela, por `ui.jobs`), com o método escolhido
 pub fn execute(run: *Run, io: std.Io) void {
+    switch (run.method) {
+        .genetic => executeGenetic(run, io),
+        .cma_es => executeCmaEs(run, io),
+        .differential => executeDifferential(run, io),
+    }
+}
+
+/// o valor do gene `j` a partir do ponto normalizado em [0, 1] (lista: o índice da opção; inteira: arredondada)
+fn denormalize(run: *const Run, j: usize, unit: f64) f64 {
+    const gene = run.genes[j];
+    const clamped = std.math.clamp(unit, 0, 1);
+    return switch (gene.kind) {
+        .list => @min(@floor(clamped * @as(f64, @floatFromInt(gene.options.len))), @as(f64, @floatFromInt(gene.options.len - 1))),
+        .integer => @round(gene.lower + clamped * (gene.upper - gene.lower)),
+        .continuous => gene.lower + clamped * (gene.upper - gene.lower),
+    };
+}
+
+/// avalia uma geração de pontos normalizados (`points`: `count` × genes) e devolve as notas em `fitness`; falso
+/// quando a rodada parou ou não cabe mais
+fn evaluateNormalized(run: *Run, io: std.Io, generation: usize, points: []const f64, count: usize, fitness: []f64, best_so_far: *f64) bool {
+    const gene_count = run.gene_count;
+    const first = run.evaluated.load(.acquire);
+    if (first + count > max_evaluations or run.stop.load(.acquire)) return false;
+    for (0..count) |k| {
+        for (0..gene_count) |j| run.values[first + k][j] = denormalize(run, j, points[k * gene_count + j]);
+        run.generation_of[first + k] = @intCast(generation);
+    }
+    evaluateBatch(run, io, first, count);
+    if (run.evaluated.load(.acquire) < first + count) return false;
+    var sum: f64 = 0;
+    var counted: f64 = 0;
+    for (0..count) |k| {
+        const score = run.score[first + k];
+        fitness[k] = score;
+        if (std.math.isNan(score)) continue;
+        best_so_far.* = @max(best_so_far.*, score);
+        sum += score;
+        counted += 1;
+    }
+    run.generation_best[generation] = best_so_far.*;
+    run.generation_mean[generation] = if (counted > 0) sum / counted else std.math.nan(f64);
+    run.generations_done.store(generation + 1, .release);
+    return true;
+}
+
+/// o CMA-ES do núcleo: a geração sai de uma elipse que aprende a forma da região boa (começa no meio das faixas)
+fn executeCmaEs(run: *Run, io: std.Io) void {
+    const state = std.heap.page_allocator.create(cmaes.CmaState) catch return;
+    defer std.heap.page_allocator.destroy(state);
+    const middle: [max_genes]f64 = @splat(0.5);
+    cmaes.init(state, run.gene_count, middle[0..run.gene_count], 0.3, @intCast(run.population), run.seed);
+    const count: usize = @intCast(state.lambda);
+    var points: [cmaes.max_lambda * max_genes]f64 = undefined;
+    var fitness: [cmaes.max_lambda]f64 = undefined;
+    var best_so_far = -std.math.inf(f64);
+    for (0..run.generations) |generation| {
+        cmaes.ask(state, points[0 .. count * run.gene_count]);
+        if (!evaluateNormalized(run, io, generation, points[0 .. count * run.gene_count], count, fitness[0..count], &best_so_far)) break;
+        cmaes.tell(state, points[0 .. count * run.gene_count], fitness[0..count]);
+    }
+}
+
+/// a evolução diferencial do núcleo: a primeira geração é sorteada; depois, cada avião ganha um teste feito com a
+/// diferença entre outros dois, e o teste só fica se for pelo menos tão bom
+fn executeDifferential(run: *Run, io: std.Io) void {
+    const gene_count = run.gene_count;
+    const count = run.population;
+    const seed: u64 = @intCast(run.seed);
+    var population: [differential.max_np * max_genes]f64 = undefined;
+    var trials: [differential.max_np * max_genes]f64 = undefined;
+    var fitness: [differential.max_np]f64 = undefined;
+    var trial_fitness: [differential.max_np]f64 = undefined;
+    const middle: [max_genes]f64 = @splat(0.5);
+    if (!differential.initPop(gene_count, count, middle[0..gene_count], seed, population[0 .. count * gene_count])) return;
+    var best_so_far = -std.math.inf(f64);
+    if (!evaluateNormalized(run, io, 0, population[0 .. count * gene_count], count, fitness[0..count], &best_so_far)) return;
+    for (1..run.generations) |generation| {
+        if (!differential.trialsWith(gene_count, count, population[0 .. count * gene_count], fitness[0..count], .{}, seed, generation, trials[0 .. count * gene_count])) return;
+        if (!evaluateNormalized(run, io, generation, trials[0 .. count * gene_count], count, trial_fitness[0..count], &best_so_far)) return;
+        _ = differential.select(gene_count, count, population[0 .. count * gene_count], fitness[0..count], trials[0 .. count * gene_count], trial_fitness[0..count]);
+    }
+}
+
+/// o algoritmo genético do núcleo, gene a gene (as listas como índices)
+fn executeGenetic(run: *Run, io: std.Io) void {
     var genes: [genetic.max_pop * max_genes]f64 = undefined;
     var children: [genetic.max_pop * max_genes]f64 = undefined;
     var fitness: [genetic.max_pop]f64 = undefined;
@@ -436,6 +552,20 @@ pub fn reasons(run: *const Run, count: usize, found: *Reasons) void {
     };
 }
 
+test "o ponto normalizado vira o valor do gene" {
+    var run: Run = .{};
+    run.genes[0] = .{ .key = "wing.span", .label = "", .unit = "", .kind = .continuous, .lower = 1, .upper = 3, .options = &.{} };
+    run.genes[1] = .{ .key = "power.motor", .label = "", .unit = "", .kind = .list, .lower = 0, .upper = 0, .options = &.{ "a", "b", "c" } };
+    run.genes[2] = .{ .key = "wing.n", .label = "", .unit = "", .kind = .integer, .lower = 2, .upper = 6, .options = &.{} };
+    run.gene_count = 3;
+    try std.testing.expectEqual(@as(f64, 2), denormalize(&run, 0, 0.5));
+    try std.testing.expectEqual(@as(f64, 2), denormalize(&run, 1, 1.0)); // a borda de cima é a última opção
+    try std.testing.expectEqual(@as(f64, 0), denormalize(&run, 1, 0.2));
+    try std.testing.expectEqual(@as(f64, 5), denormalize(&run, 2, 0.7));
+    try std.testing.expectEqual(Method.cma_es, Method.fromKey("cma-es"));
+    try std.testing.expectEqual(Method.genetic, Method.fromKey("todas"));
+}
+
 test "o motivo sem os números" {
     var buffer: [reason_length]u8 = undefined;
     const length = reasonName("precisa de 0.01 kg de lastro de equilíbrio", &buffer);
@@ -463,6 +593,17 @@ test "uma rodada curta sobre o projeto de exemplo" {
     try prepare(run, io, &problem, project.root, NoLists{});
     run.population = 4;
     run.generations = 2;
+    for ([_]Method{ .cma_es, .differential }) |method| { // os outros dois métodos também andam e ficam na faixa
+        run.method = method;
+        run.evaluated.store(0, .release);
+        run.generations_done.store(0, .release);
+        execute(run, io);
+        try std.testing.expectEqual(@as(usize, 2), run.generations_done.load(.acquire));
+        for (0..run.evaluated.load(.acquire)) |i| try std.testing.expect(run.values[i][0] >= 1.8 and run.values[i][0] <= 2.4);
+    }
+    run.method = .genetic;
+    run.evaluated.store(0, .release);
+    run.generations_done.store(0, .release);
     execute(run, io);
     try std.testing.expectEqual(@as(usize, 8), run.evaluated.load(.acquire));
     try std.testing.expectEqual(@as(usize, 2), run.generations_done.load(.acquire));

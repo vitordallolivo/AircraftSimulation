@@ -66,6 +66,10 @@ pub const Editor = struct {
     path_area: scroll.ScrollArea = .{},
     /// os caminhos que um parâmetro de caminho pode ter (dados por quem usa)
     paths: []const []const u8 = &.{},
+    /// o nome do primeiro botão de cima (a ação `open`): "Abrir…", ou outro que quem usa trata (ex.: "Padrão")
+    open_caption: [:0]const u8 = "Abrir…",
+    /// um nome legível por caminho, na mesma ordem (vazio: a lista mostra só os caminhos)
+    path_labels: []const []const u8 = &.{},
     preview: ?Preview = null,
 
     /// verdadeiro enquanto o editor está aberto
@@ -226,7 +230,7 @@ pub const Editor = struct {
         const title = std.mem.sliceTo(&editor.title, 0);
         theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}{s}", .{ title, if (editor.dirty) " •" else "" }), bar.x + 18, bar.y + 14, 19, theme.colors.accent);
         if (dialogs.button(ui, .{ .x = bar.x + bar.width - 16 - 4 * 112 - 112, .y = bar.y + 9, .width = 104, .height = 32 }, "Ver tudo")) editor.fit_pending = true;
-        const captions = [_][:0]const u8{ "Abrir…", "Salvar", "Cancelar", "Fechar" };
+        const captions = [_][:0]const u8{ editor.open_caption, "Salvar", "Cancelar", "Fechar" };
         const actions = [_]Action{ .open, .save, .cancel, .close };
         var x = bar.x + bar.width - 16;
         var k: usize = captions.len;
@@ -538,9 +542,18 @@ pub const Editor = struct {
         const kind = graph.kindOf(node);
         const values = graph.nodes.items[node].params;
         if (values.len == 0 or values[0].len == 0) return kind.label;
+        const first = if (kind.params[0].kind == .path) editor.pathLabel(values[0]) else values[0];
         const room = buffer.len -| kind.label.len -| 6;
-        const shown = values[0][0..@min(values[0].len, room)];
-        return std.fmt.bufPrint(buffer, "{s}: {s}{s}", .{ kind.label, shown, if (shown.len < values[0].len) "…" else "" }) catch kind.label;
+        const shown = first[0..@min(first.len, room)];
+        return std.fmt.bufPrint(buffer, "{s}: {s}{s}", .{ kind.label, shown, if (shown.len < first.len) "…" else "" }) catch kind.label;
+    }
+
+    /// o nome legível de um caminho (o próprio caminho quando quem usa não deu nomes)
+    pub fn pathLabel(editor: *const Editor, path: []const u8) []const u8 {
+        for (editor.paths, 0..) |candidate, index| {
+            if (index < editor.path_labels.len and std.mem.eql(u8, candidate, path)) return editor.path_labels[index];
+        }
+        return path;
     }
 
     // ------------------------------------------------------------------ parâmetros
@@ -560,6 +573,10 @@ pub const Editor = struct {
         const kind = graph.kindOf(node);
         theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{kind.label}), rect.x + 14, rect.y + 12, 17, theme.colors.accent);
         var y = rect.y + 42;
+        if (kind.help.len > 0) {
+            var help: [400]u8 = undefined;
+            y += widgets.paragraph(ui.fonts.regular, widgets.format(&help, "{s}", .{kind.help}), rect.x + 14, y, rect.width - 28, 14, theme.colors.muted) + 12;
+        }
         for (kind.params, 0..) |definition, index| {
             if (definition.kind == .hidden) continue;
             theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{definition.label}), rect.x + 14, y, 14, theme.colors.label);
@@ -646,7 +663,8 @@ pub const Editor = struct {
         widgets.roundedLines(field, 5, theme.colors.line);
         var buffer: [256]u8 = undefined;
         ui.pushClip(field);
-        theme.text(ui.fonts.mono, widgets.format(&buffer, "{s}", .{value}), field.x + 6, field.y + 6, 14, theme.colors.ink);
+        const shown = if (graph.kindOf(node).params[index].kind == .path) editor.pathLabel(value) else value;
+        theme.text(ui.fonts.mono, widgets.format(&buffer, "{s}", .{shown}), field.x + 6, field.y + 6, 14, theme.colors.ink);
         ui.popClip();
         if (ui.clickedIn(field)) {
             editor.editing = index;
@@ -686,8 +704,9 @@ pub const Editor = struct {
         var y = top + 4;
         var shown: usize = 0;
         var buffer: [160]u8 = undefined;
-        for (editor.paths) |path| {
-            if (!matches(path, words)) continue;
+        for (editor.paths, 0..) |path, index| {
+            const label = if (index < editor.path_labels.len) editor.path_labels[index] else "";
+            if (!matches(path, words) and !(label.len > 0 and matches(label, words))) continue;
             shown += 1;
             if (y > list.y + list.height) {
                 y += 22;
@@ -696,7 +715,10 @@ pub const Editor = struct {
             const row: rl.Rectangle = .{ .x = list.x + 2, .y = y, .width = list.width - 16, .height = 22 };
             if (row.y + row.height > list.y) {
                 if (ui.hovering(row)) rl.drawRectangleRec(row, theme.colors.hover);
-                theme.text(ui.fonts.mono, widgets.format(&buffer, "{s}", .{path}), row.x + 4, row.y + 4, 13, theme.colors.ink);
+                if (label.len > 0)
+                    theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{label}), row.x + 4, row.y + 4, 13, theme.colors.ink)
+                else
+                    theme.text(ui.fonts.mono, widgets.format(&buffer, "{s}", .{path}), row.x + 4, row.y + 4, 13, theme.colors.ink);
                 if (ui.clickedIn(row)) {
                     graph.setParam(node, name, path) catch {};
                     editor.changed();

@@ -17,6 +17,8 @@ const summaries = @import("summary.zig");
 const link = @import("project_link.zig");
 const store = design.store;
 const ScoreEditor = @import("score_editor.zig").ScoreEditor;
+const FlowEditor = @import("flow_editor.zig").FlowEditor;
+const flow_blocks = @import("flow_blocks.zig");
 
 const Problem = problem_mod.Problem;
 const Value = std.json.Value;
@@ -78,6 +80,8 @@ pub const Panel = struct {
     message: [200:0]u8 = [_:0]u8{0} ** 200,
     /// o editor de blocos da pontuação (aberto pelo submenu Pontuação)
     score_editor: ScoreEditor = .{},
+    /// o editor de blocos do fluxo da otimização (botão "Fluxo…")
+    flow_editor: FlowEditor = .{},
 
     fn memory(panel: *Panel) std.mem.Allocator {
         return panel.arena.allocator();
@@ -208,7 +212,7 @@ pub const Panel = struct {
 
     /// verdadeiro com um submenu ou uma janela de arquivo aberta (a tela de baixo não recebe o clique)
     pub fn modal(panel: *const Panel) bool {
-        return panel.menu != null or panel.list_item != null or panel.picker.open or panel.score_editor.active();
+        return panel.menu != null or panel.list_item != null or panel.picker.open or panel.score_editor.active() or panel.flow_editor.active();
     }
 
     /// a coluna da esquerda; devolve o que se pediu (otimizar, parar)
@@ -265,6 +269,15 @@ pub const Panel = struct {
             const used = widgets.paragraph(ui.fonts.regular, part_summary, x + button_width + 10, y + 6, width - button_width - 10, 13, theme.colors.label);
             y += @max(40, used + 14);
         }
+        if (dialogs.button(ui, .{ .x = x, .y = y, .width = button_width, .height = 30 }, "Fluxo…")) {
+            if (panel.problem == null) panel.say("abra um problema primeiro", .{}) else panel.openFlowEditor();
+        }
+        {
+            var out: std.Io.Writer = .fixed(&summary_buffer);
+            if (panel.problem) |*opened| flow_blocks.writeSummary(&out, opened) catch {};
+            const used = widgets.paragraph(ui.fonts.regular, if (out.buffered().len > 0) out.buffered() else "—", x + button_width + 10, y + 6, width - button_width - 10, 13, theme.colors.label);
+            y += @max(40, used + 14);
+        }
         y += 6;
 
         if (widgets.primaryButton(ui, .{ .x = x, .y = y, .width = half, .height = 34 }, "▶ Otimizar", !panel.running and panel.problem != null)) request = .optimize;
@@ -281,6 +294,10 @@ pub const Panel = struct {
         // o editor de blocos fica por cima de tudo e com todo o mouse: o submenu de baixo não é desenhado (ele
         // pegaria o clique antes)
         if (panel.score_editor.active()) return panel.drawScoreEditor(ui, whole);
+        if (panel.flow_editor.active()) {
+            if (panel.problem) |*opened| panel.flow_editor.draw(ui, whole, panel.memory(), opened) else panel.flow_editor.close();
+            return;
+        }
         if (panel.menu) |part| panel.drawMenu(ui, whole, part);
         if (panel.list_item) |item| panel.drawList(ui, whole, item);
         if (panel.picker.draw(ui, whole)) |path| {
@@ -304,6 +321,12 @@ pub const Panel = struct {
                 if (panel.menu != null and panel.menu.? == .score) panel.fillScore(opened);
             }
         }
+    }
+
+    /// abre o editor de blocos com o fluxo da otimização do problema
+    pub fn openFlowEditor(panel: *Panel) void {
+        const opened = &(panel.problem orelse return);
+        panel.flow_editor.open(opened);
     }
 
     /// abre o editor de blocos com a pontuação do problema (os prints)

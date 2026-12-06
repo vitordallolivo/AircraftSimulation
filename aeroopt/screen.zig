@@ -169,6 +169,8 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "melhor")) screen.select_best = true;
         if (std.mem.eql(u8, action, "sensibilidade")) screen.tab = 1;
         if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
+        if (std.mem.eql(u8, action, "fluxo")) screen.panel.openFlowEditor(); // o editor do fluxo da otimização
+        if (std.mem.startsWith(u8, action, "fluxo_bloco=")) screen.panel.flow_editor.editor.selected = std.fmt.parseInt(u32, action[12..], 10) catch null;
         if (std.mem.startsWith(u8, action, "bloco=")) screen.panel.score_editor.editor.selected = std.fmt.parseInt(u32, action[6..], 10) catch null;
         if (std.mem.startsWith(u8, action, "blocos=")) screen.panel.score_editor.open(action[7..], if (screen.panel.project_data) |project| project.root else null);
         if (std.mem.eql(u8, action, "salvar_blocos")) _ = screen.panel.score_editor.save();

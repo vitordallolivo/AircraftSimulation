@@ -28,6 +28,8 @@ pub const Kind = struct {
     label: []const u8,
     /// a gaveta da paleta onde o bloco aparece
     group: []const u8 = "",
+    /// uma frase sobre o que o bloco faz (a tela mostra ao selecionar)
+    help: []const u8 = "",
     inputs: []const []const u8 = &.{},
     outputs: []const []const u8 = &.{"y"},
     params: []const ParamDef = &.{},
@@ -40,6 +42,9 @@ pub const Kind = struct {
     /// viram entrada (as funções, pi, e)
     inputs_from_text: bool = false,
     reserved: []const []const u8 = &.{},
+    /// entradas que crescem: com um nome aqui ("variável"), o bloco tem uma entrada para cada ligação mais uma livre
+    /// no fim ("variável 1", "variável 2"...). Basta uma ligada para o bloco estar completo
+    variadic: []const u8 = "",
     /// a força da operação da fórmula, para pôr parênteses só onde precisa: 0 = desconhecida (a saída vai sempre entre
     /// parênteses), 1 comparação, 2 soma, 3 produto, 4 sinal, 5 potência, 255 = um nome ou uma chamada `f(...)` (o que
     /// entra nela já está separado pelos parênteses da chamada)
@@ -72,7 +77,7 @@ pub const Node = struct {
     y: f32,
     /// um texto por parâmetro do tipo
     params: [][]const u8,
-    /// as entradas deste bloco, quando saem do texto (`Kind.inputs_from_text`)
+    /// as entradas deste bloco, quando saem do texto (`Kind.inputs_from_text`) ou crescem (`Kind.variadic`)
     ports: []const []const u8 = &.{},
 };
 
@@ -115,7 +120,7 @@ pub const Graph = struct {
     /// os nomes das entradas do bloco (as do tipo, ou as tiradas do texto da fórmula)
     pub fn inputsOf(graph: *const Graph, node: u32) []const []const u8 {
         const kind = graph.kindOf(node);
-        return if (kind.inputs_from_text) graph.nodes.items[node].ports else kind.inputs;
+        return if (kind.inputs_from_text or kind.variadic.len > 0) graph.nodes.items[node].ports else kind.inputs;
     }
 
     /// põe um bloco do tipo `id` em (x, y), com os parâmetros padrão; devolve o índice dele
@@ -141,6 +146,7 @@ pub const Graph = struct {
     /// nome sai)
     fn refreshPorts(graph: *Graph, node: u32) Error!void {
         const kind = graph.kindOf(node);
+        if (kind.variadic.len > 0) return graph.renumber(node);
         if (!kind.inputs_from_text) return;
         const old = graph.nodes.items[node].ports;
         var names: std.ArrayList([]const u8) = .empty;
@@ -166,6 +172,24 @@ pub const Graph = struct {
         }
     }
 
+    /// as entradas que crescem (`Kind.variadic`): as ligações descem para 0, 1, 2... na ordem em que estavam, e o
+    /// bloco fica com uma entrada livre no fim
+    fn renumber(graph: *Graph, node: u32) Error!void {
+        const kind = graph.kindOf(node);
+        var connected: usize = 0;
+        var port: usize = 0;
+        while (port < graph.links.items.len + 1) : (port += 1) {
+            for (graph.links.items) |*link| if (link.to == node and link.to_port == port) {
+                link.to_port = @intCast(connected);
+                connected += 1;
+                break;
+            };
+        }
+        const names = try graph.memory().alloc([]const u8, connected + 1);
+        for (names, 1..) |*name, number_of_port| name.* = try std.fmt.allocPrint(graph.memory(), "{s} {d}", .{ kind.variadic, number_of_port });
+        graph.nodes.items[node].ports = names;
+    }
+
     /// o texto do parâmetro `name` do bloco `node`
     pub fn getParam(graph: *const Graph, node: u32, name: []const u8) ?[]const u8 {
         const k = graph.kindOf(node).param(name) orelse return null;
@@ -186,6 +210,7 @@ pub const Graph = struct {
             k += 1;
         }
         _ = graph.nodes.orderedRemove(node);
+        for (0..graph.nodes.items.len) |index| if (graph.kindOf(@intCast(index)).variadic.len > 0) graph.renumber(@intCast(index)) catch {};
     }
 
     /// o que está ligado na entrada `port` do bloco `node`
@@ -205,18 +230,23 @@ pub const Graph = struct {
     /// Recusa a ligação que fecharia um ciclo
     pub fn connect(graph: *Graph, from: u32, from_port: u8, to: u32, to_port: u8) Error!void {
         if (from >= graph.nodes.items.len or to >= graph.nodes.items.len) return error.BadPort;
-        if (from_port >= graph.kindOf(from).outputs.len or to_port >= graph.inputsOf(to).len) return error.BadPort;
+        const variadic = graph.kindOf(to).variadic.len > 0;
+        // nas entradas que crescem, uma porta além das que existem vai para a livre (é como `load` religa)
+        const port: u8 = if (variadic) @intCast(@min(to_port, graph.inputsOf(to).len - 1)) else to_port;
+        if (from_port >= graph.kindOf(from).outputs.len or port >= graph.inputsOf(to).len) return error.BadPort;
         if (graph.reaches(to, from)) return error.Cycle;
-        graph.disconnect(to, to_port);
-        try graph.links.append(graph.memory(), .{ .from = from, .from_port = from_port, .to = to, .to_port = to_port });
+        graph.disconnect(to, port);
+        try graph.links.append(graph.memory(), .{ .from = from, .from_port = from_port, .to = to, .to_port = port });
+        if (variadic) try graph.renumber(to);
     }
 
     /// solta a entrada `port` do bloco `node`
     pub fn disconnect(graph: *Graph, node: u32, port: u8) void {
         for (graph.links.items, 0..) |link, k| if (link.to == node and link.to_port == port) {
             _ = graph.links.orderedRemove(k);
-            return;
+            break;
         };
+        if (graph.kindOf(node).variadic.len > 0) graph.renumber(node) catch {};
     }
 
     /// a ordem de cálculo: cada bloco depois de todos os que alimentam ele. `out` tem de caber todos os blocos
@@ -248,7 +278,10 @@ pub const Graph = struct {
         for (graph.nodes.items, 0..) |node, index| {
             const kind = &graph.library.kinds[node.kind];
             if (kind.optional_inputs) continue;
-            for (0..graph.inputsOf(@intCast(index)).len) |port| {
+            const ports = graph.inputsOf(@intCast(index)).len;
+            // nas entradas que crescem, a última é a livre: basta uma ligada (a primeira)
+            const needed = if (kind.variadic.len > 0) @min(ports, 1) else ports;
+            for (0..needed) |port| {
                 if (graph.source(@intCast(index), @intCast(port)) == null) return .{ .node = @intCast(index), .port = @intCast(port), .what = .unconnected };
             }
         }
@@ -532,6 +565,7 @@ const test_library = Library{ .kinds = &.{
     .{ .id = "seno", .label = "Seno", .inputs = &.{"a"}, .formulas = &.{"sin({0})"} },
     .{ .id = "formula", .label = "Fórmula", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "texto", .label = "fórmula", .kind = .expression, .default = "a * b" }}, .formulas = &.{"{e:texto}"} },
     .{ .id = "nota", .label = "Nota", .inputs = &.{"a"}, .outputs = &.{} },
+    .{ .id = "busca", .label = "Busca", .variadic = "variável", .outputs = &.{"candidatos"} },
 } };
 
 fn formulaText(graph: *const Graph, node: u32, buffer: []u8) ![]const u8 {
@@ -635,4 +669,33 @@ test "a fórmula tira as entradas do texto e a conta inteira vira uma fórmula s
     try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(formula).len);
     try std.testing.expect(graph.source(formula, 0) != null); // envergadura
     try std.testing.expect(graph.source(formula, 1) == null); // c, nova
+}
+
+test "as entradas que crescem: uma por ligação e uma livre no fim" {
+    var graph = Graph.init(std.testing.allocator, &test_library);
+    defer graph.deinit();
+    const busca = try graph.add("busca", 300, 0);
+    try std.testing.expectEqual(@as(usize, 1), graph.inputsOf(busca).len);
+    try std.testing.expectEqual(Problem{ .node = busca, .port = 0, .what = .unconnected }, graph.check().?);
+    const a = try graph.add("constante", 0, 0);
+    const b = try graph.add("constante", 0, 50);
+    const c = try graph.add("constante", 0, 100);
+    try graph.connect(a, 0, busca, 0);
+    try graph.connect(b, 0, busca, 1);
+    try graph.connect(c, 0, busca, 9); // além das que existem: vai para a livre
+    try std.testing.expectEqual(@as(usize, 4), graph.inputsOf(busca).len);
+    try std.testing.expectEqualStrings("variável 4", graph.inputsOf(busca)[3]);
+    try std.testing.expect(graph.check() == null);
+    graph.disconnect(busca, 1); // b sai; c desce para a entrada 2
+    try std.testing.expectEqual(@as(usize, 3), graph.inputsOf(busca).len);
+    try std.testing.expectEqual(c, graph.source(busca, 1).?.from);
+    graph.remove(a); // a sai; c vira a entrada 1 e os índices descem
+    try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(busca).len);
+    try std.testing.expectEqual(c - 1, graph.source(busca - 0, 0).?.from);
+    var buffer: [2048]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    try graph.save(&writer);
+    var again = try Graph.load(std.testing.allocator, &test_library, writer.buffered());
+    defer again.deinit();
+    try std.testing.expectEqual(@as(usize, 2), again.inputsOf(busca).len);
 }

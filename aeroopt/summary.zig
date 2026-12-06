@@ -43,7 +43,10 @@ pub const Part = enum {
 /// um método: a chave que o `.opt.json` guarda e o nome na tela
 pub const Method = struct { key: []const u8, label: [:0]const u8 };
 
-pub const configuration_methods = [_]Method{ .{ .key = "gerações", .label = "gerações" }, .{ .key = "todas", .label = "todas as combinações" } };
+pub const configuration_methods = [_]Method{
+    .{ .key = "gerações", .label = "algoritmo genético" }, .{ .key = "cma-es", .label = "CMA-ES" },
+    .{ .key = "de", .label = "evolução diferencial" },     .{ .key = "todas", .label = "todas as combinações" },
+};
 pub const fly_methods = [_]Method{
     .{ .key = "buscar", .label = "gerações" },                  .{ .key = "cma-es", .label = "CMA-ES" },
     .{ .key = "de", .label = "evolução diferencial" },          .{ .key = "reparo", .label = "reparo por gradiente" },
@@ -202,12 +205,16 @@ pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !vo
         },
         .settings => {
             const stages = section_of(opened, "etapas");
-            if (std.mem.eql(u8, text(stages, "configurações", "gerações"), "gerações"))
-                try out.print("gerações: {f} × {f}", .{ short(number(stages, "gerações", 8)), short(number(stages, "população", 16)) })
+            const search = text(stages, "configurações", "gerações");
+            if (std.mem.eql(u8, search, "todas"))
+                try out.writeAll("todas as combinações")
             else
-                try out.writeAll("todas as combinações");
+                try out.print("{s}: {f} gerações × {f}", .{ methodLabel(&configuration_methods, search), short(number(stages, "gerações", 8)), short(number(stages, "população", 16)) });
             try out.print("; voa: {s}", .{methodLabel(&fly_methods, text(stages, "voa", "buscar"))});
-            try out.print("; superfícies por {s} ({f} pontos)", .{ methodLabel(&surface_methods, text(stages, "superfícies", "coordenadas")), short(number(stages, "avaliações", 12)) });
+            if (std.mem.eql(u8, text(stages, "superfícies", "coordenadas"), "desligada"))
+                try out.writeAll("; sem superfícies")
+            else
+                try out.print("; superfícies por {s} ({f} pontos)", .{ methodLabel(&surface_methods, text(stages, "superfícies", "coordenadas")), short(number(stages, "avaliações", 12)) });
             try out.print("; decolagem {s}", .{if (std.mem.eql(u8, text(stages, "decolagem", "6gdl"), "6gdl")) "no 6GDL" else "só na pista"});
             const sensitivity = section_of(opened, "sensibilidade");
             if (boolean(sensitivity, "ligada", true))
@@ -240,7 +247,7 @@ test "resumos do problema Micro" {
     try std.testing.expectEqualStrings("velocidade de estol ≤ 13; geometria com rotação de 12°", out.buffered());
     out = .fixed(&buffer);
     try writeSummary(&out, &opened, .settings);
-    try std.testing.expectEqualStrings("gerações: 20 × 16; voa: gerações; superfícies por evolução diferencial (24 pontos); decolagem no 6GDL; sensibilidade: modelo local", out.buffered());
+    try std.testing.expectEqualStrings("algoritmo genético: 20 gerações × 16; voa: gerações; superfícies por evolução diferencial (24 pontos); decolagem no 6GDL; sensibilidade: modelo local", out.buffered());
     isolate(&opened, .wing);
     try std.testing.expect(opened.variable("wing.span").?.free and !opened.variable("tail.arm").?.free and opened.variable("power.motor").?.free);
 }
