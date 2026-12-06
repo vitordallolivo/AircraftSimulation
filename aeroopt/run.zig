@@ -656,7 +656,9 @@ pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.m
     const missing = result.violation + @as(f64, @floatFromInt(graded.broken));
     return .{
         .point = result,
-        .nota = graded.score,
+        // voo que não vale não pontua (o regulamento dá zero na bateria); a busca continua vendo o quanto ele perde
+        // (`score`), para andar para onde o voo passa a valer
+        .nota = if (graded.valid) graded.score else 0,
         .score = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - penalty * missing,
         .ok = result.ok and graded.valid,
         .why = why.items,
