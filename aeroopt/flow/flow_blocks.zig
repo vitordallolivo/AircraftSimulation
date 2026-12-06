@@ -73,6 +73,10 @@ const kinds = [_]blocks.Kind{
         .{ .name = "ga_eta_sbx", .label = "genético: espalhamento do SBX (η; maior = mais perto dos pais)", .default = "15" },
         .{ .name = "ga_eta_mutacao", .label = "genético: espalhamento da polinomial (η; maior = passo menor)", .default = "20" },
         .{ .name = "ga_sigma", .label = "genético: passo da gaussiana (fração da faixa)", .default = "0.1" },
+        .{ .name = "por_dentro", .label = "catálogo por fora: a busca muda só as listas e as contínuas são achadas dentro de cada avião", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = "não" },
+        .{ .name = "por_dentro_metodo", .label = "por dentro: método", .kind = .choice, .choices = labelsOf(&part_methods), .default = part_methods[0].label },
+        .{ .name = "por_dentro_populacao", .label = "por dentro: aviões por geração", .default = "6" },
+        .{ .name = "por_dentro_geracoes", .label = "por dentro: gerações", .default = "4" },
         .{ .name = "ga_ilhas", .label = "genético: ilhas (populações separadas)", .default = "1" },
         .{ .name = "ga_migracao", .label = "genético: migração entre ilhas a cada (gerações)", .default = "5" },
         .{ .name = "ga_imigrantes", .label = "genético: imigrantes sorteados por geração (%)", .default = "0" },
@@ -214,6 +218,10 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     try graph.setParam(search, "ga_eta_sbx", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_sbx", 15)}));
     try graph.setParam(search, "ga_eta_mutacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_mutação", 20)}));
     try graph.setParam(search, "ga_sigma", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_sigma", 0.1)}));
+    try graph.setParam(search, "por_dentro", summary.methodLabel(&summary.yes_no, summary.text(stages, "contínuas_por_dentro", "não")));
+    try graph.setParam(search, "por_dentro_metodo", summary.methodLabel(&part_methods, summary.text(stages, "por_dentro_método", "cma-es")));
+    try graph.setParam(search, "por_dentro_populacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "por_dentro_população", 6)}));
+    try graph.setParam(search, "por_dentro_geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "por_dentro_gerações", 4)}));
     try graph.setParam(search, "ga_ilhas", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_ilhas", 1)}));
     try graph.setParam(search, "ga_migracao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_migração", 5)}));
     try graph.setParam(search, "ga_imigrantes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_imigrantes", 0)}));
@@ -812,6 +820,10 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try put(memory, problem, "etapas", "ga_eta_sbx", .{ .float = parsed(graph.getParam(search, "ga_eta_sbx") orelse "15", 15) });
     try put(memory, problem, "etapas", "ga_eta_mutação", .{ .float = parsed(graph.getParam(search, "ga_eta_mutacao") orelse "20", 20) });
     try put(memory, problem, "etapas", "ga_sigma", .{ .float = parsed(graph.getParam(search, "ga_sigma") orelse "0.1", 0.1) });
+    try put(memory, problem, "etapas", "contínuas_por_dentro", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "por_dentro") orelse "não") });
+    try put(memory, problem, "etapas", "por_dentro_método", .{ .string = keyOf(&part_methods, graph.getParam(search, "por_dentro_metodo") orelse part_methods[0].label) });
+    try put(memory, problem, "etapas", "por_dentro_população", .{ .float = parsed(graph.getParam(search, "por_dentro_populacao") orelse "6", 6) });
+    try put(memory, problem, "etapas", "por_dentro_gerações", .{ .float = parsed(graph.getParam(search, "por_dentro_geracoes") orelse "4", 4) });
     try put(memory, problem, "etapas", "ga_ilhas", .{ .float = parsed(graph.getParam(search, "ga_ilhas") orelse "1", 1) });
     try put(memory, problem, "etapas", "ga_migração", .{ .float = parsed(graph.getParam(search, "ga_migracao") orelse "5", 5) });
     try put(memory, problem, "etapas", "ga_imigrantes", .{ .float = parsed(graph.getParam(search, "ga_imigrantes") orelse "0", 0) });

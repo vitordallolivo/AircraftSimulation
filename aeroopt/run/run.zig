@@ -422,6 +422,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         if (run.part_count == max_parts or item != .object) break;
         try preparePart(run, memory, io, item, lists);
     };
+    insideSearch(run, stages);
     const processes = integer(stages, "processos", 0); // 0: um por núcleo
     run.workers = if (processes > 0) @min(processes, 16) else std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
     run.evaluated.store(0, .release);
@@ -499,6 +500,40 @@ fn preparePart(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, li
         part.lower[part.gene_count] = number(entry, "mínimo", input.lower);
         part.upper[part.gene_count] = @max(number(entry, "máximo", input.upper), part.lower[part.gene_count]);
         part.gene_count += 1;
+    }
+    if (part.gene_count == 0) return;
+    run.parts[run.part_count] = part;
+    run.part_count += 1;
+}
+
+/// "catálogo por fora" (`etapas.contínuas_por_dentro` = "sim"): a primeira busca muda só as listas (motor, hélice,
+/// bateria, perfis) e, dentro de cada candidato, uma busca pequena (CMA-ES ou DE) acha as contínuas para aquela
+/// combinação, com a mesma nota. Uma lista boa não morre por uma geometria ruim sorteada junto, nem o contrário
+fn insideSearch(run: *Run, stages: Value) void {
+    if (!std.mem.eql(u8, textOf(stages, "contínuas_por_dentro", "não"), "sim") or run.part_count == max_parts) return;
+    var part: Part = .{
+        .phase = 0,
+        .settings = .{
+            .method = if (std.mem.eql(u8, textOf(stages, "por_dentro_método", "cma-es"), "de")) .differential else .cma_es,
+            .population = @intCast(std.math.clamp(integer(stages, "por_dentro_população", 6), 4, maximize.max_population)),
+            .generations = @intCast(std.math.clamp(integer(stages, "por_dentro_gerações", 4), 1, 50)),
+            .seed = @intCast(@max(run.seed, 0)),
+        },
+        .scoring = run.scoring,
+        .penalty = run.penalty,
+    };
+    var lists_left = false;
+    for (0..run.gene_count) |j| if (run.phases[0].active[j] and run.genes[j].kind == .list) {
+        lists_left = true;
+    };
+    if (!lists_left) return; // sem lista livre, não há o que pôr por fora
+    for (0..run.gene_count) |j| {
+        if (!run.phases[0].active[j] or run.genes[j].kind != .continuous or part.gene_count == maximize.max_dims) continue;
+        part.genes[part.gene_count] = j;
+        part.lower[part.gene_count] = run.genes[j].lower;
+        part.upper[part.gene_count] = run.genes[j].upper;
+        part.gene_count += 1;
+        run.phases[0].active[j] = false;
     }
     if (part.gene_count == 0) return;
     run.parts[run.part_count] = part;
@@ -1762,4 +1797,35 @@ test "condição da busca: uma ou duas comparações, juntas por e, ou, e não" 
     try std.testing.expectEqual(Condition.Measure.stalled, read.first.measure);
     try std.testing.expectEqual(Condition.Join.either, read.join);
     try std.testing.expectEqual(Condition.Op.below, read.second.op);
+}
+
+test "catálogo por fora: a busca fica com as listas e as contínuas vão para dentro de cada candidato" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{
+        .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
+        .{ .key = "power.motor", .kind = .list, .options = &.{ "a", "b" }, .free = true },
+        .{ .key = "wing.taper", .lower = 0.5, .upper = 0.9, .free = true },
+    };
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista","contínuas_por_dentro":"sim","por_dentro_gerações":2}}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
+    const TwoOptions = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{ "a", "b" };
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, TwoOptions{});
+    try std.testing.expectEqual(@as(usize, 1), run.part_count);
+    try std.testing.expectEqual(@as(usize, 2), run.parts[0].gene_count);
+    try std.testing.expectEqual(@as(usize, 2), run.parts[0].settings.generations);
+    for (0..run.gene_count) |j| try std.testing.expectEqual(run.genes[j].kind == .list, run.phases[0].active[j]);
 }
