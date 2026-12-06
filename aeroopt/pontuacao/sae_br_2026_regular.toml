@@ -47,6 +47,30 @@ op = "<="
 valor = 3
 fonte = "7.7.4: N vale no máximo 3"
 
+# ---- o que o regulamento muda nas etapas (o aeroopt põe no avião antes de avaliar)
+[[modulo]]
+grandeza = "s_to"
+op = "<="
+valor = 55
+fonte = "R[7.8.0.1]: a corrida até o obstáculo dá o MTOW na pista e a distância dele no 6GDL"
+
+[[modulo]]
+campo = "requirements.obstacle_h"
+valor = 0.90
+fonte = "R[7.8.0.1]: a altura do obstáculo que a decolagem no 6GDL tem de passar"
+
+[[modulo]]
+grandeza = "b"
+op = "<="
+valor = 4.0
+fonte = "eq. 7.1: envergadura máxima (a conferir no PDF); a busca não passa dela"
+
+[[modulo]]
+grandeza = "n_surf"
+op = "<="
+valor = 3
+fonte = "7.7.4: no máximo 3 superfícies sustentadoras"
+
 # ---- o desenho do editor de blocos (onde cada bloco fica); a conta acima não depende dele
 [desenho]
 ligacoes = [[5, 0, 6, 0], [7, 0, 8, 0], [3, 0, 9, 0], [9, 0, 10, 0], [0, 0, 11, 0], [1, 0, 11, 1], [11, 0, 12, 0], [12, 0, 13, 0], [1, 0, 13, 1], [13, 0, 14, 0], [14, 0, 15, 0], [15, 0, 16, 0], [4, 0, 17, 0], [17, 0, 18, 0], [6, 0, 19, 0], [8, 0, 19, 1], [16, 0, 19, 2], [18, 0, 19, 3], [3, 0, 19, 4], [19, 0, 20, 0], [3, 0, 21, 0], [10, 0, 21, 1], [21, 0, 22, 0], [20, 0, 23, 0], [22, 0, 23, 1], [23, 0, 24, 0], [2, 0, 25, 0], [4, 0, 26, 0]]

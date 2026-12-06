@@ -82,6 +82,17 @@ pub const Comparison = enum {
     }
 };
 
+/// o que o regulamento muda nas etapas (`[[modulo]]` do arquivo): uma restrição do avião (`grandeza`, uma chave do
+/// registro: "s_to" é a pista do MTOW e a distância do obstáculo no 6GDL, "b" a envergadura...) ou um número das
+/// condições e das regras do projeto (`campo`, "requirements.obstacle_h" é a altura do obstáculo do 6GDL)
+pub const Module = struct {
+    quantity: []const u8 = "",
+    field: []const u8 = "",
+    comparison: Comparison = .at_most,
+    value: f64 = 0,
+    source: []const u8 = "",
+};
+
 /// a pontuação pronta: o programa e onde ficam a nota, os termos e as condições
 pub const Scoring = struct {
     name: []const u8 = "",
@@ -93,6 +104,7 @@ pub const Scoring = struct {
     score_slot: usize = 0,
     terms: []const usize = &.{}, // as vagas dos termos (os fatores da nota)
     validity: []const Validity = &.{},
+    modules: []const Module = &.{}, // o que o regulamento muda nas etapas
 
     /// o resultado de um avião
     pub const Result = struct {
@@ -596,6 +608,21 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
             .source = textOf(item.object, "fonte") orelse "",
         });
     };
+    // o que o regulamento muda nas etapas
+    var modules: std.ArrayList(Module) = .empty;
+    if (root.get("modulo")) |list| if (list == .array) for (list.array.items) |item| {
+        if (item != .object) return error.BadToml;
+        const quantity = textOf(item.object, "grandeza") orelse "";
+        const field = textOf(item.object, "campo") orelse "";
+        if ((quantity.len == 0) == (field.len == 0)) return error.BadToml; // um dos dois
+        try modules.append(memory, .{
+            .quantity = quantity,
+            .field = field,
+            .comparison = if (textOf(item.object, "op")) |sign| Comparison.fromSymbol(sign) orelse return error.BadComparison else .at_most,
+            .value = if (item.object.get("valor")) |limit| numberOf(limit) orelse return error.BadToml else return error.BadToml,
+            .source = textOf(item.object, "fonte") orelse "",
+        });
+    };
     if (compiler.too_big) return error.TooBig;
     compiler.program.n_slots = @intCast(compiler.slots.items.len);
     if (expr.check(&compiler.program) != .ok) return error.BadExpression;
@@ -609,7 +636,26 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
         .score_slot = score_slot,
         .terms = terms.items,
         .validity = validity.items,
+        .modules = modules.items,
     };
+}
+
+/// o texto das seções `[[modulo]]` de um arquivo de pontuação, como estão (o editor de blocos não as desenha e as
+/// leva junto ao gravar)
+pub fn modulesText(memory: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var inside = false;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, trimmed, "[")) inside = std.mem.eql(u8, trimmed, "[[modulo]]");
+        if (std.mem.startsWith(u8, trimmed, "# ---- o desenho")) inside = false;
+        if (!inside) continue;
+        if (std.mem.eql(u8, trimmed, "[[modulo]]")) try out.append(memory, '\n');
+        try out.appendSlice(memory, line);
+        try out.append(memory, '\n');
+    }
+    return out.items;
 }
 
 test "a nota da Micro 2026 de um avião, conferida à mão" {
@@ -701,4 +747,19 @@ test "expressões erradas são recusadas" {
     try std.testing.expectError(error.BadExpression, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"seno(b)\"\n"));
     try std.testing.expectError(error.BadExpression, compile(memory, "entradas = [\"b\"]\n[nota]\nexpressao = \"se(b > 1, 2)\"\n"));
     try std.testing.expectError(error.UnknownInput, compile(memory, "entradas = [\"altura\"]\n[nota]\nexpressao = \"1\"\n"));
+}
+
+test "o regulamento muda as etapas: a pista, o obstáculo e a envergadura" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const regular = try compile(arena.allocator(), bundled[1].text);
+    var runway = false;
+    var obstacle = false;
+    for (regular.modules) |item| {
+        if (std.mem.eql(u8, item.quantity, "s_to")) runway = item.value == 55 and item.comparison == .at_most;
+        if (std.mem.eql(u8, item.field, "requirements.obstacle_h")) obstacle = item.value == 0.9;
+    }
+    try std.testing.expect(runway and obstacle);
+    const kept = try modulesText(arena.allocator(), bundled[1].text);
+    try std.testing.expect(std.mem.indexOf(u8, kept, "requirements.obstacle_h") != null and std.mem.indexOf(u8, kept, "[nota]") == null);
 }

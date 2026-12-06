@@ -17,6 +17,7 @@ const summaries = @import("../../problem/summary.zig");
 const link = @import("../../problem/project_link.zig");
 const variables_io = @import("../../problem/variables_io.zig");
 const LibraryTab = @import("library_tab.zig").LibraryTab;
+const scoring = @import("../../scoring/scoring.zig");
 const store = design.store;
 const ScoreEditor = @import("../editors/score_editor.zig").ScoreEditor;
 const FlowEditor = @import("../editors/flow_editor.zig").FlowEditor;
@@ -58,6 +59,11 @@ pub const Panel = struct {
     /// a aba Biblioteca das Variáveis (perfis, motores, hélices, baterias e equipamentos)
     library_tab: LibraryTab = .{},
     library_kind: design.library.Kind = .airfoils, // o que o arquivo escolhido vai ser na biblioteca
+    // o que o regulamento da pontuação muda nas etapas, em texto (lido de novo só quando a pontuação muda)
+    rules_for: [160]u8 = undefined,
+    rules_for_len: usize = 0,
+    rules_text: [600]u8 = undefined,
+    rules_len: usize = 0,
     menu: ?Part = null,
     before: []const u8 = "", // o problema ao abrir o submenu (Cancelar volta a ele)
     group_tab: usize = 0, // a aba de grupo do submenu Variáveis
@@ -352,6 +358,7 @@ pub const Panel = struct {
         panel.score_editor.draw(ui, whole);
         if (panel.score_editor.saved_path) |path| {
             panel.score_editor.saved_path = null;
+            panel.rules_for_len = 0; // o arquivo mudou: o que o regulamento muda é lido de novo
             if (panel.problem) |*opened| {
                 opened.scoring = panel.memory().dupe(u8, path) catch opened.scoring;
                 if (panel.menu != null and panel.menu.? == .score) panel.fillScore(opened);
@@ -385,10 +392,50 @@ pub const Panel = struct {
                 out.writeAll("\nrestrições: ") catch {};
                 summaries.writeConstraints(&out, opened) catch {};
             },
+            .score => {
+                writeSummary(&out, opened, .score) catch {};
+                const rules = panel.rulesOf(opened.scoring);
+                if (rules.len > 0) out.print("\no regulamento muda nas etapas: {s}", .{rules}) catch {};
+            },
             else => writeSummary(&out, opened, part) catch {},
         }
         const written = out.buffered();
         return if (written.len == 0) "—" else written;
+    }
+
+    /// o que o regulamento da pontuação `name` muda nas etapas ("corrida de decolagem ≤ 8 m; ..."), guardado até a
+    /// pontuação mudar
+    fn rulesOf(panel: *Panel, name: []const u8) []const u8 {
+        if (panel.rules_for_len == name.len and std.mem.eql(u8, panel.rules_for[0..name.len], name)) return panel.rules_text[0..panel.rules_len];
+        const length = @min(name.len, panel.rules_for.len);
+        @memcpy(panel.rules_for[0..length], name[0..length]);
+        panel.rules_for_len = length;
+        panel.rules_len = 0;
+        var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer scratch.deinit();
+        const loaded = scoring.load(scratch.allocator(), ui_kit.system.io(), name) catch return "";
+        var out: std.Io.Writer = .fixed(&panel.rules_text);
+        for (loaded.modules, 0..) |item, i| {
+            if (i > 0) out.writeAll("; ") catch break;
+            if (item.quantity.len > 0) {
+                const quantity = registry.quantity(item.quantity);
+                const sign: []const u8 = switch (item.comparison) {
+                    .at_most => "≤",
+                    .at_least => "≥",
+                    .equal => "=",
+                };
+                out.print("{s} {s} {d}{s}{s}", .{ quantity.label, sign, item.value, if (quantity.unit.len > 0) " " else "", quantity.unit }) catch break;
+            } else {
+                const dot = std.mem.indexOfScalar(u8, item.field, '.') orelse 0;
+                const key = item.field[if (dot > 0) dot + 1 else 0..];
+                const label = for (registry.requirement_fields ++ registry.rule_fields) |field| {
+                    if (std.mem.eql(u8, field.key, key)) break field.label;
+                } else key;
+                out.print("{s} = {d}", .{ label, item.value }) catch break;
+            }
+        }
+        panel.rules_len = out.buffered().len;
+        return panel.rules_text[0..panel.rules_len];
     }
 
     // ------------------------------------------------------------------ submenus

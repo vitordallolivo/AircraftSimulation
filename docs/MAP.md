@@ -742,7 +742,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/optimize/library_tab.zig` — A aba Biblioteca das Variáveis: o que as listas da busca podem escolher (perfis, motores, hélices, baterias) e a
   tipos `Request:27`, `LibraryTab:29`
 - `aeroopt/gui/optimize/problem_panel.zig` — A esquerda do aeroopt: o projeto da sprint, abrir e gravar o problema (`.opt.json`), um botão por parte do
-  tipos `Request:44`, `Panel:49`
+  tipos `Request:45`, `Panel:50`
 - `aeroopt/gui/sensitivity/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
   tipos `Tab:19`
 - `aeroopt/gui/viewer/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
@@ -773,8 +773,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `RunFolder:48`
   fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:37`, `Part:53`, `Stage:65`, `Gene:82`, `Method:93`, `Run:109`, `Graded:607`, `Reasons:914`
-  fn `prepare:211`, `execute:426`, `quantitiesOf:617`, `grade:638`, `gradeWith:643`, `sameValues:882`, `assignments:891`, `assignmentsOf:896`, `reasonName:929`, `reasons:960`
+  tipos `Phase:37`, `Part:53`, `Stage:65`, `Gene:82`, `Method:93`, `Run:109`, `Graded:672`, `Reasons:979`
+  fn `prepare:211`, `execute:491`, `quantitiesOf:682`, `grade:703`, `gradeWith:708`, `sameValues:947`, `assignments:956`, `assignmentsOf:961`, `reasonName:994`, `reasons:1025`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`
@@ -785,8 +785,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Opened:258`
   fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:339`, `fromToml:609`, `fromTomlSeparated:614`
 - `aeroopt/scoring/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
-  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Scoring:86`
-  fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
+  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`
+  fn `objective:153`, `load:165`, `parseToml:182`, `compile:527`, `modulesText:645`
 
 
 ## Zig · tela inicial do pacote (`launcher`)

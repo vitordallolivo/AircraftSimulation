@@ -223,6 +223,9 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
     };
+    // o regulamento muda as etapas nos dois casos (são regras da prova, não restrições escolhidas)
+    try applyModules(memory, &run.base_plain, run.scoring.modules);
+    try applyModules(memory, &run.base_constrained, run.scoring.modules);
     run.gene_count = 0;
     for (problem.variables) |variable| {
         if (!variable.free) continue;
@@ -245,6 +248,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
             .upper = @max(variable.upper, variable.lower),
             .options = options,
         };
+        clipToModules(&run.genes[run.gene_count], run.scoring.modules);
         run.gene_count += 1;
     }
     if (run.gene_count == 0) return error.NoFreeVariable;
@@ -369,6 +373,67 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
     }
     run.phases[run.phase_count] = phase;
     run.phase_count += 1;
+}
+
+/// a entrada do avião que é a própria grandeza de uma regra (a busca não passa do limite dela)
+const module_inputs = [_][2][]const u8{ .{ "b", "wing.span" }, .{ "S", "wing.area" } };
+
+/// corta a faixa de um gene no limite que o regulamento dá para a grandeza dele
+fn clipToModules(gene: *Gene, modules: []const scoring_mod.Module) void {
+    for (modules) |item| for (module_inputs) |pair| {
+        if (!std.mem.eql(u8, item.quantity, pair[0]) or !std.mem.eql(u8, gene.key, pair[1])) continue;
+        switch (item.comparison) {
+            .at_most => gene.upper = @max(@min(gene.upper, item.value), gene.lower),
+            .at_least => gene.lower = @min(@max(gene.lower, item.value), gene.upper),
+            .equal => {},
+        }
+    };
+}
+
+/// põe no projeto o que o regulamento muda: cada restrição de `grandeza` entra (ou troca a de mesma chave) nas
+/// restrições do projeto, e cada `campo` ("requirements.obstacle_h") recebe o número
+fn applyModules(memory: std.mem.Allocator, root: *Value, modules: []const scoring_mod.Module) !void {
+    if (root.* != .object) return;
+    for (modules) |item| {
+        const section_name = if (item.field.len > 0) item.field[0 .. std.mem.indexOfScalar(u8, item.field, '.') orelse continue] else "requirements";
+        const gop = try root.object.getOrPut(memory, section_name);
+        if (!gop.found_existing or gop.value_ptr.* != .object) gop.value_ptr.* = .{ .object = .empty };
+        const section = &gop.value_ptr.object;
+        if (item.field.len > 0) {
+            try section.put(memory, item.field[section_name.len + 1 ..], .{ .float = item.value });
+            continue;
+        }
+        const list_entry = try section.getOrPut(memory, "constraints");
+        if (!list_entry.found_existing or list_entry.value_ptr.* != .array) list_entry.value_ptr.* = .{ .array = std.json.Array.init(memory) };
+        var object: std.json.ObjectMap = .empty;
+        try object.put(memory, "key", .{ .string = item.quantity });
+        try object.put(memory, "op", .{ .string = switch (item.comparison) {
+            .at_most => "≤",
+            .at_least => "≥",
+            .equal => "=",
+        } });
+        try object.put(memory, "value", .{ .float = item.value });
+        try object.put(memory, "active", .{ .bool = true });
+        try object.put(memory, "tol", .{ .float = 0.02 });
+        const list = &list_entry.value_ptr.array;
+        const existing = for (list.items) |*entry| {
+            if (entry.* == .object) if (entry.object.get("key")) |key| if (key == .string and std.mem.eql(u8, key.string, item.quantity)) break entry;
+        } else null;
+        if (existing) |entry| {
+            // uma restrição do problema mais apertada que a regra fica (a regra é o limite da prova, não a meta)
+            const own = entry.object;
+            const own_value = if (own.get("value")) |value| (if (value == .float) value.float else if (value == .integer) @as(f64, @floatFromInt(value.integer)) else null) else null;
+            const own_active = if (own.get("active")) |flag| flag != .bool or flag.bool else true;
+            const own_sign = if (own.get("op")) |sign| (if (sign == .string) sign.string else "") else "";
+            const same_sign = std.mem.eql(u8, own_sign, object.get("op").?.string);
+            const stricter = if (own_value) |value| switch (item.comparison) {
+                .at_most => value <= item.value,
+                .at_least => value >= item.value,
+                .equal => false,
+            } else false;
+            if (!(own_active and same_sign and stricter)) entry.* = .{ .object = object };
+        } else try list.append(.{ .object = object });
+    }
 }
 
 /// as restrições do problema no lugar das do projeto (o avaliador confere as do projeto)

@@ -174,6 +174,11 @@ pub const ScoreEditor = struct {
                 end += line.len + 1;
             }
             if (end > 0) toml = std.mem.concat(memory, u8, &.{ old[0..end], toml }) catch toml;
+            // o que o regulamento muda nas etapas (`[[modulo]]`) não tem bloco: vai junto, antes do desenho
+            const kept = scoring.modulesText(memory, old) catch "";
+            if (kept.len > 0) if (std.mem.indexOf(u8, toml, "# ---- o desenho")) |at| {
+                toml = std.mem.concat(memory, u8, &.{ toml[0..at], kept[1..], "\n", toml[at..] }) catch toml;
+            };
         } else |_| {}
         std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = toml }) catch {
             _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Não deu para gravar {s}.", .{path}) catch {};
