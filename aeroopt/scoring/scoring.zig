@@ -163,16 +163,39 @@ pub fn objective(memory: std.mem.Allocator, quantity: Quantity) Error!Scoring {
 /// a pontuação do problema: "MTOW" e "EE" são objetivos simples; senão, o nome de um arquivo (sem `.toml`) em
 /// `aeroopt/pontuacao` ou um caminho
 pub fn load(memory: std.mem.Allocator, io: std.Io, spec: []const u8) Error!Scoring {
-    if (std.ascii.eqlIgnoreCase(spec, "MTOW")) return objective(memory, .mtow);
-    if (std.ascii.eqlIgnoreCase(spec, "EE")) return objective(memory, .ee);
+    return loadWith(memory, io, spec, .{});
+}
+
+/// uma grandeza criada pelo usuário: um nome e a conta (com os nomes do catálogo e as outras criadas antes dela)
+pub const Extra = struct { name: []const u8, text: []const u8 };
+
+/// uma restrição sobre uma grandeza criada pelo usuário: entra como mais uma condição de voo válido
+pub const Rule = struct { name: []const u8, comparison: Comparison, value: f64 };
+
+/// o que o problema acrescenta a qualquer pontuação: as grandezas criadas e as restrições sobre elas
+pub const Additions = struct {
+    quantities: []const Extra = &.{},
+    rules: []const Rule = &.{},
+};
+
+/// `load` com as grandezas criadas pelo usuário: a pontuação pode usar o nome delas como entrada
+pub fn loadWith(memory: std.mem.Allocator, io: std.Io, spec: []const u8, additions: Additions) Error!Scoring {
+    const plain = additions.quantities.len == 0 and additions.rules.len == 0;
+    // os objetivos simples viram um arquivo de uma linha, para receber as grandezas criadas
+    inline for (.{ .{ "MTOW", Quantity.mtow }, .{ "EE", Quantity.ee } }) |pair| if (std.ascii.eqlIgnoreCase(spec, pair[0])) {
+        if (plain) return objective(memory, pair[1]);
+        const text = "entradas = [\"" ++ @tagName(pair[1]) ++ "\"]\n[nota]\nexpressao = \"" ++ @tagName(pair[1]) ++ "\"\n";
+        return compileWith(memory, text, additions);
+    };
+    const extras = additions;
     const stem = if (std.mem.endsWith(u8, spec, ".toml")) spec[0 .. spec.len - 5] else spec;
     const candidates = [_][]const u8{ "{s}.toml", "pontuacao/{s}.toml", "aeroopt/pontuacao/{s}.toml" };
     inline for (candidates) |pattern| {
         const path = try std.fmt.allocPrint(memory, pattern, .{stem});
-        if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |text| return compile(memory, text) else |_| {}
+        if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |text| return compileWith(memory, text, extras) else |_| {}
     }
     const base = std.fs.path.stem(stem);
-    for (bundled) |file| if (std.mem.eql(u8, file.name, base)) return compile(memory, file.text);
+    for (bundled) |file| if (std.mem.eql(u8, file.name, base)) return compileWith(memory, file.text, extras);
     return error.CannotRead;
 }
 
@@ -487,6 +510,12 @@ const Parser = struct {
     }
 };
 
+/// verdadeiro se `name` é uma das grandezas criadas pelo usuário
+fn isExtra(extras: []const Extra, name: []const u8) bool {
+    for (extras) |extra| if (std.mem.eql(u8, extra.name, name)) return true;
+    return false;
+}
+
 /// uma função que a expressão aceita: `arity` 0 = mín/máx (dois ou mais argumentos), 1, 2 ou 3 (o `se`)
 const Function = struct { name: []const u8, op: types.Op, arity: u8 };
 
@@ -525,6 +554,42 @@ fn numberOf(value: Value) ?f64 {
 
 /// traduz o texto de um arquivo de pontuação
 pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
+    return compileWith(memory, text, .{});
+}
+
+/// os nomes que uma conta lê (sem as funções e os números), na ordem, sem repetir
+pub fn namesIn(memory: std.mem.Allocator, text: []const u8) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var at: usize = 0;
+    while (at < text.len) {
+        const first = text[at];
+        if (std.ascii.isDigit(first) or first == '.') {
+            while (at < text.len and (std.ascii.isAlphanumeric(text[at]) or text[at] == '.')) at += 1;
+            continue;
+        }
+        if (!(std.ascii.isAlphabetic(first) or first == '_')) {
+            at += 1;
+            continue;
+        }
+        const start = at;
+        while (at < text.len and (std.ascii.isAlphanumeric(text[at]) or text[at] == '_' or
+            (text[at] == '.' and at + 1 < text.len and (std.ascii.isAlphanumeric(text[at + 1]) or text[at + 1] == '_')))) at += 1;
+        const name = text[start..at];
+        var after = at;
+        while (after < text.len and text[after] == ' ') after += 1;
+        if (after < text.len and text[after] == '(') continue; // uma função
+        const seen = for (names.items) |known| {
+            if (std.mem.eql(u8, known, name)) break true;
+        } else false;
+        if (!seen) try names.append(memory, name);
+    }
+    return names.items;
+}
+
+/// `compile` com as grandezas criadas pelo usuário (`extras`): cada uma vira um termo calculado antes dos do arquivo,
+/// e o que elas leem entra nas entradas; uma entrada do arquivo com o nome de uma delas não é lida do avaliador
+pub fn compileWith(memory: std.mem.Allocator, text: []const u8, additions: Additions) Error!Scoring {
+    const extras = additions.quantities;
     const tree = try parseToml(memory, text);
     const root = tree.object;
     var compiler: Compiler = .{ .memory = memory };
@@ -535,6 +600,7 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
     var paths: std.ArrayList([]const u8) = .empty;
     for (entries.array.items) |entry| {
         if (entry != .string) return error.NoInputs;
+        if (isExtra(extras, entry.string)) continue; // calculada aqui (abaixo), não vem do avaliador
         if (Quantity.named(entry.string)) |quantity| {
             try quantities.append(memory, .{ .quantity = quantity });
         } else if (aircraft_values.valid(entry.string)) {
@@ -543,7 +609,23 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
         } else return error.UnknownInput;
         _ = try compiler.slot(entry.string);
     }
+    // o que as grandezas do usuário leem (e o arquivo não lê) também é entrada
+    for (extras) |extra| for (try namesIn(memory, extra.text)) |name| {
+        if (compiler.find(name) != null or isExtra(extras, name)) continue;
+        if (Quantity.named(name)) |quantity| {
+            try quantities.append(memory, .{ .quantity = quantity });
+        } else if (aircraft_values.valid(name)) {
+            try quantities.append(memory, .{ .path = paths.items.len });
+            try paths.append(memory, try memory.dupe(u8, name));
+        } else continue; // pi, e ou um nome que não existe (a conta acusa)
+        _ = try compiler.slot(name);
+    };
     compiler.program.n_inputs = @intCast(quantities.items.len);
+    // as grandezas do usuário, na ordem (uma pode ler as de antes)
+    for (extras) |extra| {
+        try compiler.expression(extra.text);
+        _ = try compiler.store(extra.name);
+    }
     // as constantes
     if (root.get("constantes")) |constants| if (constants == .object) {
         var it = constants.object.iterator();
@@ -608,6 +690,12 @@ pub fn compile(memory: std.mem.Allocator, text: []const u8) Error!Scoring {
             .source = textOf(item.object, "fonte") orelse "",
         });
     };
+    // as restrições do problema sobre as grandezas criadas: mais condições de voo válido
+    for (additions.rules, 0..) |rule, k| {
+        try compiler.expression(rule.name);
+        const name = try std.fmt.allocPrint(memory, "restrição_{d}", .{k + 1});
+        try validity.append(memory, .{ .slot = try compiler.store(name), .comparison = rule.comparison, .value = rule.value, .text = rule.name, .source = try std.fmt.allocPrint(memory, "restrição: {s}", .{rule.name}) });
+    }
     // o que o regulamento muda nas etapas
     var modules: std.ArrayList(Module) = .empty;
     if (root.get("modulo")) |list| if (list == .array) for (list.array.items) |item| {
@@ -762,4 +850,32 @@ test "o regulamento muda as etapas: a pista, o obstáculo e a envergadura" {
     try std.testing.expect(runway and obstacle);
     const kept = try modulesText(arena.allocator(), bundled[1].text);
     try std.testing.expect(std.mem.indexOf(u8, kept, "requirements.obstacle_h") != null and std.mem.indexOf(u8, kept, "[nota]") == null);
+}
+
+test "grandezas criadas pelo usuário: viram termos, puxam as entradas delas e as restrições viram condições" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const extras = [_]Extra{
+        .{ .name = "sobra", .text = "mtow - pv" },
+        .{ .name = "sobra_dobro", .text = "2 * sobra" },
+    };
+    const rules = [_]Rule{.{ .name = "sobra", .comparison = .at_least, .value = 1 }};
+    // a nota lê a grandeza criada pelo nome, como uma entrada
+    const text = "entradas = [\"sobra_dobro\"]\n[nota]\nexpressao = \"sobra_dobro\"\n";
+    const scoring = try compileWith(memory, text, .{ .quantities = &extras, .rules = &rules });
+    var values = std.EnumArray(Quantity, f64).initFill(0);
+    values.set(.mtow, 3);
+    values.set(.pv, 1.5);
+    const good = scoring.evaluate(values, &.{});
+    try std.testing.expectEqual(@as(f64, 3), good.score);
+    try std.testing.expect(good.valid);
+    values.set(.pv, 2.5); // sobra 0,5 < 1: a restrição falha
+    const bad = scoring.evaluate(values, &.{});
+    try std.testing.expect(!bad.valid);
+    try std.testing.expectEqualStrings("restrição: sobra", scoring.validity[bad.first_broken.?].source);
+    // os objetivos simples também recebem as grandezas
+    const simple = try loadWith(memory, std.testing.io, "MTOW", .{ .quantities = &extras, .rules = &rules });
+    try std.testing.expect(!simple.evaluate(values, &.{}).valid);
+    try std.testing.expectEqual(@as(usize, 2), (try namesIn(memory, "max(mtow, 2) + built.wing.span * pi")).len - 1);
 }

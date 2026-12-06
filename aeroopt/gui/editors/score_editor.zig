@@ -33,6 +33,8 @@ pub const ScoreEditor = struct {
     // o valor de cada bloco, refeito quando o diagrama muda
     cache_hash: u64 = 0,
     cache: [max_nodes]f64 = @splat(std.math.nan(f64)),
+    /// as grandezas criadas pelo usuário no problema (a lista mostra e a conta aceita o nome delas); quem abre põe
+    user: []const scoring.Extra = &.{},
     /// o arquivo gravado por último (quem usa troca a pontuação do problema por ele)
     saved_path: ?[]const u8 = null,
 
@@ -81,14 +83,14 @@ pub const ScoreEditor = struct {
                 score_editor.designed = designed;
                 score_editor.quantities = run_mod.quantitiesOf(designed.result);
                 // o catálogo único: as grandezas por componente, com o nome e a unidade
-                if (catalog.keysAndTexts(memory, designed.plane)) |listed| {
+                if (catalog.keysAndTexts(memory, designed.plane, score_editor.user)) |listed| {
                     score_editor.editor.paths = listed.keys;
                     score_editor.editor.path_labels = listed.texts;
                 } else |_| {}
             } else |_| {}
         }
         // sem avião de partida: só as grandezas com nome
-        if (score_editor.editor.paths.len == 0) if (catalog.keysAndTexts(memory, null)) |listed| {
+        if (score_editor.editor.paths.len == 0) if (catalog.keysAndTexts(memory, null, score_editor.user)) |listed| {
             score_editor.editor.paths = listed.keys;
             score_editor.editor.path_labels = listed.texts;
         } else |_| {};
@@ -167,7 +169,7 @@ pub const ScoreEditor = struct {
             score_editor.sayFailure(failure);
             return false;
         };
-        _ = scoring.compile(memory, toml) catch |failure| {
+        _ = scoring.compileWith(memory, toml, .{ .quantities = score_editor.user }) catch |failure| {
             _ = std.fmt.bufPrintZ(&score_editor.editor.message, "A conta não fecha ({s}); confira as fórmulas.", .{@errorName(failure)}) catch {};
             return false;
         };

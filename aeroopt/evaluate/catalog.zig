@@ -11,6 +11,7 @@ const scoring = @import("../scoring/scoring.zig");
 
 /// a peça (ou a área) do avião a que a grandeza pertence, na ordem em que o catálogo mostra
 pub const Component = enum {
+    user,
     wing,
     htail,
     vtail,
@@ -28,6 +29,7 @@ pub const Component = enum {
     /// o nome do componente na tela
     pub fn label(component: Component) []const u8 {
         return switch (component) {
+            .user => "Minhas grandezas",
             .wing => "Asa",
             .htail => "EH",
             .vtail => "EV",
@@ -226,11 +228,14 @@ pub fn textOf(memory: std.mem.Allocator, entry: Entry) ![]const u8 {
     return std.fmt.allocPrint(memory, "{s} · {s} ({s})", .{ entry.component.label(), entry.label, entry.unit });
 }
 
-/// a lista inteira, por componente: primeiro as grandezas com nome (as do avaliador sempre; os caminhos só se o
+/// a lista inteira, por componente: primeiro as criadas pelo usuário (`user`, nome e conta), depois as com nome (as do avaliador sempre; os caminhos só se o
 /// avião tem), depois as massas dos itens com o nome de cada um e, por fim, os outros números do avião com o caminho
 /// como nome. Sem avião (`plane` nulo), só as grandezas com nome
-pub fn list(memory: std.mem.Allocator, plane: ?*const aircraft_values.Root) ![]Listed {
+pub fn list(memory: std.mem.Allocator, plane: ?*const aircraft_values.Root, user: []const scoring.Extra) ![]Listed {
     var rows: std.ArrayList(struct { component: Component, order: usize, row: Listed }) = .empty;
+    for (user, 0..) |extra, order| {
+        try rows.append(memory, .{ .component = .user, .order = order, .row = .{ .key = extra.name, .text = try std.fmt.allocPrint(memory, "{s} · {s} = {s}", .{ Component.user.label(), extra.name, extra.text }) } });
+    }
     for (named, 0..) |entry, order| {
         const is_quantity = scoring.Quantity.named(entry.key) != null;
         if (!is_quantity) if (plane) |found| if (aircraft_values.lookup(found, entry.key) == null) continue;
@@ -264,8 +269,8 @@ pub fn list(memory: std.mem.Allocator, plane: ?*const aircraft_values.Root) ![]L
 }
 
 /// as chaves e os textos da lista em duas fatias (o que o editor de blocos pede para a busca de caminhos)
-pub fn keysAndTexts(memory: std.mem.Allocator, plane: ?*const aircraft_values.Root) !struct { keys: []const []const u8, texts: []const []const u8 } {
-    const rows = try list(memory, plane);
+pub fn keysAndTexts(memory: std.mem.Allocator, plane: ?*const aircraft_values.Root, user: []const scoring.Extra) !struct { keys: []const []const u8, texts: []const []const u8 } {
+    const rows = try list(memory, plane, user);
     const keys = try memory.alloc([]const u8, rows.len);
     const texts = try memory.alloc([]const u8, rows.len);
     for (rows, keys, texts) |row, *key, *text| {
@@ -286,7 +291,7 @@ test "cada grandeza com nome é uma do avaliador ou um caminho que pode existir"
     // sem avião, só as grandezas com nome, já em ordem de componente
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const rows = try list(arena.allocator(), null);
+    const rows = try list(arena.allocator(), null, &.{});
     try std.testing.expectEqual(named.len, rows.len);
     try std.testing.expectEqualStrings("Asa · envergadura (avaliador) (m)", rows[0].text);
     try std.testing.expectEqual(Component.propeller, componentOf("plane.propulsion.0.propeller.D"));
@@ -304,7 +309,8 @@ test "a lista do avião de exemplo: as com nome primeiro, os itens de massa e o 
     const plane = designed.plane orelse return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const rows = try list(arena.allocator(), plane);
+    const rows = try list(arena.allocator(), plane, &.{.{ .name = "carga_por_area", .text = "mtow / built.wing.area" }});
+    try std.testing.expectEqualStrings("carga_por_area", rows[0].key);
     try std.testing.expect(rows.len > named.len);
     // os componentes nunca voltam atrás na lista
     var last: usize = 0;

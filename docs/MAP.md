@@ -719,8 +719,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `aeroopt/evaluate/aircraft_values.zig` — Qualquer número do avião montado, pelo caminho (`stall_speed`, `plane.surfaces.wing.span`...). A busca é a do
 - `aeroopt/evaluate/catalog.zig` — O catálogo das grandezas do avião, separado por componente (Asa, EH, EV, Fuselagem, Motor, Hélice, Bateria, Trem,
-  tipos `Component:13`, `Entry:49`, `Listed:221`
-  fn `find:193`, `componentOf:199`, `textOf:224`, `list:232`, `keysAndTexts:267`
+  tipos `Component:13`, `Entry:51`, `Listed:223`
+  fn `find:195`, `componentOf:201`, `textOf:226`, `list:234`, `keysAndTexts:272`
 - `aeroopt/evaluate/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
   tipos `Assignment:20`, `Point:23`, `Designed:98`, `Checks:164`, `Limit:174`, `SimpleTakeoff:300`, `Flight:424`
   fn `assign:40`, `applyCategory:59`, `assemble:110`, `point:204`, `pointWith:209`, `flight:432`
@@ -748,9 +748,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/optimize/library_tab.zig` — A aba Biblioteca das Variáveis: o que as listas da busca podem escolher (perfis, motores, hélices, baterias) e a
   tipos `Request:27`, `LibraryTab:29`
 - `aeroopt/gui/optimize/problem_panel.zig` — A esquerda do aeroopt: abrir e gravar o problema (`.opt.json`, com o avião de partida dentro), um botão por parte do
-  tipos `Request:46`, `Panel:51`
+  tipos `Request:47`, `Panel:52`
 - `aeroopt/gui/optimize/quantity_picker.zig` — A janela que escolhe uma grandeza do catálogo único (`evaluate/catalog.zig`): a lista por componente, com o nome
-  tipos `QuantityPicker:15`
+  tipos `QuantityPicker:17`
 - `aeroopt/gui/sensitivity/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
   tipos `Tab:19`
 - `aeroopt/gui/viewer/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
@@ -781,8 +781,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `RunFolder:48`
   fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:40`, `Loop:62`, `Outcome:76`, `Condition:89`, `Part:153`, `Stage:165`, `Gene:182`, `Method:193`, `Run:209`, `Graded:1008`, `Reasons:1315`
-  fn `prepare:327`, `execute:719`, `phaseMeasures:797`, `quantitiesOf:1018`, `grade:1039`, `gradeWith:1044`, `sameValues:1283`, `assignments:1292`, `assignmentsOf:1297`, `reasonName:1330`, `reasons:1361`
+  tipos `Phase:40`, `Loop:62`, `Outcome:76`, `Condition:89`, `Part:153`, `Stage:165`, `Gene:182`, `Method:193`, `Run:209`, `Graded:1042`, `Reasons:1349`
+  fn `prepare:328`, `additionsOf:649`, `execute:753`, `phaseMeasures:831`, `quantitiesOf:1052`, `grade:1073`, `gradeWith:1078`, `sameValues:1317`, `assignments:1326`, `assignmentsOf:1331`, `reasonName:1364`, `reasons:1395`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`
@@ -793,8 +793,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Opened:258`
   fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:352`, `fromToml:622`, `fromTomlSeparated:627`
 - `aeroopt/scoring/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
-  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`
-  fn `objective:153`, `load:165`, `parseToml:182`, `compile:527`, `modulesText:645`
+  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`, `Extra:170`, `Rule:173`, `Additions:176`
+  fn `objective:153`, `load:165`, `loadWith:182`, `parseToml:205`, `compile:556`, `namesIn:561`, `compileWith:591`, `modulesText:733`
 
 
 ## Zig · tela inicial do pacote (`launcher`)

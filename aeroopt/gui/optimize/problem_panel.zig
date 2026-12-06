@@ -24,6 +24,7 @@ const ScoreEditor = @import("../editors/score_editor.zig").ScoreEditor;
 const FlowEditor = @import("../editors/flow_editor.zig").FlowEditor;
 const flow_blocks = @import("../../flow/flow_blocks.zig");
 const QuantityPicker = @import("quantity_picker.zig").QuantityPicker;
+const run_mod = @import("../../run/run.zig");
 const catalog = @import("../../evaluate/catalog.zig");
 const evaluate = @import("../../evaluate/evaluate.zig");
 const aircraft_values = @import("../../evaluate/aircraft_values.zig");
@@ -326,17 +327,14 @@ pub const Panel = struct {
             }
         }
         y += 40;
-        y = section(ui, "O problema (cada botão abre o submenu)", x, y, width);
-        const button_width: f32 = 128;
-        var summary_buffer: [1600]u8 = undefined;
+        y = section(ui, "O problema", x, y, width);
+        // só os botões: o que cada parte tem fica no submenu dela
         inline for (std.meta.fields(Part)) |field| {
             const part: Part = @enumFromInt(field.value);
-            if (dialogs.button(ui, .{ .x = x, .y = y, .width = button_width, .height = 30 }, part.caption())) {
+            if (dialogs.button(ui, .{ .x = x, .y = y, .width = width, .height = 30 }, part.caption())) {
                 if (panel.problem == null) panel.say("abra um problema primeiro", .{}) else panel.openMenu(part);
             }
-            const part_summary = panel.summary(part, &summary_buffer);
-            const used = widgets.paragraph(ui.fonts.regular, part_summary, x + button_width + 10, y + 6, width - button_width - 10, 13, theme.colors.label);
-            y += @max(40, used + 14);
+            y += 38;
         }
         y += 6;
 
@@ -360,7 +358,10 @@ pub const Panel = struct {
         }
         if (panel.menu) |part| panel.drawMenu(ui, whole, part);
         if (panel.list_item) |item| panel.drawList(ui, whole, item);
-        if (panel.quantity_picker.draw(ui, whole)) |key| if (panel.problem) |*opened| panel.addPathConstraint(opened, key);
+        if (panel.quantity_picker.draw(ui, whole)) |choice| if (panel.problem) |*opened| switch (choice) {
+            .picked => |key| panel.addPathConstraint(opened, key),
+            .created => |made| panel.addUserQuantity(opened, made.name, made.text),
+        };
         if (panel.picker.draw(ui, whole)) |path| {
             const what = panel.pending;
             panel.pending = .none;
@@ -397,6 +398,7 @@ pub const Panel = struct {
     pub fn openScoreEditor(panel: *Panel) void {
         const opened = &(panel.problem orelse return);
         if (panel.menu != null and panel.menu.? == .score) panel.applyScore(opened);
+        panel.score_editor.user = panel.userQuantities(opened);
         panel.score_editor.open(opened.scoring, if (panel.project_data) |project| project.root else null);
     }
 
@@ -786,6 +788,9 @@ pub const Panel = struct {
             if (catalog.find(key)) |entry| if (!registry_has(key)) {
                 quantity = .{ .key = key, .label = widgets.format(&texts[i], "{s} · {s}", .{ entry.component.label(), entry.label }), .unit = entry.unit };
             };
+            for (panel.userQuantities(opened)) |extra| if (std.mem.eql(u8, extra.name, key)) {
+                quantity = .{ .key = key, .label = widgets.format(&texts[i], "{s} · {s}", .{ catalog.Component.user.label(), key }) };
+            };
             const present = findConstraint(opened, key);
             const item: problem_mod.Constraint = if (present) |index| opened.constraints[index] else .{ .key = key, .active = false };
             rows[i] = .{
@@ -799,6 +804,7 @@ pub const Panel = struct {
         }
         // qualquer grandeza do avião vira restrição (o catálogo único)
         if (dialogs.button(ui, .{ .x = body.x + form_width + 12, .y = body.y + 4, .width = 240, .height = 30 }, "Restringir outra grandeza…")) panel.openQuantityPicker();
+        if (dialogs.button(ui, .{ .x = body.x + form_width + 260, .y = body.y + 4, .width = 180, .height = 30 }, "Criar grandeza…")) panel.openQuantityCreator();
         const area: rl.Rectangle = .{ .x = body.x + form_width + 12, .y = body.y + 42, .width = body.width - form_width - 12, .height = body.height - 42 };
         panel.menu_scroll.content_height = panel.constraint_table.fullHeight(count) + 8;
         const top = panel.menu_scroll.begin(ui, area);
@@ -811,18 +817,59 @@ pub const Panel = struct {
 
     /// abre a lista das grandezas do avião (montado uma vez, na primeira vez que abre)
     pub fn openQuantityPicker(panel: *Panel) void {
+        const opened = &(panel.problem orelse return);
+        panel.quantity_picker.show("Restringir uma grandeza do avião", panel.samplePlane(), panel.userQuantities(opened), true);
+    }
+
+    /// abre a janela que cria uma grandeza (um nome e a conta)
+    pub fn openQuantityCreator(panel: *Panel) void {
+        const opened = &(panel.problem orelse return);
+        panel.quantity_picker.showCreate(panel.samplePlane(), panel.userQuantities(opened));
+    }
+
+    /// o avião de partida montado uma vez (a lista das grandezas e o valor inicial de uma restrição nova)
+    fn samplePlane(panel: *Panel) ?*const aircraft_values.Root {
         if (panel.picker_plane == null) if (panel.project_data) |project| {
             panel.picker_plane = evaluate.assemble(std.heap.page_allocator, ui_kit.system.io(), project.root, &.{}) catch null;
         };
-        const plane = if (panel.picker_plane) |designed| designed.plane else null;
-        panel.quantity_picker.show("Restringir uma grandeza do avião", plane, true);
+        return if (panel.picker_plane) |designed| designed.plane else null;
+    }
+
+    /// as grandezas criadas pelo usuário no problema (`params.grandezas`)
+    pub fn userQuantities(panel: *Panel, opened: *const Problem) []const scoring.Extra {
+        const additions = run_mod.additionsOf(panel.memory(), opened, false) catch return &.{};
+        return additions.quantities;
+    }
+
+    /// guarda a grandeza criada em `params.grandezas` (o mesmo nome troca a conta) e a põe nas Restrições, desligada
+    fn addUserQuantity(panel: *Panel, opened: *Problem, name_in: []const u8, text_in: []const u8) void {
+        const arena = panel.memory();
+        // o nome vira um nome que a conta aceita: letras, números e _
+        const name = arena.dupe(u8, name_in) catch return;
+        for (name) |*char| if (!(std.ascii.isAlphanumeric(char.*) or char.* == '_' or char.* >= 0x80)) {
+            char.* = '_';
+        };
+        const formula = arena.dupe(u8, text_in) catch return;
+        if (opened.params != .object) opened.params = .{ .object = .empty };
+        const entry = opened.params.object.getOrPut(arena, "grandezas") catch return;
+        if (!entry.found_existing or entry.value_ptr.* != .array) entry.value_ptr.* = .{ .array = .init(arena) };
+        var item: std.json.ObjectMap = .empty;
+        item.put(arena, "nome", .{ .string = name }) catch return;
+        item.put(arena, "conta", .{ .string = formula }) catch return;
+        for (entry.value_ptr.array.items) |*existing| if (existing.* == .object) if (existing.object.get("nome")) |known| if (known == .string and std.mem.eql(u8, known.string, name)) {
+            existing.* = .{ .object = item };
+            return;
+        };
+        entry.value_ptr.array.append(.{ .object = item }) catch return;
+        if (findConstraint(opened, name) == null) panel.editConstraint(opened, name, .{ .row = 0, .column = 0, .value = .{ .check = false } });
+        panel.say("grandeza {s} criada: aparece na lista das Restrições e no bloco Grandeza do avião da pontuação", .{name});
     }
 
     /// uma restrição nova sobre a grandeza `key` do catálogo, ligada, com o valor do avião de partida como limite
     fn addPathConstraint(panel: *Panel, opened: *Problem, chosen: []const u8) void {
         const key = panel.memory().dupe(u8, chosen) catch return; // a lista solta a memória dela ao abrir de novo
         panel.editConstraint(opened, key, .{ .row = 0, .column = 0, .value = .{ .check = true } });
-        const plane = if (panel.picker_plane) |designed| designed.plane else null;
+        const plane = panel.samplePlane();
         const index = findConstraint(opened, key) orelse return;
         if (plane) |found| if (aircraft_values.lookup(found, key)) |value| if (std.math.isFinite(value)) {
             opened.constraints[index].value = value;

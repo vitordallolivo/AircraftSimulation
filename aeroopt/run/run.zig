@@ -233,6 +233,7 @@ pub const Run = struct {
     surfaces: ?Stage = null, // Superfícies: procura nas contínuas da busca o ponto de maior nota
     checks: evaluate.Checks = .{},
     path_limits: []const evaluate.Limit = &.{}, // as restrições do problema sobre números do avião (o catálogo único)
+    additions: scoring_mod.Additions = .{}, // as grandezas criadas pelo usuário e as restrições sobre elas (vão em toda nota)
     base_constrained: Value = .null, // o projeto com as restrições do problema
     base_plain: Value = .null, // o projeto só com as restrições dele
     // a busca em andamento: os genes que ela muda e os valores dos outros
@@ -332,11 +333,12 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     run.base_constrained = try design.stages.clone(memory, root);
     try writeConstraints(memory, &run.base_constrained, problem.constraints);
     run.path_limits = try pathLimits(memory, problem.constraints);
+    run.additions = try additionsOf(memory, problem, constraintsOn(problem));
     // sem o bloco Restrições no fluxo (`etapas.restrições` falso), valem só as do projeto
     const stage_params = if (problem.param("etapas")) |value| value else Value.null;
     const own_constraints = !(stage_params == .object and if (stage_params.object.get("restrições")) |flag| flag == .bool and !flag.bool else false);
     run.base = if (own_constraints) run.base_constrained else run.base_plain;
-    run.scoring = scoring_mod.load(memory, io, problem.scoring) catch |failure| switch (failure) {
+    run.scoring = scoring_mod.loadWith(memory, io, problem.scoring, run.additions) catch |failure| switch (failure) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
     };
@@ -484,7 +486,7 @@ fn preparePart(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, li
         },
         .penalty = number(item, "penalidade", 10),
     };
-    part.scoring = scoring_mod.load(memory, io, textOf(item, "pontuação", "MTOW")) catch |failure| switch (failure) {
+    part.scoring = scoring_mod.loadWith(memory, io, textOf(item, "pontuação", "MTOW"), run.additions) catch |failure| switch (failure) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
     };
@@ -517,7 +519,7 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
         .branch = Outcome.fromKey(textOf(item, "ramo", "sempre")),
     };
     if (phase.method != .genetic) phase.population = @min(phase.population, @min(cmaes.max_lambda, differential.max_np));
-    phase.scoring = scoring_mod.load(memory, io, textOf(item, "pontuação", "MTOW")) catch |failure| switch (failure) {
+    phase.scoring = scoring_mod.loadWith(memory, io, textOf(item, "pontuação", "MTOW"), run.additions) catch |failure| switch (failure) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
     };
@@ -634,6 +636,38 @@ fn writeConstraints(memory: std.mem.Allocator, root: *Value, constraints: []cons
 fn inRegistry(key: []const u8) bool {
     for (design.registry.quantities) |item| if (std.mem.eql(u8, item.key, key)) return true;
     return false;
+}
+
+/// verdadeiro se as restrições do problema valem na primeira busca (o bloco Restrições está no fluxo)
+fn constraintsOn(problem: *const problem_mod.Problem) bool {
+    const stage_params = if (problem.param("etapas")) |value| value else Value.null;
+    return !(stage_params == .object and if (stage_params.object.get("restrições")) |flag| flag == .bool and !flag.bool else false);
+}
+
+/// as grandezas criadas pelo usuário (`params.grandezas` [{nome, conta}]) e, com as restrições ligadas, as
+/// restrições do problema sobre elas
+pub fn additionsOf(memory: std.mem.Allocator, problem: *const problem_mod.Problem, with_rules: bool) !scoring_mod.Additions {
+    var quantities: std.ArrayList(scoring_mod.Extra) = .empty;
+    if (problem.param("grandezas")) |listed| if (listed == .array) for (listed.array.items) |item| {
+        const name = textOf(item, "nome", "");
+        const text = textOf(item, "conta", "");
+        if (name.len == 0 or text.len == 0) continue;
+        try quantities.append(memory, .{ .name = try memory.dupe(u8, name), .text = try memory.dupe(u8, text) });
+    };
+    var rules: std.ArrayList(scoring_mod.Rule) = .empty;
+    if (with_rules) for (problem.constraints) |constraint| {
+        if (!constraint.active) continue;
+        const is_user = for (quantities.items) |extra| {
+            if (std.mem.eql(u8, extra.name, constraint.key)) break true;
+        } else false;
+        if (!is_user) continue;
+        try rules.append(memory, .{ .name = try memory.dupe(u8, constraint.key), .comparison = switch (constraint.comparison) {
+            .at_most => .at_most,
+            .at_least => .at_least,
+            .equal => .equal,
+        }, .value = constraint.value });
+    };
+    return .{ .quantities = quantities.items, .rules = rules.items };
 }
 
 /// as restrições ligadas sobre números do avião (os caminhos do catálogo único, fora do registro)
