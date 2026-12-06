@@ -72,6 +72,9 @@ pub const Editor = struct {
     /// um nome legível por caminho, na mesma ordem (vazio: a lista mostra só os caminhos)
     path_labels: []const []const u8 = &.{},
     preview: ?Preview = null,
+    /// o que existe fora do diagrama (ex.: o que o avião do projeto tem: "asa", "controle"); um requisito de bloco
+    /// que nem isto nem um bloco antes dele entrega vira aviso
+    context: []const []const u8 = &.{},
     /// a janela da fórmula aberta: o bloco e o parâmetro em edição (o texto fica em `formula_text` até Aplicar)
     formula: ?struct { node: u32, index: usize } = null,
     formula_text: [512:0]u8 = @splat(0),
@@ -286,10 +289,11 @@ pub const Editor = struct {
         var buffer: [200]u8 = undefined;
         const graph = &editor.graph.?;
         const own = std.mem.sliceTo(&editor.message, 0);
+        const lacking = graph.firstMissing(editor.context);
         const shown: [:0]const u8 = if (own.len > 0) widgets.format(&buffer, "{s}", .{own}) else if (graph.check()) |problem| widgets.format(&buffer, "Falta ligar a entrada \"{s}\" do bloco \"{s}\"", .{
             graph.inputsOf(problem.node)[problem.port], graph.kindOf(problem.node).label,
-        }) else widgets.format(&buffer, "{d} blocos, {d} ligações. Tudo ligado.", .{ graph.nodes.items.len, graph.links.items.len });
-        const color = if (own.len > 0 or graph.check() != null) theme.colors.warning else theme.colors.muted;
+        }) else if (lacking) |found| widgets.format(&buffer, "\"{s}\" não roda: precisa de {s} (clique no bloco para ver)", .{ graph.kindOf(found.node).label, found.need }) else widgets.format(&buffer, "{d} blocos, {d} ligações. Tudo ligado.", .{ graph.nodes.items.len, graph.links.items.len });
+        const color = if (own.len > 0 or graph.check() != null or lacking != null) theme.colors.warning else theme.colors.muted;
         theme.text(ui.fonts.regular, shown, rect.x, rect.y + 3, 15, color);
         theme.text(ui.fonts.regular, "arrastar o fundo: andar · rodinha: aproximar · Delete: tirar o bloco", rect.x + rect.width - 470, rect.y + 3, 14, theme.colors.muted);
     }
@@ -514,7 +518,9 @@ pub const Editor = struct {
         const rect = editor.nodeRect(canvas, node);
         const zoom = editor.zoom;
         const is_selected = editor.selected != null and editor.selected.? == node;
-        const is_bad = problem != null and problem.?.node == node;
+        var needs_buffer: [8][]const u8 = undefined;
+        const needs = graph.missing(node, editor.context, &needs_buffer);
+        const is_bad = (problem != null and problem.?.node == node) or needs.len > 0;
         if (is_selected) widgets.glow(rect, 8);
         widgets.rounded(rect, 8 * zoom, theme.colors.background);
         widgets.roundedLines(rect, 8 * zoom, if (is_bad) theme.colors.warning else if (is_selected) theme.colors.accent else theme.colors.line);
@@ -538,7 +544,13 @@ pub const Editor = struct {
             const label = widgets.fitted(ui.fonts.regular, name, 13 * zoom, rect.width / 2 - 14 * zoom, &buffer);
             theme.text(ui.fonts.regular, label, point.x - 10 * zoom - theme.textWidth(ui.fonts.regular, label, 13 * zoom), point.y - 8 * zoom, 13 * zoom, theme.colors.label);
         }
-        if (editor.preview) |preview| {
+        if (needs.len > 0) { // o que falta para rodar, no pé do bloco
+            var list: std.Io.Writer = .fixed(buffer[0 .. buffer.len - 1]);
+            list.writeAll("falta: ") catch {};
+            for (needs, 0..) |need, k| list.print("{s}{s}", .{ if (k > 0) ", " else "", need }) catch {};
+            var shown_buffer: [160]u8 = undefined;
+            theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, list.buffered(), 12 * zoom, rect.width - 16 * zoom, &shown_buffer), rect.x + 8 * zoom, rect.y + rect.height - footer_height * zoom + 4 * zoom, 12 * zoom, theme.colors.warning);
+        } else if (editor.preview) |preview| {
             var value_buffer: [64]u8 = undefined;
             const value = preview.text(preview.context, graph, node, &value_buffer);
             var shown: [80]u8 = undefined;
@@ -586,6 +598,21 @@ pub const Editor = struct {
         if (kind.help.len > 0) {
             var help: [400]u8 = undefined;
             y += widgets.paragraph(ui.fonts.regular, widgets.format(&help, "{s}", .{kind.help}), rect.x + 14, y, rect.width - 28, 14, theme.colors.muted) + 12;
+        }
+        if (kind.requires.len > 0) { // do que precisa, e o que falta
+            var needs_buffer: [8][]const u8 = undefined;
+            const needs = graph.missing(node, editor.context, &needs_buffer);
+            var text: [400]u8 = undefined;
+            var out: std.Io.Writer = .fixed(text[0 .. text.len - 1]);
+            out.writeAll("Precisa de: ") catch {};
+            for (kind.requires, 0..) |need, k| out.print("{s}{s}", .{ if (k > 0) ", " else "", need }) catch {};
+            out.writeAll(".") catch {};
+            if (needs.len > 0) {
+                out.writeAll(" Falta ") catch {};
+                for (needs, 0..) |need, k| out.print("{s}{s}", .{ if (k > 0) " e " else "", need }) catch {};
+                out.writeAll(": nem o avião do projeto tem, nem um bloco antes deste entrega. Assim este bloco não roda.") catch {};
+            }
+            y += widgets.paragraph(if (needs.len > 0) ui.fonts.bold else ui.fonts.regular, out.buffered(), rect.x + 14, y, rect.width - 28, 13, if (needs.len > 0) theme.colors.warning else theme.colors.label) + 12;
         }
         for (kind.params, 0..) |definition, index| {
             if (definition.kind == .hidden) continue;

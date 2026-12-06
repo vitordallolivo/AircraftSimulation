@@ -326,7 +326,7 @@ pub const Panel = struct {
     /// abre o editor de blocos com o fluxo da otimização do problema
     pub fn openFlowEditor(panel: *Panel) void {
         const opened = &(panel.problem orelse return);
-        panel.flow_editor.open(opened);
+        panel.flow_editor.open(opened, if (panel.project_data) |project| project.root else null);
     }
 
     /// abre o editor de blocos com a pontuação do problema (os prints)

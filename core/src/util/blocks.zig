@@ -30,6 +30,11 @@ pub const Kind = struct {
     group: []const u8 = "",
     /// uma frase sobre o que o bloco faz (a tela mostra ao selecionar)
     help: []const u8 = "",
+    /// o que o bloco precisa para rodar ("asa", "controle", "avião montado"...): cada um vem de um bloco antes dele
+    /// (`provides`) ou do que quem usa diz que existe (o contexto, ex.: o que o avião do projeto tem)
+    requires: []const []const u8 = &.{},
+    /// o que o bloco entrega aos blocos depois dele
+    provides: []const []const u8 = &.{},
     inputs: []const []const u8 = &.{},
     outputs: []const []const u8 = &.{"y"},
     params: []const ParamDef = &.{},
@@ -288,6 +293,40 @@ pub const Graph = struct {
         return null;
     }
 
+    /// os requisitos do bloco `node` que nem os blocos antes dele (seguindo as ligações para trás) nem `context`
+    /// entregam; devolve o pedaço de `out` usado
+    pub fn missing(graph: *const Graph, node: u32, context: []const []const u8, out: [][]const u8) [][]const u8 {
+        var count: usize = 0;
+        for (graph.kindOf(node).requires) |need| {
+            if (count == out.len) break;
+            if (contains(context, need) or graph.providedBefore(node, need, 0)) continue;
+            out[count] = need;
+            count += 1;
+        }
+        return out[0..count];
+    }
+
+    /// verdadeiro se algum bloco antes de `node` entrega `need`
+    fn providedBefore(graph: *const Graph, node: u32, need: []const u8, depth: usize) bool {
+        if (depth > graph.nodes.items.len) return false; // o diagrama não tem ciclo, mas sem confiar nisso
+        for (graph.links.items) |link| {
+            if (link.to != node) continue;
+            if (contains(graph.kindOf(link.from).provides, need)) return true;
+            if (graph.providedBefore(link.from, need, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    /// o primeiro bloco com um requisito faltando (o bloco e o que falta), ou null
+    pub fn firstMissing(graph: *const Graph, context: []const []const u8) ?struct { node: u32, need: []const u8 } {
+        var found: [1][]const u8 = undefined;
+        for (0..graph.nodes.items.len) |index| {
+            const needs = graph.missing(@intCast(index), context, &found);
+            if (needs.len > 0) return .{ .node = @intCast(index), .need = needs[0] };
+        }
+        return null;
+    }
+
     /// a fórmula, em texto, da saída `port` do bloco `node` (a conta de tudo o que chega nele)
     pub fn formula(graph: *const Graph, writer: *std.Io.Writer, node: u32, port: u8) Error!void {
         const kind = graph.kindOf(node);
@@ -503,6 +542,11 @@ pub const Graph = struct {
     }
 };
 
+fn contains(list: []const []const u8, name: []const u8) bool {
+    for (list) |item| if (std.mem.eql(u8, item, name)) return true;
+    return false;
+}
+
 /// os nomes soltos de uma fórmula, na ordem em que aparecem e sem repetir (não entram números, chamadas de função
 /// e os nomes de `reserved`)
 pub fn freeNames(memory: std.mem.Allocator, text: []const u8, reserved: []const []const u8, out: *std.ArrayList([]const u8)) !void {
@@ -566,6 +610,8 @@ const test_library = Library{ .kinds = &.{
     .{ .id = "formula", .label = "Fórmula", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "texto", .label = "fórmula", .kind = .expression, .default = "a * b" }}, .formulas = &.{"{e:texto}"} },
     .{ .id = "nota", .label = "Nota", .inputs = &.{"a"}, .outputs = &.{} },
     .{ .id = "busca", .label = "Busca", .variadic = "variável", .outputs = &.{"candidatos"} },
+    .{ .id = "montar", .label = "Montar", .inputs = &.{"a"}, .provides = &.{"avião montado"} },
+    .{ .id = "decolar", .label = "Decolar", .inputs = &.{"a"}, .requires = &.{ "avião montado", "asa", "controle" } },
 } };
 
 fn formulaText(graph: *const Graph, node: u32, buffer: []u8) ![]const u8 {
@@ -698,4 +744,23 @@ test "as entradas que crescem: uma por ligação e uma livre no fim" {
     var again = try Graph.load(std.testing.allocator, &test_library, writer.buffered());
     defer again.deinit();
     try std.testing.expectEqual(@as(usize, 2), again.inputsOf(busca).len);
+}
+
+test "os requisitos vêm dos blocos antes ou do contexto" {
+    var graph = Graph.init(std.testing.allocator, &test_library);
+    defer graph.deinit();
+    const start = try graph.add("constante", 0, 0);
+    const build = try graph.add("montar", 100, 0);
+    const takeoff = try graph.add("decolar", 200, 0);
+    try graph.connect(start, 0, takeoff, 0);
+    var out: [4][]const u8 = undefined;
+    // sem montar antes e sem nada no contexto: faltam os três
+    try std.testing.expectEqual(@as(usize, 3), graph.missing(takeoff, &.{}, &out).len);
+    try graph.connect(start, 0, build, 0);
+    try graph.connect(build, 0, takeoff, 0);
+    const still = graph.missing(takeoff, &.{"asa"}, &out);
+    try std.testing.expectEqual(@as(usize, 1), still.len);
+    try std.testing.expectEqualStrings("controle", still[0]);
+    try std.testing.expectEqual(takeoff, graph.firstMissing(&.{"asa"}).?.node);
+    try std.testing.expect(graph.firstMissing(&.{ "asa", "controle" }) == null);
 }

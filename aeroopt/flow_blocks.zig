@@ -54,27 +54,27 @@ const kinds = [_]blocks.Kind{
         .{ .name = "geracoes", .label = "gerações", .default = "8" },
         .{ .name = "semente", .label = "semente (a mesma semente repete a rodada)", .default = "1" },
     } },
-    .{ .id = "montar", .label = "Montar o avião", .group = "Avaliação", .inputs = &.{"candidatos"}, .outputs = &.{"avião"}, .help = "Põe os valores nos rascunhos do projeto, guarda a asa e a empenagem e acha o ponto de projeto: o MTOW na pista, o peso vazio e a bateria." },
-    .{ .id = "voa", .label = "Voa (eficiência e carga)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .help = "Busca a eficiência e a carga com que o avião voa." ++ not_yet, .params = &.{
+    .{ .id = "montar", .label = "Montar o avião", .group = "Avaliação", .inputs = &.{"candidatos"}, .outputs = &.{"avião"}, .requires = &.{"asa"}, .provides = &.{"avião montado"}, .help = "Põe os valores nos rascunhos do projeto, guarda a asa e a empenagem e acha o ponto de projeto: o MTOW na pista, o peso vazio e a bateria." },
+    .{ .id = "voa", .label = "Voa (eficiência e carga)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"eficiência e carga"}, .help = "Busca a eficiência e a carga com que o avião voa." ++ not_yet, .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&fly_choices), .default = fly_choices[0].label },
     } },
-    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .help = "Ajusta as superfícies de cauda para a estabilidade." ++ not_yet, .params = &.{
+    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "cauda" }, .provides = &.{"cauda dimensionada"}, .help = "Ajusta as superfícies de cauda para a estabilidade." ++ not_yet, .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.surface_methods), .default = summary.surface_methods[0].label },
         .{ .name = "avaliacoes", .label = "avaliações", .default = "12" },
     } },
-    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .help = "Confere a decolagem no 6GDL. A corrida na pista é sempre calculada (ela dá o MTOW)." ++ not_yet, .params = &.{
+    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "Confere a decolagem no 6GDL. A corrida na pista é sempre calculada (ela dá o MTOW)." ++ not_yet, .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
     } },
-    .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .help = "Confere as restrições ligadas no menu Restrições (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },
-    .{ .id = "nota", .label = "Nota", .group = "Nota", .inputs = &.{"avião"}, .outputs = &.{"nota"}, .help = "A nota de cada avião: um objetivo simples ou a pontuação de um regulamento (a do menu Pontuação).", .params = &.{
+    .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas no menu Restrições (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },
+    .{ .id = "nota", .label = "Nota", .group = "Nota", .inputs = &.{"avião"}, .outputs = &.{"nota"}, .requires = &.{"avião montado"}, .help = "A nota de cada avião: um objetivo simples ou a pontuação de um regulamento (a do menu Pontuação).", .params = &.{
         .{ .name = "pontuacao", .label = "pontuação", .kind = .choice, .choices = labelsOf(&summary.scoring_choices), .default = summary.scoring_choices[0].label },
         .{ .name = "arquivo", .label = "arquivo (só com \"outro arquivo\")", .kind = .text, .default = "" },
     } },
     .{ .id = "penalidade", .label = "Penalidade", .group = "Nota", .inputs = &.{"nota"}, .outputs = &.{"nota"}, .help = "Tira este valor da nota para cada motivo de não fechar e para cada condição do regulamento que falha. Sem o bloco, nada é tirado.", .params = &.{
         .{ .name = "por_motivo", .label = "por motivo", .default = "10" },
     } },
-    .{ .id = "objetivo", .label = "Maior nota", .group = "Nota", .inputs = &.{"nota"}, .outputs = &.{"melhor avião"}, .help = "A busca fica com os aviões de maior nota, e a próxima geração sai deles." },
-    .{ .id = "sensibilidade", .label = "Sensibilidade", .group = "Depois", .inputs = &.{"melhor avião"}, .outputs = &.{}, .help = "No fim, mede quanto a nota do melhor avião muda com cada variável (a aba Sensibilidade).", .params = &.{
+    .{ .id = "objetivo", .label = "Maior nota", .group = "Nota", .inputs = &.{"nota"}, .outputs = &.{"melhor avião"}, .provides = &.{"melhor avião"}, .help = "A busca fica com os aviões de maior nota, e a próxima geração sai deles." },
+    .{ .id = "sensibilidade", .label = "Sensibilidade", .group = "Depois", .inputs = &.{"melhor avião"}, .outputs = &.{}, .requires = &.{"melhor avião"}, .help = "No fim, mede quanto a nota do melhor avião muda com cada variável (a aba Sensibilidade).", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.sensitivity_methods), .default = summary.sensitivity_methods[0].label },
         .{ .name = "passo", .label = "passo (% da faixa)", .default = "10" },
     } },
@@ -389,6 +389,26 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     return null;
 }
 
+/// o que o avião de partida tem, como os requisitos dos blocos pedem ("asa", "cauda", "controle", "motor")
+pub fn planeTags(plane: anytype, out: *[4][]const u8) []const []const u8 {
+    var count: usize = 0;
+    var wing = false;
+    var tail = false;
+    var control = false;
+    for (plane.surfaces) |surface| {
+        if (!surface.enabled) continue;
+        if (std.mem.eql(u8, surface.role, "wing")) wing = true;
+        if (std.mem.eql(u8, surface.role, "htail") or std.mem.eql(u8, surface.role, "vtail") or std.mem.eql(u8, surface.role, "vtail_v")) tail = true;
+        if (surface.controls.len > 0) control = true;
+    }
+    const found = [_]struct { bool, []const u8 }{ .{ wing, "asa" }, .{ tail, "cauda" }, .{ control, "controle" }, .{ plane.propulsion.len > 0, "motor" } };
+    for (found) |entry| if (entry[0]) {
+        out[count] = entry[1];
+        count += 1;
+    };
+    return out[0..count];
+}
+
 /// o fluxo em uma linha, para o resumo ao lado do botão ("2 variáveis → CMA-ES 8 × 16 → montar → voa → nota")
 pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
     const stages = summary.section_of(problem, "etapas");
@@ -447,6 +467,28 @@ test "o fluxo do problema volta igual para o problema" {
     defer again.deinit();
     try std.testing.expect(find(&again, "restricoes") == null);
     try std.testing.expectEqual(graph.nodes.items[find(&graph, "nota").?].x, again.nodes.items[find(&again, "nota").?].x);
+}
+
+test "a decolagem avisa quando o avião não tem controle nem motor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    var problem: Problem = .{ .variables = &variables };
+    var graph = try fromProblem(std.testing.allocator, &problem);
+    defer graph.deinit();
+    const Plane = struct {
+        surfaces: []const struct { enabled: bool = true, role: []const u8, controls: []const u8 = &.{} },
+        propulsion: []const u8 = &.{},
+    };
+    var tags: [4][]const u8 = undefined;
+    const glider = Plane{ .surfaces = &.{ .{ .role = "wing" }, .{ .role = "htail" } } };
+    const context = planeTags(glider, &tags);
+    var out: [8][]const u8 = undefined;
+    const missing = graph.missing(find(&graph, "decolagem").?, context, &out);
+    try std.testing.expectEqual(@as(usize, 2), missing.len);
+    try std.testing.expectEqualStrings("controle", missing[0]);
+    try std.testing.expectEqualStrings("motor", missing[1]);
+    try std.testing.expect(graph.missing(find(&graph, "voa").?, context, &out).len == 0);
 }
 
 test "o fluxo recusa nota ligada numa entrada de avião" {

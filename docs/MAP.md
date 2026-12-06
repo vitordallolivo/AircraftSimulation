@@ -372,8 +372,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:61`, `Node:74`, `Link:85`, `Problem:90`, `Graph:96`
-  fn `freeNames:508`
+  tipos `ParamDef:13`, `Kind:26`, `Library:66`, `Node:79`, `Link:90`, `Problem:95`, `Graph:101`
+  fn `freeNames:552`
 - `core/src/util/formula_reading.zig` — Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
   tipos `TokenKind:14`, `Token:17`, `Node:94`, `Fault:107`, `Reading:125`
   fn `tokenize:20`, `read:224`
@@ -639,7 +639,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:22`, `Preview:25`, `Editor:39`
-  fn `matches:976`
+  fn `matches:1003`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -717,9 +717,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `assign:36`, `assemble:73`, `point:128`
 - `aeroopt/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
   tipos `Fault:242`
-  fn `fromProblem:116`, `check:274`, `toProblem:326`, `writeSummary:393`
+  fn `fromProblem:116`, `check:274`, `toProblem:326`, `planeTags:393`, `writeSummary:413`
 - `aeroopt/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
-  tipos `FlowEditor:12`
+  tipos `FlowEditor:13`
 - `aeroopt/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
   tipos `Group:8`, `Source:37`, `Input:40`
   fn `find:150`, `label:156`, `groupOf:161`

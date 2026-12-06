@@ -8,11 +8,14 @@ const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
 const flow_blocks = @import("flow_blocks.zig");
 const problem_mod = @import("problem.zig");
+const evaluate = @import("evaluate.zig");
 
 pub const FlowEditor = struct {
     editor: ui_kit.blocks_editor.Editor = .{ .open_caption = "Padrão" },
     /// verdadeiro depois de um Salvar que mudou o problema (quem usa refaz os resumos)
     saved: bool = false,
+    /// o que o avião de partida tem ("asa", "controle"...), para os avisos de requisito
+    tags: [4][]const u8 = undefined,
 
     /// verdadeiro enquanto o editor está aberto
     pub fn active(flow_editor: *const FlowEditor) bool {
@@ -20,7 +23,7 @@ pub const FlowEditor = struct {
     }
 
     /// abre o editor com o fluxo do problema
-    pub fn open(flow_editor: *FlowEditor, problem: *const problem_mod.Problem) void {
+    pub fn open(flow_editor: *FlowEditor, problem: *const problem_mod.Problem, base: ?std.json.Value) void {
         var graph = flow_blocks.fromProblem(std.heap.page_allocator, problem) catch return;
         flow_editor.editor.begin(std.heap.page_allocator, &flow_blocks.library, "", "Fluxo da otimização") catch {
             graph.deinit();
@@ -31,6 +34,13 @@ pub const FlowEditor = struct {
         flow_editor.editor.markSaved();
         flow_editor.editor.paths = &flow_blocks.input_keys;
         flow_editor.editor.path_labels = &flow_blocks.input_labels;
+        // o que o avião de partida tem: monta uma vez, guarda só os nomes
+        flow_editor.editor.context = &.{};
+        if (base) |root| if (evaluate.assemble(std.heap.page_allocator, ui_kit.system.io(), root, &.{})) |designed_const| {
+            var designed = designed_const;
+            defer designed.deinit();
+            if (designed.plane) |plane| flow_editor.editor.context = flow_blocks.planeTags(plane.plane, &flow_editor.tags);
+        } else |_| {};
     }
 
     /// fecha o editor
