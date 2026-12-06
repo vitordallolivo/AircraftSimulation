@@ -28,6 +28,7 @@ const places = @import("places");
 
 const panel_mod = @import("optimize/problem_panel.zig");
 const room_work = @import("room_work.zig");
+const room_window_mod = @import("room_window.zig");
 const context_mod = @import("../run/context.zig");
 
 const tabs = [_][:0]const u8{ "Otimizar", "Sensibilidade" };
@@ -55,7 +56,8 @@ pub const Screen = struct {
     run: ?*run_mod.Run = null, // grande demais para a pilha: nasce no primeiro Otimizar
     columns: ?*Columns = null,
     job: jobs.Job = .{},
-    help_thread: ?std.Thread = null, // esta máquina ajudando a sala de outra (o botão Ajudar)
+    help_thread: ?std.Thread = null, // esta máquina ajudando a sala de outra (Entrar, na janela Sala…)
+    room_window: room_window_mod.Window = .{},
     scroll: f32 = 0,
     plots: ui_kit.scroll.ScrollArea = .{}, // a coluna dos gráficos
     generations_override: usize = 0, // gerações pedidas na linha de comando (prints curtos)
@@ -94,6 +96,7 @@ pub const Screen = struct {
         for (names, 0..) |name, i| if (std.mem.eql(u8, name, action)) screen.panel.openPart(@enumFromInt(i));
         if (std.mem.eql(u8, action, "restricoes")) screen.panel.openConstraints(); // a aba Restrições das Variáveis
         if (std.mem.eql(u8, action, "grandezas")) screen.panel.openQuantityPicker(); // a lista de grandezas das Restrições
+        if (std.mem.eql(u8, action, "sala")) screen.room_window.show(ui_kit.system.io()); // a janela Sala…
         if (std.mem.eql(u8, action, "biblioteca")) screen.panel.openLibrary(); // a aba Biblioteca das Variáveis
         if (std.mem.startsWith(u8, action, "exportar=")) screen.panel.exportVariables(action[9..]); // a planilha das variáveis
         if (std.mem.startsWith(u8, action, "importar=")) screen.panel.importVariables(action[9..]);
@@ -203,28 +206,35 @@ pub const Screen = struct {
         _ = screen.job.start(run_mod.execute, .{ run, ui_kit.system.io() });
     }
 
-    /// a sala de cálculo: abre ou fecha a sala daqui, começa ou para de ajudar a de outro computador
-    fn roomRequest(screen: *Screen, request: panel_mod.Request) void {
+    /// o que a pessoa pediu na janela Sala…: criar a sala daqui, entrar para ajudar a de outro computador, sair
+    fn roomAction(screen: *Screen, action: room_window_mod.Action) void {
         if (comptime !room_work.available) return;
-        const panel = &screen.panel;
-        switch (request) {
-            .open_room => room_work.own_room.start(ui_kit.system.io()) catch {
-                _ = widgets.format(&panel.message, "não deu para abrir a sala nesta rede", .{});
+        const window = &screen.room_window;
+        const name = std.mem.sliceTo(&window.name, 0);
+        const password = std.mem.sliceTo(&window.password, 0);
+        switch (action) {
+            .create => {
+                const room_name = std.mem.sliceTo(&window.room_name, 0);
+                if (room_name.len == 0) return window.say("dê um nome à sala", .{});
+                window.finder.stop(); // a sala daqui anuncia; não precisa mais procurar
+                room_work.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});
             },
-            .close_room => room_work.own_room.stop(),
-            .start_help => if (room_work.assistant.status.load(.acquire) == .stopped) {
-                if (room_work.own_room.open()) {
-                    _ = widgets.format(&panel.message, "feche a sala daqui antes de ajudar outra", .{});
-                    return;
-                }
+            .join => |index| {
+                const found = window.found(index) orelse return;
+                window.finder.stop();
+                room_work.assistant.choose(found, password, name);
                 screen.help_thread = std.Thread.spawn(.{}, room_work.Helper.help, .{ &room_work.assistant, ui_kit.system.io(), null }) catch null;
             },
-            .stop_help => {
-                room_work.assistant.stop.store(true, .release);
-                if (screen.help_thread) |thread| thread.join();
-                screen.help_thread = null;
+            .leave => {
+                if (room_work.own_room.open()) room_work.own_room.stop();
+                if (screen.help_thread) |thread| {
+                    room_work.assistant.stop.store(true, .release);
+                    thread.join();
+                    screen.help_thread = null;
+                }
+                window.finder.start(ui_kit.system.io(), @import("aerosim").room.lan.announce_port) catch {};
             },
-            else => {},
+            .close => {},
         }
     }
 
@@ -350,7 +360,7 @@ pub const Screen = struct {
         screen.follow();
         rl.clearBackground(theme.colors.background);
         // com um submenu, um popup ou a janela de arquivo aberta, a tela de baixo não recebe o clique nem a roda
-        const modal = screen.panel.modal() or popup.active();
+        const modal = screen.panel.modal() or screen.room_window.open or popup.active();
         const clicked = ui.clicked;
         const wheel = ui.wheel;
         if (modal) {
@@ -365,7 +375,7 @@ pub const Screen = struct {
                 .optimize => screen.optimize(),
                 .stop => if (screen.run) |run| run.stop.store(true, .release),
                 .none => {},
-                else => |request| screen.roomRequest(request),
+                .room => screen.room_window.show(ui_kit.system.io()),
             }
             screen.drawResults(ui, .{ .x = sidebar_width, .y = top, .width = width - sidebar_width, .height = height - top });
             screen.sidebar.draw(0, top, height - top);
@@ -394,6 +404,7 @@ pub const Screen = struct {
             ui.wheel = wheel;
         }
         screen.panel.drawModal(ui, .{ .x = 0, .y = 0, .width = width, .height = height });
+        if (screen.room_window.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |action| screen.roomAction(action);
         if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |_| {}
     }
 

@@ -22,18 +22,17 @@ pub const available = !builtin.target.cpu.arch.isWasm();
 /// o trabalho especial com que um ajudante avisa que está pronto: o número do contexto e quantas contas faz de uma vez
 pub const ready_job: u32 = std.math.maxInt(u32);
 
-/// a senha da sala de cálculo (a sala é da rede local; a senha só separa de outras salas)
-const password = "aeroopt";
-const room_name = "cálculo do aeroopt";
 
 /// a borda vazia: a sala de cálculo não compartilha elementos, só a fila de trabalho
 const Empty = room.border.SimpleTable(1, 1);
 
-fn identity() room.Identity {
+/// quem você é na sala; sem nome, o do usuário do sistema
+pub fn identity(name: []const u8) room.Identity {
     var sources: [32]u8 = undefined;
     if (std.fmt.hexToBytes(&sources, build_info.fontes_sha256)) |_| {} else |_| @memset(&sources, 0);
-    const name: []const u8 = if (builtin.link_libc) if (std.c.getenv("USER") orelse std.c.getenv("USERNAME")) |user| std.mem.span(user) else "aeroopt" else "aeroopt";
-    return .{ .name = name[0..@min(name.len, 31)], .program = "aeroopt", .version = build_info.versao, .sources = sources };
+    const system: []const u8 = if (builtin.link_libc) if (std.c.getenv("USER") orelse std.c.getenv("USERNAME")) |user| std.mem.span(user) else "aeroopt" else "aeroopt";
+    const chosen = if (name.len > 0) name else system;
+    return .{ .name = chosen[0..@min(chosen.len, 31)], .program = "aeroopt", .version = build_info.versao, .sources = sources };
 }
 
 fn acquire(lock: *std.atomic.Mutex) void {
@@ -73,13 +72,13 @@ pub const Host = struct {
         return host.session.status == .hosting;
     }
 
-    /// abre a sala na rede local
-    pub fn start(host: *Host, io: std.Io) !void {
+    /// abre a sala `name` na rede local; só entra quem souber a senha
+    pub fn start(host: *Host, io: std.Io, name: []const u8, password: []const u8, own_name: []const u8) !void {
         acquire(&host.lock);
         defer host.lock.unlock();
         host.capacity = @splat(0);
         host.in_flight = @splat(0);
-        try host.session.host(io, host.empty.border(), room_name, password, identity());
+        try host.session.host(io, host.empty.border(), name, password, identity(own_name));
     }
 
     /// fecha a sala (os ajudantes saem)
@@ -251,7 +250,7 @@ pub const Host = struct {
 // ------------------------------------------------------------------------------------------------ quem ajuda
 
 /// em que pé está quem ajuda (a tela e a linha de comando mostram)
-pub const HelperStatus = enum(u8) { looking, joining, preparing, working, stopped };
+pub const HelperStatus = enum(u8) { looking, joining, preparing, working, refused, stopped };
 
 /// quem ajuda: acha a sala, entra, prepara a rodada com o contexto e avalia os aviões pedidos, com uma thread por
 /// núcleo. Tudo numa thread só (`help`), que a tela ou a linha de comando chamam
@@ -263,6 +262,15 @@ pub const Helper = struct {
     /// aviões avaliados desde que começou
     done: std.atomic.Value(usize) = .init(0),
     run: ?*run_mod.Run = null,
+    /// a sala escolhida (nula: a primeira sala do aeroopt que aparecer), a senha e o nome de quem ajuda
+    target: ?room.lan.FoundRoom = null,
+    password: [32]u8 = undefined,
+    password_len: usize = 0,
+    name: [32]u8 = undefined,
+    name_len: usize = 0,
+    /// o nome da sala em que está ajudando (para a tela)
+    room_name: room.Name = .{},
+    refusal: room.RefuseReason = .host,
     arena: std.heap.ArenaAllocator = std.heap.ArenaAllocator.init(std.heap.page_allocator),
     serial: u32 = 0,
     /// os pedidos que esperam uma thread, e os resultados que esperam ir
@@ -276,13 +284,25 @@ pub const Helper = struct {
     const queue_size = 64;
     const max_threads = 16;
 
+    /// escolhe a sala, a senha e o nome antes de `help` (sala nula: a primeira do aeroopt que aparecer)
+    pub fn choose(helper: *Helper, target: ?room.lan.FoundRoom, password: []const u8, name: []const u8) void {
+        helper.target = target;
+        helper.password_len = @min(password.len, helper.password.len);
+        @memcpy(helper.password[0..helper.password_len], password[0..helper.password_len]);
+        helper.name_len = @min(name.len, helper.name.len);
+        @memcpy(helper.name[0..helper.name_len], name[0..helper.name_len]);
+        helper.room_name = if (target) |found| found.room_name else .{};
+    }
+
     /// ajuda até `stop` (bloqueia; rodar numa thread)
     pub fn help(helper: *Helper, io: std.Io, say: ?*const fn ([]const u8) void) void {
         helper.stop.store(false, .release);
         helper.status.store(.looking, .release);
         defer helper.status.store(.stopped, .release);
         defer helper.session.deinit();
-        helper.session.find(io) catch return report(say, "não deu para procurar salas nesta rede");
+        if (helper.target == null) helper.session.find(io) catch return report(say, "não deu para procurar salas nesta rede");
+        const password = helper.password[0..helper.password_len];
+        const own = identity(helper.name[0..helper.name_len]);
         const threads = std.math.clamp(std.Thread.getCpuCount() catch 1, 1, max_threads);
         var pool: [max_threads]?std.Thread = @splat(null);
         defer {
@@ -293,21 +313,34 @@ pub const Helper = struct {
         var pending_serial: ?u32 = null;
         while (!helper.stop.load(.acquire)) {
             helper.session.poll();
-            if (helper.session.status == .idle) {
+            if (helper.session.status == .idle and helper.status.load(.acquire) != .refused) {
                 helper.status.store(.looking, .release);
-                for (helper.session.finder.list()) |found| {
+                if (helper.target) |found| {
+                    if (helper.session.join(io, found, helper.empty.border(), password, own)) {
+                        helper.status.store(.joining, .release);
+                    } else |_| io.sleep(.fromMilliseconds(500), .awake) catch {};
+                } else for (helper.session.finder.list()) |found| {
                     if (!std.mem.eql(u8, found.program.slice(), "aeroopt")) continue;
-                    helper.session.join(io, found, helper.empty.border(), password, identity()) catch continue;
+                    helper.session.join(io, found, helper.empty.border(), password, own) catch continue;
+                    helper.room_name = found.room_name;
                     helper.status.store(.joining, .release);
                     report(say, "entrando na sala de cálculo");
                     break;
                 }
             }
             while (helper.session.nextEvent()) |event| switch (event) {
-                .refused => report(say, "a sala recusou (outra versão do aeroopt?)"),
+                .refused => |reason| {
+                    helper.refusal = reason;
+                    helper.status.store(.refused, .release);
+                    report(say, if (reason == .password) "senha errada" else if (reason == .version) "a sala está em outra versão do aeroopt" else "a sala recusou");
+                },
                 .member_left => |member_id| if (member_id == 0) report(say, "a sala foi fechada"),
                 else => {},
             };
+            if (helper.status.load(.acquire) == .refused) {
+                io.sleep(.fromMilliseconds(20), .awake) catch {};
+                continue;
+            }
             var message: Message = .{};
             while (helper.session.room_ready and helper.session.room.work.take(&message)) {
                 if (message.job == ready_job) {
@@ -455,11 +488,12 @@ test "sala de cálculo pela rede local: o ajudante dá o mesmo resultado que faz
     const host_room = try std.heap.page_allocator.create(Host);
     defer std.heap.page_allocator.destroy(host_room);
     host_room.* = .{};
-    host_room.start(io) catch return error.SkipZigTest; // sem rede no ambiente do teste
+    host_room.start(io, "Laboratório", "asa", "mestre") catch return error.SkipZigTest; // sem rede no ambiente do teste
     defer host_room.stop();
     const helping = try std.heap.page_allocator.create(Helper);
     defer std.heap.page_allocator.destroy(helping);
     helping.* = .{};
+    helping.choose(null, "asa", "ajudante");
     const thread = try std.Thread.spawn(.{}, Helper.help, .{ helping, io, null });
     defer {
         helping.stop.store(true, .release);

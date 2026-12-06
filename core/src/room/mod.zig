@@ -24,6 +24,7 @@ pub const RefuseReason = room_module.RefuseReason;
 pub const Member = room_module.Member;
 pub const Applied = room_module.Applied;
 pub const max_members = room_module.max_members;
+pub const Name = room_module.Name;
 pub const passwordHash = room_module.passwordHash;
 pub const Border = border.Border;
 pub const Change = changes.Change;

@@ -738,10 +738,13 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **aeroopt/gui/**
 
+- `aeroopt/gui/room_window.zig` — A janela "Sala…" do aeroopt, como a do aerosim: o seu nome e a senha; sem sala, criar uma (com nome) ou entrar
+  tipos `Action:17`, `Window:31`
 - `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
-  tipos `Host:46`, `HelperStatus:254`, `Helper:258`
+  tipos `Host:45`, `HelperStatus:253`, `Helper:257`
+  fn `identity:30`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:51`
+  tipos `Screen:52`
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
 - `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota

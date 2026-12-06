@@ -44,7 +44,7 @@ const boolean = summaries.boolean;
 const writeSummary = summaries.writeSummary;
 
 /// o que o painel pede para a tela fazer
-pub const Request = enum { none, optimize, stop, open_room, close_room, start_help, stop_help };
+pub const Request = enum { none, optimize, stop, room };
 
 /// o maior número de itens numa lista marcável
 const max_list = 256;
@@ -344,13 +344,14 @@ pub const Panel = struct {
         }
         y += 6;
         if (panel.room_available) {
-            y = section(ui, "Sala", x, y, width);
-            var open_label: [48]u8 = undefined;
-            const open_text = if (panel.room_hosting) widgets.format(&open_label, "Fechar sala ({d})", .{panel.room_helpers}) else widgets.format(&open_label, "Abrir sala", .{});
-            if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 30 }, open_text)) request = if (panel.room_hosting) .close_room else .open_room;
-            var help_label: [48]u8 = undefined;
-            const help_text = if (panel.room_helping) widgets.format(&help_label, "Parar de ajudar ({d})", .{panel.room_done}) else widgets.format(&help_label, "Ajudar", .{});
-            if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 30 }, help_text)) request = if (panel.room_helping) .stop_help else .start_help;
+            var room_label: [48]u8 = undefined;
+            const room_text = if (panel.room_hosting)
+                widgets.format(&room_label, "Sala… ({d} ajudando)", .{panel.room_helpers})
+            else if (panel.room_helping)
+                widgets.format(&room_label, "Sala… (ajudando: {d})", .{panel.room_done})
+            else
+                widgets.format(&room_label, "Sala…", .{});
+            if (dialogs.button(ui, .{ .x = x, .y = y, .width = width, .height = 30 }, room_text)) request = .room;
             y += 44;
         }
 

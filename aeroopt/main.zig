@@ -2,7 +2,7 @@
 //!
 //!   aeroopt [LxA]
 //!   aeroopt --shot <saída.png> [LxA] [rolar=PIXELS]
-//!   aeroopt --ajudar          sem janela: entra na sala de cálculo da rede e avalia aviões para ela (Ctrl+C sai)
+//!   aeroopt --ajudar [senha]  sem janela: entra na primeira sala do aeroopt da rede e avalia aviões para ela (Ctrl+C sai)
 //!
 //! No modo --shot a tela é desenhada alguns quadros e salva numa imagem (para os prints sem interação).
 const std = @import("std");
@@ -28,7 +28,7 @@ pub const main = if (ui.system.in_browser) browserMain else nativeMain;
 /// abre a janela do aeroopt
 fn nativeMain(init: std.process.Init) !void {
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
-    for (argv[1..]) |argument| if (std.mem.eql(u8, argument, "--ajudar")) return helpWithoutWindow(init.io);
+    for (argv[1..], 1..) |argument, index| if (std.mem.eql(u8, argument, "--ajudar")) return helpWithoutWindow(init.io, if (index + 1 < argv.len) argv[index + 1] else "");
     var screen: screen_mod.Screen = .{};
     try ui.app.run(init, "aeroopt", &screen);
 }
@@ -41,7 +41,7 @@ fn browserMain() !void {
 }
 
 /// `aeroopt --ajudar`: ajuda a sala de cálculo da rede sem abrir janela, até o Ctrl+C
-fn helpWithoutWindow(io: std.Io) void {
+fn helpWithoutWindow(io: std.Io, password: []const u8) void {
     const room_work = @import("gui/room_work.zig");
     const Print = struct {
         fn say(text: []const u8) void {
@@ -49,5 +49,6 @@ fn helpWithoutWindow(io: std.Io) void {
         }
     };
     std.debug.print("aeroopt: procurando a sala de cálculo nesta rede\n", .{});
+    room_work.assistant.choose(null, password, "");
     room_work.assistant.help(io, Print.say);
 }
