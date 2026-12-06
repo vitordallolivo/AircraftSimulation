@@ -399,7 +399,7 @@ pub const Screen = struct {
     fn drawResults(screen: *Screen, ui: *widgets.Ui, rect: rl.Rectangle) void {
         const run = screen.run orelse {
             const inner = widgets.labeledCard(ui, .{ .x = rect.x + 20, .y = rect.y + 20, .width = @min(rect.width - 40, 640), .height = 120 }, "Rodada");
-            _ = widgets.paragraph(ui.fonts.regular, "Abra o projeto da sprint e aperte Otimizar: os gráficos aparecem enquanto os aviões são avaliados.", inner.x, inner.y + 10, inner.width, 15, theme.colors.label);
+            _ = widgets.paragraph(ui.fonts.regular, "Aperte Otimizar: cada avião aparece nos gráficos assim que termina.", inner.x, inner.y + 10, inner.width, 15, theme.colors.label);
             return;
         };
         const count = run.evaluated.load(.acquire);
