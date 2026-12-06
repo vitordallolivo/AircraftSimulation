@@ -303,35 +303,48 @@ fn coordinate(value: ?std.json.Value) f32 {
     };
 }
 
-/// as duas contas são iguais, linha a linha, sem os comentários, as linhas vazias e o desenho do fim
+/// as duas contas são iguais, linha a linha, sem os comentários, as linhas vazias, o que o regulamento muda nas
+/// etapas (`[[modulo]]`, que não tem bloco) e o desenho do fim
 fn sameAccount(first: []const u8, second: []const u8) bool {
-    var left = std.mem.splitScalar(u8, first, '\n');
-    var right = std.mem.splitScalar(u8, second, '\n');
+    var left: AccountLines = .{ .lines = std.mem.splitScalar(u8, first, '\n') };
+    var right: AccountLines = .{ .lines = std.mem.splitScalar(u8, second, '\n') };
     while (true) {
-        const a = nextAccountLine(&left);
-        const b = nextAccountLine(&right);
+        const a = left.next();
+        const b = right.next();
         if (a == null or b == null) return a == null and b == null;
         if (!std.mem.eql(u8, a.?, b.?)) return false;
     }
 }
 
-fn nextAccountLine(lines: *std.mem.SplitIterator(u8, .scalar)) ?[]const u8 {
-    while (lines.next()) |raw| {
-        if (std.mem.startsWith(u8, raw, drawing_marker)) return null;
-        var line = std.mem.trim(u8, raw, " \t\r");
-        // o comentário do fim da linha (a fonte de um termo) não é conta
-        var quoted = false;
-        for (line, 0..) |char, k| {
-            if (char == '"') quoted = !quoted;
-            if (char == '#' and !quoted) {
-                line = std.mem.trim(u8, line[0..k], " \t");
-                break;
-            }
+const AccountLines = struct {
+    lines: std.mem.SplitIterator(u8, .scalar),
+    in_module: bool = false,
+
+    fn next(account: *AccountLines) ?[]const u8 {
+        while (account.lines.next()) |raw| {
+            if (std.mem.startsWith(u8, raw, drawing_marker)) return null;
+            const trimmed = std.mem.trim(u8, raw, " \t\r");
+            if (std.mem.startsWith(u8, trimmed, "[")) account.in_module = std.mem.eql(u8, trimmed, "[[modulo]]");
+            if (account.in_module) continue;
+            if (accountPart(trimmed)) |line| return line;
         }
-        if (line.len == 0) continue;
-        return line;
+        return null;
     }
-    return null;
+};
+
+/// a linha sem o comentário do fim; null quando não sobra conta
+fn accountPart(trimmed: []const u8) ?[]const u8 {
+    var line = trimmed;
+    // o comentário do fim da linha (a fonte de um termo) não é conta
+    var quoted = false;
+    for (line, 0..) |char, k| {
+        if (char == '"') quoted = !quoted;
+        if (char == '#' and !quoted) {
+            line = std.mem.trim(u8, line[0..k], " \t");
+            break;
+        }
+    }
+    return if (line.len == 0) null else line;
 }
 
 /// o valor de cada bloco para um avião de amostra (NaN onde não dá para calcular): monta um .toml com os termos que
