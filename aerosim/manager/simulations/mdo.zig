@@ -297,7 +297,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
 
     // conjuntos de tração: cada motor × cada hélice das listas do projeto, com a bateria do rascunho
     const battery_name = if (simulation.sprint) |sprint| try sprint.field_text(memory, "power_draft.battery") else "";
-    const battery = if (catalog.find(catalog.Battery, &catalog.batteries, battery_name)) |found| found.* else catalog.batteries[0];
+    const battery = catalog.findBattery(battery_name) orelse catalog.batteries[0];
     var motors: std.ArrayList(catalog.Motor) = .empty;
     for (try listOf(memory, variables, "power.motor", try catalog.motorNames(memory))) |motor_name| {
         if (catalog.findMotor(motor_name)) |motor| try motors.append(memory, motor) else try skipped.print(memory, "motor {s} (fora do catálogo); ", .{motor_name});

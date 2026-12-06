@@ -4,6 +4,10 @@
 //!     Variáveis       chave | variável | unidade | grupo | tipo | livre | mínimo | máximo | opções | valor do avião
 //!     Restrições      chave | grandeza | unidade | sinal | valor | tolerância | ligada   (e embaixo: ajuste | valor)
 //!     Massas padrão   chave | grandeza | unidade | 2024 | 2025 | 2026 ...
+//!     Equipamentos    equipamento | massa (kg) | quantidade | total (kg)
+//!
+//! A lista de equipamentos (servos, receptor, fiação...) fica no problema (`params.equipamentos`); a soma dela é a
+//! massa dos sistemas do avião aberto.
 //!
 //! Ao trazer de volta, cada linha muda a variável ou a restrição da mesma chave (uma que o problema não tem entra);
 //! as linhas de chave desconhecida ficam de fora. As massas de todos os anos ficam no problema
@@ -51,7 +55,10 @@ const settings = [_]struct { section: []const u8, key: []const u8, kind: enum { 
 };
 
 /// o que entrou ao trazer um arquivo de volta
-pub const Imported = struct { variables: usize = 0, constraints: usize = 0, years: usize = 0, year: []const u8 = "" };
+pub const Imported = struct { variables: usize = 0, constraints: usize = 0, years: usize = 0, year: []const u8 = "", equipment: usize = 0 };
+
+/// um item da lista de equipamentos
+pub const Equipment = struct { name: []const u8, mass: f64, count: f64 = 1 };
 
 // ------------------------------------------------------------------ gravar
 
@@ -67,6 +74,7 @@ fn exportXlsx(memory: std.mem.Allocator, io: std.Io, problem: *const Problem, pr
     var variables_sheet = xlsx_writer.Sheet{ .name = "Variáveis" };
     var constraints_sheet = xlsx_writer.Sheet{ .name = "Restrições" };
     var masses_sheet = xlsx_writer.Sheet{ .name = "Massas padrão" };
+    var equipment_sheet = xlsx_writer.Sheet{ .name = "Equipamentos" };
     var buffer: [128]u8 = undefined;
 
     // as variáveis: todas as entradas do catálogo, com o que o problema diz de cada uma
@@ -138,7 +146,24 @@ fn exportXlsx(memory: std.mem.Allocator, io: std.Io, problem: *const Problem, pr
     }
     try masses_sheet.width(memory, 1, 24);
     try masses_sheet.width(memory, 2, 34);
-    return xlsx_writer.write(memory, &.{ variables_sheet, constraints_sheet, masses_sheet });
+
+    // os equipamentos e a soma deles
+    const listed = try equipmentOf(memory, problem);
+    try title(memory, &equipment_sheet, "Equipamentos (a soma é a massa dos sistemas)", 4);
+    try headers(memory, &equipment_sheet, &.{ "equipamento", "massa (kg)", "quantidade", "total (kg)" });
+    var total: f64 = 0;
+    for (listed, 0..) |item, i| {
+        const item_row: u32 = @intCast(4 + i);
+        try equipment_sheet.text(memory, item_row, 1, item.name, .label);
+        try equipment_sheet.number(memory, item_row, 2, item.mass, .value);
+        try equipment_sheet.number(memory, item_row, 3, item.count, .value);
+        try equipment_sheet.number(memory, item_row, 4, item.mass * item.count, .number);
+        total += item.mass * item.count;
+    }
+    try equipment_sheet.text(memory, @intCast(4 + listed.len), 1, "soma", .header);
+    try equipment_sheet.number(memory, @intCast(4 + listed.len), 4, total, .orange_value);
+    try equipment_sheet.width(memory, 1, 30);
+    return xlsx_writer.write(memory, &.{ variables_sheet, constraints_sheet, masses_sheet, equipment_sheet });
 }
 
 fn constraintRow(memory: std.mem.Allocator, sheet: *xlsx_writer.Sheet, row: u32, item: problem_mod.Constraint) !void {
@@ -164,7 +189,7 @@ fn headers(memory: std.mem.Allocator, sheet: *xlsx_writer.Sheet, captions: []con
 /// o JSON: o mesmo formato do `.opt.json`, só com as variáveis, as restrições e os ajustes delas
 fn exportJson(memory: std.mem.Allocator, io: std.Io, problem: *const Problem, project: ?*store.Project) ![]const u8 {
     var params: std.json.ObjectMap = .empty;
-    for ([_][]const u8{ "geometria", "estabilidade" }) |name| if (problem.param(name)) |value| try params.put(memory, name, value);
+    for ([_][]const u8{ "geometria", "estabilidade", "equipamentos" }) |name| if (problem.param(name)) |value| try params.put(memory, name, value);
     try params.put(memory, "massas_padrão", try massesValue(memory, try massYears(memory, io, problem, project), yearOf(problem, io)));
     const subset: Problem = .{ .name = problem.name, .variables = problem.variables, .constraints = problem.constraints, .scoring = problem.scoring, .evaluator = problem.evaluator, .params = .{ .object = params } };
     return problem_mod.write(memory, &subset);
@@ -182,6 +207,7 @@ pub fn importBytes(memory: std.mem.Allocator, io: std.Io, problem: *Problem, pro
             if (book.sheet("Variáveis")) |sheet| imported.variables = try readVariables(memory, problem, sheet);
             if (book.sheet("Restrições")) |sheet| imported.constraints = try readConstraints(memory, problem, sheet);
             if (book.sheet("Massas padrão")) |sheet| imported.years = try readMasses(memory, problem, sheet);
+            if (book.sheet("Equipamentos")) |sheet| imported.equipment = try readEquipment(memory, problem, sheet);
         },
         .json => {
             const other = try problem_mod.parse(memory, bytes);
@@ -199,13 +225,15 @@ pub fn importBytes(memory: std.mem.Allocator, io: std.Io, problem: *Problem, pro
                 target.* = item;
                 imported.constraints += 1;
             }
-            for ([_][]const u8{ "geometria", "estabilidade", "massas_padrão" }) |name| if (other.param(name)) |value| try putParam(memory, problem, name, value);
+            for ([_][]const u8{ "geometria", "estabilidade", "massas_padrão", "equipamentos" }) |name| if (other.param(name)) |value| try putParam(memory, problem, name, value);
+            imported.equipment = (try equipmentOf(memory, problem)).len;
             if (other.param("massas_padrão")) |value| if (value == .object) if (value.object.get("anos")) |years| if (years == .object) {
                 imported.years = years.object.count();
             };
         },
     }
     if (imported.years > 0) imported.year = applyMasses(problem, project, io);
+    _ = applyEquipment(problem, project);
     return imported;
 }
 
@@ -360,6 +388,78 @@ fn readMasses(memory: std.mem.Allocator, problem: *Problem, sheet: xlsx.Sheet) !
     try masses.put(memory, "anos", .{ .object = years });
     try putParam(memory, problem, "massas_padrão", .{ .object = masses });
     return years.count();
+}
+
+/// a aba Equipamentos: uma linha por item até a linha "soma"
+fn readEquipment(memory: std.mem.Allocator, problem: *Problem, sheet: xlsx.Sheet) !usize {
+    var scratch: [32]u8 = undefined;
+    var items: std.ArrayList(Equipment) = .empty;
+    var row: u32 = 1;
+    var started = false;
+    while (row <= sheet.lastRow()) : (row += 1) {
+        const first = std.mem.trim(u8, if (sheet.at(row, 1)) |cell| cellText(cell, &scratch) else "", " ");
+        if (!started) {
+            started = std.ascii.eqlIgnoreCase(first, "equipamento");
+            continue;
+        }
+        if (std.ascii.eqlIgnoreCase(first, "soma")) break;
+        if (first.len == 0) continue;
+        const mass = if (sheet.at(row, 2)) |cell| cell.asNumber() orelse continue else continue;
+        const count = if (sheet.at(row, 3)) |cell| cell.asNumber() orelse 1 else 1;
+        try items.append(memory, .{ .name = try memory.dupe(u8, first), .mass = mass, .count = count });
+    }
+    if (!started) return 0;
+    try setEquipment(memory, problem, items.items);
+    return items.items.len;
+}
+
+// ------------------------------------------------------------------ equipamentos
+
+/// a lista de equipamentos do problema
+pub fn equipmentOf(memory: std.mem.Allocator, problem: *const Problem) ![]Equipment {
+    var items: std.ArrayList(Equipment) = .empty;
+    const listed = problem.param("equipamentos") orelse return items.items;
+    if (listed != .array) return items.items;
+    for (listed.array.items) |entry| {
+        if (entry != .object) continue;
+        const name = if (entry.object.get("nome")) |value| (if (value == .string) value.string else "") else "";
+        const mass = if (entry.object.get("massa")) |value| numberOf(value) orelse 0 else 0;
+        const count = if (entry.object.get("quantidade")) |value| numberOf(value) orelse 1 else 1;
+        try items.append(memory, .{ .name = name, .mass = mass, .count = count });
+    }
+    return items.items;
+}
+
+/// troca a lista de equipamentos do problema
+pub fn setEquipment(memory: std.mem.Allocator, problem: *Problem, items: []const Equipment) !void {
+    var list = try std.json.Array.initCapacity(memory, items.len);
+    for (items) |item| {
+        var entry: std.json.ObjectMap = .empty;
+        try entry.put(memory, "nome", .{ .string = try memory.dupe(u8, item.name) });
+        try entry.put(memory, "massa", .{ .float = item.mass });
+        try entry.put(memory, "quantidade", .{ .float = item.count });
+        list.appendAssumeCapacity(.{ .object = entry });
+    }
+    try putParam(memory, problem, "equipamentos", .{ .array = list });
+}
+
+/// a soma da lista (`null` sem lista)
+pub fn equipmentTotal(memory: std.mem.Allocator, problem: *const Problem) ?f64 {
+    const items = equipmentOf(memory, problem) catch return null;
+    if (items.len == 0) return null;
+    var total: f64 = 0;
+    for (items) |item| total += item.mass * item.count;
+    return total;
+}
+
+/// põe a soma da lista de equipamentos na massa dos sistemas do avião aberto; devolve a soma (`null` sem lista)
+pub fn applyEquipment(problem: *const Problem, project: ?*store.Project) ?f64 {
+    const opened = project orelse return null;
+    var buffer: [16 << 10]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+    const total = equipmentTotal(fixed.allocator(), problem) orelse return null;
+    store.setNumber(opened, opened.section("rules"), "systems_mass", total) catch return null;
+    return total;
 }
 
 // ------------------------------------------------------------------ massas por ano
@@ -580,6 +680,20 @@ test "variáveis e restrições vão para a planilha e voltam iguais" {
     var again: Problem = .{ .name = "Micro 2026" };
     _ = try importBytes(memory, io, &again, null, json, .json);
     try std.testing.expect(again.variable("wing.span").?.upper == 1.85 and again.constraints.len == 1);
+}
+
+test "a lista de equipamentos vai e volta e soma" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var problem: Problem = .{ .name = "x" };
+    try setEquipment(memory, &problem, &.{ .{ .name = "servo 9 g", .mass = 0.009, .count = 4 }, .{ .name = "receptor", .mass = 0.012 } });
+    try std.testing.expectApproxEqAbs(@as(f64, 0.048), equipmentTotal(memory, &problem).?, 1e-12);
+    const bytes = try exportBytes(memory, std.testing.io, &problem, null, .xlsx);
+    var blank: Problem = .{ .name = "x" };
+    const imported = try importBytes(memory, std.testing.io, &blank, null, bytes, .xlsx);
+    try std.testing.expectEqual(@as(usize, 2), imported.equipment);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.048), equipmentTotal(memory, &blank).?, 1e-12);
 }
 
 test "o ano do projeto sai do nome do problema" {

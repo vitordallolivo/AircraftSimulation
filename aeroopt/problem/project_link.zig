@@ -59,11 +59,7 @@ pub fn available(memory: std.mem.Allocator, io: std.Io, project: ?*store.Project
         .choices, .yes_no, .none => item.choices,
         .motors => try catalog.motorNames(memory),
         .propellers => try catalog.propellerNames(memory),
-        .batteries => blk: {
-            const names = try memory.alloc([]const u8, catalog.batteries.len);
-            for (catalog.batteries, names) |battery, *name| name.* = battery.name;
-            break :blk names;
-        },
+        .batteries => try catalog.batteryNames(memory),
         .airfoils => try airfoilNames(memory, io, project),
     };
 }
@@ -90,6 +86,14 @@ fn airfoilNames(memory: std.mem.Allocator, io: std.Io, project: ?*store.Project)
         std.mem.sort([]const u8, names.items, {}, lessText);
         try out.appendSlice(memory, names.items);
         break;
+    }
+    // os perfis que o usuário pôs na biblioteca do programa (a mesma do aerosim)
+    const library_folder = design.library.folder(memory, .airfoils) catch return out.items;
+    for (design.library.datFiles(memory, io, library_folder) catch &.{}) |path| {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20)) catch continue;
+        const line_end = std.mem.indexOfAny(u8, bytes, "\r\n") orelse bytes.len;
+        const name = std.mem.trim(u8, bytes[0..line_end], " \t");
+        if (name.len > 0 and !contains(out.items, name)) try out.append(memory, name);
     }
     return out.items;
 }

@@ -739,8 +739,10 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/optimize/charts.zig` — Os gráficos da aba Otimizar que não dependem da tela: os eixos do mapa (as variáveis livres e as grandezas do
   tipos `Result:15`, `Axis:38`, `Columns:83`
   fn `axisValue:44`, `axisCount:60`, `axisAt:64`, `axisLabel:70`, `padded:99`, `drawPaths:106`, `bars:180`
+- `aeroopt/gui/optimize/library_tab.zig` — A aba Biblioteca das Variáveis: o que as listas da busca podem escolher (perfis, motores, hélices, baterias) e a
+  tipos `Request:27`, `LibraryTab:29`
 - `aeroopt/gui/optimize/problem_panel.zig` — A esquerda do aeroopt: o projeto da sprint, abrir e gravar o problema (`.opt.json`), um botão por parte do
-  tipos `Request:43`, `Panel:48`
+  tipos `Request:44`, `Panel:49`
 - `aeroopt/gui/sensitivity/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
   tipos `Tab:19`
 - `aeroopt/gui/viewer/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
@@ -757,13 +759,13 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `VariableKind:15`, `Comparison:40`, `Variable:65`, `Constraint:76`, `Problem:85`
   fn `parse:127`, `load:153`, `write:159`
 - `aeroopt/problem/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
-  fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
+  fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:121`, `foldBounds:161`
 - `aeroopt/problem/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:41`
   fn `isolate:83`, `categoryLabel:90`, `hasCategory:95`, `choiceList:103`, `methodIndex:111`, `methodLabel:116`, `section_of:121`, `text:126`, `number:131`, `boolean:140`, `writeSummary:163`, `writeConstraints:213`
 - `aeroopt/problem/variables_io.zig` — As variáveis e as restrições do problema numa planilha (`.xlsx`) ou num JSON, para editar fora e trazer de volta,
-  tipos `Format:27`, `Imported:54`
-  fn `exportBytes:59`, `importBytes:177`, `yearOf:417`, `applyMasses:436`
+  tipos `Format:31`, `Imported:58`, `Equipment:61`
+  fn `exportBytes:66`, `importBytes:202`, `equipmentOf:419`, `setEquipment:434`, `equipmentTotal:447`, `applyEquipment:456`, `yearOf:517`, `applyMasses:536`
 
 **aeroopt/run/**
 

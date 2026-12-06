@@ -16,6 +16,7 @@ const inputs = @import("../../problem/inputs.zig");
 const summaries = @import("../../problem/summary.zig");
 const link = @import("../../problem/project_link.zig");
 const variables_io = @import("../../problem/variables_io.zig");
+const LibraryTab = @import("library_tab.zig").LibraryTab;
 const store = design.store;
 const ScoreEditor = @import("../editors/score_editor.zig").ScoreEditor;
 const FlowEditor = @import("../editors/flow_editor.zig").FlowEditor;
@@ -53,7 +54,10 @@ pub const Panel = struct {
     project: [std.fs.max_path_bytes]u8 = undefined,
     project_len: usize = 0,
     picker: dialogs.FilePicker = .{},
-    pending: enum { none, open_problem, save_problem, open_project, export_variables, import_variables } = .none,
+    pending: enum { none, open_problem, save_problem, open_project, export_variables, import_variables, add_library } = .none,
+    /// a aba Biblioteca das Variáveis (perfis, motores, hélices, baterias e equipamentos)
+    library_tab: LibraryTab = .{},
+    library_kind: design.library.Kind = .airfoils, // o que o arquivo escolhido vai ser na biblioteca
     menu: ?Part = null,
     before: []const u8 = "", // o problema ao abrir o submenu (Cancelar volta a ele)
     group_tab: usize = 0, // a aba de grupo do submenu Variáveis
@@ -108,6 +112,7 @@ pub const Panel = struct {
         panel.problem = opened;
         _ = link.foldBounds(&panel.problem.?); // o que é variável não fica também como restrição
         _ = variables_io.applyMasses(&panel.problem.?, panel.projectPointer(), ui_kit.system.io()); // as massas do ano
+        _ = variables_io.applyEquipment(&panel.problem.?, panel.projectPointer()); // a soma dos equipamentos
         panel.menu = null;
         const length = @min(path.len, panel.path.len);
         @memcpy(panel.path[0..length], path[0..length]);
@@ -337,6 +342,7 @@ pub const Panel = struct {
                 .open_project => panel.openProject(path),
                 .export_variables => panel.exportVariables(path),
                 .import_variables => panel.importVariables(path),
+                .add_library => panel.library_tab.addFile(panel.memory(), panel.library_kind, path),
                 .none => {},
             }
         }
@@ -386,6 +392,12 @@ pub const Panel = struct {
     }
 
     // ------------------------------------------------------------------ submenus
+
+    /// abre as Variáveis na aba Biblioteca (os prints)
+    pub fn openLibrary(panel: *Panel) void {
+        panel.openPart(.variables);
+        panel.group_tab = std.meta.fields(inputs.Group).len + 1;
+    }
 
     /// abre as Variáveis na aba Restrições (os prints)
     pub fn openConstraints(panel: *Panel) void {
@@ -559,15 +571,28 @@ pub const Panel = struct {
 
         // uma aba por grupo e, por último, as restrições (o que o avião tem de cumprir)
         const group_count = std.meta.fields(inputs.Group).len;
-        var labels: [group_count + 1][:0]const u8 = undefined;
+        var labels: [group_count + 2][:0]const u8 = undefined;
         var label_buffers: [group_count][48]u8 = undefined;
         inline for (std.meta.fields(inputs.Group), 0..) |field, i| {
             const group: inputs.Group = @enumFromInt(field.value);
             labels[i] = widgets.format(&label_buffers[i], "{s}", .{group.label()});
         }
         labels[group_count] = "Restrições";
+        labels[group_count + 1] = "Biblioteca";
         _ = widgets.tabBar(ui, .{ .x = body.x, .y = y + 38, .width = body.width, .height = 34 }, &labels, &panel.group_tab, 14);
-        if (panel.group_tab == group_count) return panel.drawConstraints(ui, .{ .x = body.x, .y = y + 80, .width = body.width, .height = body.y + body.height - (y + 80) }, opened);
+        const below: rl.Rectangle = .{ .x = body.x, .y = y + 80, .width = body.width, .height = body.y + body.height - (y + 80) };
+        if (panel.group_tab == group_count) return panel.drawConstraints(ui, below, opened);
+        if (panel.group_tab == group_count + 1) {
+            switch (panel.library_tab.draw(ui, below, panel.memory(), opened, panel.projectPointer())) {
+                .add_file => |kind| {
+                    panel.pending = .add_library;
+                    panel.library_kind = kind;
+                    panel.picker.show("Acrescentar à biblioteca (.dat)", "data", &.{".dat"});
+                },
+                .none => {},
+            }
+            return;
+        }
         const group: inputs.Group = @enumFromInt(panel.group_tab);
 
         const columns = [_]table.Column{

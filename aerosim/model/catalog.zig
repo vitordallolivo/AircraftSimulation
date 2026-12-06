@@ -162,7 +162,7 @@ pub fn find(comptime Item: type, items: []const Item, name: []const u8) ?*const 
 /// os motores e as hélices que o usuário pôs na biblioteca do programa (lidos dos arquivos dela). A lista inteira é
 /// trocada de uma vez quando a biblioteca muda; uma lista velha nunca é liberada, porque uma análise rodando numa
 /// thread pode estar lendo ela
-pub const UserItems = struct { motors: []const Motor = &.{}, propellers: []const Propeller = &.{} };
+pub const UserItems = struct { motors: []const Motor = &.{}, propellers: []const Propeller = &.{}, batteries: []const Battery = &.{} };
 
 const no_user_items: UserItems = .{};
 var user_items: std.atomic.Value(*const UserItems) = .init(&no_user_items);
@@ -189,6 +189,21 @@ pub fn findPropeller(name: []const u8) ?Propeller {
     if (find(Propeller, &propellers, name)) |propeller| return propeller.*;
     if (find(Propeller, userItems().propellers, name)) |propeller| return propeller.*;
     return null;
+}
+
+/// a bateria com este nome: a que vem com o programa, senão a da biblioteca
+pub fn findBattery(name: []const u8) ?Battery {
+    if (find(Battery, &batteries, name)) |battery| return battery.*;
+    if (find(Battery, userItems().batteries, name)) |battery| return battery.*;
+    return null;
+}
+
+/// os nomes das baterias: as que vêm com o programa e as da biblioteca
+pub fn batteryNames(memory: std.mem.Allocator) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (batteries) |battery| try out.append(memory, battery.name);
+    for (userItems().batteries) |battery| try out.append(memory, battery.name);
+    return out.items;
 }
 
 /// os nomes dos motores: os que vêm com o programa e os da biblioteca
@@ -261,6 +276,38 @@ pub fn parseMotor(memory: std.mem.Allocator, text: []const u8, fallback_name: []
 /// escreve um motor no formato da biblioteca (o que `parseMotor` lê)
 pub fn writeMotor(out: *std.Io.Writer, motor: Motor) !void {
     try out.print("# motor da biblioteca do AeroSim\nnome: {s}\nKv: {d}\nRm: {d}\nImax: {d}\nmassa: {d}\nB: {d}\ntauc: {d}\nJm: {d}\nfonte: {s}\n", .{ motor.name, motor.Kv, motor.Rm, motor.Imax, motor.mass, motor.B, motor.tauc, motor.Jm, motor.source });
+}
+
+/// lê uma bateria no formato da biblioteca: linhas "chave: valor" com nome, células, capacidade (mAh) e massa (kg);
+/// a tensão por célula (V, 3,7 sem ela) e a resistência do pacote (Ω, 0,03 sem ela) são opcionais
+pub fn parseBattery(memory: std.mem.Allocator, text: []const u8, fallback_name: []const u8) !Battery {
+    var battery: Battery = .{ .name = "", .cells = 0, .V_cell = 3.7, .Rint = 0.03, .capacity_mAh = 0, .mass = 0, .source = "biblioteca do usuário" };
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |line| {
+        const pair = keyValue(line) orelse continue;
+        if (sameKey(pair[0], &.{"nome"})) {
+            battery.name = try memory.dupe(u8, pair[1]);
+            continue;
+        }
+        if (sameKey(pair[0], &.{"fonte"})) {
+            battery.source = try memory.dupe(u8, pair[1]);
+            continue;
+        }
+        const value = number(pair[1]) orelse continue;
+        if (sameKey(pair[0], &.{ "células", "celulas", "cells" })) battery.cells = value;
+        if (sameKey(pair[0], &.{ "tensão por célula", "tensao por celula", "V_cell" })) battery.V_cell = value;
+        if (sameKey(pair[0], &.{ "resistência", "resistencia", "Rint" })) battery.Rint = value;
+        if (sameKey(pair[0], &.{ "capacidade", "capacity_mAh" })) battery.capacity_mAh = value;
+        if (sameKey(pair[0], &.{ "massa", "mass" })) battery.mass = value;
+    }
+    if (battery.name.len == 0) battery.name = try memory.dupe(u8, fallback_name);
+    if (battery.cells <= 0 or battery.capacity_mAh <= 0 or battery.mass <= 0 or battery.V_cell <= 0) return error.IncompleteBattery;
+    return battery;
+}
+
+/// escreve uma bateria no formato da biblioteca (o que `parseBattery` lê)
+pub fn writeBattery(out: *std.Io.Writer, battery: Battery) !void {
+    try out.print("# bateria da biblioteca do AeroSim\nnome: {s}\ncélulas: {d}\ntensão por célula: {d}\nresistência: {d}\ncapacidade: {d}\nmassa: {d}\nfonte: {s}\n", .{ battery.name, battery.cells, battery.V_cell, battery.Rint, battery.capacity_mAh, battery.mass, battery.source });
 }
 
 /// o diâmetro e o passo (polegadas) de um nome como "APC 12x6E" ou "apc_10x4.7"; nulo se não tem
@@ -374,4 +421,15 @@ test "biblioteca: lê um motor e uma hélice nos arquivos do usuário" {
     defer setUserItems(&no_user_items);
     try std.testing.expect(findPropeller("APC 12x6E") != null);
     try std.testing.expectEqual(propellers.len + 1, (try propellerNames(memory)).len);
+}
+
+test "bateria da biblioteca: grava e lê de volta" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var written: std.Io.Writer.Allocating = .init(arena.allocator());
+    try writeBattery(&written.writer, .{ .name = "LiPo 2S 1300", .cells = 2, .V_cell = 3.7, .Rint = 0.02, .capacity_mAh = 1300, .mass = 0.08 });
+    const battery = try parseBattery(arena.allocator(), written.written(), "x");
+    try std.testing.expectEqualStrings("LiPo 2S 1300", battery.name);
+    try std.testing.expect(battery.cells == 2 and battery.capacity_mAh == 1300 and battery.mass == 0.08 and battery.Rint == 0.02);
+    try std.testing.expectError(error.IncompleteBattery, parseBattery(arena.allocator(), "nome: sem massa\ncélulas: 3\ncapacidade: 2200", "x"));
 }

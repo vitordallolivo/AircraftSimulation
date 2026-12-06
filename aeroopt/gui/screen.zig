@@ -67,6 +67,8 @@ pub const Screen = struct {
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
+        // a biblioteca do programa (os motores, as hélices e as baterias do usuário, as mesmas do aerosim)
+        design.library.reload(ui_kit.system.io());
         // começa com um problema novo sobre o avião em branco: dá para mexer em tudo e otimizar sem abrir nada
         screen.panel.newProblem();
     }
@@ -88,6 +90,7 @@ pub const Screen = struct {
         const names = [_][]const u8{ "pontuacao", "variaveis", "categorias", "configuracao" };
         for (names, 0..) |name, i| if (std.mem.eql(u8, name, action)) screen.panel.openPart(@enumFromInt(i));
         if (std.mem.eql(u8, action, "restricoes")) screen.panel.openConstraints(); // a aba Restrições das Variáveis
+        if (std.mem.eql(u8, action, "biblioteca")) screen.panel.openLibrary(); // a aba Biblioteca das Variáveis
         if (std.mem.startsWith(u8, action, "exportar=")) screen.panel.exportVariables(action[9..]); // a planilha das variáveis
         if (std.mem.startsWith(u8, action, "importar=")) screen.panel.importVariables(action[9..]);
         if (std.mem.startsWith(u8, action, "lista:")) screen.panel.openListByKey(action[6..]); // a lista marcável de uma variável

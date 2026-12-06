@@ -86,7 +86,7 @@ fn unitOf(params: *const ObjectMap, name: []const u8, x: f64, y: f64, z: f64, se
     var unit: model.Propulsion = .{ .name = name, .x = x, .y = y, .z = z, .tilt = field(params, "tilt"), .sense = sense };
     if (catalog.findMotor(registry.fieldText(params, &power_fields, "motor"))) |motor| unit.motor = .{ .Kv = motor.Kv, .Rm = motor.Rm, .B = motor.B, .tauc = motor.tauc, .Imax = motor.Imax, .Jm = motor.Jm, .mass = motor.mass };
     if (catalog.findPropeller(registry.fieldText(params, &power_fields, "propeller"))) |propeller| unit.propeller = .{ .D = propeller.D, .Ip = propeller.Ip, .mass = propeller.mass, .J = propeller.J, .CT = propeller.CT, .CP = propeller.CP };
-    if (catalog.find(catalog.Battery, &catalog.batteries, registry.fieldText(params, &power_fields, "battery"))) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
+    if (catalog.findBattery(registry.fieldText(params, &power_fields, "battery"))) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
     return unit;
 }
 
@@ -793,7 +793,7 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     const motors = try catalog.motorNames(memory);
     const propellers = try catalog.propellerNames(memory);
     var batteries: std.ArrayList([]const u8) = .empty;
-    for (catalog.batteries) |item| try batteries.append(memory, item.name);
+    for (try catalog.batteryNames(memory)) |name| try batteries.append(memory, name);
     var form: std.ArrayList(simulation.Param) = .empty;
     for (power_fields) |item| {
         var param = try stages.fieldParam(params, item, "", "", memory);
