@@ -77,8 +77,10 @@ const kinds = [_]blocks.Kind{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.surface_methods), .default = summary.surface_methods[0].label },
         .{ .name = "avaliacoes", .label = "avaliações", .default = "12" },
     } },
-    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "Com o método 6GDL, o MTOW também tem de decolar no voo simulado, com o profundor que a busca da aba Missão acha para a pista do avião; se não decola, a massa cai por bisseção até decolar. Com \"pista\", vale só a corrida calculada (que dá o MTOW). Sem o bloco, também só a corrida.", .params = &.{
+    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "O MTOW é a maior massa cuja corrida até passar a altura do obstáculo cabe na pista. Na 6GDL simplificada, o profundor é acionado sempre no mesmo ponto da pista (0 = na metade do x_warning) e a massa é achada por bisseção, uma simulação por massa. Na completa, cada massa procura o acionamento como a aba Missão (bem mais lenta). Com \"pista\", vale só a corrida calculada. Sem o bloco, também só a corrida.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
+        .{ .name = "acionamento", .label = "acionamento do profundor (m; 0 = metade do x_warning)", .default = "0" },
+        .{ .name = "iteracoes", .label = "iterações da massa (simplificada)", .default = "20" },
     } },
     .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas na aba Restrições das Variáveis (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },
     .{ .id = "nota", .label = "Nota", .group = "Nota", .inputs = &.{"avião"}, .outputs = &.{"nota"}, .requires = &.{"avião montado"}, .help = "A nota de cada avião: um objetivo simples ou a pontuação de um regulamento (a do menu Pontuação).", .params = &.{
@@ -229,10 +231,12 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
             try graph.setParam(previous, "metodo", summary.methodLabel(&summary.surface_methods, surfaces));
             try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "avaliações", 12)}));
         }
-        const takeoff = summary.text(stages, "decolagem", "6gdl");
+        const takeoff = summary.text(stages, "decolagem", summary.takeoff_default);
         if (!std.mem.eql(u8, takeoff, "desligada")) {
             previous = try Chain.next(graph, previous, "decolagem", &x, &y);
             try graph.setParam(previous, "metodo", summary.methodLabel(&summary.takeoff_methods, takeoff));
+            try graph.setParam(previous, "acionamento", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "acionamento", 0)}));
+            try graph.setParam(previous, "iteracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "iterações_massa", 20)}));
         }
     }
     if (branch.constraints) previous = try Chain.next(graph, previous, "restricoes", &x, &y);
@@ -632,6 +636,10 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try put(memory, problem, "etapas", "avaliações", whole(graph.getParam(node, "avaliacoes").?, 12));
     } else try put(memory, problem, "etapas", "superfícies", .{ .string = "desligada" });
     try put(memory, problem, "etapas", "decolagem", .{ .string = if (find(graph, "decolagem")) |node| keyOf(&summary.takeoff_methods, graph.getParam(node, "metodo").?) else "desligada" });
+    if (find(graph, "decolagem")) |node| {
+        try put(memory, problem, "etapas", "acionamento", .{ .float = @max(parsed(graph.getParam(node, "acionamento") orelse "0", 0), 0) });
+        try put(memory, problem, "etapas", "iterações_massa", whole(graph.getParam(node, "iteracoes") orelse "20", 20));
+    }
     try put(memory, problem, "etapas", "restrições", .{ .bool = first.constraints != null });
 
     // a nota e a penalidade
@@ -720,7 +728,7 @@ pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
     try out.print("{d} variáveis → {s} → montar", .{ problem.freeCount(), summary.methodLabel(&summary.configuration_methods, summary.text(stages, "configurações", "gerações")) });
     if (!std.mem.eql(u8, summary.text(stages, "voa", "buscar"), "desligada")) try out.writeAll(" → voa");
     if (!std.mem.eql(u8, summary.text(stages, "superfícies", "coordenadas"), "desligada")) try out.writeAll(" → superfícies");
-    if (!std.mem.eql(u8, summary.text(stages, "decolagem", "6gdl"), "desligada")) try out.writeAll(" → decolagem");
+    if (!std.mem.eql(u8, summary.text(stages, "decolagem", summary.takeoff_default), "desligada")) try out.writeAll(" → decolagem");
     if (summary.boolean(stages, "restrições", true)) try out.writeAll(" → restrições");
     try out.writeAll(" → nota");
     if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {

@@ -57,7 +57,11 @@ pub const surface_methods = [_]Method{
     .{ .key = "cma-es", .label = "CMA-ES" },
     .{ .key = "de", .label = "evolução diferencial" },
 };
-pub const takeoff_methods = [_]Method{ .{ .key = "6gdl", .label = "6GDL" }, .{ .key = "pista", .label = "pista" } };
+/// a decolagem de cada avião: a simplificada (o profundor acionado num ponto fixo, uma simulação por massa), a
+/// completa (a busca do acionamento da aba Missão em cada massa) ou só a corrida calculada
+pub const takeoff_methods = [_]Method{ .{ .key = "6gdl_simples", .label = "6GDL simplificada" }, .{ .key = "6gdl", .label = "6GDL completa" }, .{ .key = "pista", .label = "pista" } };
+/// o método da decolagem quando o problema não diz
+pub const takeoff_default = "6gdl_simples";
 /// as pontuações que vêm com o programa: os objetivos simples e os regulamentos da pasta `pontuacao/` (um arquivo
 /// de fora entra pela última opção, com o nome digitado)
 pub const scoring_choices = [_]Method{
@@ -195,7 +199,11 @@ pub fn writeSummary(out: *std.Io.Writer, opened: *const Problem, part: Part) !vo
                 try out.writeAll("; sem superfícies")
             else
                 try out.print("; superfícies por {s} ({f} pontos)", .{ methodLabel(&surface_methods, text(stages, "superfícies", "coordenadas")), short(number(stages, "avaliações", 12)) });
-            try out.print("; decolagem {s}", .{if (std.mem.eql(u8, text(stages, "decolagem", "6gdl"), "6gdl")) "no 6GDL" else "só na pista"});
+            const takeoff = text(stages, "decolagem", takeoff_default);
+            if (std.mem.eql(u8, takeoff, "6gdl_simples"))
+                try out.print("; decolagem no 6GDL simplificada (acionamento em {f} m)", .{short(number(stages, "acionamento", 0))})
+            else
+                try out.print("; decolagem {s}", .{if (std.mem.eql(u8, takeoff, "6gdl")) "no 6GDL completa" else "só na pista"});
             const sensitivity = section_of(opened, "sensibilidade");
             if (boolean(sensitivity, "ligada", true))
                 try out.print("; sensibilidade: {s}", .{methodLabel(&sensitivity_methods, text(sensitivity, "método", "local"))})
@@ -246,7 +254,7 @@ test "resumos do problema Micro" {
     try std.testing.expectEqualStrings("velocidade de estol ≤ 13; geometria com rotação de 12°", out.buffered());
     out = .fixed(&buffer);
     try writeSummary(&out, &opened, .settings);
-    try std.testing.expectEqualStrings("algoritmo genético: 20 gerações × 16; voa: gerações; superfícies por evolução diferencial (24 pontos); decolagem no 6GDL; sensibilidade: modelo local", out.buffered());
+    try std.testing.expectEqualStrings("algoritmo genético: 20 gerações × 16; voa: gerações; superfícies por evolução diferencial (24 pontos); decolagem no 6GDL completa; sensibilidade: modelo local", out.buffered());
     isolate(&opened, .wing);
     try std.testing.expect(opened.variable("wing.span").?.free and !opened.variable("tail.arm").?.free and opened.variable("power.motor").?.free);
 }

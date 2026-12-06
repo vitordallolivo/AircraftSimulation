@@ -165,6 +165,7 @@ pub const Checks = struct {
     stability_level: ?u8 = null, // o pior nível da MIL-F-8785C aceito em qualquer modo
     takeoff_6dof: bool = false, // o MTOW também tem de decolar no voo simulado (6GDL), com o profundor otimizado
     takeoff_steps: usize = 5, // passos da bisseção da massa quando o MTOW da pista não decola no 6GDL
+    takeoff_simple: ?SimpleTakeoff = null, // a decolagem simplificada: o profundor num ponto fixo, uma simulação por massa
     geometry: ?geometry_check.Settings = null, // as peças cabem: hélice, carga, uma peça só, chão parado e girado
 };
 
@@ -205,7 +206,7 @@ pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []cons
         };
         if (checks.takeoff_6dof and result.ok) {
             // o MTOW passa a ser o que decola no 6GDL (no máximo o da pista)
-            const mass = try sixDofMtow(&plane.plane, result.empty, result.mtow, checks.takeoff_steps);
+            const mass = if (checks.takeoff_simple) |simple| simpleMtow(&plane.plane, result.empty, result.mtow, simple) else try sixDofMtow(&plane.plane, result.empty, result.mtow, checks.takeoff_steps);
             if (std.math.isNan(mass)) {
                 result.ok = false;
                 result.violation += 1;
@@ -241,6 +242,50 @@ fn takesOff(plane: *const aircraft_model.aircraft.Aircraft, mass: f64) bool {
     takeoffs.settings.coordinate_rounds = 0;
     const outcome = takeoff_opt.feasible(&takeoffs, .grid, 0) catch return false;
     return outcome.best.ok;
+}
+
+/// a decolagem simplificada: o profundor é acionado sempre no mesmo ponto da pista, com a deflexão máxima de cabrar
+pub const SimpleTakeoff = struct {
+    trigger: f64 = 0, // onde o profundor é acionado (m); 0 = na metade do x_warning
+    iterations: usize = 20, // passos da bisseção da massa
+};
+
+/// o MTOW pela decolagem simplificada: a maior massa cuja corrida até passar a altura do obstáculo (z_warning) cabe
+/// no x_warning, por bisseção entre o peso vazio e o dobro do MTOW da pista. O piloto é calibrado uma vez, no MTOW da
+/// pista, e cada massa é uma simulação só; NaN se nem vazio decola
+fn simpleMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway_mtow: f64, simple: SimpleTakeoff) f64 {
+    if (!(runway_mtow > 0) or !(empty > 0)) return std.math.nan(f64);
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var diagnosis: aircraft_model.aircraft.Diag = .{};
+    const calibrated = memory.create(core.runner.Instance) catch return std.math.nan(f64);
+    calibrated.* = .{};
+    aircraft_model.params.fill(plane, &calibrated.p, &diagnosis) catch return std.math.nan(f64);
+    setMass(&calibrated.p, runway_mtow);
+    core.runner.configure(calibrated) catch return std.math.nan(f64);
+    _ = aircraft_model.params.calibrate(plane, calibrated, &diagnosis) catch return std.math.nan(f64);
+    const takeoff_opt = manager.takeoff_opt;
+    var takeoffs = takeoff_opt.Takeoffs.init(memory, plane, calibrated.p.ap, plane.airfield.x_warning, plane.airfield.z_warning, 0.01, &diagnosis) catch return std.math.nan(f64);
+    const trigger: ?f64 = if (takeoffs.control == null) null else if (simple.trigger > 0) simple.trigger else 0.5 * plane.airfield.x_warning;
+    const base = takeoffs.instance.p;
+    const Flyer = struct {
+        fn passes(flyer: *takeoff_opt.Takeoffs, start: core.types.Params, at: ?f64, mass: f64) bool {
+            flyer.instance.p = start;
+            setMass(&flyer.instance.p, mass);
+            core.runner.configure(flyer.instance) catch return false;
+            flyer.takeoff = flyer.instance.p.takeoff;
+            const result = flyer.evaluate(at, -flyer.deflection_max, null) catch return false;
+            return result.ok;
+        }
+    };
+    if (!Flyer.passes(&takeoffs, base, trigger, empty)) return std.math.nan(f64);
+    var bisection: core.optim.scalar.Bisection = .{ .low = empty, .high = @max(2 * runway_mtow, empty + 1) };
+    for (0..simple.iterations) |_| {
+        const middle = bisection.middle();
+        bisection.move(middle, if (Flyer.passes(&takeoffs, base, trigger, middle)) .raise else .lower);
+    }
+    return bisection.low;
 }
 
 /// leva a massa do avião a `mass` pela massa seca, no mesmo CG (para mais ou para menos, ao contrário da carga da
@@ -444,3 +489,5 @@ test "a decolagem no 6GDL do avião montado" {
     // vazio (3,78 kg) decola no voo simulado; com o MTOW da pista (8,61 kg) não (a conta é longa: fica fora do teste)
     try std.testing.expect(takesOff(&plane.plane, designed.result.empty));
 }
+
+

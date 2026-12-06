@@ -14,6 +14,7 @@ const inputs = @import("../problem/inputs.zig");
 const problem_mod = @import("../problem/problem.zig");
 const design = @import("design");
 const scoring_mod = @import("../scoring/scoring.zig");
+const summary = @import("../problem/summary.zig");
 
 const genetic = core.optim.ga;
 const cmaes = core.optim.cmaes;
@@ -281,7 +282,9 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     if (run.fly) |*fly| fly.settings.good_enough = 0; // achou um que voa: para
     run.surfaces = stageOf(textOf(stages, "superfícies", "coordenadas"), budget);
     const stability = if (problem.param("estabilidade")) |value| value else Value.null;
-    run.checks = .{ .takeoff_6dof = std.mem.eql(u8, textOf(stages, "decolagem", "6gdl"), "6gdl") };
+    const takeoff = textOf(stages, "decolagem", summary.takeoff_default);
+    run.checks = .{ .takeoff_6dof = std.mem.eql(u8, takeoff, "6gdl") or std.mem.eql(u8, takeoff, "6gdl_simples") };
+    if (std.mem.eql(u8, takeoff, "6gdl_simples")) run.checks.takeoff_simple = .{ .trigger = number(stages, "acionamento", 0), .iterations = @intCast(std.math.clamp(integer(stages, "iterações_massa", 20), 1, 60)) };
     const geometry = if (problem.param("geometria")) |value| value else Value.null;
     if (geometry == .object) if (geometry.object.get("ligada")) |on| if (on == .bool and on.bool) {
         const one_piece = if (geometry.object.get("uma_peça")) |flag| flag == .bool and flag.bool else false;
