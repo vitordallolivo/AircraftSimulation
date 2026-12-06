@@ -305,9 +305,8 @@ pub const Panel = struct {
         var y = panel.sidebar_scroll.begin(ui, rect) + 10;
         defer panel.sidebar_scroll.end(ui, rect, y + 12);
         var request: Request = .none;
-        var buffer: [std.fs.max_path_bytes + 32]u8 = undefined;
 
-        y = section(ui, "Problema (o avião de partida vai junto)", x, y, width);
+        y = section(ui, "Problema", x, y, width);
         const half = (width - 8) / 2;
         if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 30 }, "Abrir…")) {
             panel.pending = .open_problem;
@@ -321,16 +320,6 @@ pub const Panel = struct {
             }
         }
         y += 40;
-        if (panel.problem) |opened| {
-            theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{if (opened.name.len > 0) opened.name else panel.fileName()}), x, y, 15, theme.colors.ink);
-            y += 18;
-            theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{panel.fileName()}), x, y, 13, theme.colors.muted);
-            y += 18;
-            const plane = if (panel.project_data == null) "avião de partida: nenhum" else if (panel.project_len > 0) "avião de partida: o do arquivo" else "avião de partida: em branco (os valores padrão de cada etapa)";
-            theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{plane}), x, y, 13, theme.colors.muted);
-            y += 24;
-        }
-
         y = section(ui, "O problema (cada botão abre o submenu)", x, y, width);
         const button_width: f32 = 128;
         var summary_buffer: [1600]u8 = undefined;

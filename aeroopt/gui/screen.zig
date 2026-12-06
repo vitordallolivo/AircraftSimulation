@@ -333,7 +333,10 @@ pub const Screen = struct {
             widgets.format(&subtitle_buffer, "problema do projeto (não gravado)", .{})
         else
             widgets.format(&subtitle_buffer, "nenhum problema aberto", .{});
-        _ = widgets.header(ui, width, "AeroOpt", &.{}, "", subtitle);
+        // o problema aberto em destaque, como o avião aberto no aerosim
+        var name_buffer: [160]u8 = undefined;
+        const highlight = if (screen.panel.problem) |opened| widgets.format(&name_buffer, "{s}", .{if (opened.name.len > 0) opened.name else screen.panel.fileName()}) else widgets.format(&name_buffer, "", .{});
+        _ = widgets.header(ui, width, "AeroOpt", &.{}, highlight, subtitle);
         _ = widgets.tabBar(ui, .{ .x = 0, .y = widgets.header_height, .width = width, .height = 38 }, &tabs, &screen.tab, 14);
         if (modal) {
             ui.clicked = clicked;

@@ -55,6 +55,21 @@ pub const Phase = struct {
     checks: evaluate.Checks = .{},
 };
 
+/// uma volta do fluxo (o bloco "Voltar para uma Busca"): quando a busca `from` termina pela saída `branch`, a rodada
+/// volta para a busca `to`, no máximo `times` vezes; depois segue pela Busca ligada ali (ou termina)
+pub const Loop = struct {
+    from: u8 = 0,
+    branch: Outcome = .always,
+    to: u8 = 0,
+    times: usize = 1,
+    used: usize = 0, // as voltas já dadas nesta rodada
+};
+
+/// quantas voltas cabem no fluxo
+pub const max_loops = 8;
+/// quantas buscas uma rodada roda no total, contando as repetidas pelas voltas
+pub const max_trace = 64;
+
 /// como uma busca terminou: pela condição dela ("sim") ou rodando todas as gerações ("não")
 pub const Outcome = enum {
     always,
@@ -225,7 +240,10 @@ pub const Run = struct {
     current_phase: u8 = 0,
     phase_first: usize = 0, // a primeira avaliação da busca que está rodando
     phase_fired: bool = false, // a condição da busca que está rodando ficou verdadeira (ela para e segue pelo "sim")
-    phase_trace: [max_phases]u8 = undefined, // as buscas na ordem em que rodaram
+    loops: [max_loops]Loop = @splat(.{}),
+    loop_count: usize = 0,
+    revisit: bool = false, // a busca que está rodando já rodou antes (uma volta): ela começa com o melhor avião
+    phase_trace: [max_trace]u8 = undefined, // as buscas na ordem em que rodaram
     phase_trace_count: usize = 0,
 
     // ---- escrito pela rodada; a tela lê até `evaluated`
@@ -256,6 +274,7 @@ pub const Run = struct {
     pub fn total(run: *const Run) usize {
         var sum = run.population * run.generations;
         for (run.phases[1..run.phase_count]) |phase| sum += phase.population * phase.generations;
+        for (run.loops[0..run.loop_count]) |loop| sum += loop.times * (if (loop.to == 0) run.population * run.generations else run.phases[loop.to].population * run.phases[loop.to].generations);
         return @min(sum, max_evaluations);
     }
 
@@ -263,6 +282,7 @@ pub const Run = struct {
     pub fn totalGenerations(run: *const Run) usize {
         var sum = run.generations;
         for (run.phases[1..run.phase_count]) |phase| sum += phase.generations;
+        for (run.loops[0..run.loop_count]) |loop| sum += loop.times * (if (loop.to == 0) run.generations else run.phases[loop.to].generations);
         return @min(sum, max_generations);
     }
 
@@ -377,6 +397,16 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         const index = integer(item, "fase", 0);
         if (index >= run.phase_count) continue;
         run.phases[index].condition = Condition.fromValue(item);
+    };
+    // as voltas (o bloco "Voltar para uma Busca"): `params.voltas` [{fase, ramo, para, vezes}]
+    run.loop_count = 0;
+    if (problem.param("voltas")) |loops| if (loops == .array) for (loops.array.items) |item| {
+        if (item != .object or run.loop_count == max_loops) continue;
+        const from = integer(item, "fase", 0);
+        const to = integer(item, "para", 0);
+        if (from >= run.phase_count or to >= run.phase_count) continue;
+        run.loops[run.loop_count] = .{ .from = @intCast(from), .branch = Outcome.fromKey(textOf(item, "ramo", "sempre")), .to = @intCast(to), .times = std.math.clamp(integer(item, "vezes", 1), 1, max_trace) };
+        run.loop_count += 1;
     };
     run.phases[0].fly = run.fly;
     run.phases[0].surfaces = run.surfaces;
@@ -665,11 +695,12 @@ pub fn execute(run: *Run, io: std.Io) void {
     run.generation_offset = 0;
     run.fixed = @splat(std.math.nan(f64)); // a primeira busca: os genes que ela não muda ficam no valor do avião
     run.phase_trace_count = 0;
+    for (run.loops[0..run.loop_count]) |*loop| loop.used = 0;
     var next_phase: ?usize = 0;
     while (next_phase) |k| {
         next_phase = null;
         const phase = run.phases[k];
-        if (run.stop.load(.acquire) or run.phase_trace_count == max_phases) break;
+        if (run.stop.load(.acquire) or run.phase_trace_count == max_trace) break;
         if (run.phase_trace_count > 0) {
             // as outras buscas partem do melhor avião da busca de antes
             const done = run.evaluated.load(.acquire);
@@ -679,6 +710,7 @@ pub fn execute(run: *Run, io: std.Io) void {
         }
         if (run.generation_offset + phase.generations > max_generations) break;
         run.current_phase = @intCast(k);
+        run.revisit = std.mem.indexOfScalar(u8, run.phase_trace[0..run.phase_trace_count], @intCast(k)) != null;
         run.phase_trace[run.phase_trace_count] = @intCast(k);
         run.phase_trace_count += 1;
         run.phase_first = run.evaluated.load(.acquire);
@@ -686,7 +718,9 @@ pub fn execute(run: *Run, io: std.Io) void {
         run.method = phase.method;
         run.population = phase.population;
         run.generations = phase.generations;
-        run.seed = phase.seed;
+        // numa volta, outra semente (senão a busca sorteia os mesmos aviões de antes)
+        run.seed = phase.seed +% @as(i32, @intCast(run.phase_trace_count));
+        if (!run.revisit) run.seed = phase.seed;
         run.scoring = phase.scoring;
         run.penalty = phase.penalty;
         run.base = if (phase.constraints) run.base_constrained else run.base_plain;
@@ -707,6 +741,15 @@ pub fn execute(run: *Run, io: std.Io) void {
         };
         // a próxima: a primeira busca ligada nesta pela saída em que ela terminou (ou ligada direto)
         const outcome: Outcome = if (run.phase_fired) .yes else .no;
+        // primeiro as voltas que ainda têm vez (o "for"); esgotadas, segue pela Busca ligada
+        for (run.loops[0..run.loop_count]) |*loop| {
+            if (loop.from != k or !(loop.branch == .always or loop.branch == outcome) or loop.used >= loop.times) continue;
+            if (loop.to >= run.phase_count) continue;
+            loop.used += 1;
+            next_phase = loop.to;
+            break;
+        }
+        if (next_phase != null) continue;
         for (run.phases[0..run.phase_count], 0..) |candidate, j| {
             if (j == 0 or candidate.parent == null or candidate.parent.? != k) continue;
             if (candidate.branch == .always or candidate.branch == outcome) {
@@ -863,6 +906,11 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     const population = run.population;
     var config = geneticConfig(run, 0);
     genetic.initWith(&config, run.ga_options, genes[0 .. population * gene_count]);
+    // numa volta, o melhor avião de antes entra na primeira geração (a busca não perde o que já achou)
+    if (run.revisit) for (run.active[0..run.active_count], 0..) |gene_index, j| {
+        const value = run.fixed[gene_index];
+        if (!std.math.isNan(value)) genes[j] = std.math.clamp(value, run.genes[gene_index].lower, run.genes[gene_index].upper);
+    };
     // os que não fecharam (os genes que a busca propôs): o tabu da geração seguinte
     const failed: []f64 = std.heap.page_allocator.alloc(f64, max_evaluations * @max(gene_count, 1)) catch &.{};
     defer if (failed.len > 0) std.heap.page_allocator.free(failed);
@@ -1538,6 +1586,39 @@ test "cada busca do pipeline com as etapas dela; sem elas, as da primeira" {
     try std.testing.expect(run.phases[2].fly != null and run.phases[2].surfaces != null and !run.phases[2].checks.takeoff_6dof);
     // a rodada começa com as etapas da primeira
     try std.testing.expect(run.fly != null and !run.checks.takeoff_6dof);
+}
+
+test "uma volta repete a busca: para 3 vezes, com outra semente e o melhor avião na primeira geração" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista","população":4,"gerações":1},
+        \\ "voltas":[{"fase":0,"ramo":"sempre","para":0,"vezes":2}]}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .scoring = "MTOW", .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    try std.testing.expectEqual(@as(usize, 1), run.loop_count);
+    try std.testing.expectEqual(@as(usize, 12), run.total());
+    execute(run, io);
+    // a primeira e mais duas voltas
+    try std.testing.expectEqual(@as(usize, 3), run.phase_trace_count);
+    try std.testing.expectEqual(@as(usize, 12), run.evaluated.load(.acquire));
+    // a primeira geração de cada volta começa com o melhor de antes
+    const first_best = run.best(4).?;
+    try std.testing.expectEqual(run.values[first_best][0], run.values[4][0]);
 }
 
 test "condição da busca: uma ou duas comparações, juntas por e, ou, e não" {

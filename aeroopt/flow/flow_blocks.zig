@@ -83,6 +83,10 @@ const kinds = [_]blocks.Kind{
         .{ .name = "op2", .label = "segunda: for", .kind = .choice, .choices = labelsOf(&summary.condition_ops), .default = summary.condition_ops[4].label },
         .{ .name = "valor2", .label = "segunda: a", .default = "0" },
     } },
+    .{ .id = "volta", .label = "Voltar para uma Busca", .group = "Busca", .inputs = &.{"melhor avião"}, .outputs = &.{}, .help = "Ligue na Maior nota de uma Busca (ou numa saída de um \"Se …\"). Quando a rodada chega aqui, volta para a Busca escolhida, partindo do melhor avião até agora, no máximo este número de vezes; esgotadas as voltas, segue pela Busca ligada no mesmo lugar (ou termina). Com o \"Se …\" vira um \"enquanto\" (repete enquanto a condição não fica verdadeira); sozinho, um \"para N vezes\". Numa volta, a busca usa outra semente e o melhor avião entra na primeira geração.", .params = &.{
+        .{ .name = "busca", .label = "voltar para a Busca nº (a ordem do resumo da Configuração; 1 = a primeira)", .default = "1" },
+        .{ .name = "vezes", .label = "quantas voltas no máximo", .default = "3" },
+    } },
     .{ .id = "montar", .label = "Montar o avião", .group = "Avaliação", .inputs = &.{"candidatos"}, .outputs = &.{"avião"}, .requires = &.{"asa"}, .provides = &.{"avião montado"}, .help = "Põe os valores nos rascunhos do projeto, guarda a asa e a empenagem e acha o ponto de projeto: o MTOW na pista, o peso vazio e a bateria." },
     .{ .id = "parte", .label = "Otimizar uma parte", .group = "Avaliação", .inputs = &.{"avião"}, .variadic = "variável", .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Uma busca pequena dentro de cada avião: parte dos valores do candidato, muda só as variáveis ligadas aqui (a cauda, o motor, o que for) e fica com o melhor pela nota deste bloco. Custa (1 + aviões × gerações) avaliações a mais por avião. Pode repetir o bloco para otimizar partes diferentes, uma depois da outra.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&part_methods), .default = part_methods[0].label },
@@ -385,6 +389,20 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
         bottom = placed.bottom;
         phase_index += 1;
     };
+    // as voltas: cada uma saindo da Maior nota (ou do "Se …") da Busca dela
+    if (problem.param("voltas")) |loops| if (loops == .array) for (loops.array.items) |item| {
+        if (item != .object) continue;
+        const from = summary.number(item.object, "fase", 0);
+        if (from < 0 or from >= @as(f64, @floatFromInt(phase_index))) continue;
+        const k: usize = @intFromFloat(from);
+        const ramo = summary.text(item.object, "ramo", "sempre");
+        const source: struct { node: u32, port: u8 } = if (ifs[k] != null and std.mem.eql(u8, ramo, "sim")) .{ .node = ifs[k].?, .port = 0 } else if (ifs[k] != null and std.mem.eql(u8, ramo, "não")) .{ .node = ifs[k].?, .port = 1 } else .{ .node = bests[k], .port = 0 };
+        const after = graph.nodes.items[source.node];
+        const node = try graph.add("volta", after.x + 240, after.y + 120);
+        try graph.connect(source.node, source.port, node, 0);
+        try graph.setParam(node, "busca", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "para", 0) + 1}));
+        try graph.setParam(node, "vezes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "vezes", 1)}));
+    };
 
     if (summary.boolean(sensitivity, "ligada", true)) {
         const after = &graph.nodes.items[placed.best];
@@ -463,6 +481,7 @@ pub const Fault = union(enum) {
     queue, // as Buscas não formam uma fila (duas começam do projeto, uma volta para outra...)
     too_many, // mais Buscas do que cabem
     too_many_parts, // mais partes num ramo do que cabem
+    bad_loop: u32, // uma volta solta (fora de uma Maior nota ou de um "Se …") ou para uma Busca que não existe
 
     /// a frase para a tela
     pub fn describe(fault: Fault, graph: *const blocks.Graph, buffer: []u8) []const u8 {
@@ -478,6 +497,7 @@ pub const Fault = union(enum) {
             .queue => "As Buscas têm de formar uma árvore: só a primeira começa do avião do projeto (partida solta), cada outra começa da Maior nota de uma Busca ou de uma saída de um \"Se …\" ligado nela, e uma Maior nota tem no máximo um \"Se …\".",
             .too_many => std.fmt.bufPrint(buffer, "Cabem até {d} Buscas em sequência.", .{max_searches}) catch "",
             .too_many_parts => std.fmt.bufPrint(buffer, "Cabem até {d} blocos \"Otimizar uma parte\" em cada Busca.", .{max_parts}) catch "",
+            .bad_loop => "Um \"Voltar para uma Busca\" tem de sair da Maior nota de uma Busca (ou de um \"Se …\" dela) e apontar para uma Busca que existe (1 = a primeira, na ordem do resumo).",
         };
     }
 };
@@ -608,6 +628,22 @@ fn phaseOf(graph: *const blocks.Graph, branches: []const Branch, node: u32) i64 
     return @as(i64, @intCast(branches.len)) - 1;
 }
 
+/// uma volta como o problema guarda: de qual Busca sai, por qual saída, para qual Busca (índices na ordem) e quantas vezes
+const LoopSpec = struct { from: usize, ramo: []const u8, to: usize, times: i64 };
+
+/// a volta do bloco `node` (nula: solta, ou para uma Busca que não existe)
+fn loopOf(graph: *const blocks.Graph, branches: []const Branch, node: u32) ?LoopSpec {
+    const source = graph.source(node, 0) orelse return null;
+    const target = std.fmt.parseInt(i64, std.mem.trim(u8, graph.getParam(node, "busca") orelse "1", " "), 10) catch return null;
+    if (target < 1 or target > branches.len) return null;
+    const times = std.fmt.parseInt(i64, std.mem.trim(u8, graph.getParam(node, "vezes") orelse "1", " "), 10) catch 1;
+    for (branches, 0..) |branch, k| {
+        const ramo: []const u8 = if (source.from == branch.best) "sempre" else if (branch.condition != null and source.from == branch.condition.?) (if (source.from_port == 0) "sim" else "não") else continue;
+        return .{ .from = k, .ramo = ramo, .to = @intCast(target - 1), .times = @max(times, 1) };
+    }
+    return null;
+}
+
 /// confere o fluxo: as Buscas em fila, cada uma com o seu ramo (montar, nota e maior nota), as entradas ligadas e
 /// cada ligação levando o que a entrada pede
 pub fn check(graph: *const blocks.Graph) ?Fault {
@@ -619,7 +655,7 @@ pub fn check(graph: *const blocks.Graph) ?Fault {
         const output = graph.kindOf(link.from).outputs[link.from_port];
         const target = graph.kindOf(link.to);
         const wanted = if (link.to_port >= target.inputs.len) "valor" else if (std.mem.eql(u8, target.inputs[link.to_port], "partida")) "melhor avião" else target.inputs[link.to_port];
-        const from_condition = std.mem.eql(u8, graph.kindOf(link.from).id, "condicao") and std.mem.eql(u8, wanted, "melhor avião") and std.mem.eql(u8, target.id, "busca");
+        const from_condition = std.mem.eql(u8, graph.kindOf(link.from).id, "condicao") and std.mem.eql(u8, wanted, "melhor avião") and (std.mem.eql(u8, target.id, "busca") or std.mem.eql(u8, target.id, "volta"));
         if (!from_condition and !std.mem.eql(u8, output, wanted)) return .{ .mismatch = link.to };
     }
     for (graph.nodes.items, 0..) |node, index| if (std.mem.eql(u8, graph.library.kinds[node.kind].id, "variavel")) {
@@ -629,6 +665,9 @@ pub fn check(graph: *const blocks.Graph) ?Fault {
     const branches = switch (branchesOf(graph, &found)) {
         .fault => |fault| return fault,
         .branches => |list| list,
+    };
+    for (0..graph.nodes.items.len) |index| if (std.mem.eql(u8, idOf(graph, @intCast(index)), "volta")) {
+        if (loopOf(graph, branches, @intCast(index)) == null) return .{ .bad_loop = @intCast(index) };
     };
     for (branches) |branch| {
         if (graph.source(branch.search, 1) == null) return .{ .no_variable = branch.search };
@@ -813,6 +852,18 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     if (problem.params != .object) problem.params = .{ .object = .empty };
     try problem.params.object.put(memory, "fases", .{ .array = phases });
     try problem.params.object.put(memory, "condições", .{ .array = conditions });
+    // as voltas ("Voltar para uma Busca")
+    var loops: std.json.Array = .init(memory);
+    for (0..graph.nodes.items.len) |index| if (std.mem.eql(u8, idOf(graph, @intCast(index)), "volta")) {
+        const spec = loopOf(graph, branches, @intCast(index)).?; // `check` já conferiu
+        var item: std.json.ObjectMap = .empty;
+        try item.put(memory, "fase", .{ .integer = @intCast(spec.from) });
+        try item.put(memory, "ramo", .{ .string = spec.ramo });
+        try item.put(memory, "para", .{ .integer = @intCast(spec.to) });
+        try item.put(memory, "vezes", .{ .integer = spec.times });
+        try loops.append(.{ .object = item });
+    };
+    try problem.params.object.put(memory, "voltas", .{ .array = loops });
 
     // as partes otimizadas dentro de cada candidato, na ordem dos ramos
     var parts: std.json.Array = .init(memory);
@@ -882,6 +933,19 @@ fn writeChain(out: *std.Io.Writer, stages: ?std.json.ObjectMap, constraints: boo
     try out.writeAll(" → nota");
 }
 
+/// as voltas que saem da Busca `phase`, como "; volta para a Busca 1 (até 3 vezes, pelo \"não\")"
+fn writeLoops(out: *std.Io.Writer, problem: *const Problem, phase: usize) !void {
+    const loops = problem.param("voltas") orelse return;
+    if (loops != .array) return;
+    for (loops.array.items) |item| {
+        if (item != .object or summary.number(item.object, "fase", -1) != @as(f64, @floatFromInt(phase))) continue;
+        const ramo = summary.text(item.object, "ramo", "sempre");
+        try out.print("; volta para a Busca {d:.0} (até {d:.0} vezes", .{ summary.number(item.object, "para", 0) + 1, summary.number(item.object, "vezes", 1) });
+        if (!std.mem.eql(u8, ramo, "sempre")) try out.print(", pelo \"{s}\"", .{ramo});
+        try out.writeAll(")");
+    }
+}
+
 /// o fluxo para o resumo ao lado do botão: a primeira Busca numa linha ("2 variáveis → CMA-ES → montar → voa →
 /// nota") e, com o pipeline, uma linha por Busca, com de onde ela sai (direto ou pelo "sim"/"não" de um "Se …"), as
 /// etapas dela e a condição que a faz parar
@@ -893,6 +957,7 @@ pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
     try out.print("{d} variáveis → {s} → montar", .{ problem.freeCount(), summary.methodLabel(&summary.configuration_methods, summary.text(stages, "configurações", "gerações")) });
     try writeChain(out, stages, summary.boolean(stages, "restrições", true));
     try summary.writeCondition(out, problem, 0);
+    try writeLoops(out, problem, 0);
     if (has_tree) for (phases.?.array.items, 1..) |item, k| {
         if (item != .object) continue;
         const parent = summary.number(item.object, "depois", @floatFromInt(k - 1));
@@ -907,6 +972,7 @@ pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
         // sem as etapas próprias (os arquivos de antes), valem as da primeira
         try writeChain(out, summary.section_of_object(item.object, "etapas") orelse stages, summary.boolean(item.object, "restrições", true));
         try summary.writeCondition(out, problem, k);
+        try writeLoops(out, problem, k);
     };
     if (problem.param("partes")) |parts| if (parts == .array and parts.array.items.len > 0) {
         try out.print("\n{d} {s} dentro de cada avião", .{ parts.array.items.len, if (parts.array.items.len == 1) "parte otimizada" else "partes otimizadas" });
@@ -1178,4 +1244,41 @@ test "um \"Se …\" na Maior nota abre dois caminhos e volta igual do problema" 
     try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "(para se aviões avaliados ≥ 32 e aviões que fecham = 0)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "\nBusca 2 (\"sim\" da 1): 1 variáveis → ") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.buffered(), "\nBusca 3 (\"não\" da 1)") != null);
+}
+
+test "Voltar para uma Busca: sai da Maior nota ou do \"Se …\", vai para params.voltas e volta igual" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    var problem: Problem = .{ .variables = &variables, .scoring = "MTOW" };
+    var graph = try fromProblem(std.testing.allocator, &problem);
+    defer graph.deinit();
+    graph.remove(find(&graph, "sensibilidade").?);
+    const best = find(&graph, "objetivo").?;
+    // enquanto nenhum fecha, volta para a primeira (até 4 vezes)
+    const condition = try graph.add("condicao", 1200, 0);
+    try graph.connect(best, 0, condition, 0);
+    const loop = try graph.add("volta", 1440, 0);
+    try graph.connect(condition, 1, loop, 0);
+    try graph.setParam(loop, "busca", "1");
+    try graph.setParam(loop, "vezes", "4");
+    try std.testing.expect(check(&graph) == null);
+    try std.testing.expect((try toProblem(memory, &graph, &problem)) == null);
+    const loops = problem.param("voltas").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), loops.len);
+    try std.testing.expectEqualStrings("não", summary.text(loops[0].object, "ramo", ""));
+    try std.testing.expectEqual(@as(f64, 0), summary.number(loops[0].object, "para", -1));
+    try std.testing.expectEqual(@as(f64, 4), summary.number(loops[0].object, "vezes", 0));
+
+    var again = try fromProblem(std.testing.allocator, &problem);
+    defer again.deinit();
+    try std.testing.expect(check(&again) == null);
+    const back = find(&again, "volta").?;
+    try std.testing.expectEqualStrings("4", again.getParam(back, "vezes").?);
+    try std.testing.expectEqual(@as(u8, 1), again.source(back, 0).?.from_port);
+
+    // para uma Busca que não existe: o fluxo avisa
+    try graph.setParam(loop, "busca", "3");
+    try std.testing.expect(check(&graph).? == .bad_loop);
 }
