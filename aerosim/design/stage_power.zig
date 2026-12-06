@@ -115,6 +115,26 @@ fn unitPoint(unit: model.Propulsion, airspeed: f64, density: f64, power_limit: f
 }
 
 /// o momento de arfagem (+ cabra) da tração de cada motor em torno de (px, pz): eixo inclinado e fora do ponto
+/// a inércia da aceleração na corrida: a força −m a no CG, `height` acima do apoio do trem principal, cabra o
+/// avião com m a · height (Sadraey, "Aircraft Design: A Systems Engineering Approach", 2012, cap. 12, requisito de
+/// rotação na decolagem; a conferir no PDF)
+const Inertia = struct {
+    height: f64,
+    weight: f64,
+    rho: f64,
+    area: f64,
+    lift: f64,
+    drag: f64,
+    mu: f64,
+
+    /// m a · height na velocidade `speed` com a tração `thrust` (N·m, + cabra); 0 se o avião não acelera
+    fn moment(inertia: Inertia, speed: f64, thrust: f64) f64 {
+        const dynamic = 0.5 * inertia.rho * speed * speed * inertia.area;
+        const push = thrust - dynamic * inertia.drag - inertia.mu * @max(inertia.weight - dynamic * inertia.lift, 0);
+        return @max(push, 0) * inertia.height;
+    }
+};
+
 fn thrustMoment(units: []const model.Propulsion, each: f64, px: f64, pz: f64) f64 {
     var moment: f64 = 0;
     for (units) |unit| {
@@ -528,27 +548,30 @@ fn thrustTrim(context: *stages.Context, memory: std.mem.Allocator, assembled: *A
         early_speeds[i] = 0.5 + (1.6 * liftoff - 0.5) * @as(f64, @floatFromInt(i)) / last_step;
         early_thrust[i] = unitThrust(units[0], early_speeds[i], density, unitPowerLimit(plane.*));
     }
+    // a inércia da aceleração no CG (acima do apoio do trem) cabra o avião e compensa o momento picador da tração
+    // (`ground.GroundRun.rot_h`): a = (T − D − μ (W − L)) / m, com o C_L e o C_D da corrida
+    const inertia: Inertia = .{ .height = gear_z - z_cg, .weight = weight, .rho = density, .area = area, .lift = ground_lift, .drag = zeroDrag(plane.*, area) + inducedFactor(assembled) * ground_lift * ground_lift, .mu = requirement(project, "mu_roll") };
     const Lifts = struct {
-        fn any(speeds: []const f64, thrusts: []const f64, limit: f64, rho: f64, s: f64, c: f64, cm: f64, list: []const model.Propulsion, gx: f64, gz: f64, w: f64, arm: f64) bool {
+        fn any(speeds: []const f64, thrusts: []const f64, limit: f64, rho: f64, s: f64, c: f64, cm: f64, list: []const model.Propulsion, gx: f64, gz: f64, w: f64, arm: f64, push: Inertia) bool {
             for (speeds, thrusts) |speed, thrust| {
                 if (speed > limit) continue;
-                if (0.5 * rho * speed * speed * s * c * cm + thrustMoment(list, thrust, gx, gz) - w * arm > 0) return true;
+                if (0.5 * rho * speed * speed * s * c * cm + thrustMoment(list, thrust, gx, gz) - w * arm + push.moment(speed, thrust) > 0) return true;
             }
             return false;
         }
     };
     const neutral = aero(wing, result, ground_lift, 0, gear_aft, change);
-    if (Lifts.any(early_speeds, early_thrust, 0.95 * liftoff, density, area, chord, neutral, units, gear_x, gear_z, weight, weight_arm)) {
+    if (Lifts.any(early_speeds, early_thrust, 0.95 * liftoff, density, area, chord, neutral, units, gear_x, gear_z, weight, weight_arm, inertia)) {
         const low: f64 = 0;
         const high = de_down;
-        if (Lifts.any(early_speeds, early_thrust, 0.95 * liftoff, density, area, chord, aero(wing, result, ground_lift, high, gear_aft, change), units, gear_x, gear_z, weight, weight_arm)) {
+        if (Lifts.any(early_speeds, early_thrust, 0.95 * liftoff, density, area, chord, aero(wing, result, ground_lift, high, gear_aft, change), units, gear_x, gear_z, weight, weight_arm, inertia)) {
             assembled.hold = rule(project, "de_down");
             assembled.hold_ok = false;
         } else {
             var bisection: core.optim.scalar.Bisection = .{ .low = low, .high = high };
             for (0..@intFromFloat(@max(@round(rule(project, "ref_bissecoes")), 1))) |_| {
                 const middle = bisection.middle();
-                const lifts = Lifts.any(early_speeds, early_thrust, 0.95 * liftoff, density, area, chord, aero(wing, result, ground_lift, middle, gear_aft, change), units, gear_x, gear_z, weight, weight_arm);
+                const lifts = Lifts.any(early_speeds, early_thrust, 0.95 * liftoff, density, area, chord, aero(wing, result, ground_lift, middle, gear_aft, change), units, gear_x, gear_z, weight, weight_arm, inertia);
                 bisection.move(middle, if (lifts) .raise else .lower);
             }
             assembled.hold = std.math.radiansToDegrees(bisection.high);
@@ -557,7 +580,7 @@ fn thrustTrim(context: *stages.Context, memory: std.mem.Allocator, assembled: *A
     }
     const full = aero(wing, result, ground_lift, -de_max, gear_aft, change);
     for (early_speeds, early_thrust) |speed, thrust| {
-        if (0.5 * density * speed * speed * area * chord * full + thrustMoment(units, thrust, gear_x, gear_z) - weight * weight_arm > 0) {
+        if (0.5 * density * speed * speed * area * chord * full + thrustMoment(units, thrust, gear_x, gear_z) - weight * weight_arm + inertia.moment(speed, thrust) > 0) {
             assembled.rotation_speed = speed;
             break;
         }
@@ -683,6 +706,7 @@ fn performance(context: *stages.Context, memory: std.mem.Allocator, assembled: *
         var weight_arm = assembled.x_target - gear_x;
         if (pitch > 0) weight_arm = weight_arm * @cos(pitch) - (gear_z - plane.design_cg.?[2]) * @sin(pitch);
         run.rot_arm = weight_arm;
+        run.rot_h = gear_z - plane.design_cg.?[2];
         run.n_rot = @intCast(rotation_points);
         run.rot_on = 1;
     }
