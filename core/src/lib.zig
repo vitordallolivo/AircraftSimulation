@@ -57,6 +57,8 @@ pub const xflr5 = @import("util/xflr5.zig");
 pub const paths = @import("util/paths.zig");
 /// diagrama de blocos ligados (qualquer biblioteca de blocos): ligar, ordem de cálculo, fórmula, gravar e abrir
 pub const blocks = @import("util/blocks.zig");
+/// como uma fórmula escrita é lida (as partes para pintar e a árvore da conta), sem calcular
+pub const formula_reading = @import("util/formula_reading.zig");
 pub const autotune = @import("control/autotune.zig");
 pub const linear = @import("sim/linear.zig");
 pub const static_stability = @import("sim/static.zig");

@@ -16,6 +16,7 @@ const dialogs = @import("dialogs.zig");
 const scroll = @import("scroll.zig");
 
 const blocks = core.blocks;
+const reading_mod = core.formula_reading;
 
 /// o que o editor pede para quem usa
 pub const Action = enum { open, save, save_and_close, cancel, close };
@@ -71,6 +72,9 @@ pub const Editor = struct {
     /// um nome legível por caminho, na mesma ordem (vazio: a lista mostra só os caminhos)
     path_labels: []const []const u8 = &.{},
     preview: ?Preview = null,
+    /// a janela da fórmula aberta: o bloco e o parâmetro em edição (o texto fica em `formula_text` até Aplicar)
+    formula: ?struct { node: u32, index: usize } = null,
+    formula_text: [512:0]u8 = @splat(0),
 
     /// verdadeiro enquanto o editor está aberto
     pub fn active(editor: *const Editor) bool {
@@ -185,8 +189,9 @@ pub const Editor = struct {
         widgets.rounded(box, 10, theme.colors.background);
         widgets.roundedLines(box, 10, theme.colors.line);
 
-        // com a pergunta de fechar aberta, o resto é só desenho: o clique é da pergunta (desenhada por último)
-        const asking = editor.asking_close;
+        // com a pergunta de fechar ou a janela da fórmula aberta, o resto é só desenho: o clique é da janela
+        // (desenhada por último)
+        const asking = editor.asking_close or editor.formula != null;
         const saved = .{ ui.clicked, ui.pressed, ui.held, ui.wheel };
         if (asking) {
             ui.clicked = false;
@@ -213,6 +218,10 @@ pub const Editor = struct {
             ui.held = saved[2];
             ui.wheel = saved[3];
             ui.click_taken = false;
+            if (editor.formula != null) {
+                editor.drawFormulaWindow(ui, box);
+                return null;
+            }
             return editor.drawCloseQuestion(ui, box);
         }
         if (!editor.editing_any() and rl.isKeyPressed(.escape)) {
@@ -222,7 +231,7 @@ pub const Editor = struct {
     }
 
     fn editing_any(editor: *const Editor) bool {
-        return editor.editing != null or editor.filter_editing;
+        return editor.editing != null or editor.filter_editing or editor.formula != null;
     }
 
     fn drawToolbar(editor: *Editor, ui: *widgets.Ui, bar: rl.Rectangle) ?Action {
@@ -511,28 +520,29 @@ pub const Editor = struct {
         widgets.roundedLines(rect, 8 * zoom, if (is_bad) theme.colors.warning else if (is_selected) theme.colors.accent else theme.colors.line);
         const head: rl.Rectangle = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = header_height * zoom };
         widgets.rounded(head, 8 * zoom, theme.colors.accent);
-        var buffer: [128]u8 = undefined;
+        var buffer: [256]u8 = undefined;
+        var title_buffer: [160]u8 = undefined;
         const size = 14 * zoom;
-        ui.pushClip(.{ .x = head.x, .y = head.y, .width = head.width - 4, .height = head.height });
-        theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{editor.headline(node, buffer[64..])}), head.x + 8 * zoom, head.y + 5 * zoom, size, theme.colors.on_accent);
-        ui.popClip();
+        // o título cabe no bloco: o que passa vira "…" (o texto inteiro aparece no quadro da direita)
+        theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, editor.headline(node, &title_buffer), size, head.width - 16 * zoom, &buffer), head.x + 8 * zoom, head.y + 5 * zoom, size, theme.colors.on_accent);
         for (graph.inputsOf(node), 0..) |name, port| {
             const point = editor.inputPoint(canvas, node, port);
             const linked = graph.source(node, @intCast(port)) != null;
             rl.drawCircleV(point, port_radius * zoom, if (linked) theme.colors.accent else theme.colors.field);
             rl.drawCircleLinesV(point, port_radius * zoom, theme.colors.accent);
-            theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{name}), point.x + 10 * zoom, point.y - 8 * zoom, 13 * zoom, theme.colors.label);
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, name, 13 * zoom, rect.width / 2 - 14 * zoom, &buffer), point.x + 10 * zoom, point.y - 8 * zoom, 13 * zoom, theme.colors.label);
         }
         for (kind.outputs, 0..) |name, port| {
             const point = editor.outputPoint(canvas, node, port);
             rl.drawCircleV(point, port_radius * zoom, theme.colors.accent);
-            const label = widgets.format(&buffer, "{s}", .{name});
+            const label = widgets.fitted(ui.fonts.regular, name, 13 * zoom, rect.width / 2 - 14 * zoom, &buffer);
             theme.text(ui.fonts.regular, label, point.x - 10 * zoom - theme.textWidth(ui.fonts.regular, label, 13 * zoom), point.y - 8 * zoom, 13 * zoom, theme.colors.label);
         }
         if (editor.preview) |preview| {
             var value_buffer: [64]u8 = undefined;
             const value = preview.text(preview.context, graph, node, &value_buffer);
-            if (value.len > 0) theme.text(ui.fonts.mono, widgets.format(&buffer, "= {s}", .{value}), rect.x + 8 * zoom, rect.y + rect.height - footer_height * zoom + 3 * zoom, 13 * zoom, theme.colors.ok);
+            var shown: [80]u8 = undefined;
+            if (value.len > 0) theme.text(ui.fonts.mono, widgets.fitted(ui.fonts.mono, widgets.format(&shown, "= {s}", .{value}), 13 * zoom, rect.width - 16 * zoom, &buffer), rect.x + 8 * zoom, rect.y + rect.height - footer_height * zoom + 3 * zoom, 13 * zoom, theme.colors.ok);
         }
     }
 
@@ -579,8 +589,7 @@ pub const Editor = struct {
         }
         for (kind.params, 0..) |definition, index| {
             if (definition.kind == .hidden) continue;
-            theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{definition.label}), rect.x + 14, y, 14, theme.colors.label);
-            y += 20;
+            y += widgets.paragraph(ui.fonts.regular, definition.label, rect.x + 14, y, rect.width - 28, 14, theme.colors.label) + 2;
             const field: rl.Rectangle = .{ .x = rect.x + 14, .y = y, .width = rect.width - 28, .height = 28 };
             const value = graph.nodes.items[node].params[index];
             switch (definition.kind) {
@@ -588,8 +597,8 @@ pub const Editor = struct {
                     var x = field.x;
                     var row_y = field.y;
                     for (definition.choices) |choice| {
-                        const caption = widgets.format(&buffer, "{s}", .{choice});
-                        const width = theme.textWidth(ui.fonts.regular, caption, 14) + 18;
+                        const caption = widgets.fitted(ui.fonts.regular, choice, 14, field.width - 18, &buffer);
+                        const width = @min(theme.textWidth(ui.fonts.regular, caption, 14) + 18, field.width);
                         if (x + width > field.x + field.width) {
                             x = field.x;
                             row_y += 32;
@@ -607,14 +616,16 @@ pub const Editor = struct {
                     }
                     y = row_y + 40;
                 },
+                .expression => {
+                    const height = editor.drawFormulaField(ui, field, node, index, value);
+                    y += height + 12;
+                },
                 .path => {
-                    editor.textField(ui, field, node, index, value);
-                    y += 36;
+                    y += editor.textField(ui, field, node, index, value) + 8;
                     y = editor.drawPathPicker(ui, .{ .x = field.x, .y = y, .width = field.width, .height = rect.y + rect.height - y - 10 }, node, definition.name);
                 },
                 else => {
-                    editor.textField(ui, field, node, index, value);
-                    y += 40;
+                    y += editor.textField(ui, field, node, index, value) + 12;
                 },
             }
         }
@@ -647,7 +658,164 @@ pub const Editor = struct {
         }
     }
 
-    fn textField(editor: *Editor, ui: *widgets.Ui, field: rl.Rectangle, node: u32, index: usize, value: []const u8) void {
+    /// o campo de uma fórmula no quadro da direita: o texto pintado por partes, inteiro (quebra em linhas); clicar
+    /// abre a janela da fórmula. Devolve a altura usada
+    fn drawFormulaField(editor: *Editor, ui: *widgets.Ui, field: rl.Rectangle, node: u32, index: usize, value: []const u8) f32 {
+        const kind = editor.graph.?.kindOf(node);
+        const size: f32 = 14;
+        const lines = paintedLines(ui.fonts.mono, value, kind.reserved, size, field.width - 12, null);
+        const box: rl.Rectangle = .{ .x = field.x, .y = field.y, .width = field.width, .height = @max(28, lines * (size + 4) + 10) };
+        widgets.rounded(box, 5, theme.colors.field);
+        widgets.roundedLines(box, 5, if (ui.hovering(box)) theme.colors.accent else theme.colors.line);
+        _ = paintFormula(ui.fonts.mono, value, kind.reserved, box.x + 6, box.y + 6, size, box.width - 12, null, true);
+        if (ui.clickedIn(box)) {
+            editor.openFormula(node, index, value);
+            // o cursor do texto vai para o fim agora, no quadro do clique (o raygui só põe o cursor com um clique)
+            widgets.caretToEnd(ui, &editor.formula_text);
+        }
+        theme.text(ui.fonts.regular, "clique para editar e ver como é lida", box.x, box.y + box.height + 2, 12, theme.colors.muted);
+        return box.height + 14;
+    }
+
+    /// abre a janela da fórmula do primeiro parâmetro de fórmula do bloco `node` (os prints)
+    pub fn openFormulaOf(editor: *Editor, node: u32) void {
+        const graph = &(editor.graph orelse return);
+        if (node >= graph.nodes.items.len) return;
+        for (graph.kindOf(node).params, 0..) |definition, index| if (definition.kind == .expression) {
+            editor.selected = node;
+            return editor.openFormula(node, index, graph.nodes.items[node].params[index]);
+        };
+    }
+
+    fn openFormula(editor: *Editor, node: u32, index: usize, value: []const u8) void {
+        editor.formula = .{ .node = node, .index = index };
+        editor.editing = null;
+        editor.filter_editing = false;
+        editor.formula_text = @splat(0);
+        const length = @min(value.len, editor.formula_text.len - 1);
+        @memcpy(editor.formula_text[0..length], value[0..length]);
+    }
+
+    /// a janela da fórmula: o texto em edição, pintado por partes, como a conta foi entendida (com todos os
+    /// parênteses e em árvore), as entradas que o texto cria e o que está ligado em cada uma
+    fn drawFormulaWindow(editor: *Editor, ui: *widgets.Ui, box: rl.Rectangle) void {
+        const open = editor.formula orelse return;
+        const graph = &editor.graph.?;
+        if (open.node >= graph.nodes.items.len) {
+            editor.formula = null;
+            return;
+        }
+        const kind = graph.kindOf(open.node);
+        const definition = kind.params[open.index];
+        const width = @min(box.width - 80, 900);
+        const height = @min(box.height - 60, 560);
+        const window: rl.Rectangle = .{ .x = box.x + (box.width - width) / 2, .y = box.y + (box.height - height) / 2, .width = width, .height = height };
+        widgets.glow(window, 10);
+        widgets.rounded(window, 10, theme.colors.background);
+        widgets.roundedLines(window, 10, theme.colors.line);
+        var buffer: [600]u8 = undefined;
+        const left = window.x + 20;
+        const inner = window.width - 40;
+        theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, kind.label, 18, inner, &buffer), left, window.y + 16, 18, theme.colors.accent);
+        var y = window.y + 44;
+        y += widgets.paragraph(ui.fonts.regular, definition.label, left, y, inner, 14, theme.colors.label) + 4;
+
+        // o texto em edição (Enter aplica, Esc cancela)
+        const input: rl.Rectangle = .{ .x = left, .y = y, .width = inner, .height = 34 };
+        const typed_done = rg.textBox(input, &editor.formula_text, true);
+        y += 44;
+        const text = std.mem.sliceTo(&editor.formula_text, 0);
+        const result = reading_mod.read(text, kind.reserved);
+
+        // o texto pintado (o erro sublinhado)
+        theme.text(ui.fonts.regular, "Como está escrita", left, y, 13, theme.colors.muted);
+        y += 18;
+        y += paintFormula(ui.fonts.mono, text, kind.reserved, left, y, 20, inner, if (result.fault) |fault| fault.at else null, true) + 8;
+
+        // como foi entendida
+        if (result.fault) |fault| {
+            var at_buffer: [40]u8 = undefined;
+            const where = if (fault.at < text.len) widgets.format(&at_buffer, " (no caractere {d})", .{fault.at + 1}) else "";
+            y += widgets.paragraph(ui.fonts.bold, widgets.format(&buffer, "Não dá para ler: {s}{s}.", .{ fault.describe(), where }), left, y, inner, 15, theme.colors.failure) + 8;
+        } else {
+            theme.text(ui.fonts.regular, "Como é lida (cada parêntese é um passo da conta)", left, y, 13, theme.colors.muted);
+            y += 18;
+            var writer = std.Io.Writer.fixed(buffer[0 .. buffer.len - 1]);
+            result.writeGrouped(&writer) catch {};
+            y += widgets.paragraph(ui.fonts.mono, writer.buffered(), left, y, inner, 16, theme.colors.ink) + 10;
+            // os passos, em duas colunas se forem muitos (o resultado de um passo entra no seguinte como [n])
+            var steps_buffer: [1600]u8 = undefined;
+            var steps = std.Io.Writer.fixed(&steps_buffer);
+            const count = result.writeSteps(&steps) catch 0;
+            if (count > 1) {
+                theme.text(ui.fonts.regular, "Passo a passo ([n] é o resultado do passo n)", left, y, 13, theme.colors.muted);
+                y += 18;
+                const columns: usize = if (count > 6) 2 else 1;
+                const column_width = inner / @as(f32, @floatFromInt(columns));
+                const rows = (count + columns - 1) / columns;
+                var lines = std.mem.splitScalar(u8, steps.buffered(), '\n');
+                var k: usize = 0;
+                var tallest: f32 = 0;
+                var column_y = y;
+                while (lines.next()) |line| : (k += 1) {
+                    if (line.len == 0) continue;
+                    if (k == rows) column_y = y;
+                    const column_x = left + @as(f32, @floatFromInt(k / rows)) * column_width;
+                    const used = widgets.paragraph(ui.fonts.mono, line, column_x, column_y, column_width - 12, 14, theme.colors.ink);
+                    column_y += used;
+                    tallest = @max(tallest, column_y - y);
+                }
+                y += tallest + 8;
+            }
+        }
+
+        // as entradas que o texto cria e o que está ligado em cada uma
+        var names_memory: [4096]u8 = undefined;
+        var fixed = std.heap.FixedBufferAllocator.init(&names_memory);
+        var names: std.ArrayList([]const u8) = .empty;
+        blocks.freeNames(fixed.allocator(), text, kind.reserved, &names) catch {};
+        if (kind.inputs_from_text) {
+            theme.text(ui.fonts.regular, "Entradas do bloco (cada nome vira uma bolinha à esquerda)", left, y, 13, theme.colors.muted);
+            y += 18;
+            const current = graph.inputsOf(open.node);
+            var line: std.Io.Writer = .fixed(buffer[0 .. buffer.len - 1]);
+            for (names.items, 0..) |name, k| {
+                if (k > 0) line.writeAll(";  ") catch {};
+                const port: ?usize = for (current, 0..) |candidate, p| {
+                    if (std.mem.eql(u8, candidate, name)) break p;
+                } else null;
+                const source = if (port) |p| graph.source(open.node, @intCast(p)) else null;
+                var title: [96]u8 = undefined;
+                if (source) |link| line.print("{s}: ligada em {s}", .{ name, editor.headline(link.from, &title) }) catch {} else line.print("{s} (nova, sem ligação)", .{name}) catch {};
+            }
+            if (names.items.len == 0) line.writeAll("nenhuma: a conta só tem números") catch {};
+            y += widgets.paragraph(ui.fonts.regular, line.buffered(), left, y, inner, 14, theme.colors.ink) + 10;
+        }
+
+        // as funções que o bloco conhece
+        var known: std.Io.Writer = .fixed(buffer[0 .. buffer.len - 1]);
+        known.writeAll("Funções e nomes reservados: ") catch {};
+        for (kind.reserved, 0..) |name, k| known.print("{s}{s}", .{ if (k > 0) ", " else "", name }) catch {};
+        known.writeAll(". Operadores: + − * / ^ e as comparações < ≤ > ≥ == !=") catch {};
+        const bottom = window.y + window.height - 56;
+        if (y < bottom - 40) _ = widgets.paragraph(ui.fonts.regular, known.buffered(), left, @max(y, bottom - widgets.paragraphHeight(ui.fonts.regular, known.buffered(), inner, 12) - 8), inner, 12, theme.colors.muted);
+
+        const apply_rect: rl.Rectangle = .{ .x = window.x + window.width - 20 - 130, .y = window.y + window.height - 46, .width = 130, .height = 32 };
+        const cancel_rect: rl.Rectangle = .{ .x = apply_rect.x - 140, .y = apply_rect.y, .width = 130, .height = 32 };
+        const apply = widgets.primaryButton(ui, apply_rect, "Aplicar", true) or (typed_done and rl.isKeyPressed(.enter));
+        const cancel = dialogs.button(ui, cancel_rect, "Cancelar") or rl.isKeyPressed(.escape);
+        if (apply) {
+            graph.setParam(open.node, definition.name, text) catch {};
+            editor.formula = null;
+            editor.changed();
+            if (result.fault != null) editor.say("A fórmula ficou com um erro: confira antes de salvar.", .{});
+        } else if (cancel) editor.formula = null;
+        ui.click_taken = true;
+    }
+
+    /// um campo de texto do quadro da direita; fora da edição, o texto inteiro aparece quebrado em linhas dentro da
+    /// caixa. Devolve a altura usada
+    fn textField(editor: *Editor, ui: *widgets.Ui, field: rl.Rectangle, node: u32, index: usize, value: []const u8) f32 {
         const graph = &editor.graph.?;
         if (editor.editing != null and editor.editing.? == index) {
             const done = rg.textBox(field, &editor.edit_text, true);
@@ -657,16 +825,15 @@ pub const Editor = struct {
                 graph.setParam(node, graph.kindOf(node).params[index].name, std.mem.sliceTo(&editor.edit_text, 0)) catch {};
                 editor.changed();
             }
-            return;
+            return field.height;
         }
-        widgets.rounded(field, 5, theme.colors.field);
-        widgets.roundedLines(field, 5, theme.colors.line);
-        var buffer: [256]u8 = undefined;
-        ui.pushClip(field);
         const shown = if (graph.kindOf(node).params[index].kind == .path) editor.pathLabel(value) else value;
-        theme.text(ui.fonts.mono, widgets.format(&buffer, "{s}", .{shown}), field.x + 6, field.y + 6, 14, theme.colors.ink);
-        ui.popClip();
-        if (ui.clickedIn(field)) {
+        const lines_height = widgets.paragraphHeight(ui.fonts.mono, shown, field.width - 12, 14);
+        const box: rl.Rectangle = .{ .x = field.x, .y = field.y, .width = field.width, .height = @max(field.height, lines_height + 10) };
+        widgets.rounded(box, 5, theme.colors.field);
+        widgets.roundedLines(box, 5, if (ui.hovering(box)) theme.colors.accent else theme.colors.line);
+        _ = widgets.paragraph(ui.fonts.mono, shown, box.x + 6, box.y + 6, box.width - 12, 14, theme.colors.ink);
+        if (ui.clickedIn(box)) {
             editor.editing = index;
             editor.filter_editing = false;
             editor.edit_text = @splat(0);
@@ -676,6 +843,7 @@ pub const Editor = struct {
             editor.edit_fresh = true;
             editor.edit_start = length;
         }
+        return box.height;
     }
 
     /// a busca nos caminhos dados por quem usa: digitar filtra, clicar escolhe
@@ -731,6 +899,78 @@ pub const Editor = struct {
         return list.y + list.height + 8;
     }
 };
+
+/// a cor de cada parte de uma fórmula
+fn tokenColor(kind: reading_mod.TokenKind) rl.Color {
+    return switch (kind) {
+        .number => theme.colors.ok,
+        .name => theme.colors.accent,
+        .function => .{ .r = 142, .g = 68, .b = 173, .a = 255 },
+        .operator, .comma => theme.colors.ink,
+        .open, .close => theme.colors.muted,
+        .space => theme.colors.ink,
+        .unknown => theme.colors.failure,
+    };
+}
+
+/// quantas linhas a fórmula pintada ocupa em `width`
+fn paintedLines(font: rl.Font, text: []const u8, functions: []const []const u8, size: f32, width: f32, fault_at: ?usize) f32 {
+    const height = paintFormula(font, text, functions, 0, 0, size, width, fault_at, false);
+    return height / (size + 4);
+}
+
+/// desenha a fórmula com uma cor por parte, quebrando a linha entre as partes (ou dentro de um nome longo demais);
+/// `fault_at` sublinha o caractere do erro. Devolve a altura
+fn paintFormula(font: rl.Font, text: []const u8, functions: []const []const u8, x: f32, y: f32, size: f32, width: f32, fault_at: ?usize, draw_it: bool) f32 {
+    var tokens: [256]reading_mod.Token = undefined;
+    const found = reading_mod.tokenize(text, functions, &tokens);
+    const line_height = size + 4;
+    var cursor_x: f32 = 0;
+    var line: f32 = 0;
+    var piece: [520]u8 = undefined;
+    for (found) |token| {
+        var part = text[token.start..token.end];
+        var start = token.start;
+        while (part.len > 0) {
+            var shown = widgets.format(&piece, "{s}", .{part});
+            var part_width = theme.textWidth(font, shown, size);
+            if (cursor_x > 0 and cursor_x + part_width > width) { // a parte vai para a linha de baixo
+                line += 1;
+                cursor_x = 0;
+                if (token.kind == .space) break;
+            }
+            var used = part.len;
+            if (part_width > width) { // sozinha não cabe: corta no que cabe
+                used = 1;
+                while (used < part.len) {
+                    const next = used + (std.unicode.utf8ByteSequenceLength(part[used]) catch 1);
+                    if (theme.textWidth(font, widgets.format(&piece, "{s}", .{part[0..@min(next, part.len)]}), size) > width) break;
+                    used = @min(next, part.len);
+                }
+                shown = widgets.format(&piece, "{s}", .{part[0..used]});
+                part_width = theme.textWidth(font, shown, size);
+            }
+            if (draw_it) {
+                theme.text(font, shown, x + cursor_x, y + line * line_height, size, tokenColor(token.kind));
+                if (fault_at) |at| if (at >= start and at < start + used) {
+                    rl.drawRectangleRec(.{ .x = x + cursor_x, .y = y + line * line_height + size + 1, .width = @max(part_width, 8), .height = 2 }, theme.colors.failure);
+                };
+            }
+            cursor_x += part_width;
+            start += used;
+            part = part[used..];
+            if (part.len > 0) {
+                line += 1;
+                cursor_x = 0;
+            }
+        }
+    }
+    // o erro no fim do texto (falta algo depois): um traço depois do último caractere
+    if (draw_it) if (fault_at) |at| if (at >= text.len) {
+        rl.drawRectangleRec(.{ .x = x + cursor_x + 2, .y = y + line * line_height + size + 1, .width = 10, .height = 2 }, theme.colors.failure);
+    };
+    return (line + 1) * line_height;
+}
 
 /// verdadeiro se todas as palavras de `words` aparecem em `path` (sem diferença de maiúsculas)
 pub fn matches(path: []const u8, words: []const u8) bool {

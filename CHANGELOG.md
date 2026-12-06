@@ -23,6 +23,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - O aeroopt abre sem problema nem projeto: dá para montar a otimização logo que o regulamento sai, antes de existir o avião.
 - O aeroopt mostra o fluxo da otimização em blocos ("Fluxo…"): as variáveis livres, a busca, as etapas, a nota e o que vem depois. Tirar um bloco desliga a etapa ou prende a variável, e "Padrão" volta ao fluxo de sempre.
 - A busca do aeroopt pode ser o algoritmo genético, o CMA-ES ou a evolução diferencial.
+- No editor de blocos, clicar numa fórmula abre uma janela que pinta cada parte do texto, sublinha onde está o erro e mostra como a conta é lida (com os parênteses de cada passo e o passo a passo) e o que está ligado em cada entrada. Os textos longos não saem mais das caixas: os títulos dos blocos terminam em "…" e os campos quebram a linha.
 
 ## v0.3.1 (na `0.3_dev`, fechada em 2026-11-20)
 

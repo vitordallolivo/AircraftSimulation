@@ -76,7 +76,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:69`, `optim:75`
+  tipos `structures:71`, `optim:77`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -374,6 +374,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
   tipos `ParamDef:13`, `Kind:26`, `Library:61`, `Node:74`, `Link:85`, `Problem:90`, `Graph:96`
   fn `freeNames:508`
+- `core/src/util/formula_reading.zig` — Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
+  tipos `TokenKind:14`, `Token:17`, `Node:94`, `Fault:107`, `Reading:125`
+  fn `tokenize:20`, `read:224`
 - `core/src/util/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:60`, `checkScaled:69`
@@ -635,8 +638,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Args:17`, `Click:33`
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
-  tipos `Action:21`, `Preview:24`, `Editor:38`
-  fn `matches:736`
+  tipos `Action:22`, `Preview:25`, `Editor:39`
+  fn `matches:976`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -696,8 +699,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:238`, `shaded:262`, `triangle:270`, `gradientTriangle:280`, `litTriangle:292`, `quad:298`, `segment:315`, `arrow:320`, `floor:332`, `bodyAxes:344`
 - `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:64`, `Splitter:302`, `HeightGrip:335`, `Status:669`
-  fn `paragraph:239`, `paragraphHeight:244`, `caretToEnd:290`, `replaceOnType:382`, `helpMark:407`, `checkBox:416`, `disclosure:432`, `glow:476`, `rounded:486`, `roundedLines:491`, `header:497`, `programName:520`, `clock:537`, `shimmer:543`, `switchMark:577`, `modeButton:585`, `tabBar:597`, `primaryButton:623`, `progressBar:634`, `card:645`, `labeledCard:653`, `statusColor:659`, `tableRow:672`, `format:679`
+  tipos `Ui:64`, `Splitter:342`, `HeightGrip:375`, `Status:709`
+  fn `paragraph:239`, `paragraphHeight:244`, `fitted:317`, `caretToEnd:330`, `replaceOnType:422`, `helpMark:447`, `checkBox:456`, `disclosure:472`, `glow:516`, `rounded:526`, `roundedLines:531`, `header:537`, `programName:560`, `clock:577`, `shimmer:583`, `switchMark:617`, `modeButton:625`, `tabBar:637`, `primaryButton:663`, `progressBar:674`, `card:685`, `labeledCard:693`, `statusColor:699`, `tableRow:712`, `format:719`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)
@@ -745,7 +748,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:122`
-  fn `bars:819`
+  fn `bars:820`
 - `aeroopt/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

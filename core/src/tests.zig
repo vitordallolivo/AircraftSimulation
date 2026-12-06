@@ -103,6 +103,7 @@ comptime {
         _ = @import("util/xflr5.zig");
         _ = @import("util/paths.zig");
         _ = @import("util/blocks.zig");
+        _ = @import("util/formula_reading.zig");
         _ = @import("structures/buckling.zig");
         _ = @import("structures/gear.zig");
         _ = @import("loads/vn.zig");

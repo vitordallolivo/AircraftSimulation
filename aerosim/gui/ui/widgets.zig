@@ -254,27 +254,39 @@ fn wrapText(font: rl.Font, content: []const u8, x: f32, y: f32, width: f32, size
     while (paragraphs.next()) |part| {
         var words = std.mem.tokenizeScalar(u8, part, ' ');
         line_len = 0;
-        while (words.next()) |word| {
-            const extra = word.len + @intFromBool(line_len > 0);
-            if (line_len + extra >= line.len) break;
-            var trial = line;
-            var trial_len = line_len;
-            if (trial_len > 0) {
-                trial[trial_len] = ' ';
-                trial_len += 1;
-            }
-            @memcpy(trial[trial_len..][0..word.len], word);
-            trial_len += word.len;
-            trial[trial_len] = 0;
-            if (line_len > 0 and theme.textWidth(font, trial[0..trial_len :0], size) > width) {
-                line[line_len] = 0;
-                if (draw_it) theme.text(font, line[0..line_len :0], x, y + lines * line_height, size, color);
+        while (words.next()) |whole_word| {
+            var word = whole_word;
+            while (word.len > 0) {
+                const extra = word.len + @intFromBool(line_len > 0);
+                if (line_len + extra >= line.len) break;
+                var trial = line;
+                var trial_len = line_len;
+                if (trial_len > 0) {
+                    trial[trial_len] = ' ';
+                    trial_len += 1;
+                }
+                @memcpy(trial[trial_len..][0..word.len], word);
+                trial_len += word.len;
+                trial[trial_len] = 0;
+                if (theme.textWidth(font, trial[0..trial_len :0], size) <= width) {
+                    line = trial;
+                    line_len = trial_len;
+                    break;
+                }
+                if (line_len > 0) { // a palavra vai para a linha de baixo
+                    line[line_len] = 0;
+                    if (draw_it) theme.text(font, line[0..line_len :0], x, y + lines * line_height, size, color);
+                    lines += 1;
+                    line_len = 0;
+                    continue;
+                }
+                // a palavra sozinha não cabe (uma fórmula sem espaços): quebra no último caractere que cabe
+                const cut = fitPrefix(font, word, size, width);
+                @memcpy(line[0..cut], word[0..cut]);
+                line[cut] = 0;
+                if (draw_it) theme.text(font, line[0..cut :0], x, y + lines * line_height, size, color);
                 lines += 1;
-                @memcpy(line[0..word.len], word);
-                line_len = word.len;
-            } else {
-                line = trial;
-                line_len = trial_len;
+                word = word[cut..];
             }
         }
         line[line_len] = 0;
@@ -282,6 +294,34 @@ fn wrapText(font: rl.Font, content: []const u8, x: f32, y: f32, width: f32, size
         lines += 1;
     }
     return lines * line_height;
+}
+
+/// quantos bytes do começo de `content` cabem em `width` (pelo menos um caractere inteiro, sem cortar o UTF-8)
+fn fitPrefix(font: rl.Font, content: []const u8, size: f32, width: f32) usize {
+    var buffer: [512:0]u8 = undefined;
+    var best: usize = 0;
+    var index: usize = 0;
+    while (index < content.len and index < buffer.len - 4) {
+        const step = std.unicode.utf8ByteSequenceLength(content[index]) catch 1;
+        const next = @min(index + step, content.len);
+        @memcpy(buffer[0..next], content[0..next]);
+        buffer[next] = 0;
+        if (best > 0 and theme.textWidth(font, buffer[0..next :0], size) > width) break;
+        best = next;
+        index = next;
+    }
+    return @max(best, 1);
+}
+
+/// `content` cortado com "…" para caber em `width` (inteiro se couber)
+pub fn fitted(font: rl.Font, content: []const u8, size: f32, width: f32, buffer: []u8) [:0]const u8 {
+    const whole = format(buffer, "{s}", .{content});
+    if (theme.textWidth(font, whole, size) <= width) return whole;
+    const dots = "…";
+    var room = width - theme.textWidth(font, dots, size);
+    if (room < 0) room = 0;
+    const cut = if (room > 0) fitPrefix(font, content, size, room) else 0;
+    return format(buffer, "{s}{s}", .{ content[0..@min(cut, buffer.len -| dots.len + 1)], dots });
 }
 
 /// põe o cursor do texto do raygui no fim de `buffer` (ao começar a editar um campo, digitar acrescenta no fim):

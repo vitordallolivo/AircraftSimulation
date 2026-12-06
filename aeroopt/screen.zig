@@ -173,6 +173,7 @@ pub const Screen = struct {
         if (std.mem.startsWith(u8, action, "fluxo_bloco=")) screen.panel.flow_editor.editor.selected = std.fmt.parseInt(u32, action[12..], 10) catch null;
         if (std.mem.startsWith(u8, action, "bloco=")) screen.panel.score_editor.editor.selected = std.fmt.parseInt(u32, action[6..], 10) catch null;
         if (std.mem.startsWith(u8, action, "blocos=")) screen.panel.score_editor.open(action[7..], if (screen.panel.project_data) |project| project.root else null);
+        if (std.mem.startsWith(u8, action, "formula=")) screen.panel.score_editor.editor.openFormulaOf(std.fmt.parseInt(u32, action[8..], 10) catch 0);
         if (std.mem.eql(u8, action, "salvar_blocos")) _ = screen.panel.score_editor.save();
         if (std.mem.startsWith(u8, action, "novo=")) { // um bloco novo do tipo dado, ao lado dos outros, escolhido
             const editor = &screen.panel.score_editor.editor;
