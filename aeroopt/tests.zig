@@ -7,6 +7,8 @@ test {
     _ = @import("problem/project_link.zig");
     _ = @import("evaluate/evaluate.zig");
     _ = @import("run/run.zig");
+    _ = @import("run/context.zig");
+    _ = @import("gui/room_work.zig");
     _ = @import("scoring/scoring.zig");
     _ = @import("run/sensitivity.zig");
     _ = @import("run/outputs.zig");

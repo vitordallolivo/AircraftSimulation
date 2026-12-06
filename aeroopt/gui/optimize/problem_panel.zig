@@ -44,7 +44,7 @@ const boolean = summaries.boolean;
 const writeSummary = summaries.writeSummary;
 
 /// o que o painel pede para a tela fazer
-pub const Request = enum { none, optimize, stop };
+pub const Request = enum { none, optimize, stop, open_room, close_room, start_help, stop_help };
 
 /// o maior número de itens numa lista marcável
 const max_list = 256;
@@ -76,6 +76,12 @@ pub const Panel = struct {
     menu_groups: [6]form_mod.Group = undefined,
     menu_fields: [16]form_mod.Field = undefined,
     menu_form: form_mod.Form = undefined,
+    // a sala de cálculo (a tela atualiza a cada quadro): aberta aqui, quantos ajudam, se esta máquina ajuda outra
+    room_available: bool = false,
+    room_hosting: bool = false,
+    room_helpers: usize = 0,
+    room_helping: bool = false,
+    room_done: usize = 0,
     project_data: ?store.Project = null, // o projeto da sprint aberto (os valores do avião e os perfis dele)
     list_item: ?*const inputs.Input = null, // a lista marcável aberta (por cima do submenu Variáveis)
     quantity_picker: QuantityPicker = .{}, // a lista de grandezas do avião (uma restrição nova)
@@ -337,6 +343,16 @@ pub const Panel = struct {
             y += 38;
         }
         y += 6;
+        if (panel.room_available) {
+            y = section(ui, "Sala", x, y, width);
+            var open_label: [48]u8 = undefined;
+            const open_text = if (panel.room_hosting) widgets.format(&open_label, "Fechar sala ({d})", .{panel.room_helpers}) else widgets.format(&open_label, "Abrir sala", .{});
+            if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 30 }, open_text)) request = if (panel.room_hosting) .close_room else .open_room;
+            var help_label: [48]u8 = undefined;
+            const help_text = if (panel.room_helping) widgets.format(&help_label, "Parar de ajudar ({d})", .{panel.room_done}) else widgets.format(&help_label, "Ajudar", .{});
+            if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 30 }, help_text)) request = if (panel.room_helping) .stop_help else .start_help;
+            y += 44;
+        }
 
         if (widgets.primaryButton(ui, .{ .x = x, .y = y, .width = half, .height = 34 }, "▶ Otimizar", !panel.running and panel.problem != null)) request = .optimize;
         if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 34 }, "Parar") and panel.running) request = .stop;

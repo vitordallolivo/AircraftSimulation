@@ -187,16 +187,30 @@ pub fn loadWith(memory: std.mem.Allocator, io: std.Io, spec: []const u8, additio
         const text = "entradas = [\"" ++ @tagName(pair[1]) ++ "\"]\n[nota]\nexpressao = \"" ++ @tagName(pair[1]) ++ "\"\n";
         return compileWith(memory, text, additions);
     };
-    const extras = additions;
+    const text = try sourceText(memory, io, spec) orelse return error.CannotRead;
+    return compileWith(memory, text, additions);
+}
+
+/// um texto de pontuação dado de fora, pelo nome com que o problema chama (quem ajuda numa sala recebe do mestre os
+/// mesmos textos que ele usou, e não depende dos arquivos da própria máquina)
+pub const Provided = struct { name: []const u8, text: []const u8 };
+
+/// os textos dados de fora; vêm antes dos arquivos
+pub var provided: []const Provided = &.{};
+
+/// o texto da pontuação `spec`: o dado de fora, o arquivo (`spec.toml`, `pontuacao/`, `aeroopt/pontuacao/`) ou o que
+/// vem dentro do programa; nulo se nenhum
+pub fn sourceText(memory: std.mem.Allocator, io: std.Io, spec: []const u8) error{OutOfMemory}!?[]const u8 {
+    for (provided) |item| if (std.mem.eql(u8, item.name, spec)) return item.text;
     const stem = if (std.mem.endsWith(u8, spec, ".toml")) spec[0 .. spec.len - 5] else spec;
     const candidates = [_][]const u8{ "{s}.toml", "pontuacao/{s}.toml", "aeroopt/pontuacao/{s}.toml" };
     inline for (candidates) |pattern| {
         const path = try std.fmt.allocPrint(memory, pattern, .{stem});
-        if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |text| return compileWith(memory, text, extras) else |_| {}
+        if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |text| return text else |_| {}
     }
     const base = std.fs.path.stem(stem);
-    for (bundled) |file| if (std.mem.eql(u8, file.name, base)) return compileWith(memory, file.text, extras);
-    return error.CannotRead;
+    for (bundled) |file| if (std.mem.eql(u8, file.name, base)) return file.text;
+    return null;
 }
 
 // ------------------------------------------------------------------ o leitor de TOML (o pedaço que se usa)

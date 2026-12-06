@@ -38,6 +38,12 @@ pub const Kind = enum(u8) {
     snapshot = 8,
     /// fim do estado inteiro: daqui em diante só chegam lotes em ordem
     snapshot_end = 9,
+    /// um pedaço do contexto da fila de trabalho (mestre → quem ajuda): tamanho total, posição, bytes
+    work_context = 10,
+    /// um trabalho (mestre → quem ajuda): número e bytes
+    work_job = 11,
+    /// o resultado de um trabalho (quem ajuda → mestre): número e bytes
+    work_result = 12,
 };
 
 pub const Error = error{

@@ -27,6 +27,8 @@ const outputs = @import("../run/outputs.zig");
 const places = @import("places");
 
 const panel_mod = @import("optimize/problem_panel.zig");
+const room_work = @import("room_work.zig");
+const context_mod = @import("../run/context.zig");
 
 const tabs = [_][:0]const u8{ "Otimizar", "Sensibilidade" };
 const max_evaluations = run_mod.max_evaluations;
@@ -53,6 +55,7 @@ pub const Screen = struct {
     run: ?*run_mod.Run = null, // grande demais para a pilha: nasce no primeiro Otimizar
     columns: ?*Columns = null,
     job: jobs.Job = .{},
+    help_thread: ?std.Thread = null, // esta máquina ajudando a sala de outra (o botão Ajudar)
     scroll: f32 = 0,
     plots: ui_kit.scroll.ScrollArea = .{}, // a coluna dos gráficos
     generations_override: usize = 0, // gerações pedidas na linha de comando (prints curtos)
@@ -189,11 +192,57 @@ pub const Screen = struct {
         panel.running = true;
         panel.progress = 0;
         _ = widgets.format(&panel.message, "rodando: {d} variáveis, {d} aviões por geração, {d} gerações", .{ run.gene_count, run.population, run.totalGenerations() });
+        // com a sala aberta, os computadores dela recebem o contexto desta rodada e ajudam nas contas
+        run.remote = null;
+        if (comptime room_work.available) if (room_work.own_room.open()) {
+            if (context_mod.write(run.arena.allocator(), ui_kit.system.io(), run, problem, project.root)) |bytes| {
+                room_work.own_room.setContext(bytes);
+                run.remote = room_work.own_room.remote();
+            } else |_| {}
+        };
         _ = screen.job.start(run_mod.execute, .{ run, ui_kit.system.io() });
+    }
+
+    /// a sala de cálculo: abre ou fecha a sala daqui, começa ou para de ajudar a de outro computador
+    fn roomRequest(screen: *Screen, request: panel_mod.Request) void {
+        if (comptime !room_work.available) return;
+        const panel = &screen.panel;
+        switch (request) {
+            .open_room => room_work.own_room.start(ui_kit.system.io()) catch {
+                _ = widgets.format(&panel.message, "não deu para abrir a sala nesta rede", .{});
+            },
+            .close_room => room_work.own_room.stop(),
+            .start_help => if (room_work.assistant.status.load(.acquire) == .stopped) {
+                if (room_work.own_room.open()) {
+                    _ = widgets.format(&panel.message, "feche a sala daqui antes de ajudar outra", .{});
+                    return;
+                }
+                screen.help_thread = std.Thread.spawn(.{}, room_work.Helper.help, .{ &room_work.assistant, ui_kit.system.io(), null }) catch null;
+            },
+            .stop_help => {
+                room_work.assistant.stop.store(true, .release);
+                if (screen.help_thread) |thread| thread.join();
+                screen.help_thread = null;
+            },
+            else => {},
+        }
+    }
+
+    /// a cada quadro: a sala recebe o que chegou e a coluna da esquerda mostra como ela está
+    fn roomTick(screen: *Screen) void {
+        if (comptime !room_work.available) return;
+        const panel = &screen.panel;
+        room_work.own_room.tick();
+        panel.room_available = true;
+        panel.room_hosting = room_work.own_room.open();
+        panel.room_helpers = room_work.own_room.helpers().count;
+        panel.room_helping = room_work.assistant.status.load(.acquire) != .stopped;
+        panel.room_done = room_work.assistant.done.load(.monotonic);
     }
 
     /// acompanha a rodada: o andamento na esquerda e o fim
     fn follow(screen: *Screen) void {
+        screen.roomTick();
         screen.plane_view.update();
         const sensitivity_done = screen.sensitivity.update();
         const run = screen.run orelse return;
@@ -316,6 +365,7 @@ pub const Screen = struct {
                 .optimize => screen.optimize(),
                 .stop => if (screen.run) |run| run.stop.store(true, .release),
                 .none => {},
+                else => |request| screen.roomRequest(request),
             }
             screen.drawResults(ui, .{ .x = sidebar_width, .y = top, .width = width - sidebar_width, .height = height - top });
             screen.sidebar.draw(0, top, height - top);

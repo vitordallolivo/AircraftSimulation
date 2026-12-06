@@ -280,3 +280,38 @@ test "sala: pacote estragado fecha a conexão e não aplica nada; quem sai é av
     try std.testing.expectEqual(room_module.Event{ .member_left = 1 }, fixture.rooms[2].nextEvent().?);
     try std.testing.expectEqual(room_module.Member.State.free, fixture.rooms[2].members[1].state);
 }
+
+test "sala: a fila de trabalho leva o contexto grande, os trabalhos e os resultados" {
+    const fixture = try Fixture.create();
+    defer fixture.destroy();
+    try fixture.host();
+    try fixture.join(1, "asa", sources_ok);
+    try fixture.rooms[0].accept(1);
+    fixture.network.deliver();
+    Fixture.drain(&fixture.rooms[0]);
+    Fixture.drain(&fixture.rooms[1]);
+
+    // um contexto maior que um pacote vai em pedaços e chega igual
+    const context = try std.testing.allocator.alloc(u8, 150_000);
+    defer std.testing.allocator.free(context);
+    for (context, 0..) |*byte, i| byte.* = @truncate(i *% 31);
+    try fixture.rooms[0].sendContext(1, context);
+    try fixture.rooms[0].sendJob(1, 7, "avião 7");
+    fixture.network.deliver();
+    try std.testing.expectEqualSlices(u8, context, fixture.rooms[1].work.contextBytes());
+    var message: @import("work.zig").Message = .{};
+    try std.testing.expect(fixture.rooms[1].work.take(&message));
+    try std.testing.expectEqual(@as(u32, 7), message.job);
+    try std.testing.expectEqualStrings("avião 7", message.data());
+
+    // quem ajuda devolve com o mesmo número; o mestre sabe de quem veio
+    try fixture.rooms[1].sendResult(7, "nota 85");
+    fixture.network.deliver();
+    try std.testing.expect(fixture.rooms[0].work.take(&message));
+    try std.testing.expectEqual(@as(u32, 7), message.job);
+    try std.testing.expectEqual(@as(u16, 1), message.member);
+    try std.testing.expectEqualStrings("nota 85", message.data());
+    // só o mestre manda trabalho, e só a quem está na sala
+    try std.testing.expectError(error.WrongRole, fixture.rooms[1].sendJob(0, 1, "x"));
+    try std.testing.expectError(error.NotInRoom, fixture.rooms[0].sendJob(2, 1, "x"));
+}

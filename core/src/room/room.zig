@@ -12,6 +12,7 @@ const std = @import("std");
 const packet = @import("packet.zig");
 const changes = @import("changes.zig");
 const border_module = @import("border.zig");
+const work_module = @import("work.zig");
 
 const Change = changes.Change;
 pub const Border = border_module.Border;
@@ -134,7 +135,7 @@ pub const Identity = struct {
     sources: [32]u8,
 };
 
-pub const Error = packet.Error || Transport.SendError || changes.PendingError || border_module.ApplyError || error{
+pub const Error = packet.Error || work_module.Error || Transport.SendError || changes.PendingError || border_module.ApplyError || error{
     /// a ação só vale para o mestre (ou só para o participante)
     WrongRole,
     /// ainda não está na sala
@@ -173,8 +174,51 @@ pub const Room = struct {
     event_head: usize = 0,
     event_count: usize = 0,
 
+    /// a fila de trabalho (dividir contas entre os computadores da sala; ver `work.zig`)
+    work: work_module.Work = .{},
+
     /// onde os pacotes são montados antes de sair
     out: [packet.max_frame]u8 = undefined,
+
+    /// (mestre) manda ao participante `member_id` o contexto da fila de trabalho, em pedaços
+    pub fn sendContext(room: *Room, member_id: u16, bytes: []const u8) Error!void {
+        if (room.role != .host) return error.WrongRole;
+        if (member_id == 0 or member_id >= max_members or room.members[member_id].state != .accepted) return error.NotInRoom;
+        if (bytes.len > work_module.max_context) return error.TooLarge;
+        var offset: usize = 0;
+        while (true) {
+            const end = @min(offset + work_module.context_chunk, bytes.len);
+            var writer = room.payloadWriter();
+            try writer.int(u32, @intCast(bytes.len));
+            try writer.int(u32, @intCast(offset));
+            try writer.raw(bytes[offset..end]);
+            try room.sendFrame(member_id - 1, .work_context, writer.position);
+            offset = end;
+            if (offset >= bytes.len) break;
+        }
+    }
+
+    /// (mestre) manda um trabalho ao participante `member_id`
+    pub fn sendJob(room: *Room, member_id: u16, job: u32, bytes: []const u8) Error!void {
+        if (room.role != .host) return error.WrongRole;
+        if (member_id == 0 or member_id >= max_members or room.members[member_id].state != .accepted) return error.NotInRoom;
+        if (bytes.len > work_module.max_message) return error.TooLarge;
+        var writer = room.payloadWriter();
+        try writer.int(u32, job);
+        try writer.raw(bytes);
+        try room.sendFrame(member_id - 1, .work_job, writer.position);
+    }
+
+    /// (participante) devolve ao mestre o resultado do trabalho `job`
+    pub fn sendResult(room: *Room, job: u32, bytes: []const u8) Error!void {
+        if (room.role != .guest) return error.WrongRole;
+        if (!room.joined) return error.NotInRoom;
+        if (bytes.len > work_module.max_message) return error.TooLarge;
+        var writer = room.payloadWriter();
+        try writer.int(u32, job);
+        try writer.raw(bytes);
+        try room.sendFrame(0, .work_result, writer.position);
+    }
 
     /// prepara a sala como mestre (em `room`, que o programa guarda; a sala é grande demais para a pilha)
     pub fn host(room: *Room, transport: Transport, border: Border, room_name: []const u8, password: []const u8, identity: Identity) packet.Error!void {
@@ -386,6 +430,10 @@ pub const Room = struct {
                         room.transport.close(connection);
                         room.disconnected(connection);
                     },
+                    .work_result => {
+                        if (room.members[member_id].state != .accepted) return error.WrongRole;
+                        try room.work.onMessage(member_id, &reader);
+                    },
                     else => return error.UnknownKind,
                 }
             },
@@ -408,6 +456,14 @@ pub const Room = struct {
                     if (!room.joined) return error.WrongRole;
                     var applier: Applier = .{ .room = room, .author = 0, .snapshot = true };
                     _ = try changes.readBatch(&reader, &applier, Applier.visit);
+                },
+                .work_context => {
+                    if (!room.joined) return error.WrongRole;
+                    try room.work.onContext(&reader);
+                },
+                .work_job => {
+                    if (!room.joined) return error.WrongRole;
+                    try room.work.onMessage(0, &reader);
                 },
                 .snapshot_end => {
                     room.last_order = try reader.int(u32);

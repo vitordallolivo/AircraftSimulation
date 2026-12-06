@@ -12,6 +12,7 @@ pub const border = @import("border.zig");
 pub const memory = @import("memory.zig");
 pub const lan = @import("lan.zig");
 pub const session = @import("session.zig");
+pub const work = @import("work.zig");
 
 const room_module = @import("room.zig");
 pub const Room = room_module.Room;

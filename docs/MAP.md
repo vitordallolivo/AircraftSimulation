@@ -276,13 +276,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `Network:12`
 - `core/src/room/mod.zig` — A sala: compartilhar elementos (variantes, regras, pontuação...) entre programas na rede local. Ver o README.md
 - `core/src/room/packet.zig` — O pacote da sala: um cabeçalho fixo de 16 bytes e o conteúdo. Tudo o que anda entre os participantes passa por
-  tipos `Kind:22`, `Header:59`, `Frame:85`, `Writer:115`, `Reader:148`
-  fn `readHeader:69`, `decode:91`, `seal:101`
+  tipos `Kind:22`, `Header:65`, `Frame:91`, `Writer:121`, `Reader:154`
+  fn `readHeader:75`, `decode:97`, `seal:107`
 - `core/src/room/room.zig` — A sala: quem está nela, quem pode entrar e a ordem das mudanças. Não sabe nada de rede: recebe pacotes de um
-  tipos `Transport:28`, `Role:54`, `RefuseReason:57`, `Event:69`, `Refusal:91`, `Applied:106`, `Member:117`, `Identity:126`, `Room:147`
-  fn `passwordHash:529`
+  tipos `Transport:29`, `Role:55`, `RefuseReason:58`, `Event:70`, `Refusal:92`, `Applied:107`, `Member:118`, `Identity:127`, `Room:148`
+  fn `passwordHash:585`
 - `core/src/room/session.zig` — A borda pronta para os programas: uma sessão de sala na rede local, com tudo junto (achar salas, abrir, entrar,
   tipos `Status:22`, `Session:25`
+- `core/src/room/work.zig` — A fila de trabalho da sala: dividir contas entre os computadores. O mestre manda a cada participante o contexto (o
+  tipos `Message:31`, `Work:46`
 
 **core/src/sim/**
 
@@ -731,13 +733,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/flow/**
 
 - `aeroopt/flow/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:480`
-  fn `fromProblem:340`, `check:657`, `toProblem:764`, `planeTags:920`, `writeSummary:964`
+  tipos `Fault:488`
+  fn `fromProblem:348`, `check:665`, `toProblem:772`, `planeTags:932`, `writeSummary:976`
 
 **aeroopt/gui/**
 
+- `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
+  tipos `Host:46`, `HelperStatus:254`, `Helper:258`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:49`
+  tipos `Screen:51`
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
 - `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
@@ -777,12 +781,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **aeroopt/run/**
 
+- `aeroopt/run/context.zig` — O contexto de uma rodada para quem ajuda numa sala: tudo o que outro computador precisa para avaliar os mesmos
+  tipos `List:17`, `Context:20`
+  fn `write:30`, `read:66`, `prepareHelper:86`
 - `aeroopt/run/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`rodadas_aeroopt/<problema>_<data>/`):
   tipos `RunFolder:48`
   fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:40`, `Loop:62`, `Outcome:76`, `Condition:89`, `Part:153`, `Stage:165`, `Gene:182`, `Method:193`, `Run:209`, `Graded:1053`, `Reasons:1370`
-  fn `prepare:328`, `additionsOf:649`, `execute:757`, `phaseMeasures:835`, `quantitiesOf:1063`, `grade:1084`, `gradeWith:1089`, `sameValues:1338`, `assignments:1347`, `assignmentsOf:1352`, `reasonName:1385`, `reasons:1416`
+  tipos `Phase:40`, `Loop:62`, `Outcome:76`, `Condition:89`, `Part:153`, `Stage:165`, `Gene:182`, `Method:193`, `Run:209`, `Remote:1090`, `Graded:1315`, `Reasons:1642`
+  fn `prepare:329`, `additionsOf:685`, `usePhase:794`, `execute:814`, `phaseMeasures:879`, `encodeJob:1185`, `evaluateJob:1195`, `phaseOfJob:1207`, `quantitiesOf:1325`, `grade:1346`, `gradeWith:1351`, `evaluateFresh:1419`, `sameValues:1610`, `assignments:1619`, `assignmentsOf:1624`, `reasonName:1657`, `reasons:1688`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`
@@ -793,8 +800,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Opened:258`
   fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:352`, `fromToml:622`, `fromTomlSeparated:627`
 - `aeroopt/scoring/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
-  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`, `Extra:170`, `Rule:173`, `Additions:176`
-  fn `objective:153`, `load:165`, `loadWith:182`, `parseToml:205`, `compile:556`, `namesIn:561`, `compileWith:591`, `modulesText:733`
+  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`, `Extra:170`, `Rule:173`, `Additions:176`, `Provided:196`
+  fn `objective:153`, `load:165`, `loadWith:182`, `sourceText:203`, `parseToml:219`, `compile:570`, `namesIn:575`, `compileWith:605`, `modulesText:747`
 
 
 ## Zig · tela inicial do pacote (`launcher`)

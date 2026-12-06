@@ -222,6 +222,7 @@ pub const Run = struct {
     ga_sigma: f64 = 0.1,
     ga_elite: usize = 2,
     workers: usize = 4,
+    remote: ?Remote = null, // os computadores de uma sala que ajudam nas contas (a tela liga)
     scoring: scoring_mod.Scoring = .{},
     /// a primeira busca é a dos campos de cima (a tela pode mudar as gerações); as outras (o pipeline) vêm daqui
     phases: [max_phases]Phase = @splat(.{}),
@@ -788,6 +789,27 @@ fn geneticConfig(run: *const Run, generation: usize) genetic.GaCfg {
     return config;
 }
 
+/// passa a avaliar como a busca `k`: a nota, a penalidade, o projeto, as etapas, as restrições e os genes que ela
+/// muda (quem ajuda numa sala chama isto antes de cada lote de outra busca)
+pub fn usePhase(run: *Run, k: usize) void {
+    const phase = run.phases[k];
+    run.current_phase = @intCast(k);
+    run.scoring = phase.scoring;
+    run.penalty = phase.penalty;
+    run.base = if (phase.constraints) run.base_constrained else run.base_plain;
+    run.fly = phase.fly;
+    run.surfaces = phase.surfaces;
+    run.checks = phase.checks;
+    run.checks.limits = if (phase.constraints) run.path_limits else &.{};
+    run.active_count = 0;
+    for (0..run.gene_count) |j| if (phase.active[j]) {
+        run.active[run.active_count] = j;
+        run.active_count += 1;
+        run.genes[j].lower = phase.lower[j];
+        run.genes[j].upper = phase.upper[j];
+    };
+}
+
 /// a rodada inteira (chamar fora do laço da tela, por `ui.jobs`), com o método escolhido
 pub fn execute(run: *Run, io: std.Io) void {
     // a primeira busca é a dos campos (a tela pode ter mudado as gerações antes de começar)
@@ -826,20 +848,7 @@ pub fn execute(run: *Run, io: std.Io) void {
         // numa volta, outra semente (senão a busca sorteia os mesmos aviões de antes)
         run.seed = phase.seed +% @as(i32, @intCast(run.phase_trace_count));
         if (!run.revisit) run.seed = phase.seed;
-        run.scoring = phase.scoring;
-        run.penalty = phase.penalty;
-        run.base = if (phase.constraints) run.base_constrained else run.base_plain;
-        run.fly = phase.fly;
-        run.surfaces = phase.surfaces;
-        run.checks = phase.checks;
-        run.checks.limits = if (phase.constraints) run.path_limits else &.{};
-        run.active_count = 0;
-        for (0..run.gene_count) |j| if (phase.active[j]) {
-            run.active[run.active_count] = j;
-            run.active_count += 1;
-            run.genes[j].lower = phase.lower[j];
-            run.genes[j].upper = phase.upper[j];
-        };
+        usePhase(run, k);
         if (run.active_count > 0) switch (run.method) {
             .genetic => executeGenetic(run, io),
             .cma_es => executeCmaEs(run, io),
@@ -1068,12 +1077,230 @@ fn evaluateBatch(run: *Run, io: std.Io, first: usize, count: usize) void {
     };
     for (run.finished[first .. first + count]) |*flag| flag.store(false, .release);
     var threads: [16]?std.Thread = @splat(null);
-    const extra = @min(run.workers, count) -| 1;
+    // com ajudantes numa sala, esta thread só reparte o trabalho; as outras fazem as contas daqui
+    const remote = if (run.remote) |found| if (found.helping()) found else null else null;
+    const extra = if (remote != null) @min(run.workers, count) else @min(run.workers, count) -| 1;
     for (threads[0..extra]) |*thread| thread.* = std.Thread.spawn(.{}, Worker.work, .{ run, io, &next, first + count, first }) catch null;
-    Worker.work(run, io, &next, first + count, first);
+    if (remote) |helpers| dispatch(run, io, helpers, &next, first, count) else Worker.work(run, io, &next, first + count, first);
     for (threads[0..extra]) |thread| if (thread) |started| started.join();
     if (!run.stop.load(.acquire)) run.evaluated.store(first + count, .release);
 }
+
+/// os computadores de uma sala que ajudam nas contas (a tela implementa; a rodada não sabe de rede)
+pub const Remote = struct {
+    context: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        /// há alguém ajudando agora
+        helping: *const fn (context: *anyopaque) bool,
+        /// manda o avião `job` (os bytes de `encodeJob`) a quem tem vaga; falso se ninguém tem
+        send: *const fn (context: *anyopaque, job: u32, bytes: []const u8) bool,
+        /// o próximo resultado que chegou (os bytes de `encodeResult`); falso se nenhum
+        receive: *const fn (context: *anyopaque, job: *u32, bytes: []u8, length: *usize) bool,
+        /// os trabalhos de quem saiu da sala e não vão mais voltar: devolve um por vez
+        lost: *const fn (context: *anyopaque, job: *u32) bool,
+    };
+
+    /// há alguém ajudando agora
+    pub fn helping(remote: Remote) bool {
+        return remote.vtable.helping(remote.context);
+    }
+};
+
+/// o maior trabalho e o maior resultado (bytes)
+pub const max_message = 4096;
+
+/// reparte as avaliações `first .. first + count` entre os ajudantes da sala, enquanto as threads daqui pegam as
+/// mesmas do mesmo contador; o resultado de cada um entra como se tivesse sido feito aqui
+fn dispatch(run: *Run, io: std.Io, remote: Remote, next: *std.atomic.Value(usize), first: usize, count: usize) void {
+    const end = first + count;
+    var bytes: [max_message]u8 = undefined;
+    var pending: usize = 0; // mandados e ainda sem resposta
+    var held: ?usize = null; // tirado do contador, esperando vaga num ajudante
+    while (!run.stop.load(.acquire)) {
+        var busy = false;
+        // manda enquanto alguém tem vaga
+        while (true) {
+            const i = held orelse blk: {
+                const taken = next.fetchAdd(1, .monotonic);
+                if (taken >= end) break;
+                break :blk taken;
+            };
+            held = null;
+            if (fromCache(run, i, first)) {
+                finish(run, i, end);
+                continue;
+            }
+            const job = encodeJob(run, i, &bytes);
+            if (!remote.vtable.send(remote.context, @intCast(i), job)) {
+                held = i;
+                break;
+            }
+            pending += 1;
+            busy = true;
+        }
+        // recebe o que voltou
+        var job: u32 = 0;
+        var length: usize = 0;
+        while (remote.vtable.receive(remote.context, &job, &bytes, &length)) {
+            busy = true;
+            if (job < first or job >= end or run.finished[job].load(.acquire)) continue;
+            if (!applyResult(run, job, bytes[0..length])) evaluateFresh(run, io, job);
+            finish(run, job, end);
+            pending -|= 1;
+        }
+        // quem saiu: a conta volta para cá
+        while (remote.vtable.lost(remote.context, &job)) {
+            busy = true;
+            if (job < first or job >= end or run.finished[job].load(.acquire)) continue;
+            evaluateFresh(run, io, job);
+            finish(run, job, end);
+            pending -|= 1;
+        }
+        // sem ajudante (a sala fechou): o que ficou na mão é feito aqui
+        if (held) |i| if (!remote.helping()) {
+            held = null;
+            evaluateFresh(run, io, i);
+            finish(run, i, end);
+            busy = true;
+        };
+        if (held == null and next.load(.monotonic) >= end and pending == 0) break;
+        if (held == null and next.load(.monotonic) >= end and allFinished(run, first, end)) break;
+        if (!busy) io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+}
+
+fn finish(run: *Run, i: usize, end: usize) void {
+    run.finished[i].store(true, .release);
+    advance(run, end);
+}
+
+fn allFinished(run: *const Run, first: usize, end: usize) bool {
+    for (run.finished[first..end]) |*flag| if (!flag.load(.acquire)) return false;
+    return true;
+}
+
+/// o pedido de um avião: a busca e o valor de cada gene (já com os fixos da busca)
+pub fn encodeJob(run: *const Run, i: usize, buffer: *[max_message]u8) []const u8 {
+    var writer: Bytes = .{ .buffer = buffer };
+    writer.int(u8, run.phase_of[i]);
+    writer.int(u16, @intCast(run.gene_count));
+    for (run.values[i][0..run.gene_count]) |value| writer.float(value);
+    return writer.written();
+}
+
+/// (quem ajuda) avalia o pedido `job` na vaga `slot` e escreve o resultado em `out`; nulo se o pedido não serve
+/// (outro número de genes) ou se a busca dele não é a de agora (`phase` diz qual é)
+pub fn evaluateJob(run: *Run, io: std.Io, slot: usize, job: []const u8, out: *[max_message]u8) ?[]const u8 {
+    var reader: Bytes = .{ .buffer = @constCast(job), .length = job.len };
+    const phase = reader.read(u8) orelse return null;
+    const genes = reader.read(u16) orelse return null;
+    if (genes != run.gene_count or phase >= run.phase_count or phase != run.current_phase) return null;
+    for (0..genes) |j| run.values[slot][j] = reader.readFloat() orelse return null;
+    run.phase_of[slot] = phase;
+    evaluateFresh(run, io, slot);
+    return encodeResult(run, slot, out);
+}
+
+/// a busca de um pedido (para quem ajuda trocar de busca antes de avaliar)
+pub fn phaseOfJob(job: []const u8) ?u8 {
+    return if (job.len > 0) job[0] else null;
+}
+
+/// o resultado de um avião: os valores depois das etapas, os números e o motivo
+fn encodeResult(run: *const Run, i: usize, buffer: *[max_message]u8) []const u8 {
+    var writer: Bytes = .{ .buffer = buffer };
+    writer.int(u16, @intCast(run.gene_count));
+    for (run.values[i][0..run.gene_count]) |value| writer.float(value);
+    for ([_]f64{ run.mtow[i], run.empty[i], run.span[i], run.battery[i], run.nota[i], run.score[i] }) |value| writer.float(value);
+    writer.int(u8, @intFromBool(run.ok[i]));
+    writer.int(u8, run.why_len[i]);
+    writer.raw(run.why[i][0..run.why_len[i]]);
+    for (run.slots[i]) |value| writer.float(value);
+    return writer.written();
+}
+
+/// põe na avaliação `i` o resultado que veio de um ajudante; falso se os bytes não servem
+fn applyResult(run: *Run, i: usize, bytes: []const u8) bool {
+    var reader: Bytes = .{ .buffer = @constCast(bytes), .length = bytes.len };
+    const genes = reader.read(u16) orelse return false;
+    if (genes != run.gene_count) return false;
+    var values: [max_genes]f64 = undefined;
+    for (values[0..genes]) |*value| value.* = reader.readFloat() orelse return false;
+    var numbers: [6]f64 = undefined;
+    for (&numbers) |*value| value.* = reader.readFloat() orelse return false;
+    const ok = reader.read(u8) orelse return false;
+    const why_len = reader.read(u8) orelse return false;
+    if (why_len > why_length) return false;
+    const why = reader.rawRead(why_len) orelse return false;
+    var slots: [core.optim.types.max_slots]f64 = undefined;
+    for (&slots) |*value| value.* = reader.readFloat() orelse return false;
+    @memcpy(run.values[i][0..genes], values[0..genes]);
+    run.mtow[i] = numbers[0];
+    run.empty[i] = numbers[1];
+    run.span[i] = numbers[2];
+    run.battery[i] = numbers[3];
+    run.nota[i] = numbers[4];
+    run.score[i] = numbers[5];
+    run.ok[i] = ok != 0;
+    @memcpy(run.why[i][0..why_len], why);
+    run.why_len[i] = why_len;
+    run.slots[i] = slots;
+    return true;
+}
+
+/// bytes em little-endian, sem alocar (os pedidos e resultados da sala)
+const Bytes = struct {
+    buffer: []u8,
+    length: usize = 0,
+    position: usize = 0,
+    full: bool = false,
+
+    fn int(bytes: *Bytes, comptime T: type, value: T) void {
+        const size = @sizeOf(T);
+        if (bytes.length + size > bytes.buffer.len) return bytes.fail();
+        std.mem.writeInt(T, bytes.buffer[bytes.length..][0..size], value, .little);
+        bytes.length += size;
+    }
+
+    fn float(bytes: *Bytes, value: f64) void {
+        bytes.int(u64, @bitCast(value));
+    }
+
+    fn raw(bytes: *Bytes, data: []const u8) void {
+        if (bytes.length + data.len > bytes.buffer.len) return bytes.fail();
+        @memcpy(bytes.buffer[bytes.length..][0..data.len], data);
+        bytes.length += data.len;
+    }
+
+    fn fail(bytes: *Bytes) void {
+        bytes.full = true;
+    }
+
+    fn written(bytes: *const Bytes) []const u8 {
+        return bytes.buffer[0..bytes.length];
+    }
+
+    fn read(bytes: *Bytes, comptime T: type) ?T {
+        const size = @sizeOf(T);
+        if (bytes.position + size > bytes.length) return null;
+        const value = std.mem.readInt(T, bytes.buffer[bytes.position..][0..size], .little);
+        bytes.position += size;
+        return value;
+    }
+
+    fn readFloat(bytes: *Bytes) ?f64 {
+        return @bitCast(bytes.read(u64) orelse return null);
+    }
+
+    fn rawRead(bytes: *Bytes, count: usize) ?[]const u8 {
+        if (bytes.position + count > bytes.length) return null;
+        const data = bytes.buffer[bytes.position..][0..count];
+        bytes.position += count;
+        return data;
+    }
+};
 
 /// sobe `evaluated` por cima das avaliações já acabadas em ordem: a tela mostra cada avião assim que ele e os de
 /// antes dele terminam, sem esperar a geração inteira
@@ -1161,8 +1388,13 @@ fn rankedScore(score: f64, ok: bool) f64 {
 
 /// avalia o candidato `i` (os valores já estão em `run.values[i]`)
 fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
-    // o mesmo avião na mesma busca já foi avaliado antes desta geração: copia (o pipeline repete o melhor de antes)
-    // (compara o que a busca propôs: as etapas e as partes mudam os valores depois)
+    if (fromCache(run, i, batch_first)) return;
+    evaluateFresh(run, io, i);
+}
+
+/// o mesmo avião na mesma busca já foi avaliado antes desta geração: copia (o pipeline repete o melhor de antes);
+/// compara o que a busca propôs, porque as etapas e as partes mudam os valores depois
+fn fromCache(run: *Run, i: usize, batch_first: usize) bool {
     @memcpy(run.proposed[i][0..run.gene_count], run.values[i][0..run.gene_count]);
     for (0..batch_first) |j| {
         if (run.phase_of[j] != run.phase_of[i]) continue;
@@ -1178,8 +1410,13 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
         run.why[i] = run.why[j];
         run.why_len[i] = run.why_len[j];
         run.slots[i] = run.slots[j];
-        return;
+        return true;
     }
+    return false;
+}
+
+/// avalia o candidato `i` do zero: as etapas, as partes e a nota (sem olhar os de antes)
+pub fn evaluateFresh(run: *Run, io: std.Io, i: usize) void {
     // Voa: um ponto que voa nas contínuas da busca, partindo do proposto; se nenhum voa, o candidato morre aqui
     if (run.fly) |fly| if (!flyStage(run, io, fly, i)) return;
     // as partes otimizadas, na ordem do ramo: cada uma muda os genes dela e o candidato fica com o melhor

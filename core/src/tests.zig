@@ -131,5 +131,6 @@ comptime {
         _ = @import("room/memory.zig");
         _ = @import("room/lan.zig");
         _ = @import("room/session.zig");
+        _ = @import("room/work.zig");
     }
 }
