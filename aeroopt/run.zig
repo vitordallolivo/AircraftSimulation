@@ -61,6 +61,23 @@ pub const Part = struct {
     penalty: f64 = 10,
 };
 
+/// uma etapa de busca dentro de cada candidato (Voa, Superfícies): o método e o orçamento
+pub const Stage = struct {
+    settings: maximize.Settings = .{},
+    check_only: bool = false, // Voa "só conferir": não procura, só reprova o que não voa
+};
+
+/// a etapa a partir da chave do método e do orçamento de avaliações (`etapas.avaliações`)
+fn stageOf(key: []const u8, budget: usize) ?Stage {
+    if (std.mem.eql(u8, key, "desligada")) return null;
+    const method: maximize.Method = if (std.mem.eql(u8, key, "cma-es")) .cma_es else if (std.mem.eql(u8, key, "de")) .differential else if (std.mem.eql(u8, key, "coordenadas")) .coordinates else .genetic;
+    const population: usize = if (method == .coordinates) 1 else std.math.clamp(budget / 4, 4, 8);
+    return .{
+        .settings = .{ .method = method, .population = @max(population, 4), .generations = if (method == .coordinates) budget -| 1 else @max((budget -| 1) / population, 1) },
+        .check_only = std.mem.eql(u8, key, "conferir"),
+    };
+}
+
 /// uma variável livre do problema como gene da busca
 pub const Gene = struct {
     key: []const u8,
@@ -107,6 +124,10 @@ pub const Run = struct {
     phase_count: usize = 1,
     parts: [max_parts]Part = @splat(.{}),
     part_count: usize = 0,
+    // as etapas de cada candidato (`params.etapas` e o menu Restrições): nulo = desligada
+    fly: ?Stage = null, // Voa: procura nas contínuas da busca um ponto que voa (`check_only`: só confere)
+    surfaces: ?Stage = null, // Superfícies: procura nas contínuas da busca o ponto de maior nota
+    checks: evaluate.Checks = .{},
     base_constrained: Value = .null, // o projeto com as restrições do problema
     base_plain: Value = .null, // o projeto só com as restrições dele
     // a busca em andamento: os genes que ela muda e os valores dos outros
@@ -118,6 +139,7 @@ pub const Run = struct {
 
     // ---- escrito pela rodada; a tela lê até `evaluated`
     values: [max_evaluations][max_genes]f64 = undefined, // o valor de cada gene (lista: o índice da opção)
+    proposed: [max_evaluations][max_genes]f64 = undefined, // o que a busca propôs, antes das etapas mexerem
     mtow: [max_evaluations]f64 = undefined,
     empty: [max_evaluations]f64 = undefined,
     span: [max_evaluations]f64 = undefined, // envergadura (m)
@@ -246,6 +268,16 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {
         if (run.phase_count == max_phases or item != .object) break;
         try preparePhase(run, memory, io, item, lists);
+    };
+    // as etapas de cada candidato
+    const budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações", 24), 1, 400));
+    run.fly = stageOf(textOf(stages, "voa", "buscar"), budget);
+    if (run.fly) |*fly| fly.settings.good_enough = 0; // achou um que voa: para
+    run.surfaces = stageOf(textOf(stages, "superfícies", "coordenadas"), budget);
+    const stability = if (problem.param("estabilidade")) |value| value else Value.null;
+    run.checks = .{ .takeoff_6dof = std.mem.eql(u8, textOf(stages, "decolagem", "6gdl"), "6gdl") };
+    if (stability == .object) if (stability.object.get("ligada")) |on| if (on == .bool and on.bool) {
+        run.checks.stability_level = @intCast(std.math.clamp(integer(stability, "nível", 2), 1, 4));
     };
     run.part_count = 0;
     if (problem.param("partes")) |parts| if (parts == .array) for (parts.array.items) |item| {
@@ -610,7 +642,7 @@ pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.m
     var listed: [max_genes]evaluate.Assignment = undefined;
     var path_values: [core.optim.types.max_slots]f64 = undefined;
     const paths = scoring.path_names[0..@min(scoring.path_names.len, path_values.len)];
-    const result = evaluate.point(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len]) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
+    const result = evaluate.pointWith(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len], run.checks) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     const quantities = quantitiesOf(result);
     const graded = scoring.evaluate(quantities, path_values[0..paths.len]);
     var why: std.ArrayList(u8) = .empty;
@@ -635,13 +667,11 @@ pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.m
 /// avalia o candidato `i` (os valores já estão em `run.values[i]`)
 fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
     // o mesmo avião na mesma busca já foi avaliado antes desta geração: copia (o pipeline repete o melhor de antes)
-    var inner: [max_genes]bool = @splat(false); // os genes que as partes mudam não contam para achar o repetido
-    for (run.parts[0..run.part_count]) |part| if (part.phase == run.phase_of[i]) {
-        for (part.genes[0..part.gene_count]) |gene_index| inner[gene_index] = true;
-    };
+    // (compara o que a busca propôs: as etapas e as partes mudam os valores depois)
+    @memcpy(run.proposed[i][0..run.gene_count], run.values[i][0..run.gene_count]);
     for (0..batch_first) |j| {
         if (run.phase_of[j] != run.phase_of[i]) continue;
-        if (!sameOuter(run.values[j][0..run.gene_count], run.values[i][0..run.gene_count], inner[0..run.gene_count])) continue;
+        if (!sameValues(run.proposed[j][0..run.gene_count], run.proposed[i][0..run.gene_count])) continue;
         @memcpy(run.values[i][0..run.gene_count], run.values[j][0..run.gene_count]);
         run.mtow[i] = run.mtow[j];
         run.empty[i] = run.empty[j];
@@ -655,11 +685,15 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
         run.slots[i] = run.slots[j];
         return;
     }
+    // Voa: um ponto que voa nas contínuas da busca, partindo do proposto; se nenhum voa, o candidato morre aqui
+    if (run.fly) |fly| if (!flyStage(run, io, fly, i)) return;
     // as partes otimizadas, na ordem do ramo: cada uma muda os genes dela e o candidato fica com o melhor
     for (run.parts[0..run.part_count]) |*part| {
         if (part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
         optimizePart(run, io, part, &run.values[i]);
     }
+    // Superfícies: o ponto de maior nota nas contínuas da busca, partindo do que voou
+    if (run.surfaces) |surfaces| surfaceStage(run, io, surfaces, &run.values[i]);
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const graded = grade(run, io, run.values[i][0..run.gene_count], scratch.allocator());
@@ -723,13 +757,121 @@ fn optimizePart(run: *const Run, io: std.Io, part: *const Part, values: *[max_ge
     objective.place(best[0..part.gene_count]);
 }
 
-/// os mesmos valores fora dos genes marcados em `skip` (NaN igual a NaN)
-fn sameOuter(first: []const f64, second: []const f64, skip: []const bool) bool {
-    for (first, second, skip) |a, b, skipped| {
-        if (skipped or (std.math.isNan(a) and std.math.isNan(b))) continue;
-        if (a != b) return false;
+/// as contínuas que a busca em andamento muda (as que as etapas Voa e Superfícies podem mexer), com a faixa
+const Continuous = struct {
+    genes: [max_genes]usize = undefined,
+    count: usize = 0,
+
+    fn of(run: *const Run) Continuous {
+        var found: Continuous = .{};
+        for (run.active[0..run.active_count]) |gene_index| if (run.genes[gene_index].kind == .continuous and found.count < maximize.max_dims) {
+            found.genes[found.count] = gene_index;
+            found.count += 1;
+        };
+        return found;
     }
-    return true;
+
+    /// o ponto em [0, 1] dos valores do candidato
+    fn unit(continuous: *const Continuous, run: *const Run, values: *const [max_genes]f64, out: []f64) void {
+        for (continuous.genes[0..continuous.count], out[0..continuous.count]) |gene_index, *point| {
+            const gene = run.genes[gene_index];
+            const value = values[gene_index];
+            point.* = if (std.math.isNan(value) or gene.upper <= gene.lower) 0.5 else (value - gene.lower) / (gene.upper - gene.lower);
+        }
+    }
+
+    /// os valores do candidato a partir do ponto em [0, 1]
+    fn place(continuous: *const Continuous, run: *const Run, point: []const f64, values: *[max_genes]f64) void {
+        for (continuous.genes[0..continuous.count], point[0..continuous.count]) |gene_index, at| {
+            const gene = run.genes[gene_index];
+            values[gene_index] = gene.lower + std.math.clamp(at, 0, 1) * (gene.upper - gene.lower);
+        }
+    }
+};
+
+/// a conta da etapa Voa: menos a violação do que é preciso para voar (0 = voa)
+const FlyObjective = struct {
+    run: *const Run,
+    io: std.Io,
+    continuous: *const Continuous,
+    values: *[max_genes]f64,
+    why: *[why_length]u8,
+    why_len: *u8,
+
+    pub fn score(objective: FlyObjective, point: []const f64) f64 {
+        if (objective.run.stop.load(.acquire)) return std.math.nan(f64);
+        objective.continuous.place(objective.run, point, objective.values);
+        var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer scratch.deinit();
+        var listed: [max_genes]evaluate.Assignment = undefined;
+        const found = evaluate.flight(std.heap.page_allocator, objective.io, objective.run.base, assignmentsOf(objective.run, objective.values[0..objective.run.gene_count], &listed), scratch.allocator(), objective.run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+        const length = @min(found.why.len, why_length);
+        @memcpy(objective.why[0..length], found.why[0..length]);
+        objective.why_len.* = @intCast(length);
+        return -found.violation;
+    }
+};
+
+/// a etapa Voa do candidato `i`: confere se ele voa e, se não voa e a etapa procura, anda nas contínuas da busca
+/// até achar um ponto que voa (o primeiro que acha). Falso quando nenhum voa: o candidato fica sem nota, com o
+/// motivo do melhor ponto
+fn flyStage(run: *Run, io: std.Io, fly: Stage, i: usize) bool {
+    const continuous = Continuous.of(run);
+    var start: [max_genes]f64 = undefined;
+    continuous.unit(run, &run.values[i], &start);
+    var why: [why_length]u8 = undefined;
+    var why_len: u8 = 0;
+    const objective: FlyObjective = .{ .run = run, .io = io, .continuous = &continuous, .values = &run.values[i], .why = &why, .why_len = &why_len };
+    var settings = fly.settings;
+    if (fly.check_only or continuous.count == 0) settings.generations = 0;
+    var best: [max_genes]f64 = undefined;
+    const found = maximize.maximize(objective, start[0..@max(continuous.count, 1)], settings, best[0..@max(continuous.count, 1)]);
+    if (continuous.count > 0) continuous.place(run, best[0..continuous.count], &run.values[i]);
+    if (found.score >= 0) return true;
+    // não voa: o motivo do melhor ponto (o último avaliado pode não ser ele: confere de novo, uma conta a mais)
+    if (continuous.count > 0 and found.evaluations > 1) _ = objective.score(best[0..continuous.count]);
+    const prefix = "não voa: ";
+    const length = @min(prefix.len + why_len, why_length);
+    @memcpy(run.why[i][0..prefix.len], prefix);
+    @memcpy(run.why[i][prefix.len..length], why[0 .. length - prefix.len]);
+    run.why_len[i] = @intCast(length);
+    run.mtow[i] = std.math.nan(f64);
+    run.empty[i] = std.math.nan(f64);
+    run.span[i] = std.math.nan(f64);
+    run.battery[i] = std.math.nan(f64);
+    run.nota[i] = std.math.nan(f64);
+    run.ok[i] = false;
+    run.score[i] = std.math.nan(f64);
+    run.slots[i] = @splat(std.math.nan(f64));
+    return false;
+}
+
+/// a conta da etapa Superfícies: a nota da busca (com a penalidade) do candidato com as contínuas no ponto
+const SurfaceObjective = struct {
+    run: *const Run,
+    io: std.Io,
+    continuous: *const Continuous,
+    values: *[max_genes]f64,
+
+    pub fn score(objective: SurfaceObjective, point: []const f64) f64 {
+        if (objective.run.stop.load(.acquire)) return std.math.nan(f64);
+        objective.continuous.place(objective.run, point, objective.values);
+        var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer scratch.deinit();
+        return grade(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator()).score;
+    }
+};
+
+/// a etapa Superfícies: procura nas contínuas da busca o ponto de maior nota, partindo dos valores do candidato
+fn surfaceStage(run: *const Run, io: std.Io, surfaces: Stage, values: *[max_genes]f64) void {
+    const continuous = Continuous.of(run);
+    if (continuous.count == 0) return;
+    var start: [max_genes]f64 = undefined;
+    continuous.unit(run, values, &start);
+    var best: [max_genes]f64 = undefined;
+    const objective: SurfaceObjective = .{ .run = run, .io = io, .continuous = &continuous, .values = values };
+    _ = maximize.maximize(objective, start[0..continuous.count], surfaces.settings, best[0..continuous.count]);
+    continuous.place(run, best[0..continuous.count], values);
 }
 
 /// os mesmos valores (NaN igual a NaN: o gene que fica no valor do avião)
@@ -873,7 +1015,13 @@ test "uma rodada curta sobre o projeto de exemplo" {
         .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
         .{ .key = "wing.area", .lower = 0.5, .upper = 0.9, .free = true },
     };
-    const problem: problem_mod.Problem = .{ .variables = &variables };
+    // só a montagem e a nota (as etapas de cada avião têm o teste delas)
+    var quick = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer quick.deinit();
+    const quick_params = try std.json.parseFromSliceLeaky(std.json.Value, quick.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"}}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = quick_params };
     const NoLists = struct {
         fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
             return &.{};
@@ -916,7 +1064,7 @@ test "duas buscas em sequência: a segunda parte do melhor da primeira" {
     defer arena.deinit();
     var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
     const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
-        \\{"fases":[{"método":"de","população":4,"gerações":2,"semente":3,"pontuação":"MTOW","penalidade":5,
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"},"fases":[{"método":"de","população":4,"gerações":2,"semente":3,"pontuação":"MTOW","penalidade":5,
         \\  "variáveis":[{"chave":"wing.taper","mínimo":0.5,"máximo":0.9}]}]}
     , .{});
     const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
@@ -964,7 +1112,7 @@ test "uma parte otimizada dentro de cada candidato" {
     defer arena.deinit();
     var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
     const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
-        \\{"partes":[{"fase":0,"método":"de","população":4,"gerações":1,"pontuação":"MTOW",
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"},"partes":[{"fase":0,"método":"de","população":4,"gerações":1,"pontuação":"MTOW",
         \\  "variáveis":[{"chave":"wing.taper","mínimo":0.5,"máximo":0.9}]}]}
     , .{});
     const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
@@ -993,4 +1141,45 @@ test "uma parte otimizada dentro de cada candidato" {
         try std.testing.expect(std.math.isNan(run.score[i]) == std.math.isNan(again.score));
         if (!std.math.isNan(again.score)) try std.testing.expectEqual(again.score, run.score[i]);
     }
+}
+
+test "as etapas Voa e Superfícies mexem nas contínuas dentro da faixa" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{
+        .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
+        .{ .key = "wing.area", .lower = 0.5, .upper = 0.9, .free = true },
+    };
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"etapas":{"voa":"buscar","superfícies":"coordenadas","avaliações":4,"decolagem":"pista"}}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    try std.testing.expect(run.fly != null and run.surfaces != null and !run.checks.takeoff_6dof);
+    try std.testing.expectEqual(maximize.Method.coordinates, run.surfaces.?.settings.method);
+    run.population = 4;
+    run.generations = 1;
+    execute(run, io);
+    try std.testing.expectEqual(@as(usize, 4), run.evaluated.load(.acquire));
+    var moved = false;
+    for (0..4) |i| {
+        try std.testing.expect(run.values[i][0] >= 1.8 and run.values[i][0] <= 2.4);
+        try std.testing.expect(run.values[i][1] >= 0.5 and run.values[i][1] <= 0.9);
+        moved = moved or run.values[i][0] != run.proposed[i][0] or run.values[i][1] != run.proposed[i][1];
+        // a Superfícies nunca piora o que a busca propôs: a nota fica a do melhor ponto dela
+        if (run.ok[i]) try std.testing.expect(!std.math.isNan(run.score[i]));
+    }
+    try std.testing.expect(moved);
 }

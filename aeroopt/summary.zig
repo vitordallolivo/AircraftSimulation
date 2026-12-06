@@ -48,16 +48,13 @@ pub const configuration_methods = [_]Method{
     .{ .key = "de", .label = "evolução diferencial" },     .{ .key = "todas", .label = "todas as combinações" },
 };
 pub const fly_methods = [_]Method{
-    .{ .key = "buscar", .label = "gerações" },                  .{ .key = "cma-es", .label = "CMA-ES" },
-    .{ .key = "de", .label = "evolução diferencial" },          .{ .key = "reparo", .label = "reparo por gradiente" },
-    .{ .key = "εde", .label = "ε-restrito (εDE)" },             .{ .key = "cultural", .label = "algoritmo cultural" },
-    .{ .key = "lem", .label = "LEM (regra aprendida)" },        .{ .key = "diagnóstico", .label = "diagnóstico da falha (bandido)" },
-    .{ .key = "conferir", .label = "só conferir" },             .{ .key = "desligada", .label = "desligada" },
+    .{ .key = "buscar", .label = "gerações" },         .{ .key = "cma-es", .label = "CMA-ES" },
+    .{ .key = "de", .label = "evolução diferencial" }, .{ .key = "coordenadas", .label = "coordenadas" },
+    .{ .key = "conferir", .label = "só conferir" },    .{ .key = "desligada", .label = "desligada" },
 };
 pub const surface_methods = [_]Method{
     .{ .key = "coordenadas", .label = "coordenadas" }, .{ .key = "gerações", .label = "gerações" },
     .{ .key = "cma-es", .label = "CMA-ES" },           .{ .key = "de", .label = "evolução diferencial" },
-    .{ .key = "substituto", .label = "substituto" },
 };
 pub const takeoff_methods = [_]Method{ .{ .key = "6gdl", .label = "6GDL" }, .{ .key = "pista", .label = "pista" } };
 /// as pontuações que vêm com o programa: os objetivos simples e os regulamentos da pasta `pontuacao/` (um arquivo

@@ -46,7 +46,6 @@ const fly_choices = blk: {
 /// os métodos de "Otimizar uma parte" (os do núcleo que rodam dentro de cada candidato)
 const part_methods = [_]summary.Method{ .{ .key = "cma-es", .label = "CMA-ES" }, .{ .key = "de", .label = "evolução diferencial" } };
 
-const not_yet = " Ainda não roda nesta versão: o fluxo guarda a escolha para quando a etapa chegar.";
 
 const kinds = [_]blocks.Kind{
     .{ .id = "variavel", .label = "Variável livre", .group = "Variáveis", .outputs = &.{"valor"}, .help = "Uma entrada do avião que a busca muda entre o mínimo e o máximo. Ligue na Busca. Numa lista (motor, perfil...) a busca escolhe entre as opções, e os limites não contam.", .params = &.{
@@ -70,14 +69,14 @@ const kinds = [_]blocks.Kind{
         .{ .name = "penalidade", .label = "penalidade por motivo", .default = "10" },
         .{ .name = "semente", .label = "semente", .default = "1" },
     } },
-    .{ .id = "voa", .label = "Voa (eficiência e carga)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"eficiência e carga"}, .help = "Busca a eficiência e a carga com que o avião voa." ++ not_yet, .params = &.{
+    .{ .id = "voa", .label = "Voa (estabilidade e controle)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"voa"}, .help = "Antes da nota: o avião na massa de projeto trima, o profundor roda na pista, equilibra sem lastro e tem a margem estática (e a estabilidade dinâmica, se ligada em Restrições). Se não voa, procura nas variáveis contínuas da Busca um ponto que voa, com as avaliações da Configuração; se nenhum voa, o avião fica sem nota.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&fly_choices), .default = fly_choices[0].label },
     } },
-    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "cauda" }, .provides = &.{"cauda dimensionada"}, .help = "Ajusta as superfícies de cauda para a estabilidade." ++ not_yet, .params = &.{
+    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "cauda" }, .provides = &.{"cauda dimensionada"}, .help = "Dentro de cada avião, procura nas variáveis contínuas da Busca o ponto de maior nota, partindo do que voou (uma busca local; as avaliações ficam na Configuração).", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.surface_methods), .default = summary.surface_methods[0].label },
         .{ .name = "avaliacoes", .label = "avaliações", .default = "12" },
     } },
-    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "Confere a decolagem no 6GDL. A corrida na pista é sempre calculada (ela dá o MTOW)." ++ not_yet, .params = &.{
+    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "Com o método 6GDL, o MTOW também tem de decolar no voo simulado, com o profundor que a busca da aba Missão acha para a pista do avião; se não decola, a massa cai por bisseção até decolar. Com \"pista\", vale só a corrida calculada (que dá o MTOW). Sem o bloco, também só a corrida.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
     } },
     .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas no menu Restrições (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },

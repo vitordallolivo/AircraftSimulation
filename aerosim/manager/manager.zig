@@ -9,6 +9,8 @@ pub const stability = @import("simulations/stability.zig");
 pub const form_meta = @import("form_meta.zig");
 /// os avisos que a tela mostra na hora de rodar (a linha sustentadora numa asa curta)
 pub const alerts = @import("alerts.zig");
+/// a decolagem otimizada para a pista (a busca do acionamento do profundor), para quem confere a decolagem no 6GDL
+pub const takeoff_opt = @import("takeoff_opt.zig");
 const thrust = @import("simulations/thrust.zig");
 const envelope = @import("simulations/envelope.zig");
 const performance = @import("simulations/performance.zig");

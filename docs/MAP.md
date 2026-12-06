@@ -216,8 +216,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Fit:24`
   fn `fit:54`
 - `core/src/optim/maximize.zig` — Otimizar qualquer coisa: o mesmo laço de busca para quem tem uma conta que dá uma nota a um ponto de [0, 1]^n e
-  tipos `Method:18`, `Settings:24`, `Found:32`
-  fn `maximize:39`
+  tipos `Method:24`, `Settings:32`, `Found:41`
+  fn `maximize:53`
 - `core/src/optim/rbf.zig` — Substituto por funções de base radial (RBF): a superfície que passa exatamente por todos os pontos já avaliados e
   fn `size:23`, `fit:73`, `eval:100`
 - `core/src/optim/sampling.zig` — Amostragem do espaço de busca: de onde nascem os primeiros indivíduos das buscas contínuas do aeroopt.
@@ -641,8 +641,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Args:17`, `Click:33`
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
-  tipos `Action:22`, `Preview:25`, `Editor:39`
-  fn `matches:1011`
+  tipos `Action:23`, `Preview:26`, `Editor:40`
+  fn `matches:1145`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -716,11 +716,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/build.zig` — Interface do aeroopt em Zig (raylib e raygui). As peças comuns das telas vêm da interface do aerosim
   fn `build:12`
 - `aeroopt/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
-  tipos `Assignment:16`, `Point:19`, `Designed:61`
-  fn `assign:36`, `assemble:73`, `point:128`
+  tipos `Assignment:19`, `Point:22`, `Designed:64`, `Checks:130`, `Flight:278`
+  fn `assign:39`, `assemble:76`, `point:138`, `pointWith:143`, `flight:286`
 - `aeroopt/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:363`
-  fn `fromProblem:254`, `check:495`, `toProblem:579`, `planeTags:680`, `writeSummary:700`
+  tipos `Fault:362`
+  fn `fromProblem:253`, `check:494`, `toProblem:578`, `planeTags:679`, `writeSummary:699`
 - `aeroopt/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
 - `aeroopt/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
@@ -740,8 +740,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
 - `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:37`, `Part:53`, `Gene:65`, `Method:76`, `Run:92`, `Graded:573`, `Reasons:768`
-  fn `prepare:189`, `execute:392`, `quantitiesOf:583`, `grade:604`, `gradeWith:609`, `sameValues:736`, `assignments:745`, `assignmentsOf:750`, `reasonName:783`, `reasons:814`
+  tipos `Phase:37`, `Part:53`, `Stage:65`, `Gene:82`, `Method:93`, `Run:109`, `Graded:605`, `Reasons:910`
+  fn `prepare:211`, `execute:424`, `quantitiesOf:615`, `grade:636`, `gradeWith:641`, `sameValues:878`, `assignments:887`, `assignmentsOf:892`, `reasonName:925`, `reasons:956`
 - `aeroopt/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
   tipos `Opened:258`
   fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:339`, `fromToml:609`, `fromTomlSeparated:614`
@@ -760,7 +760,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Tab:19`
 - `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:44`
-  fn `isolate:80`, `categoryLabel:89`, `hasCategory:94`, `choiceList:102`, `methodIndex:110`, `methodLabel:115`, `section_of:120`, `text:125`, `number:130`, `boolean:139`, `writeSummary:162`
+  fn `isolate:77`, `categoryLabel:86`, `hasCategory:91`, `choiceList:99`, `methodIndex:107`, `methodLabel:112`, `section_of:117`, `text:122`, `number:127`, `boolean:136`, `writeSummary:159`
 - `aeroopt/tests.zig` — Os testes sem janela da interface do aeroopt: a rodada, o problema (`.opt.json`), o catálogo das
 
 

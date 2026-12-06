@@ -181,7 +181,13 @@ test "o CSV de uma rodada curta tem uma linha por avião e as colunas do cabeça
         .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
         .{ .key = "wing.area", .lower = 0.5, .upper = 0.9, .free = true },
     };
-    const problem: problem_mod.Problem = .{ .variables = &variables };
+    // só a montagem e a nota (as etapas de cada avião têm o teste delas)
+    var quick = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer quick.deinit();
+    const quick_params = try std.json.parseFromSliceLeaky(std.json.Value, quick.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"}}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = quick_params };
     const NoLists = struct {
         pub fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
             return &.{};

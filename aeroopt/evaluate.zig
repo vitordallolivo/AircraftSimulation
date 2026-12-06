@@ -7,6 +7,9 @@ const std = @import("std");
 const design = @import("design");
 const inputs = @import("inputs.zig");
 const aircraft_values = @import("aircraft_values.zig");
+const core = @import("aerosim");
+const aircraft_model = @import("aircraft_model");
+const manager = @import("manager");
 
 const store = design.store;
 const stages = design.stages;
@@ -123,9 +126,21 @@ pub fn assemble(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const
     return designed;
 }
 
+/// as conferências a mais de cada ponto (o menu Restrições e o fluxo): nulo/falso = não confere
+pub const Checks = struct {
+    stability_level: ?u8 = null, // o pior nível da MIL-F-8785C aceito em qualquer modo
+    takeoff_6dof: bool = false, // o MTOW também tem de decolar no voo simulado (6GDL), com o profundor otimizado
+    takeoff_steps: usize = 5, // passos da bisseção da massa quando o MTOW da pista não decola no 6GDL
+};
+
 /// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado.
 /// `path_values[k]` recebe o número do avião montado no caminho `paths[k]` (NaN se não montou ou não existe)
 pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64) !Point {
+    return pointWith(gpa, io, base, values, memory, paths, path_values, .{});
+}
+
+/// `point` com as conferências de `checks` (só num avião que fecha no resto: é a parte cara)
+pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64, checks: Checks) !Point {
     @memset(path_values, std.math.nan(f64));
     var designed = try assemble(gpa, io, base, values);
     defer designed.deinit();
@@ -133,8 +148,179 @@ pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const As
         out.* = aircraft_values.lookup(plane, path) orelse std.math.nan(f64);
     };
     var result = designed.result;
-    result.why = try memory.dupe(u8, result.why);
+    var why: std.ArrayList(u8) = .empty;
+    try why.appendSlice(memory, result.why);
+    if (designed.plane) |plane| if (result.ok) {
+        if (checks.stability_level) |level| {
+            var terms: Terms = .{ .memory = memory, .why = &why };
+            try stabilityTerms(&terms, &plane.plane, cruiseSpeed(&designed.project), level);
+            if (terms.total > 0) {
+                result.ok = false;
+                result.violation += terms.total;
+            }
+        }
+        if (checks.takeoff_6dof and result.ok) {
+            // o MTOW passa a ser o que decola no 6GDL (no máximo o da pista)
+            const mass = try sixDofMtow(&plane.plane, result.empty, result.mtow, checks.takeoff_steps);
+            if (std.math.isNan(mass)) {
+                result.ok = false;
+                result.violation += 1;
+                if (why.items.len > 0) try why.appendSlice(memory, "; ");
+                try why.appendSlice(memory, "não decola no 6GDL");
+            } else result.mtow = mass;
+        }
+    };
+    result.why = why.items;
     return result;
+}
+
+/// decola no 6GDL com a massa `mass`? O piloto é calibrado nessa massa e o acionamento do profundor é o primeiro
+/// que passa na pista do avião (x_warning, z_warning), como a busca do MTOW da aba Missão
+fn takesOff(plane: *const aircraft_model.aircraft.Aircraft, mass: f64) bool {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var diagnosis: aircraft_model.aircraft.Diag = .{};
+    const calibrated = memory.create(core.runner.Instance) catch return false;
+    calibrated.* = .{};
+    aircraft_model.params.fill(plane, &calibrated.p, &diagnosis) catch return false;
+    setMass(&calibrated.p, mass);
+    core.runner.configure(calibrated) catch return false;
+    _ = aircraft_model.params.calibrate(plane, calibrated, &diagnosis) catch return false;
+    const takeoff_opt = manager.takeoff_opt;
+    var takeoffs = takeoff_opt.Takeoffs.init(memory, plane, calibrated.p.ap, plane.airfield.x_warning, plane.airfield.z_warning, 0.01, &diagnosis) catch return false;
+    setMass(&takeoffs.instance.p, mass);
+    core.runner.configure(takeoffs.instance) catch return false;
+    takeoffs.takeoff = takeoffs.instance.p.takeoff;
+    // a busca rápida (a mesma da bisseção do MTOW na Missão), sem a busca por coordenadas quando nada passa: dentro
+    // de cada avião da otimização, cada decolagem simulada conta
+    takeoffs.settings.coordinate_rounds = 0;
+    const outcome = takeoff_opt.feasible(&takeoffs, .grid, 0) catch return false;
+    return outcome.best.ok;
+}
+
+/// leva a massa do avião a `mass` pela massa seca, no mesmo CG (para mais ou para menos, ao contrário da carga da
+/// aba Missão, que só soma)
+fn setMass(params: *core.types.Params, mass: f64) void {
+    const scratch = std.heap.page_allocator.create(core.runner.Instance) catch return;
+    defer std.heap.page_allocator.destroy(scratch);
+    scratch.* = .{ .p = params.* };
+    const now = core.trim.Ctx.init(params, &scratch.r.f);
+    params.m_dry = @max(params.m_dry + mass - now.m, 0.05);
+}
+
+/// o MTOW no 6GDL: o da pista se decola com ele; senão, a bisseção entre o peso vazio e ele (`steps` passos); NaN se
+/// nem vazio decola
+fn sixDofMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway_mtow: f64, steps: usize) !f64 {
+    if (!(runway_mtow > 0)) return std.math.nan(f64);
+    if (takesOff(plane, runway_mtow)) return runway_mtow;
+    if (!takesOff(plane, empty)) return std.math.nan(f64);
+    var bisection: core.optim.scalar.Bisection = .{ .low = empty, .high = runway_mtow };
+    for (0..steps) |_| {
+        const middle = bisection.middle();
+        bisection.move(middle, if (takesOff(plane, middle)) .raise else .lower);
+    }
+    return bisection.low;
+}
+
+/// a velocidade de cruzeiro dos requisitos do projeto (m/s)
+fn cruiseSpeed(project: *store.Project) f64 {
+    return design.registry.fieldNumber(project.section("requirements"), &design.registry.requirement_fields, "V_cruise");
+}
+
+/// os termos de violação, somados em escalas parecidas (cada um vale 1 na fronteira de "bem fora"), com o motivo
+const Terms = struct {
+    memory: std.mem.Allocator,
+    why: *std.ArrayList(u8),
+    total: f64 = 0,
+
+    fn add(terms: *Terms, value: f64, comptime format: []const u8, arguments: anytype) !void {
+        terms.total += value;
+        if (terms.why.items.len > 0) try terms.why.appendSlice(terms.memory, "; ");
+        try terms.why.print(terms.memory, format, arguments);
+    }
+};
+
+/// a estabilidade dinâmica: os modos do modelo linear do núcleo na velocidade `airspeed` contra a MIL-F-8785C
+/// (classe I, categoria B), cada modo pior que `level` é um termo (os níveis que passou)
+fn stabilityTerms(terms: *Terms, plane: *const aircraft_model.aircraft.Aircraft, airspeed: f64, level: u8) !void {
+    const instance = try std.heap.page_allocator.create(core.runner.Instance);
+    defer std.heap.page_allocator.destroy(instance);
+    instance.* = .{};
+    var diagnosis: aircraft_model.aircraft.Diag = .{};
+    // como a aba Estabilidade (`modesAt`): os parâmetros e a configuração do núcleo, sem a calibração do piloto
+    aircraft_model.params.fill(plane, &instance.p, &diagnosis) catch return terms.add(1, "estabilidade: o avião não entra no modelo de voo ({s})", .{diagnosis.text()});
+    core.runner.configure(instance) catch return terms.add(1, "estabilidade: o núcleo recusou o avião", .{});
+    const linear_model = core.linear.linearize(&instance.p, &instance.r.f, airspeed);
+    if (linear_model.ok == 0) return terms.add(1, "estabilidade: o avião não trima a {d:.1} m/s", .{airspeed});
+    const found = core.flight_modes.classify(&linear_model.A) orelse return terms.add(1, "estabilidade: os modos do modelo linear não fecham", .{});
+    var rows: [5]core.flight_modes.Row = undefined;
+    const criteria = core.flight_modes.mil8785c(.I, .B);
+    for (core.flight_modes.evaluate(&found, &criteria, &rows)) |row| {
+        const got = row.level orelse continue;
+        if (got > level) try terms.add(@floatFromInt(got - level), "estabilidade: {s} no nível {d} (aceito até {d})", .{ modeName(row.check), got, level });
+    }
+}
+
+fn modeName(check: core.flight_modes.Check) []const u8 {
+    return switch (check) {
+        .short_period => "período curto",
+        .phugoid => "fugoide",
+        .dutch_roll => "dutch roll",
+        .roll_time_constant => "rolamento",
+        .spiral => "espiral",
+        .roll => "rolagem",
+    };
+}
+
+/// o que a etapa Voa vê: o avião na massa de projeto (sem procurar o MTOW, mais barato que um ponto de projeto)
+/// trima, roda na pista, equilibra sem lastro e tem a margem; `violation` 0 = voa
+pub const Flight = struct {
+    violation: f64 = 1,
+    why: []const u8 = "",
+};
+
+/// a etapa Voa de um candidato: monta o avião na massa dos requisitos e soma o que ele viola para voar (as escalas
+/// de `violation_terms` do Python antigo: rotação 1, trim de picar 1, EH no estol pela distância à faixa, lastro a
+/// cada 50 g, margem a cada 5 %), mais a estabilidade com `checks.stability_level`
+pub fn flight(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, checks: Checks) !Flight {
+    var project = try store.empty(gpa, "");
+    errdefer project.deinit();
+    project.root = try stages.clone(project.memory(), base);
+    if (project.root != .object) return error.NotProject;
+    try project.reserve();
+    try assign(&project, values);
+    var context: stages.Context = .{ .project = project, .io = io, .named = false };
+    defer context.project.deinit();
+    const scratch = context.project.memory();
+    _ = try stages.find("asa").?.apply(&context, scratch, .{ .do = "keep" });
+    _ = try stages.find("empenagem").?.apply(&context, scratch, .{ .do = "keep" });
+    const power = context.project.section("power_draft");
+    var why: std.ArrayList(u8) = .empty;
+    var terms: Terms = .{ .memory = memory, .why = &why };
+    const assembled = try design.power.assemble(&context, scratch, power) orelse {
+        try terms.add(1, "o avião não se monta", .{});
+        return .{ .violation = terms.total, .why = why.items };
+    };
+    const set_params = design.power.chosenSet(&context.project, power) orelse {
+        try terms.add(1, "sem conjunto", .{});
+        return .{ .violation = terms.total, .why = why.items };
+    };
+    if (assembled.liftoff_speed > 0 and !std.math.isFinite(assembled.rotation_speed)) try terms.add(1, "o profundor não consegue rodar o avião", .{});
+    if (!assembled.hold_ok) try terms.add(1, "trim de decolagem passa do curso de picar", .{});
+    const result = assembled.built.result;
+    if (result.statics != null) {
+        const low = result.tail_lift_low;
+        const high = result.tail_lift_high;
+        const needed = result.tail_lift_needed;
+        if (!(low <= needed and needed <= high)) try terms.add(@min(@abs(needed - low), @abs(needed - high)) / @max(high - low, 0.1), "EH estola no C_L,max", .{});
+    }
+    if (!assembled.battery_fits) try terms.add(assembled.ballast / 0.05, "precisa de {d:.2} kg de lastro de equilíbrio", .{assembled.ballast});
+    const margin_min = store.number(set_params, "sm_min", 5);
+    if (assembled.margin < margin_min) try terms.add((margin_min - assembled.margin) / 5, "margem estática {d:.1} % < {d} %", .{ assembled.margin, margin_min });
+    if (assembled.payload_moved and assembled.margin_empty < margin_min) try terms.add((margin_min - assembled.margin_empty) / 5, "sem a carga paga a margem estática cai para {d:.1} %", .{assembled.margin_empty});
+    if (terms.total == 0) if (checks.stability_level) |level| try stabilityTerms(&terms, &assembled.plane, cruiseSpeed(&context.project), level);
+    return .{ .violation = terms.total, .why = why.items };
 }
 
 test "um candidato do projeto de exemplo" {
@@ -162,4 +348,31 @@ test "um projeto em branco também monta um avião (o regulamento acabou de sair
     defer designed.deinit();
     try std.testing.expect(designed.plane != null);
     try std.testing.expect(designed.result.mtow > 0);
+}
+
+test "a etapa Voa confere o avião na massa de projeto, com e sem a estabilidade" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    const values = [_]Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
+    const plain = try flight(std.heap.page_allocator, io, project.root, &values, arena.allocator(), .{});
+    const strict = try flight(std.heap.page_allocator, io, project.root, &values, arena.allocator(), .{ .stability_level = 1 });
+    // voa na massa de projeto; no nível 1 da MIL-F-8785C o rolamento fica no 3 e a espiral no 4: 2 + 3 níveis a mais
+    try std.testing.expectEqual(@as(f64, 0), plain.violation);
+    try std.testing.expectEqual(@as(f64, 5), strict.violation);
+    try std.testing.expect(std.mem.indexOf(u8, strict.why, "espiral no nível 4") != null);
+}
+
+test "a decolagem no 6GDL do avião montado" {
+    const io = std.testing.io;
+    var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    const values = [_]Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.2 } }, .{ .key = "wing.area", .value = .{ .float = 0.8 } } };
+    var designed = try assemble(std.heap.page_allocator, io, project.root, &values);
+    defer designed.deinit();
+    const plane = designed.plane.?;
+    // vazio (3,78 kg) decola no voo simulado; com o MTOW da pista (8,61 kg) não (a conta é longa: fica fora do teste)
+    try std.testing.expect(takesOff(&plane.plane, designed.result.empty));
 }

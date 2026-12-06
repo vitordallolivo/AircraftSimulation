@@ -26,7 +26,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("tests.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "design", .module = design }, .{ .name = "catalog", .module = catalog }, .{ .name = "aerosim", .module = core } },
+        .imports = &.{ .{ .name = "design", .module = design }, .{ .name = "catalog", .module = catalog }, .{ .name = "aerosim", .module = core }, .{ .name = "aircraft_model", .module = aircraft_model }, .{ .name = "manager", .module = manager } },
     }) });
     b.step("test", "Testes (sem janela)").dependOn(&b.addRunArtifact(tests).step);
 
