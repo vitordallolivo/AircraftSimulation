@@ -343,6 +343,11 @@ fn simpleMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway
     };
     if (!Flyer.passes(&takeoffs, base, trigger, deflection, empty)) return std.math.nan(f64);
     var bisection: core.optim.scalar.Bisection = .{ .low = empty, .high = @max(2 * runway_mtow, empty + 1) };
+    // o MTOW da pista é só um palpite: enquanto a ponta de cima ainda decola, ela sobe (antes a busca parava nela)
+    while (bisection.high < mtow_ceiling and Flyer.passes(&takeoffs, base, trigger, deflection, bisection.high)) {
+        bisection.low = bisection.high;
+        bisection.high = @min(growth * bisection.high, mtow_ceiling);
+    }
     for (0..simple.iterations) |_| {
         const middle = bisection.middle();
         bisection.move(middle, if (Flyer.passes(&takeoffs, base, trigger, deflection, middle)) .raise else .lower);
@@ -360,13 +365,21 @@ fn setMass(params: *core.types.Params, mass: f64) void {
     params.m_dry = @max(params.m_dry + mass - now.m, 0.05);
 }
 
-/// o MTOW no 6GDL: o da pista se decola com ele; senão, a bisseção entre o peso vazio e ele (`steps` passos); NaN se
+/// a maior massa que a busca do MTOW no 6GDL tenta (kg) e quanto a ponta de cima cresce enquanto ainda decola
+const mtow_ceiling: f64 = 60;
+const growth: f64 = 1.5;
+
+/// o MTOW no 6GDL: a ponta de cima parte do MTOW da pista e sobe enquanto decola; depois, a bisseção (`steps` passos); NaN se
 /// nem vazio decola
 fn sixDofMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway_mtow: f64, steps: usize) !f64 {
     if (!(runway_mtow > 0)) return std.math.nan(f64);
-    if (takesOff(plane, runway_mtow)) return runway_mtow;
     if (!takesOff(plane, empty)) return std.math.nan(f64);
-    var bisection: core.optim.scalar.Bisection = .{ .low = empty, .high = runway_mtow };
+    var bisection: core.optim.scalar.Bisection = .{ .low = empty, .high = @max(runway_mtow, empty + 1) };
+    // o MTOW da pista é só um palpite: enquanto a ponta de cima ainda decola, ela sobe (antes ele era o teto)
+    while (bisection.high < mtow_ceiling and takesOff(plane, bisection.high)) {
+        bisection.low = bisection.high;
+        bisection.high = @min(growth * bisection.high, mtow_ceiling);
+    }
     for (0..steps) |_| {
         const middle = bisection.middle();
         bisection.move(middle, if (takesOff(plane, middle)) .raise else .lower);

@@ -68,6 +68,11 @@ op = "<="
 valor = 1.85
 fonte = "NC[9.6.0.1]: acima de 1800 mm + 50 mm o voo não vale; a busca não passa disso"
 
+[[modulo]]
+campo = "requirements.obstacle_h"
+valor = 0.05
+fonte = "R[9.4.0.1]: na Micro a decolagem vale se o avião sai do chão dentro da pista (a conferir no PDF); 5 cm de folga no fim dela, não o obstáculo de 1 m do padrão"
+
 # ---- o desenho do editor de blocos (onde cada bloco fica); a conta acima não depende dele
 [desenho]
 ligacoes = [[6, 0, 7, 0], [8, 0, 9, 0], [4, 0, 10, 0], [10, 0, 11, 0], [0, 0, 12, 0], [1, 0, 12, 1], [12, 0, 13, 0], [13, 0, 14, 0], [2, 0, 14, 1], [14, 0, 15, 0], [3, 0, 16, 0], [16, 0, 17, 0], [7, 0, 18, 0], [17, 0, 18, 1], [9, 0, 18, 2], [11, 0, 18, 3], [13, 0, 18, 4], [15, 0, 18, 5], [18, 0, 19, 0], [5, 0, 20, 0], [20, 0, 21, 0], [19, 0, 22, 0], [21, 0, 22, 1], [22, 0, 23, 0], [4, 0, 24, 0], [5, 0, 25, 0], [25, 0, 26, 0], [3, 0, 27, 0], [27, 0, 28, 0], [13, 0, 29, 0], [2, 0, 29, 1], [29, 0, 30, 0]]
