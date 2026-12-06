@@ -78,6 +78,7 @@ comptime {
         _ = @import("optim/expr.zig");
         _ = @import("optim/ga.zig");
         _ = @import("optim/cmaes.zig");
+        _ = @import("optim/maximize.zig");
         _ = @import("optim/de.zig");
         _ = @import("optim/localfit.zig");
         _ = @import("optim/rbf.zig");

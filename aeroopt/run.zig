@@ -28,6 +28,9 @@ pub const why_length = 240;
 pub const max_reasons = 12;
 /// quantas buscas em sequência (pipeline) uma rodada pode ter
 pub const max_phases = 4;
+/// quantos blocos "Otimizar uma parte" cabem na rodada (somando as buscas)
+pub const max_parts = 4;
+const maximize = core.optim.maximize;
 
 /// uma busca do pipeline: o método, quais genes ela muda (os outros ficam no melhor avião da busca de antes; na
 /// primeira, no valor do avião), as faixas, a nota e a penalidade dela
@@ -42,6 +45,20 @@ pub const Phase = struct {
     scoring: scoring_mod.Scoring = .{},
     penalty: f64 = 10,
     constraints: bool = true, // as restrições do problema valem nesta busca
+};
+
+/// uma parte otimizada dentro de cada candidato (o bloco "Otimizar uma parte"): antes da nota da busca, uma busca
+/// pequena muda só os genes desta parte, partindo dos valores do candidato, com a nota dela; o candidato fica com o
+/// melhor que ela achou
+pub const Part = struct {
+    phase: u8 = 0, // a busca do pipeline em cujo ramo a parte está
+    settings: maximize.Settings = .{},
+    genes: [max_genes]usize = undefined,
+    gene_count: usize = 0,
+    lower: [max_genes]f64 = undefined, // a faixa de cada gene da parte (na ordem de `genes`)
+    upper: [max_genes]f64 = undefined,
+    scoring: scoring_mod.Scoring = .{},
+    penalty: f64 = 10,
 };
 
 /// uma variável livre do problema como gene da busca
@@ -88,6 +105,8 @@ pub const Run = struct {
     /// a primeira busca é a dos campos de cima (a tela pode mudar as gerações); as outras (o pipeline) vêm daqui
     phases: [max_phases]Phase = @splat(.{}),
     phase_count: usize = 1,
+    parts: [max_parts]Part = @splat(.{}),
+    part_count: usize = 0,
     base_constrained: Value = .null, // o projeto com as restrições do problema
     base_plain: Value = .null, // o projeto só com as restrições dele
     // a busca em andamento: os genes que ela muda e os valores dos outros
@@ -228,11 +247,64 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         if (run.phase_count == max_phases or item != .object) break;
         try preparePhase(run, memory, io, item, lists);
     };
+    run.part_count = 0;
+    if (problem.param("partes")) |parts| if (parts == .array) for (parts.array.items) |item| {
+        if (run.part_count == max_parts or item != .object) break;
+        try preparePart(run, memory, io, item, lists);
+    };
     run.workers = std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
     run.evaluated.store(0, .release);
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);
     run.failed[0] = 0;
+}
+
+/// o gene da entrada `input` (acrescentado se a rodada ainda não tem)
+fn geneOf(run: *Run, memory: std.mem.Allocator, input: *const inputs.Input, lists: anytype) PrepareError!usize {
+    for (run.genes[0..run.gene_count], 0..) |gene, j| if (std.mem.eql(u8, gene.key, input.key)) return j;
+    if (run.gene_count == max_genes) return error.TooManyVariables;
+    var options: []const []const u8 = &.{};
+    if (input.kind == .list) {
+        const listed = try lists.optionsOf(memory, input.key);
+        const copies = try memory.alloc([]const u8, listed.len);
+        for (listed, copies) |name, *copy| copy.* = try memory.dupe(u8, name);
+        options = copies;
+        if (options.len == 0) return error.EmptyList;
+    }
+    run.genes[run.gene_count] = .{ .key = try memory.dupe(u8, input.key), .label = input.label, .unit = input.unit, .kind = input.kind, .lower = input.lower, .upper = input.upper, .options = options };
+    run.gene_count += 1;
+    return run.gene_count - 1;
+}
+
+/// um bloco "Otimizar uma parte" a partir do `params.partes` do problema (o fluxo em blocos escreve)
+fn preparePart(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, lists: anytype) PrepareError!void {
+    var part: Part = .{
+        .phase = @intCast(std.math.clamp(integer(item, "fase", 0), 0, @as(i64, @intCast(run.phase_count - 1)))),
+        .settings = .{
+            .method = if (std.mem.eql(u8, textOf(item, "método", "cma-es"), "de")) .differential else .cma_es,
+            .population = @intCast(std.math.clamp(integer(item, "população", 6), 4, maximize.max_population)),
+            .generations = @intCast(std.math.clamp(integer(item, "gerações", 3), 0, 50)),
+            .seed = @intCast(std.math.clamp(integer(item, "semente", 1), 0, std.math.maxInt(i32))),
+        },
+        .penalty = number(item, "penalidade", 10),
+    };
+    part.scoring = scoring_mod.load(memory, io, textOf(item, "pontuação", "MTOW")) catch |failure| switch (failure) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.NoScoring,
+    };
+    const variables = item.object.get("variáveis") orelse return;
+    if (variables != .array) return;
+    for (variables.array.items) |entry| {
+        if (entry != .object or part.gene_count == maximize.max_dims) continue;
+        const input = inputs.find(textOf(entry, "chave", "")) orelse continue;
+        part.genes[part.gene_count] = try geneOf(run, memory, input, lists);
+        part.lower[part.gene_count] = number(entry, "mínimo", input.lower);
+        part.upper[part.gene_count] = @max(number(entry, "máximo", input.upper), part.lower[part.gene_count]);
+        part.gene_count += 1;
+    }
+    if (part.gene_count == 0) return;
+    run.parts[run.part_count] = part;
+    run.part_count += 1;
 }
 
 /// uma busca do pipeline a partir do `params.fases` do problema (o fluxo em blocos escreve)
@@ -256,22 +328,7 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
         if (entry != .object) continue;
         const key = textOf(entry, "chave", "");
         const input = inputs.find(key) orelse continue;
-        const index = for (run.genes[0..run.gene_count], 0..) |gene, j| {
-            if (std.mem.eql(u8, gene.key, key)) break j;
-        } else blk: {
-            if (run.gene_count == max_genes) return error.TooManyVariables;
-            var options: []const []const u8 = &.{};
-            if (input.kind == .list) {
-                const listed = try lists.optionsOf(memory, key);
-                const copies = try memory.alloc([]const u8, listed.len);
-                for (listed, copies) |name, *copy| copy.* = try memory.dupe(u8, name);
-                options = copies;
-                if (options.len == 0) return error.EmptyList;
-            }
-            run.genes[run.gene_count] = .{ .key = try memory.dupe(u8, key), .label = input.label, .unit = input.unit, .kind = input.kind, .lower = input.lower, .upper = input.upper, .options = options };
-            run.gene_count += 1;
-            break :blk run.gene_count - 1;
-        };
+        const index = try geneOf(run, memory, input, lists);
         phase.active[index] = true;
         phase.lower[index] = number(entry, "mínimo", input.lower);
         phase.upper[index] = @max(number(entry, "máximo", input.upper), phase.lower[index]);
@@ -545,16 +602,21 @@ pub fn quantitiesOf(result: evaluate.Point) std.EnumArray(scoring_mod.Quantity, 
 /// monta e dá a nota de um avião com os valores `values` dos genes (lista: o índice da opção); `memory` guarda o
 /// motivo e o que o avaliador alocou
 pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.Allocator) Graded {
+    return gradeWith(run, io, values, memory, &run.scoring, run.penalty);
+}
+
+/// `grade` com outra nota e outra penalidade (a de uma parte otimizada)
+pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.Allocator, scoring: *const scoring_mod.Scoring, penalty: f64) Graded {
     var listed: [max_genes]evaluate.Assignment = undefined;
     var path_values: [core.optim.types.max_slots]f64 = undefined;
-    const paths = run.scoring.path_names[0..@min(run.scoring.path_names.len, path_values.len)];
+    const paths = scoring.path_names[0..@min(scoring.path_names.len, path_values.len)];
     const result = evaluate.point(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len]) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     const quantities = quantitiesOf(result);
-    const graded = run.scoring.evaluate(quantities, path_values[0..paths.len]);
+    const graded = scoring.evaluate(quantities, path_values[0..paths.len]);
     var why: std.ArrayList(u8) = .empty;
     why.appendSlice(memory, result.why) catch {};
     if (graded.first_broken) |k| {
-        const condition = run.scoring.validity[k];
+        const condition = scoring.validity[k];
         const rule = condition.source[0 .. std.mem.indexOfScalar(u8, condition.source, ':') orelse condition.source.len];
         if (why.items.len > 0) why.appendSlice(memory, "; ") catch {};
         why.print(memory, "voo não vale ({s})", .{if (rule.len > 0) rule else condition.text}) catch {};
@@ -563,7 +625,7 @@ pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.A
     return .{
         .point = result,
         .nota = graded.score,
-        .score = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - run.penalty * missing,
+        .score = if (std.math.isNan(result.mtow)) std.math.nan(f64) else graded.score - penalty * missing,
         .ok = result.ok and graded.valid,
         .why = why.items,
         .slots = graded.slots,
@@ -573,9 +635,14 @@ pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.A
 /// avalia o candidato `i` (os valores já estão em `run.values[i]`)
 fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
     // o mesmo avião na mesma busca já foi avaliado antes desta geração: copia (o pipeline repete o melhor de antes)
+    var inner: [max_genes]bool = @splat(false); // os genes que as partes mudam não contam para achar o repetido
+    for (run.parts[0..run.part_count]) |part| if (part.phase == run.phase_of[i]) {
+        for (part.genes[0..part.gene_count]) |gene_index| inner[gene_index] = true;
+    };
     for (0..batch_first) |j| {
         if (run.phase_of[j] != run.phase_of[i]) continue;
-        if (!sameValues(run.values[j][0..run.gene_count], run.values[i][0..run.gene_count])) continue;
+        if (!sameOuter(run.values[j][0..run.gene_count], run.values[i][0..run.gene_count], inner[0..run.gene_count])) continue;
+        @memcpy(run.values[i][0..run.gene_count], run.values[j][0..run.gene_count]);
         run.mtow[i] = run.mtow[j];
         run.empty[i] = run.empty[j];
         run.span[i] = run.span[j];
@@ -587,6 +654,11 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
         run.why_len[i] = run.why_len[j];
         run.slots[i] = run.slots[j];
         return;
+    }
+    // as partes otimizadas, na ordem do ramo: cada uma muda os genes dela e o candidato fica com o melhor
+    for (run.parts[0..run.part_count]) |*part| {
+        if (part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
+        optimizePart(run, io, part, &run.values[i]);
     }
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
@@ -603,6 +675,61 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
     @memcpy(run.why[i][0..length], graded.why[0..length]);
     run.why_len[i] = @intCast(length);
     run.slots[i] = graded.slots;
+}
+
+/// a conta que a busca de uma parte maximiza: o ponto em [0, 1] vira os valores dos genes da parte no candidato
+const PartObjective = struct {
+    run: *const Run,
+    io: std.Io,
+    part: *const Part,
+    values: *[max_genes]f64,
+
+    fn place(objective: PartObjective, point: []const f64) void {
+        const part = objective.part;
+        for (part.genes[0..part.gene_count], point, 0..) |gene_index, unit, k| {
+            const gene = objective.run.genes[gene_index];
+            objective.values[gene_index] = switch (gene.kind) {
+                .list => @min(@floor(unit * @as(f64, @floatFromInt(gene.options.len))), @as(f64, @floatFromInt(gene.options.len - 1))),
+                .integer => @round(part.lower[k] + unit * (part.upper[k] - part.lower[k])),
+                .continuous => part.lower[k] + unit * (part.upper[k] - part.lower[k]),
+            };
+        }
+    }
+
+    pub fn score(objective: PartObjective, point: []const f64) f64 {
+        if (objective.run.stop.load(.acquire)) return std.math.nan(f64);
+        objective.place(point);
+        var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer scratch.deinit();
+        return gradeWith(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator(), &objective.part.scoring, objective.part.penalty).score;
+    }
+};
+
+/// roda a busca de uma parte dentro do candidato `values`, partindo dos valores dele (o gene sem valor parte do meio
+/// da faixa), e deixa nele o melhor que ela achou
+fn optimizePart(run: *const Run, io: std.Io, part: *const Part, values: *[max_genes]f64) void {
+    var start: [max_genes]f64 = undefined;
+    for (part.genes[0..part.gene_count], 0..) |gene_index, k| {
+        const gene = run.genes[gene_index];
+        const value = values[gene_index];
+        start[k] = if (std.math.isNan(value)) 0.5 else switch (gene.kind) {
+            .list => (value + 0.5) / @as(f64, @floatFromInt(@max(gene.options.len, 1))),
+            .continuous, .integer => if (part.upper[k] > part.lower[k]) (value - part.lower[k]) / (part.upper[k] - part.lower[k]) else 0.5,
+        };
+    }
+    const objective: PartObjective = .{ .run = run, .io = io, .part = part, .values = values };
+    var best: [max_genes]f64 = undefined;
+    _ = maximize.maximize(objective, start[0..part.gene_count], part.settings, best[0..part.gene_count]);
+    objective.place(best[0..part.gene_count]);
+}
+
+/// os mesmos valores fora dos genes marcados em `skip` (NaN igual a NaN)
+fn sameOuter(first: []const f64, second: []const f64, skip: []const bool) bool {
+    for (first, second, skip) |a, b, skipped| {
+        if (skipped or (std.math.isNan(a) and std.math.isNan(b))) continue;
+        if (a != b) return false;
+    }
+    return true;
 }
 
 /// os mesmos valores (NaN igual a NaN: o gene que fica no valor do avião)
@@ -827,4 +954,43 @@ test "duas buscas em sequência: a segunda parte do melhor da primeira" {
     try std.testing.expect(run.best(16).? >= 8);
     var buffer: [16]u8 = undefined;
     try std.testing.expectEqualStrings("—", run.valueText(&buffer, 0, 1));
+}
+
+test "uma parte otimizada dentro de cada candidato" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"partes":[{"fase":0,"método":"de","população":4,"gerações":1,"pontuação":"MTOW",
+        \\  "variáveis":[{"chave":"wing.taper","mínimo":0.5,"máximo":0.9}]}]}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    run.population = 4;
+    run.generations = 1;
+    try std.testing.expectEqual(@as(usize, 1), run.part_count);
+    try std.testing.expectEqual(@as(usize, 2), run.gene_count);
+    execute(run, io);
+    try std.testing.expectEqual(@as(usize, 4), run.evaluated.load(.acquire));
+    // cada candidato sai com o afilamento que a parte escolheu, dentro da faixa dela, e a nota com ele
+    for (0..4) |i| {
+        try std.testing.expect(run.values[i][1] >= 0.5 and run.values[i][1] <= 0.9);
+        var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer scratch.deinit();
+        const again = grade(run, io, run.values[i][0..2], scratch.allocator());
+        try std.testing.expect(std.math.isNan(run.score[i]) == std.math.isNan(again.score));
+        if (!std.math.isNan(again.score)) try std.testing.expectEqual(again.score, run.score[i]);
+    }
 }

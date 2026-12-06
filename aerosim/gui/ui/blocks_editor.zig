@@ -65,6 +65,8 @@ pub const Editor = struct {
     filter: [96:0]u8 = @splat(0),
     filter_editing: bool = false,
     path_area: scroll.ScrollArea = .{},
+    inspector_area: scroll.ScrollArea = .{}, // o quadro da direita rola quando o bloco tem muitos parâmetros
+    inspector_node: ?u32 = null, // o bloco que o quadro mostrava (outro bloco: volta para o topo)
     /// os caminhos que um parâmetro de caminho pode ter (dados por quem usa)
     paths: []const []const u8 = &.{},
     /// o nome do primeiro botão de cima (a ação `open`): "Abrir…", ou outro que quem usa trata (ex.: "Padrão")
@@ -593,8 +595,15 @@ pub const Editor = struct {
             return;
         }
         const kind = graph.kindOf(node);
-        theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{kind.label}), rect.x + 14, rect.y + 12, 17, theme.colors.accent);
-        var y = rect.y + 42;
+        const library = graph.library;
+        const can_join = library.formula_kind.len > 0 and kind.formulas.len > 0 and graph.inputsOf(node).len > 0 and !std.mem.eql(u8, kind.id, library.formula_kind);
+        // os botões ficam fixos embaixo; o resto rola
+        const content: rl.Rectangle = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height - (if (can_join) @as(f32, 90) else 50) };
+        if (editor.inspector_node != node) editor.inspector_area.offset = 0;
+        editor.inspector_node = node;
+        const top = editor.inspector_area.begin(ui, content);
+        theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{kind.label}), rect.x + 14, top + 12, 17, theme.colors.accent);
+        var y = top + 42;
         if (kind.help.len > 0) {
             var help: [400]u8 = undefined;
             y += widgets.paragraph(ui.fonts.regular, widgets.format(&help, "{s}", .{kind.help}), rect.x + 14, y, rect.width - 28, 14, theme.colors.muted) + 12;
@@ -649,7 +658,7 @@ pub const Editor = struct {
                 },
                 .path => {
                     y += editor.textField(ui, field, node, index, value) + 8;
-                    y = editor.drawPathPicker(ui, .{ .x = field.x, .y = y, .width = field.width, .height = rect.y + rect.height - y - 10 }, node, definition.name);
+                    y = editor.drawPathPicker(ui, .{ .x = field.x, .y = y, .width = field.width, .height = @max(220, content.y + content.height - y - 10) }, node, definition.name);
                 },
                 else => {
                     y += editor.textField(ui, field, node, index, value) + 12;
@@ -664,11 +673,10 @@ pub const Editor = struct {
                 const formula = writer.buffered();
                 buffer[formula.len] = 0;
                 theme.text(ui.fonts.regular, "Conta deste bloco", rect.x + 14, y, 14, theme.colors.label);
-                _ = widgets.paragraph(ui.fonts.mono, buffer[0..formula.len], rect.x + 14, y + 20, rect.width - 28, 13, theme.colors.ink);
+                y += 20 + widgets.paragraph(ui.fonts.mono, buffer[0..formula.len], rect.x + 14, y + 20, rect.width - 28, 13, theme.colors.ink);
             }
         }
-        const library = graph.library;
-        const can_join = library.formula_kind.len > 0 and kind.formulas.len > 0 and graph.inputsOf(node).len > 0 and !std.mem.eql(u8, kind.id, library.formula_kind);
+        editor.inspector_area.end(ui, content, y + 10);
         if (can_join and dialogs.button(ui, .{ .x = rect.x + 14, .y = rect.y + rect.height - 80, .width = rect.width - 28, .height = 30 }, "Juntar a conta numa fórmula")) {
             if (graph.check() != null) {
                 editor.say("Ligue as entradas que faltam antes de juntar.", .{});

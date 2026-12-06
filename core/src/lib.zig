@@ -81,6 +81,7 @@ pub const optim = struct {
     pub const de = @import("optim/de.zig");
     pub const ga = @import("optim/ga.zig");
     pub const cmaes = @import("optim/cmaes.zig");
+    pub const maximize = @import("optim/maximize.zig");
     pub const expr = @import("optim/expr.zig");
     pub const types = @import("optim/types.zig");
     pub const localfit = @import("optim/localfit.zig");
