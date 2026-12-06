@@ -57,10 +57,11 @@ pub const FlowEditor = struct {
         };
         if (fault) |found| {
             var buffer: [200]u8 = undefined;
-            if (found == .unconnected or found == .mismatch or found == .unknown_input) flow_editor.editor.selected = switch (found) {
-                inline .unconnected, .mismatch, .unknown_input => |node| node,
-                else => unreachable,
-            };
+            switch (found) { // o bloco do problema fica marcado
+                .unconnected, .mismatch, .unknown_input, .no_variable, .split => |node| flow_editor.editor.selected = node,
+                .missing_in => |where| flow_editor.editor.selected = where.search,
+                else => {},
+            }
             _ = std.fmt.bufPrintZ(&flow_editor.editor.message, "{s}", .{found.describe(graph, &buffer)}) catch {};
             return false;
         }

@@ -372,8 +372,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:66`, `Node:79`, `Link:90`, `Problem:95`, `Graph:101`
-  fn `freeNames:552`
+  tipos `ParamDef:13`, `Kind:26`, `Library:68`, `Node:81`, `Link:92`, `Problem:97`, `Graph:103`
+  fn `freeNames:557`
 - `core/src/util/formula_reading.zig` — Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
   tipos `TokenKind:14`, `Token:17`, `Node:94`, `Fault:107`, `Reading:125`
   fn `tokenize:20`, `read:224`
@@ -716,8 +716,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Assignment:16`, `Point:19`, `Designed:61`
   fn `assign:36`, `assemble:73`, `point:128`
 - `aeroopt/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:242`
-  fn `fromProblem:116`, `check:274`, `toProblem:326`, `planeTags:393`, `writeSummary:413`
+  tipos `Fault:320`
+  fn `fromProblem:215`, `check:439`, `toProblem:504`, `planeTags:600`, `writeSummary:620`
 - `aeroopt/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
 - `aeroopt/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
@@ -737,8 +737,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
 - `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Gene:31`, `Method:42`, `Run:58`, `Graded:378`, `Reasons:475`
-  fn `prepare:128`, `execute:233`, `quantitiesOf:388`, `grade:409`, `assignments:455`, `assignmentsOf:460`, `reasonName:490`, `reasons:521`
+  tipos `Phase:34`, `Gene:48`, `Method:59`, `Run:75`, `Graded:516`, `Reasons:641`
+  fn `prepare:170`, `execute:335`, `quantitiesOf:526`, `grade:547`, `sameValues:609`, `assignments:618`, `assignmentsOf:623`, `reasonName:656`, `reasons:687`
 - `aeroopt/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
   tipos `Opened:258`
   fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:339`, `fromToml:609`, `fromTomlSeparated:614`
@@ -749,7 +749,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:122`
-  fn `bars:820`
+  fn `bars:823`
 - `aeroopt/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

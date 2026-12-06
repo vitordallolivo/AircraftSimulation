@@ -47,9 +47,11 @@ pub const Kind = struct {
     /// viram entrada (as funções, pi, e)
     inputs_from_text: bool = false,
     reserved: []const []const u8 = &.{},
-    /// entradas que crescem: com um nome aqui ("variável"), o bloco tem uma entrada para cada ligação mais uma livre
-    /// no fim ("variável 1", "variável 2"...). Basta uma ligada para o bloco estar completo
+    /// entradas que crescem: com um nome aqui ("variável"), o bloco tem, depois das entradas fixas (`inputs`), uma
+    /// entrada para cada ligação mais uma livre no fim ("variável 1", "variável 2"...). Basta uma ligada
     variadic: []const u8 = "",
+    /// as entradas fixas que podem ficar soltas (ex.: o ponto de partida de uma busca que é a primeira)
+    optional: []const []const u8 = &.{},
     /// a força da operação da fórmula, para pôr parênteses só onde precisa: 0 = desconhecida (a saída vai sempre entre
     /// parênteses), 1 comparação, 2 soma, 3 produto, 4 sinal, 5 potência, 255 = um nome ou uma chamada `f(...)` (o que
     /// entra nela já está separado pelos parênteses da chamada)
@@ -181,17 +183,19 @@ pub const Graph = struct {
     /// bloco fica com uma entrada livre no fim
     fn renumber(graph: *Graph, node: u32) Error!void {
         const kind = graph.kindOf(node);
+        const fixed = kind.inputs.len;
         var connected: usize = 0;
-        var port: usize = 0;
-        while (port < graph.links.items.len + 1) : (port += 1) {
+        var port: usize = fixed;
+        while (port < fixed + graph.links.items.len + 1) : (port += 1) {
             for (graph.links.items) |*link| if (link.to == node and link.to_port == port) {
-                link.to_port = @intCast(connected);
+                link.to_port = @intCast(fixed + connected);
                 connected += 1;
                 break;
             };
         }
-        const names = try graph.memory().alloc([]const u8, connected + 1);
-        for (names, 1..) |*name, number_of_port| name.* = try std.fmt.allocPrint(graph.memory(), "{s} {d}", .{ kind.variadic, number_of_port });
+        const names = try graph.memory().alloc([]const u8, fixed + connected + 1);
+        @memcpy(names[0..fixed], kind.inputs);
+        for (names[fixed..], 1..) |*name, number_of_port| name.* = try std.fmt.allocPrint(graph.memory(), "{s} {d}", .{ kind.variadic, number_of_port });
         graph.nodes.items[node].ports = names;
     }
 
@@ -237,7 +241,7 @@ pub const Graph = struct {
         if (from >= graph.nodes.items.len or to >= graph.nodes.items.len) return error.BadPort;
         const variadic = graph.kindOf(to).variadic.len > 0;
         // nas entradas que crescem, uma porta além das que existem vai para a livre (é como `load` religa)
-        const port: u8 = if (variadic) @intCast(@min(to_port, graph.inputsOf(to).len - 1)) else to_port;
+        const port: u8 = if (variadic and to_port >= graph.kindOf(to).inputs.len) @intCast(@min(to_port, graph.inputsOf(to).len - 1)) else to_port;
         if (from_port >= graph.kindOf(from).outputs.len or port >= graph.inputsOf(to).len) return error.BadPort;
         if (graph.reaches(to, from)) return error.Cycle;
         graph.disconnect(to, port);
@@ -284,9 +288,10 @@ pub const Graph = struct {
             const kind = &graph.library.kinds[node.kind];
             if (kind.optional_inputs) continue;
             const ports = graph.inputsOf(@intCast(index)).len;
-            // nas entradas que crescem, a última é a livre: basta uma ligada (a primeira)
-            const needed = if (kind.variadic.len > 0) @min(ports, 1) else ports;
+            // nas entradas que crescem, a última é a livre: basta uma ligada (a primeira delas)
+            const needed = if (kind.variadic.len > 0) @min(ports, kind.inputs.len + 1) else ports;
             for (0..needed) |port| {
+                if (port < kind.inputs.len and contains(kind.optional, kind.inputs[port])) continue;
                 if (graph.source(@intCast(index), @intCast(port)) == null) return .{ .node = @intCast(index), .port = @intCast(port), .what = .unconnected };
             }
         }
@@ -610,6 +615,7 @@ const test_library = Library{ .kinds = &.{
     .{ .id = "formula", .label = "Fórmula", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "texto", .label = "fórmula", .kind = .expression, .default = "a * b" }}, .formulas = &.{"{e:texto}"} },
     .{ .id = "nota", .label = "Nota", .inputs = &.{"a"}, .outputs = &.{} },
     .{ .id = "busca", .label = "Busca", .variadic = "variável", .outputs = &.{"candidatos"} },
+    .{ .id = "refino", .label = "Refino", .inputs = &.{"partida"}, .optional = &.{"partida"}, .variadic = "variável", .outputs = &.{"candidatos"} },
     .{ .id = "montar", .label = "Montar", .inputs = &.{"a"}, .provides = &.{"avião montado"} },
     .{ .id = "decolar", .label = "Decolar", .inputs = &.{"a"}, .requires = &.{ "avião montado", "asa", "controle" } },
 } };
@@ -763,4 +769,22 @@ test "os requisitos vêm dos blocos antes ou do contexto" {
     try std.testing.expectEqualStrings("controle", still[0]);
     try std.testing.expectEqual(takeoff, graph.firstMissing(&.{"asa"}).?.node);
     try std.testing.expect(graph.firstMissing(&.{ "asa", "controle" }) == null);
+}
+
+test "entradas fixas antes das que crescem, e a fixa opcional pode ficar solta" {
+    var graph = Graph.init(std.testing.allocator, &test_library);
+    defer graph.deinit();
+    const refine = try graph.add("refino", 300, 0);
+    try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(refine).len);
+    try std.testing.expectEqualStrings("partida", graph.inputsOf(refine)[0]);
+    const a = try graph.add("constante", 0, 0);
+    const b = try graph.add("constante", 0, 50);
+    try std.testing.expectEqual(Problem{ .node = refine, .port = 1, .what = .unconnected }, graph.check().?);
+    try graph.connect(a, 0, refine, 1);
+    try std.testing.expect(graph.check() == null); // a partida é opcional
+    try graph.connect(b, 0, refine, 0);
+    try std.testing.expectEqual(@as(usize, 3), graph.inputsOf(refine).len);
+    graph.disconnect(refine, 1);
+    try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(refine).len);
+    try std.testing.expectEqual(b, graph.source(refine, 0).?.from); // a fixa não se mexe
 }

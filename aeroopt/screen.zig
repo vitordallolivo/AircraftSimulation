@@ -254,7 +254,7 @@ pub const Screen = struct {
         }
         panel.running = true;
         panel.progress = 0;
-        _ = widgets.format(&panel.message, "rodando: {d} variáveis, {d} aviões por geração, {d} gerações", .{ run.gene_count, run.population, run.generations });
+        _ = widgets.format(&panel.message, "rodando: {d} variáveis, {d} aviões por geração, {d} gerações", .{ run.gene_count, run.population, run.totalGenerations() });
         _ = screen.job.start(run_mod.execute, .{ run, ui_kit.system.io() });
     }
 
@@ -422,6 +422,7 @@ pub const Screen = struct {
         for (0..count) |i| {
             columns.index[i] = @floatFromInt(i + 1);
             const nota = run.nota[i];
+            if (i > 0 and run.phase_of[i] != run.phase_of[i - 1]) best = -std.math.inf(f64); // outra Busca do pipeline: outra nota
             if (!std.math.isNan(run.score[i]) and run.score[i] > best) {
                 best = run.score[i];
                 columns.path[columns.path_count] = i;
@@ -447,12 +448,14 @@ pub const Screen = struct {
         };
         std.mem.sort(usize, columns.order[0..listed], run, struct {
             fn better(r: *const run_mod.Run, a: usize, b: usize) bool {
+                // com o pipeline, a última Busca vem primeiro (as notas de Buscas diferentes não se comparam)
+                if (r.phase_of[a] != r.phase_of[b]) return r.phase_of[a] > r.phase_of[b];
                 return r.score[a] > r.score[b] or (r.score[a] == r.score[b] and a < b);
             }
         }.better);
         var unique: usize = 0;
         for (columns.order[0..listed]) |i| {
-            const repeated = unique > 0 and std.mem.eql(f64, run.values[columns.order[unique - 1]][0..run.gene_count], run.values[i][0..run.gene_count]);
+            const repeated = unique > 0 and run_mod.sameValues(run.values[columns.order[unique - 1]][0..run.gene_count], run.values[i][0..run.gene_count]);
             if (repeated) continue;
             columns.order[unique] = i;
             unique += 1;

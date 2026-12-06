@@ -26,6 +26,23 @@ pub const max_generations = 256;
 pub const why_length = 240;
 /// o maior número de motivos diferentes que o gráfico "Por que não fecha" conta
 pub const max_reasons = 12;
+/// quantas buscas em sequência (pipeline) uma rodada pode ter
+pub const max_phases = 4;
+
+/// uma busca do pipeline: o método, quais genes ela muda (os outros ficam no melhor avião da busca de antes; na
+/// primeira, no valor do avião), as faixas, a nota e a penalidade dela
+pub const Phase = struct {
+    method: Method = .genetic,
+    population: usize = 16,
+    generations: usize = 8,
+    seed: i32 = 1,
+    active: [max_genes]bool = @splat(false),
+    lower: [max_genes]f64 = @splat(0),
+    upper: [max_genes]f64 = @splat(1),
+    scoring: scoring_mod.Scoring = .{},
+    penalty: f64 = 10,
+    constraints: bool = true, // as restrições do problema valem nesta busca
+};
 
 /// uma variável livre do problema como gene da busca
 pub const Gene = struct {
@@ -68,6 +85,17 @@ pub const Run = struct {
     method: Method = .genetic,
     workers: usize = 4,
     scoring: scoring_mod.Scoring = .{},
+    /// a primeira busca é a dos campos de cima (a tela pode mudar as gerações); as outras (o pipeline) vêm daqui
+    phases: [max_phases]Phase = @splat(.{}),
+    phase_count: usize = 1,
+    base_constrained: Value = .null, // o projeto com as restrições do problema
+    base_plain: Value = .null, // o projeto só com as restrições dele
+    // a busca em andamento: os genes que ela muda e os valores dos outros
+    active: [max_genes]usize = undefined,
+    active_count: usize = 0,
+    fixed: [max_genes]f64 = @splat(std.math.nan(f64)),
+    generation_offset: usize = 0,
+    current_phase: u8 = 0,
 
     // ---- escrito pela rodada; a tela lê até `evaluated`
     values: [max_evaluations][max_genes]f64 = undefined, // o valor de cada gene (lista: o índice da opção)
@@ -79,6 +107,7 @@ pub const Run = struct {
     ok: [max_evaluations]bool = undefined, // fecha e faz um voo válido
     nota: [max_evaluations]f64 = undefined, // a nota do regulamento, sem penalidade
     generation_of: [max_evaluations]u32 = undefined,
+    phase_of: [max_evaluations]u8 = undefined, // em qual busca do pipeline o avião foi avaliado
     why: [max_evaluations][why_length]u8 = undefined,
     why_len: [max_evaluations]u8 = undefined,
     slots: [max_evaluations][core.optim.types.max_slots]f64 = undefined, // as vagas da pontuação (entradas, fatores, condições)
@@ -91,13 +120,25 @@ pub const Run = struct {
 
     /// quantas avaliações a rodada vai fazer
     pub fn total(run: *const Run) usize {
-        return @min(run.population * run.generations, max_evaluations);
+        var sum = run.population * run.generations;
+        for (run.phases[1..run.phase_count]) |phase| sum += phase.population * phase.generations;
+        return @min(sum, max_evaluations);
+    }
+
+    /// quantas gerações a rodada vai ter, somando as buscas
+    pub fn totalGenerations(run: *const Run) usize {
+        var sum = run.generations;
+        for (run.phases[1..run.phase_count]) |phase| sum += phase.generations;
+        return @min(sum, max_generations);
     }
 
     /// o índice do melhor avião até `count` (nulo sem nenhum)
     pub fn best(run: *const Run, count: usize) ?usize {
         var found: ?usize = null;
+        // com o pipeline, o melhor é o da última busca que já rodou (as notas de buscas diferentes não se comparam)
+        const last_phase = if (count > 0) run.phase_of[count - 1] else 0;
         for (0..count) |i| {
+            if (run.phase_of[i] != last_phase) continue;
             if (std.math.isNan(run.score[i])) continue;
             if (found == null or run.score[i] > run.score[found.?]) found = i;
         }
@@ -113,6 +154,7 @@ pub const Run = struct {
     pub fn valueText(run: *const Run, buffer: []u8, i: usize, j: usize) []const u8 {
         const gene = run.genes[j];
         const value = run.values[i][j];
+        if (std.math.isNan(value)) return "—"; // a busca desta linha não mexe neste gene e ele ficou no valor do avião
         return switch (gene.kind) {
             .list => if (gene.options.len > 0) gene.options[@min(@as(usize, @intFromFloat(value)), gene.options.len - 1)] else "—",
             .integer => std.fmt.bufPrint(buffer, "{d:.0}", .{@round(value)}) catch "",
@@ -129,11 +171,13 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     _ = run.arena.reset(.free_all);
     const memory = run.arena.allocator();
     const root = project_root orelse return error.NoProject;
-    run.base = try design.stages.clone(memory, root); // a rodada não depende do projeto aberto na tela
+    run.base_plain = try design.stages.clone(memory, root); // a rodada não depende do projeto aberto na tela
+    run.base_constrained = try design.stages.clone(memory, root);
+    try writeConstraints(memory, &run.base_constrained, problem.constraints);
     // sem o bloco Restrições no fluxo (`etapas.restrições` falso), valem só as do projeto
     const stage_params = if (problem.param("etapas")) |value| value else Value.null;
     const own_constraints = !(stage_params == .object and if (stage_params.object.get("restrições")) |flag| flag == .bool and !flag.bool else false);
-    if (own_constraints) try writeConstraints(memory, &run.base, problem.constraints);
+    run.base = if (own_constraints) run.base_constrained else run.base_plain;
     run.scoring = scoring_mod.load(memory, io, problem.scoring) catch |failure| switch (failure) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
@@ -172,11 +216,68 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     if (run.method == .differential) run.population = @max(run.population, 4);
     run.seed = @intCast(std.math.clamp(integer(problem.solver, "seed", 1), 0, std.math.maxInt(i32)));
     run.penalty = number(problem.solver, "penalty", 10);
+    // a primeira busca muda todos os genes livres do problema; as do pipeline (`params.fases`) acrescentam os delas
+    run.phase_count = 1;
+    run.phases[0] = .{ .constraints = own_constraints };
+    for (0..run.gene_count) |j| {
+        run.phases[0].active[j] = true;
+        run.phases[0].lower[j] = run.genes[j].lower;
+        run.phases[0].upper[j] = run.genes[j].upper;
+    }
+    if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {
+        if (run.phase_count == max_phases or item != .object) break;
+        try preparePhase(run, memory, io, item, lists);
+    };
     run.workers = std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
     run.evaluated.store(0, .release);
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);
     run.failed[0] = 0;
+}
+
+/// uma busca do pipeline a partir do `params.fases` do problema (o fluxo em blocos escreve)
+fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, lists: anytype) PrepareError!void {
+    var phase: Phase = .{
+        .method = Method.fromKey(textOf(item, "método", "gerações")),
+        .population = std.math.clamp(integer(item, "população", 16), 4, genetic.max_pop),
+        .generations = std.math.clamp(integer(item, "gerações", 8), 1, max_generations),
+        .seed = @intCast(std.math.clamp(integer(item, "semente", 1), 0, std.math.maxInt(i32))),
+        .penalty = number(item, "penalidade", 10),
+        .constraints = if (item.object.get("restrições")) |flag| flag != .bool or flag.bool else true,
+    };
+    if (phase.method != .genetic) phase.population = @min(phase.population, @min(cmaes.max_lambda, differential.max_np));
+    phase.scoring = scoring_mod.load(memory, io, textOf(item, "pontuação", "MTOW")) catch |failure| switch (failure) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.NoScoring,
+    };
+    const variables = item.object.get("variáveis") orelse return;
+    if (variables != .array) return;
+    for (variables.array.items) |entry| {
+        if (entry != .object) continue;
+        const key = textOf(entry, "chave", "");
+        const input = inputs.find(key) orelse continue;
+        const index = for (run.genes[0..run.gene_count], 0..) |gene, j| {
+            if (std.mem.eql(u8, gene.key, key)) break j;
+        } else blk: {
+            if (run.gene_count == max_genes) return error.TooManyVariables;
+            var options: []const []const u8 = &.{};
+            if (input.kind == .list) {
+                const listed = try lists.optionsOf(memory, key);
+                const copies = try memory.alloc([]const u8, listed.len);
+                for (listed, copies) |name, *copy| copy.* = try memory.dupe(u8, name);
+                options = copies;
+                if (options.len == 0) return error.EmptyList;
+            }
+            run.genes[run.gene_count] = .{ .key = try memory.dupe(u8, key), .label = input.label, .unit = input.unit, .kind = input.kind, .lower = input.lower, .upper = input.upper, .options = options };
+            run.gene_count += 1;
+            break :blk run.gene_count - 1;
+        };
+        phase.active[index] = true;
+        phase.lower[index] = number(entry, "mínimo", input.lower);
+        phase.upper[index] = @max(number(entry, "máximo", input.upper), phase.lower[index]);
+    }
+    run.phases[run.phase_count] = phase;
+    run.phase_count += 1;
 }
 
 /// as restrições do problema no lugar das do projeto (o avaliador confere as do projeto)
@@ -220,8 +321,9 @@ fn number(object: Value, name: []const u8, default: f64) f64 {
 
 /// a configuração do algoritmo genético para os genes da rodada
 fn geneticConfig(run: *const Run, generation: usize) genetic.GaCfg {
-    var config: genetic.GaCfg = .{ .n_genes = @intCast(run.gene_count), .pop = @intCast(run.population), .elite = 2, .seed = run.seed, .generation = @intCast(generation) };
-    for (run.genes[0..run.gene_count], 0..) |gene, j| {
+    var config: genetic.GaCfg = .{ .n_genes = @intCast(run.active_count), .pop = @intCast(run.population), .elite = 2, .seed = run.seed, .generation = @intCast(generation) };
+    for (run.active[0..run.active_count], 0..) |gene_index, j| {
+        const gene = run.genes[gene_index];
         config.card[j] = if (gene.kind == .list) @intCast(gene.options.len) else 0;
         config.lo[j] = gene.lower;
         config.hi[j] = gene.upper;
@@ -231,11 +333,73 @@ fn geneticConfig(run: *const Run, generation: usize) genetic.GaCfg {
 
 /// a rodada inteira (chamar fora do laço da tela, por `ui.jobs`), com o método escolhido
 pub fn execute(run: *Run, io: std.Io) void {
-    switch (run.method) {
-        .genetic => executeGenetic(run, io),
-        .cma_es => executeCmaEs(run, io),
-        .differential => executeDifferential(run, io),
+    // a primeira busca é a dos campos (a tela pode ter mudado as gerações antes de começar)
+    run.phases[0].method = run.method;
+    run.phases[0].population = run.population;
+    run.phases[0].generations = run.generations;
+    run.phases[0].seed = run.seed;
+    run.phases[0].scoring = run.scoring;
+    run.phases[0].penalty = run.penalty;
+    run.generation_offset = 0;
+    run.fixed = @splat(std.math.nan(f64)); // a primeira busca: os genes que ela não muda ficam no valor do avião
+    for (run.phases[0..run.phase_count], 0..) |phase, k| {
+        if (run.stop.load(.acquire)) break;
+        if (k > 0) {
+            // as outras buscas partem do melhor avião da busca de antes
+            const done = run.evaluated.load(.acquire);
+            const best_before = run.best(done) orelse break;
+            @memcpy(run.fixed[0..run.gene_count], run.values[best_before][0..run.gene_count]);
+            run.generation_offset = run.generations_done.load(.acquire);
+        }
+        if (run.generation_offset + phase.generations > max_generations) break;
+        run.current_phase = @intCast(k);
+        run.method = phase.method;
+        run.population = phase.population;
+        run.generations = phase.generations;
+        run.seed = phase.seed;
+        run.scoring = phase.scoring;
+        run.penalty = phase.penalty;
+        run.base = if (phase.constraints) run.base_constrained else run.base_plain;
+        run.active_count = 0;
+        for (0..run.gene_count) |j| if (phase.active[j]) {
+            run.active[run.active_count] = j;
+            run.active_count += 1;
+            run.genes[j].lower = phase.lower[j];
+            run.genes[j].upper = phase.upper[j];
+        };
+        if (run.active_count == 0) continue;
+        switch (run.method) {
+            .genetic => executeGenetic(run, io),
+            .cma_es => executeCmaEs(run, io),
+            .differential => executeDifferential(run, io),
+        }
     }
+}
+
+/// a linha de valores de um candidato: os genes da busca vêm de `active_values`, os outros de `fixed`
+fn writeRow(run: *Run, i: usize, active_values: []const f64, generation: usize) void {
+    @memcpy(run.values[i][0..run.gene_count], run.fixed[0..run.gene_count]);
+    for (run.active[0..run.active_count], 0..) |gene_index, j| run.values[i][gene_index] = active_values[j];
+    run.generation_of[i] = @intCast(run.generation_offset + generation);
+    run.phase_of[i] = run.current_phase;
+}
+
+/// anota a melhor e a média da geração (na contagem da rodada inteira)
+fn recordGeneration(run: *Run, generation: usize, first: usize, count: usize, fitness: []f64, best_so_far: *f64) void {
+    var sum: f64 = 0;
+    var counted: f64 = 0;
+    for (0..count) |k| {
+        const score = run.score[first + k];
+        fitness[k] = score;
+        if (std.math.isNan(score)) continue;
+        best_so_far.* = @max(best_so_far.*, score);
+        sum += score;
+        counted += 1;
+    }
+    const global = run.generation_offset + generation;
+    run.generation_best[global] = best_so_far.*;
+    run.generation_mean[global] = if (counted > 0) sum / counted else std.math.nan(f64);
+    run.generations_done.store(global + 1, .release);
 }
 
 /// o valor do gene `j` a partir do ponto normalizado em [0, 1] (lista: o índice da opção; inteira: arredondada)
@@ -252,28 +416,17 @@ fn denormalize(run: *const Run, j: usize, unit: f64) f64 {
 /// avalia uma geração de pontos normalizados (`points`: `count` × genes) e devolve as notas em `fitness`; falso
 /// quando a rodada parou ou não cabe mais
 fn evaluateNormalized(run: *Run, io: std.Io, generation: usize, points: []const f64, count: usize, fitness: []f64, best_so_far: *f64) bool {
-    const gene_count = run.gene_count;
+    const dims = run.active_count;
     const first = run.evaluated.load(.acquire);
     if (first + count > max_evaluations or run.stop.load(.acquire)) return false;
     for (0..count) |k| {
-        for (0..gene_count) |j| run.values[first + k][j] = denormalize(run, j, points[k * gene_count + j]);
-        run.generation_of[first + k] = @intCast(generation);
+        var row: [max_genes]f64 = undefined;
+        for (run.active[0..dims], 0..) |gene_index, j| row[j] = denormalize(run, gene_index, points[k * dims + j]);
+        writeRow(run, first + k, row[0..dims], generation);
     }
     evaluateBatch(run, io, first, count);
     if (run.evaluated.load(.acquire) < first + count) return false;
-    var sum: f64 = 0;
-    var counted: f64 = 0;
-    for (0..count) |k| {
-        const score = run.score[first + k];
-        fitness[k] = score;
-        if (std.math.isNan(score)) continue;
-        best_so_far.* = @max(best_so_far.*, score);
-        sum += score;
-        counted += 1;
-    }
-    run.generation_best[generation] = best_so_far.*;
-    run.generation_mean[generation] = if (counted > 0) sum / counted else std.math.nan(f64);
-    run.generations_done.store(generation + 1, .release);
+    recordGeneration(run, generation, first, count, fitness, best_so_far);
     return true;
 }
 
@@ -282,22 +435,22 @@ fn executeCmaEs(run: *Run, io: std.Io) void {
     const state = std.heap.page_allocator.create(cmaes.CmaState) catch return;
     defer std.heap.page_allocator.destroy(state);
     const middle: [max_genes]f64 = @splat(0.5);
-    cmaes.init(state, run.gene_count, middle[0..run.gene_count], 0.3, @intCast(run.population), run.seed);
+    cmaes.init(state, run.active_count, middle[0..run.active_count], 0.3, @intCast(run.population), run.seed);
     const count: usize = @intCast(state.lambda);
     var points: [cmaes.max_lambda * max_genes]f64 = undefined;
     var fitness: [cmaes.max_lambda]f64 = undefined;
     var best_so_far = -std.math.inf(f64);
     for (0..run.generations) |generation| {
-        cmaes.ask(state, points[0 .. count * run.gene_count]);
-        if (!evaluateNormalized(run, io, generation, points[0 .. count * run.gene_count], count, fitness[0..count], &best_so_far)) break;
-        cmaes.tell(state, points[0 .. count * run.gene_count], fitness[0..count]);
+        cmaes.ask(state, points[0 .. count * run.active_count]);
+        if (!evaluateNormalized(run, io, generation, points[0 .. count * run.active_count], count, fitness[0..count], &best_so_far)) break;
+        cmaes.tell(state, points[0 .. count * run.active_count], fitness[0..count]);
     }
 }
 
 /// a evolução diferencial do núcleo: a primeira geração é sorteada; depois, cada avião ganha um teste feito com a
 /// diferença entre outros dois, e o teste só fica se for pelo menos tão bom
 fn executeDifferential(run: *Run, io: std.Io) void {
-    const gene_count = run.gene_count;
+    const gene_count = run.active_count;
     const count = run.population;
     const seed: u64 = @intCast(run.seed);
     var population: [differential.max_np * max_genes]f64 = undefined;
@@ -320,7 +473,7 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     var genes: [genetic.max_pop * max_genes]f64 = undefined;
     var children: [genetic.max_pop * max_genes]f64 = undefined;
     var fitness: [genetic.max_pop]f64 = undefined;
-    const gene_count = run.gene_count;
+    const gene_count = run.active_count;
     const population = run.population;
     var config = geneticConfig(run, 0);
     genetic.init(&config, genes[0 .. population * gene_count]);
@@ -328,26 +481,11 @@ fn executeGenetic(run: *Run, io: std.Io) void {
     for (0..run.generations) |generation| {
         const first = run.evaluated.load(.acquire);
         if (first + population > max_evaluations or run.stop.load(.acquire)) break;
-        for (0..population) |k| {
-            @memcpy(run.values[first + k][0..gene_count], genes[k * gene_count .. (k + 1) * gene_count]);
-            run.generation_of[first + k] = @intCast(generation);
-        }
+        for (0..population) |k| writeRow(run, first + k, genes[k * gene_count .. (k + 1) * gene_count], generation);
         evaluateBatch(run, io, first, population);
         const done = run.evaluated.load(.acquire);
         if (done < first + population) break; // parou no meio da geração
-        var sum: f64 = 0;
-        var counted: f64 = 0;
-        for (0..population) |k| {
-            const score = run.score[first + k];
-            fitness[k] = score;
-            if (std.math.isNan(score)) continue;
-            best_so_far = @max(best_so_far, score);
-            sum += score;
-            counted += 1;
-        }
-        run.generation_best[generation] = best_so_far;
-        run.generation_mean[generation] = if (counted > 0) sum / counted else std.math.nan(f64);
-        run.generations_done.store(generation + 1, .release);
+        recordGeneration(run, generation, first, population, &fitness, &best_so_far);
         config = geneticConfig(run, generation + 1);
         genetic.next(&config, genes[0 .. population * gene_count], fitness[0..population], children[0 .. population * gene_count]);
         @memcpy(genes[0 .. population * gene_count], children[0 .. population * gene_count]);
@@ -358,18 +496,18 @@ fn executeGenetic(run: *Run, io: std.Io) void {
 fn evaluateBatch(run: *Run, io: std.Io, first: usize, count: usize) void {
     var next = std.atomic.Value(usize).init(first);
     const Worker = struct {
-        fn work(owner: *Run, worker_io: std.Io, cursor: *std.atomic.Value(usize), end: usize) void {
+        fn work(owner: *Run, worker_io: std.Io, cursor: *std.atomic.Value(usize), end: usize, cursor_start: usize) void {
             while (!owner.stop.load(.acquire)) {
                 const i = cursor.fetchAdd(1, .monotonic);
                 if (i >= end) return;
-                evaluateOne(owner, worker_io, i);
+                evaluateOne(owner, worker_io, i, cursor_start);
             }
         }
     };
     var threads: [16]?std.Thread = @splat(null);
     const extra = @min(run.workers, count) -| 1;
-    for (threads[0..extra]) |*thread| thread.* = std.Thread.spawn(.{}, Worker.work, .{ run, io, &next, first + count }) catch null;
-    Worker.work(run, io, &next, first + count);
+    for (threads[0..extra]) |*thread| thread.* = std.Thread.spawn(.{}, Worker.work, .{ run, io, &next, first + count, first }) catch null;
+    Worker.work(run, io, &next, first + count, first);
     for (threads[0..extra]) |thread| if (thread) |started| started.join();
     if (!run.stop.load(.acquire)) run.evaluated.store(first + count, .release);
 }
@@ -433,7 +571,23 @@ pub fn grade(run: *const Run, io: std.Io, values: []const f64, memory: std.mem.A
 }
 
 /// avalia o candidato `i` (os valores já estão em `run.values[i]`)
-fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
+fn evaluateOne(run: *Run, io: std.Io, i: usize, batch_first: usize) void {
+    // o mesmo avião na mesma busca já foi avaliado antes desta geração: copia (o pipeline repete o melhor de antes)
+    for (0..batch_first) |j| {
+        if (run.phase_of[j] != run.phase_of[i]) continue;
+        if (!sameValues(run.values[j][0..run.gene_count], run.values[i][0..run.gene_count])) continue;
+        run.mtow[i] = run.mtow[j];
+        run.empty[i] = run.empty[j];
+        run.span[i] = run.span[j];
+        run.battery[i] = run.battery[j];
+        run.nota[i] = run.nota[j];
+        run.ok[i] = run.ok[j];
+        run.score[i] = run.score[j];
+        run.why[i] = run.why[j];
+        run.why_len[i] = run.why_len[j];
+        run.slots[i] = run.slots[j];
+        return;
+    }
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const graded = grade(run, io, run.values[i][0..run.gene_count], scratch.allocator());
@@ -451,6 +605,15 @@ fn evaluateOne(run: *Run, io: std.Io, i: usize) void {
     run.slots[i] = graded.slots;
 }
 
+/// os mesmos valores (NaN igual a NaN: o gene que fica no valor do avião)
+pub fn sameValues(first: []const f64, second: []const f64) bool {
+    for (first, second) |a, b| {
+        if (std.math.isNan(a) and std.math.isNan(b)) continue;
+        if (a != b) return false;
+    }
+    return true;
+}
+
 /// os valores do candidato `i` como o avaliador lê (`out` tem `max_genes` lugares)
 pub fn assignments(run: *const Run, i: usize, out: *[max_genes]evaluate.Assignment) []evaluate.Assignment {
     return assignmentsOf(run, run.values[i][0..run.gene_count], out);
@@ -458,14 +621,17 @@ pub fn assignments(run: *const Run, i: usize, out: *[max_genes]evaluate.Assignme
 
 /// os valores `values` dos genes como o avaliador lê
 pub fn assignmentsOf(run: *const Run, values: []const f64, out: *[max_genes]evaluate.Assignment) []evaluate.Assignment {
+    var count: usize = 0;
     for (run.genes[0..run.gene_count], 0..) |gene, j| {
         const value = values[j];
-        out[j] = .{ .key = gene.key, .value = switch (gene.kind) {
+        if (std.math.isNan(value)) continue; // gene que esta busca não muda: fica o valor do avião
+        out[count] = .{ .key = gene.key, .value = switch (gene.kind) {
             .list => .{ .string = gene.options[@min(@as(usize, @intFromFloat(@max(value, 0))), gene.options.len - 1)] },
             .continuous, .integer => .{ .float = value },
         } };
+        count += 1;
     }
-    return out[0..run.gene_count];
+    return out[0..count];
 }
 
 /// o tamanho do nome de um motivo
@@ -613,4 +779,52 @@ test "uma rodada curta sobre o projeto de exemplo" {
         try std.testing.expect(run.values[i][0] >= 1.8 and run.values[i][0] <= 2.4);
         try std.testing.expect(run.values[i][1] >= 0.5 and run.values[i][1] <= 0.9);
     }
+}
+
+test "duas buscas em sequência: a segunda parte do melhor da primeira" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"fases":[{"método":"de","população":4,"gerações":2,"semente":3,"pontuação":"MTOW","penalidade":5,
+        \\  "variáveis":[{"chave":"wing.taper","mínimo":0.5,"máximo":0.9}]}]}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    run.population = 4;
+    run.generations = 2;
+    try std.testing.expectEqual(@as(usize, 2), run.phase_count);
+    try std.testing.expectEqual(@as(usize, 2), run.gene_count);
+    try std.testing.expectEqual(@as(usize, 16), run.total());
+    execute(run, io);
+    try std.testing.expectEqual(@as(usize, 16), run.evaluated.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 4), run.generations_done.load(.acquire));
+    // a primeira não mexe no afilamento; a segunda fica com a envergadura do melhor da primeira
+    var first_best: ?usize = null;
+    for (0..8) |i| {
+        try std.testing.expectEqual(@as(u8, 0), run.phase_of[i]);
+        try std.testing.expect(std.math.isNan(run.values[i][1]));
+        if (!std.math.isNan(run.score[i]) and (first_best == null or run.score[i] > run.score[first_best.?])) first_best = i;
+    }
+    for (8..16) |i| {
+        try std.testing.expectEqual(@as(u8, 1), run.phase_of[i]);
+        try std.testing.expectEqual(run.values[first_best.?][0], run.values[i][0]);
+        try std.testing.expect(run.values[i][1] >= 0.5 and run.values[i][1] <= 0.9);
+    }
+    // o melhor da rodada é da última busca
+    try std.testing.expect(run.best(16).? >= 8);
+    var buffer: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("—", run.valueText(&buffer, 0, 1));
 }

@@ -4,6 +4,9 @@
 //! tirar uma variável a deixa no valor do avião. Assim dá para montar uma rodada mais simples (só a asa, sem
 //! restrições, outro método de busca) vendo o que roda.
 //!
+//! Várias Buscas formam um pipeline: ligar a Maior nota de uma na partida de outra faz a segunda começar do melhor
+//! avião da primeira, mexendo só nas variáveis dela, com a nota, a penalidade e as restrições do próprio ramo.
+//!
 //! O fluxo não guarda nada à parte: ele é feito a partir do problema (`fromProblem`) e escrito de volta nele
 //! (`toProblem`): variáveis, `params.etapas`, a pontuação e o `solver`. O desenho (onde cada bloco está) vai junto,
 //! em `params.fluxo`, só para abrir igual da próxima vez.
@@ -48,7 +51,7 @@ const kinds = [_]blocks.Kind{
         .{ .name = "minimo", .label = "mínimo", .default = "1" },
         .{ .name = "maximo", .label = "máximo", .default = "3" },
     } },
-    .{ .id = "busca", .label = "Busca", .group = "Busca", .variadic = "variável", .outputs = &.{"candidatos"}, .help = "Escolhe os valores das variáveis ligadas, geração por geração, e manda cada avião para a avaliação.", .params = &.{
+    .{ .id = "busca", .label = "Busca", .group = "Busca", .inputs = &.{"partida"}, .optional = &.{"partida"}, .variadic = "variável", .outputs = &.{"candidatos"}, .help = "Escolhe os valores das variáveis ligadas, geração por geração, e manda cada avião para a avaliação. Com a partida solta, começa do avião do projeto; ligada na Maior nota de outra Busca, começa do melhor avião dela e mexe só nas variáveis que estão ligadas aqui (um pipeline).", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.configuration_methods), .default = summary.configuration_methods[0].label },
         .{ .name = "populacao", .label = "aviões por geração", .default = "16" },
         .{ .name = "geracoes", .label = "gerações", .default = "8" },
@@ -111,111 +114,183 @@ fn parsed(text: []const u8, default: f64) f64 {
     return if (std.math.isFinite(value)) value else default;
 }
 
-/// o fluxo de um problema: as variáveis livres, a busca, as etapas ligadas, a nota e o que vem depois. Os blocos
-/// vão para onde estavam em `params.fluxo` (o mesmo tipo e, nas variáveis, a mesma entrada)
+/// a seed do solver (1 sem nenhuma)
+fn solverNumber(problem: *const Problem, key: []const u8, default: f64) f64 {
+    if (problem.solver != .object) return default;
+    return switch (problem.solver.object.get(key) orelse return default) {
+        .integer => |x| @floatFromInt(x),
+        .float => |x| x,
+        else => default,
+    };
+}
+
+/// o que um ramo da avaliação tem, para `fromProblem` montar
+const BranchSettings = struct {
+    method: []const u8,
+    population: f64,
+    generations: f64,
+    seed: f64,
+    constraints: bool,
+    scoring: []const u8,
+    penalty: f64,
+};
+
+/// desenha uma Busca com as suas variáveis e o ramo dela (montar → [etapas] → [restrições] → nota → [penalidade] →
+/// maior nota) a partir de `top`; devolve a Maior nota e onde o próximo ramo pode começar
+fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, with_stages: bool, partida: ?u32, top: f32) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
+    var buffer: [64]u8 = undefined;
+    const stages = summary.section_of(problem, "etapas");
+    const column: f32 = 240;
+    const search = try graph.add("busca", column, top);
+    try graph.setParam(search, "metodo", summary.methodLabel(&summary.configuration_methods, branch.method));
+    try graph.setParam(search, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{branch.population}));
+    try graph.setParam(search, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{branch.generations}));
+    try graph.setParam(search, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{branch.seed}));
+    if (partida) |from| try graph.connect(from, 0, search, 0);
+    var row: f32 = top;
+    for (variables) |variable| {
+        const node = try graph.add("variavel", 0, row);
+        try graph.setParam(node, "entrada", variable.key);
+        try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.lower}));
+        try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.upper}));
+        try graph.connect(node, 0, search, 255); // além das que existem: a entrada livre
+        row += 80;
+    }
+
+    var previous = try graph.add("montar", 2 * column, top);
+    try graph.connect(search, 0, previous, 0);
+    var x: f32 = 3 * column;
+    var y: f32 = top;
+    const Chain = struct {
+        fn next(chain_graph: *blocks.Graph, from: u32, id: []const u8, at_x: *f32, at_y: *f32) blocks.Error!u32 {
+            const node = try chain_graph.add(id, at_x.*, at_y.*);
+            try chain_graph.connect(from, 0, node, 0);
+            at_x.* += column;
+            if (at_x.* > 3 * column) { // a corrente desce uma linha para caber na tela (ao lado da Busca)
+                at_x.* = 2 * column;
+                at_y.* += 150;
+            }
+            return node;
+        }
+    };
+    if (with_stages) {
+        const fly = summary.text(stages, "voa", "buscar");
+        if (!std.mem.eql(u8, fly, "desligada")) {
+            previous = try Chain.next(graph, previous, "voa", &x, &y);
+            try graph.setParam(previous, "metodo", summary.methodLabel(&fly_choices, fly));
+        }
+        const surfaces = summary.text(stages, "superfícies", "coordenadas");
+        if (!std.mem.eql(u8, surfaces, "desligada")) {
+            previous = try Chain.next(graph, previous, "superficies", &x, &y);
+            try graph.setParam(previous, "metodo", summary.methodLabel(&summary.surface_methods, surfaces));
+            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "avaliações", 12)}));
+        }
+        const takeoff = summary.text(stages, "decolagem", "6gdl");
+        if (!std.mem.eql(u8, takeoff, "desligada")) {
+            previous = try Chain.next(graph, previous, "decolagem", &x, &y);
+            try graph.setParam(previous, "metodo", summary.methodLabel(&summary.takeoff_methods, takeoff));
+        }
+    }
+    if (branch.constraints) previous = try Chain.next(graph, previous, "restricoes", &x, &y);
+    previous = try Chain.next(graph, previous, "nota", &x, &y);
+    const bundled = for (summary.scoring_choices[0 .. summary.scoring_choices.len - 1]) |choice| {
+        if (std.ascii.eqlIgnoreCase(choice.key, branch.scoring)) break choice.label;
+    } else null;
+    try graph.setParam(previous, "pontuacao", bundled orelse summary.scoring_choices[summary.scoring_choices.len - 1].label);
+    if (bundled == null) try graph.setParam(previous, "arquivo", branch.scoring);
+    if (branch.penalty > 0) {
+        previous = try Chain.next(graph, previous, "penalidade", &x, &y);
+        try graph.setParam(previous, "por_motivo", try std.fmt.bufPrint(&buffer, "{d}", .{branch.penalty}));
+    }
+    previous = try Chain.next(graph, previous, "objetivo", &x, &y);
+    return .{ .best = previous, .bottom = @max(row, y + 150) };
+}
+
+/// uma variável de uma busca do pipeline (`params.fases[k].variáveis`)
+const PhaseVariable = struct { key: []const u8, lower: f64, upper: f64 };
+
+/// o fluxo de um problema: as variáveis livres, a busca, as etapas ligadas, a nota e o que vem depois; com
+/// `params.fases`, as outras Buscas do pipeline, cada uma ligada na Maior nota da de antes. Os blocos vão para onde
+/// estavam em `params.fluxo` (o mesmo tipo, o mesmo ramo e, nas variáveis, a mesma entrada)
 pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Error || error{NoSpaceLeft})!blocks.Graph {
     var graph = blocks.Graph.init(gpa, &library);
     errdefer graph.deinit();
     var buffer: [64]u8 = undefined;
     const stages = summary.section_of(problem, "etapas");
     const sensitivity = summary.section_of(problem, "sensibilidade");
-    const column: f32 = 240;
 
-    // a busca e as variáveis à esquerda dela
-    const search = try graph.add("busca", column, 0);
-    try graph.setParam(search, "metodo", summary.methodLabel(&summary.configuration_methods, summary.text(stages, "configurações", "gerações")));
-    try graph.setParam(search, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "população", 16)}));
-    try graph.setParam(search, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "gerações", 8)}));
-    const seed: f64 = if (problem.solver == .object) if (problem.solver.object.get("seed")) |value| switch (value) {
-        .integer => |x| @floatFromInt(x),
-        .float => |x| x,
-        else => 1,
-    } else 1 else 1;
-    try graph.setParam(search, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{seed}));
-    var row: f32 = 0;
-    for (problem.variables) |variable| {
-        if (!variable.free) continue;
-        const node = try graph.add("variavel", 0, row);
-        try graph.setParam(node, "entrada", variable.key);
-        try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.lower}));
-        try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.upper}));
-        try graph.connect(node, 0, search, 255); // além das que existem: a entrada livre
-        row += 110;
-    }
-
-    // a corrente: montar → etapas ligadas → nota → penalidade → maior nota → sensibilidade
-    var previous = try graph.add("montar", 2 * column, 0);
-    try graph.connect(search, 0, previous, 0);
-    var x: f32 = 3 * column;
-    var y: f32 = 0;
-    const Chain = struct {
-        fn next(chain_graph: *blocks.Graph, from: u32, id: []const u8, at_x: *f32, at_y: *f32) blocks.Error!u32 {
-            const node = try chain_graph.add(id, at_x.*, at_y.*);
-            try chain_graph.connect(from, 0, node, 0);
-            at_x.* += column;
-            if (at_x.* > 3 * column) { // a corrente desce uma linha para caber na tela
-                at_x.* = column;
-                at_y.* += 150;
-            }
-            return node;
-        }
+    var free: [128]PhaseVariable = undefined;
+    var free_count: usize = 0;
+    for (problem.variables) |variable| if (variable.free and free_count < free.len) {
+        free[free_count] = .{ .key = variable.key, .lower = variable.lower, .upper = variable.upper };
+        free_count += 1;
     };
-    const fly = summary.text(stages, "voa", "buscar");
-    if (!std.mem.eql(u8, fly, "desligada")) {
-        previous = try Chain.next(&graph, previous, "voa", &x, &y);
-        try graph.setParam(previous, "metodo", summary.methodLabel(&fly_choices, fly));
-    }
-    const surfaces = summary.text(stages, "superfícies", "coordenadas");
-    if (!std.mem.eql(u8, surfaces, "desligada")) {
-        previous = try Chain.next(&graph, previous, "superficies", &x, &y);
-        try graph.setParam(previous, "metodo", summary.methodLabel(&summary.surface_methods, surfaces));
-        try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "avaliações", 12)}));
-    }
-    const takeoff = summary.text(stages, "decolagem", "6gdl");
-    if (!std.mem.eql(u8, takeoff, "desligada")) {
-        previous = try Chain.next(&graph, previous, "decolagem", &x, &y);
-        try graph.setParam(previous, "metodo", summary.methodLabel(&summary.takeoff_methods, takeoff));
-    }
-    if (summary.boolean(stages, "restrições", true)) previous = try Chain.next(&graph, previous, "restricoes", &x, &y);
-    previous = try Chain.next(&graph, previous, "nota", &x, &y);
-    const bundled = for (summary.scoring_choices[0 .. summary.scoring_choices.len - 1]) |choice| {
-        if (std.ascii.eqlIgnoreCase(choice.key, problem.scoring)) break choice.label;
-    } else null;
-    try graph.setParam(previous, "pontuacao", bundled orelse summary.scoring_choices[summary.scoring_choices.len - 1].label);
-    if (bundled == null) try graph.setParam(previous, "arquivo", problem.scoring);
-    const penalty: f64 = if (problem.solver == .object) if (problem.solver.object.get("penalty")) |value| switch (value) {
-        .integer => |number| @floatFromInt(number),
-        .float => |number| number,
-        else => 10,
-    } else 10 else 10;
-    if (penalty > 0) {
-        previous = try Chain.next(&graph, previous, "penalidade", &x, &y);
-        try graph.setParam(previous, "por_motivo", try std.fmt.bufPrint(&buffer, "{d}", .{penalty}));
-    }
-    previous = try Chain.next(&graph, previous, "objetivo", &x, &y);
+    var placed = try addBranch(&graph, problem, .{
+        .method = summary.text(stages, "configurações", "gerações"),
+        .population = summary.number(stages, "população", 16),
+        .generations = summary.number(stages, "gerações", 8),
+        .seed = solverNumber(problem, "seed", 1),
+        .constraints = summary.boolean(stages, "restrições", true),
+        .scoring = problem.scoring,
+        .penalty = solverNumber(problem, "penalty", 10),
+    }, free[0..free_count], true, null, 0);
+
+    // as outras buscas do pipeline
+    if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {
+        if (item != .object) continue;
+        var own: [64]PhaseVariable = undefined;
+        var own_count: usize = 0;
+        if (item.object.get("variáveis")) |listed| if (listed == .array) for (listed.array.items) |entry| {
+            if (entry != .object or own_count == own.len) continue;
+            const key = summary.text(entry.object, "chave", "");
+            const input = inputs.find(key) orelse continue;
+            own[own_count] = .{ .key = key, .lower = summary.number(entry.object, "mínimo", input.lower), .upper = summary.number(entry.object, "máximo", input.upper) };
+            own_count += 1;
+        };
+        placed = try addBranch(&graph, problem, .{
+            .method = summary.text(item.object, "método", "gerações"),
+            .population = summary.number(item.object, "população", 16),
+            .generations = summary.number(item.object, "gerações", 8),
+            .seed = summary.number(item.object, "semente", 1),
+            .constraints = summary.boolean(item.object, "restrições", true),
+            .scoring = summary.text(item.object, "pontuação", "MTOW"),
+            .penalty = summary.number(item.object, "penalidade", 10),
+        }, own[0..own_count], false, placed.best, placed.bottom + 60);
+    };
+
     if (summary.boolean(sensitivity, "ligada", true)) {
-        previous = try Chain.next(&graph, previous, "sensibilidade", &x, &y);
-        try graph.setParam(previous, "metodo", summary.methodLabel(&summary.sensitivity_methods, summary.text(sensitivity, "método", "local")));
-        try graph.setParam(previous, "passo", try std.fmt.bufPrint(&buffer, "{d}", .{100 * summary.number(sensitivity, "passo", 0.10)}));
+        const after = &graph.nodes.items[placed.best];
+        const node = try graph.add("sensibilidade", after.x + 240, after.y);
+        try graph.connect(placed.best, 0, node, 0);
+        try graph.setParam(node, "metodo", summary.methodLabel(&summary.sensitivity_methods, summary.text(sensitivity, "método", "local")));
+        try graph.setParam(node, "passo", try std.fmt.bufPrint(&buffer, "{d}", .{100 * summary.number(sensitivity, "passo", 0.10)}));
     }
     placeAsSaved(&graph, problem);
     return graph;
 }
 
-/// põe os blocos onde estavam no desenho gravado em `params.fluxo`
+/// põe os blocos onde estavam no desenho gravado em `params.fluxo` (o mesmo tipo, o mesmo ramo e, nas variáveis, a
+/// mesma entrada)
 fn placeAsSaved(graph: *blocks.Graph, problem: *const Problem) void {
     const saved = problem.param("fluxo") orelse return;
     if (saved != .object) return;
     const nodes = saved.object.get("blocos") orelse return;
     if (nodes != .array) return;
+    var found: [max_searches]Branch = undefined;
+    const branches = switch (branchesOf(graph, &found)) {
+        .branches => |list| list,
+        .fault => &.{},
+    };
     var used: [256]bool = @splat(false);
     for (graph.nodes.items, 0..) |*node, index| {
         const kind = graph.library.kinds[node.kind];
         const entry = if (std.mem.eql(u8, kind.id, "variavel")) graph.getParam(@intCast(index), "entrada") orelse "" else "";
+        const phase = phaseOf(graph, branches, @intCast(index));
         for (nodes.array.items, 0..) |item, k| {
             if (k >= used.len or used[k] or item != .object) continue;
             const id = item.object.get("tipo") orelse continue;
             if (id != .string or !std.mem.eql(u8, id.string, kind.id)) continue;
+            if (item.object.get("fase")) |saved_phase| if (saved_phase == .integer and saved_phase.integer != phase) continue;
             if (entry.len > 0) {
                 const params = item.object.get("parametros") orelse continue;
                 if (params != .object) continue;
@@ -238,63 +313,149 @@ fn coordinate(value: ?Value) ?f32 {
     };
 }
 
+/// quantas Buscas cabem num pipeline (as fases da rodada)
+pub const max_searches = 4;
+
 /// o que está errado no fluxo (para a tela dizer)
 pub const Fault = union(enum) {
     missing: []const u8, // falta o bloco (o nome dele)
+    missing_in: struct { search: u32, name: []const u8 }, // o ramo de uma Busca não tem o bloco
     repeated: []const u8, // o bloco aparece mais de uma vez
     unconnected: u32, // o bloco tem uma entrada solta
     mismatch: u32, // uma ligação leva uma coisa para uma entrada de outra (nota numa entrada de avião)
-    no_variable, // nenhuma variável ligada na busca
+    no_variable: u32, // nenhuma variável ligada na busca
     unknown_input: u32, // a variável aponta para uma entrada que não existe
+    split: u32, // a saída do bloco vai para mais de um bloco no meio da avaliação
+    queue, // as Buscas não formam uma fila (duas começam do projeto, uma volta para outra...)
+    too_many, // mais Buscas do que cabem
 
     /// a frase para a tela
     pub fn describe(fault: Fault, graph: *const blocks.Graph, buffer: []u8) []const u8 {
         return switch (fault) {
             .missing => |name| std.fmt.bufPrint(buffer, "Falta o bloco \"{s}\".", .{name}) catch "",
+            .missing_in => |where| std.fmt.bufPrint(buffer, "Depois da Busca falta o bloco \"{s}\" (cada Busca tem a sua avaliação até a Maior nota).", .{where.name}) catch "",
             .repeated => |name| std.fmt.bufPrint(buffer, "O bloco \"{s}\" aparece mais de uma vez.", .{name}) catch "",
             .unconnected => |node| std.fmt.bufPrint(buffer, "O bloco \"{s}\" tem uma entrada sem ligação.", .{graph.kindOf(node).label}) catch "",
-            .mismatch => |node| std.fmt.bufPrint(buffer, "Uma ligação que chega em \"{s}\" traz outra coisa (a saída e a entrada têm de ter o mesmo nome).", .{graph.kindOf(node).label}) catch "",
-            .no_variable => "Ligue pelo menos uma variável na Busca.",
+            .mismatch => |node| std.fmt.bufPrint(buffer, "Uma ligação que chega em \"{s}\" traz outra coisa (a saída e a entrada têm de ter o mesmo nome; a partida de uma Busca vem de uma Maior nota).", .{graph.kindOf(node).label}) catch "",
+            .no_variable => "Ligue pelo menos uma variável em cada Busca.",
             .unknown_input => |node| std.fmt.bufPrint(buffer, "A variável \"{s}\" não é uma entrada do avião.", .{graph.getParam(node, "entrada") orelse ""}) catch "",
+            .split => |node| std.fmt.bufPrint(buffer, "A saída de \"{s}\" vai para mais de um bloco; a avaliação de uma Busca segue uma linha só.", .{graph.kindOf(node).label}) catch "",
+            .queue => "As Buscas têm de formar uma fila: a primeira começa do avião do projeto (partida solta) e cada outra começa da Maior nota de uma só Busca.",
+            .too_many => std.fmt.bufPrint(buffer, "Cabem até {d} Buscas em sequência.", .{max_searches}) catch "",
         };
     }
 };
 
-/// o único bloco do tipo `id` (ou o problema: falta, repetido)
-fn single(graph: *const blocks.Graph, id: []const u8, label: []const u8) union(enum) { node: u32, fault: Fault } {
-    var found: ?u32 = null;
-    for (graph.nodes.items, 0..) |node, index| if (std.mem.eql(u8, graph.library.kinds[node.kind].id, id)) {
-        if (found != null) return .{ .fault = .{ .repeated = label } };
-        found = @intCast(index);
-    };
-    return if (found) |node| .{ .node = node } else .{ .fault = .{ .missing = label } };
+/// uma Busca e o ramo da avaliação dela, na ordem do pipeline
+const Branch = struct {
+    search: u32,
+    build: u32,
+    score: u32,
+    best: u32,
+    penalty: ?u32 = null,
+    constraints: ?u32 = null,
+    members: [16]u32 = undefined, // os blocos do ramo (sem as variáveis)
+    member_count: u8 = 0,
+};
+
+fn idOf(graph: *const blocks.Graph, node: u32) []const u8 {
+    return graph.kindOf(node).id;
 }
 
-/// confere o fluxo: os blocos que não podem faltar, as entradas ligadas e cada ligação levando o que a entrada pede
-pub fn check(graph: *const blocks.Graph) ?Fault {
-    const required = [_][2][]const u8{ .{ "busca", "Busca" }, .{ "montar", "Montar o avião" }, .{ "nota", "Nota" }, .{ "objetivo", "Maior nota" } };
-    for (required) |pair| switch (single(graph, pair[0], pair[1])) {
-        .fault => |fault| return fault,
-        .node => {},
-    };
-    for ([_][2][]const u8{ .{ "voa", "Voa" }, .{ "superficies", "Superfícies" }, .{ "decolagem", "Decolagem" }, .{ "restricoes", "Restrições do problema" }, .{ "penalidade", "Penalidade" }, .{ "sensibilidade", "Sensibilidade" } }) |pair| {
-        switch (single(graph, pair[0], pair[1])) {
-            .fault => |fault| if (fault == .repeated) return fault,
-            .node => {},
+/// o ramo da Busca `search`: segue a saída de bloco em bloco até a Maior nota
+fn walk(graph: *const blocks.Graph, search: u32) union(enum) { branch: Branch, fault: Fault } {
+    var branch: Branch = .{ .search = search, .build = undefined, .score = undefined, .best = undefined };
+    var build: ?u32 = null;
+    var score: ?u32 = null;
+    var node = search;
+    while (branch.member_count < branch.members.len) {
+        branch.members[branch.member_count] = node;
+        branch.member_count += 1;
+        const id = idOf(graph, node);
+        if (std.mem.eql(u8, id, "montar") and build == null) build = node;
+        if (std.mem.eql(u8, id, "nota") and score == null) score = node;
+        if (std.mem.eql(u8, id, "penalidade")) branch.penalty = node;
+        if (std.mem.eql(u8, id, "restricoes")) branch.constraints = node;
+        if (std.mem.eql(u8, id, "objetivo")) {
+            branch.build = build orelse return .{ .fault = .{ .missing_in = .{ .search = search, .name = "Montar o avião" } } };
+            branch.score = score orelse return .{ .fault = .{ .missing_in = .{ .search = search, .name = "Nota" } } };
+            branch.best = node;
+            return .{ .branch = branch };
         }
+        var next: ?u32 = null;
+        for (graph.links.items) |link| {
+            if (link.from != node) continue;
+            if (next != null) return .{ .fault = .{ .split = node } };
+            next = link.to;
+        }
+        node = next orelse return .{ .fault = .{ .missing_in = .{ .search = search, .name = if (build == null) "Montar o avião" else if (score == null) "Nota" else "Maior nota" } } };
     }
+    return .{ .fault = .{ .missing_in = .{ .search = search, .name = "Maior nota" } } };
+}
+
+/// as Buscas na ordem do pipeline, cada uma com o seu ramo
+fn branchesOf(graph: *const blocks.Graph, out: *[max_searches]Branch) union(enum) { branches: []Branch, fault: Fault } {
+    var searches: [max_searches]u32 = undefined;
+    var search_count: usize = 0;
+    for (0..graph.nodes.items.len) |index| if (std.mem.eql(u8, idOf(graph, @intCast(index)), "busca")) {
+        if (search_count == max_searches) return .{ .fault = .too_many };
+        searches[search_count] = @intCast(index);
+        search_count += 1;
+    };
+    if (search_count == 0) return .{ .fault = .{ .missing = "Busca" } };
+    var count: usize = 0;
+    var from: ?u32 = null; // a Maior nota da Busca de antes (nula: a primeira, partida solta)
+    while (count < search_count) {
+        var next: ?u32 = null;
+        for (searches[0..search_count]) |search| {
+            const partida = graph.source(search, 0);
+            const matches = if (from) |best| partida != null and partida.?.from == best else partida == null;
+            if (!matches) continue;
+            if (next != null) return .{ .fault = .queue };
+            next = search;
+        }
+        const search = next orelse return .{ .fault = .queue };
+        switch (walk(graph, search)) {
+            .fault => |fault| return .{ .fault = fault },
+            .branch => |branch| out[count] = branch,
+        }
+        from = out[count].best;
+        count += 1;
+    }
+    return .{ .branches = out[0..count] };
+}
+
+/// em que Busca do pipeline o bloco está (as variáveis: a da Busca em que entram; o resto: a última)
+fn phaseOf(graph: *const blocks.Graph, branches: []const Branch, node: u32) i64 {
+    for (branches, 0..) |branch, k| {
+        for (branch.members[0..branch.member_count]) |member| if (member == node) return @intCast(k);
+        for (graph.links.items) |link| if (link.from == node and link.to == branch.search) return @intCast(k);
+    }
+    return @as(i64, @intCast(branches.len)) - 1;
+}
+
+/// confere o fluxo: as Buscas em fila, cada uma com o seu ramo (montar, nota e maior nota), as entradas ligadas e
+/// cada ligação levando o que a entrada pede
+pub fn check(graph: *const blocks.Graph) ?Fault {
+    var sensitivities: usize = 0;
+    for (graph.nodes.items) |node| sensitivities += @intFromBool(std.mem.eql(u8, graph.library.kinds[node.kind].id, "sensibilidade"));
+    if (sensitivities > 1) return .{ .repeated = "Sensibilidade" };
     if (graph.check()) |problem| return .{ .unconnected = problem.node };
     for (graph.links.items) |link| {
         const output = graph.kindOf(link.from).outputs[link.from_port];
         const target = graph.kindOf(link.to);
-        const wanted = if (target.variadic.len > 0) "valor" else target.inputs[link.to_port];
+        const wanted = if (link.to_port >= target.inputs.len) "valor" else if (std.mem.eql(u8, target.inputs[link.to_port], "partida")) "melhor avião" else target.inputs[link.to_port];
         if (!std.mem.eql(u8, output, wanted)) return .{ .mismatch = link.to };
     }
     for (graph.nodes.items, 0..) |node, index| if (std.mem.eql(u8, graph.library.kinds[node.kind].id, "variavel")) {
         if (inputs.find(graph.getParam(@intCast(index), "entrada") orelse "") == null) return .{ .unknown_input = @intCast(index) };
     };
-    const search = single(graph, "busca", "Busca").node;
-    if (graph.source(search, 0) == null) return .no_variable;
+    var found: [max_searches]Branch = undefined;
+    const branches = switch (branchesOf(graph, &found)) {
+        .fault => |fault| return fault,
+        .branches => |list| list,
+    };
+    for (branches) |branch| if (graph.source(branch.search, 1) == null) return .{ .no_variable = branch.search };
     return null;
 }
 
@@ -321,18 +482,38 @@ fn whole(text: []const u8, default: f64) Value {
     return .{ .integer = @intFromFloat(@round(@max(parsed(text, default), 0))) };
 }
 
-/// escreve o fluxo no problema (as variáveis livres e os limites, a busca, as etapas, a nota e o desenho);
-/// devolve o que está errado sem mexer em nada
+/// a nota de um ramo como o problema guarda (a chave da pontuação embutida ou o arquivo)
+fn scoringOf(memory: std.mem.Allocator, graph: *const blocks.Graph, score: u32, current: []const u8) ![]const u8 {
+    const choice = keyOf(&summary.scoring_choices, graph.getParam(score, "pontuacao").?);
+    const file = std.mem.trim(u8, graph.getParam(score, "arquivo").?, " ");
+    if (choice.len > 0) return choice;
+    if (file.len > 0) return memory.dupe(u8, file);
+    return current;
+}
+
+/// os limites que a variável `node` pede (lista: os do catálogo)
+fn boundsOf(graph: *const blocks.Graph, node: u32, input: *const inputs.Input) [2]f64 {
+    if (input.kind == .list) return .{ input.lower, input.upper };
+    const lower = parsed(graph.getParam(node, "minimo").?, input.lower);
+    const upper = parsed(graph.getParam(node, "maximo").?, input.upper);
+    return .{ @min(lower, upper), @max(lower, upper) };
+}
+
+/// escreve o fluxo no problema (as variáveis livres e os limites, a busca, as etapas, a nota, as outras Buscas do
+/// pipeline em `params.fases` e o desenho); devolve o que está errado sem mexer em nada
 pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem: *Problem) !?Fault {
     if (check(graph)) |fault| return fault;
-    const search = find(graph, "busca").?;
+    var found: [max_searches]Branch = undefined;
+    const branches = branchesOf(graph, &found).branches;
+    const first = branches[0];
+    const search = first.search;
 
-    // as variáveis: só as ligadas na busca ficam livres (uma entrada nova entra no problema)
+    // as variáveis: só as ligadas na primeira busca ficam livres (uma entrada nova entra no problema)
     var variables: std.ArrayList(problem_mod.Variable) = .empty;
     try variables.appendSlice(memory, problem.variables);
     for (variables.items) |*variable| variable.free = false;
     for (graph.links.items) |link| {
-        if (link.to != search) continue;
+        if (link.to != search or link.to_port == 0) continue;
         const key = graph.getParam(link.from, "entrada").?;
         const input = inputs.find(key).?;
         const variable = for (variables.items) |*candidate| {
@@ -343,10 +524,9 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         };
         variable.free = true;
         if (variable.kind != .list) {
-            const lower = parsed(graph.getParam(link.from, "minimo").?, input.lower);
-            const upper = parsed(graph.getParam(link.from, "maximo").?, input.upper);
-            variable.lower = @min(lower, upper);
-            variable.upper = @max(lower, upper);
+            const bounds = boundsOf(graph, link.from, input);
+            variable.lower = bounds[0];
+            variable.upper = bounds[1];
         }
     }
     problem.variables = variables.items;
@@ -364,14 +544,39 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try put(memory, problem, "etapas", "avaliações", whole(graph.getParam(node, "avaliacoes").?, 12));
     } else try put(memory, problem, "etapas", "superfícies", .{ .string = "desligada" });
     try put(memory, problem, "etapas", "decolagem", .{ .string = if (find(graph, "decolagem")) |node| keyOf(&summary.takeoff_methods, graph.getParam(node, "metodo").?) else "desligada" });
-    try put(memory, problem, "etapas", "restrições", .{ .bool = find(graph, "restricoes") != null });
+    try put(memory, problem, "etapas", "restrições", .{ .bool = first.constraints != null });
 
     // a nota e a penalidade
-    const score = find(graph, "nota").?;
-    const choice = keyOf(&summary.scoring_choices, graph.getParam(score, "pontuacao").?);
-    const file = std.mem.trim(u8, graph.getParam(score, "arquivo").?, " ");
-    if (choice.len > 0) problem.scoring = choice else if (file.len > 0) problem.scoring = try memory.dupe(u8, file);
-    try putSolver(memory, problem, "penalty", .{ .float = if (find(graph, "penalidade")) |node| @max(parsed(graph.getParam(node, "por_motivo").?, 10), 0) else 0 });
+    problem.scoring = try scoringOf(memory, graph, first.score, problem.scoring);
+    try putSolver(memory, problem, "penalty", .{ .float = if (first.penalty) |node| @max(parsed(graph.getParam(node, "por_motivo").?, 10), 0) else 0 });
+
+    // as outras buscas do pipeline: cada uma com as suas variáveis, a nota, a penalidade e as restrições
+    var phases: std.json.Array = .init(memory);
+    for (branches[1..]) |branch| {
+        var item: std.json.ObjectMap = .empty;
+        try item.put(memory, "método", .{ .string = keyOf(&summary.configuration_methods, graph.getParam(branch.search, "metodo").?) });
+        try item.put(memory, "população", whole(graph.getParam(branch.search, "populacao").?, 16));
+        try item.put(memory, "gerações", whole(graph.getParam(branch.search, "geracoes").?, 8));
+        try item.put(memory, "semente", whole(graph.getParam(branch.search, "semente").?, 1));
+        try item.put(memory, "pontuação", .{ .string = try scoringOf(memory, graph, branch.score, problem.scoring) });
+        try item.put(memory, "penalidade", .{ .float = if (branch.penalty) |node| @max(parsed(graph.getParam(node, "por_motivo").?, 10), 0) else 0 });
+        try item.put(memory, "restrições", .{ .bool = branch.constraints != null });
+        var listed: std.json.Array = .init(memory);
+        for (graph.links.items) |link| {
+            if (link.to != branch.search or link.to_port == 0) continue;
+            const key = graph.getParam(link.from, "entrada").?;
+            const bounds = boundsOf(graph, link.from, inputs.find(key).?);
+            var entry: std.json.ObjectMap = .empty;
+            try entry.put(memory, "chave", .{ .string = try memory.dupe(u8, key) });
+            try entry.put(memory, "mínimo", .{ .float = bounds[0] });
+            try entry.put(memory, "máximo", .{ .float = bounds[1] });
+            try listed.append(.{ .object = entry });
+        }
+        try item.put(memory, "variáveis", .{ .array = listed });
+        try phases.append(.{ .object = item });
+    }
+    if (problem.params != .object) problem.params = .{ .object = .empty };
+    try problem.params.object.put(memory, "fases", .{ .array = phases });
 
     // depois
     if (find(graph, "sensibilidade")) |node| {
@@ -380,11 +585,13 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try put(memory, problem, "sensibilidade", "passo", .{ .float = std.math.clamp(parsed(graph.getParam(node, "passo").?, 10), 1, 50) / 100 });
     } else try put(memory, problem, "sensibilidade", "ligada", .{ .bool = false });
 
-    // o desenho, para abrir igual
+    // o desenho, para abrir igual (cada bloco com o ramo em que está)
     var text: std.Io.Writer.Allocating = .init(memory);
     try graph.save(&text.writer);
     const drawing = try std.json.parseFromSliceLeaky(Value, memory, text.written(), .{});
-    if (problem.params != .object) problem.params = .{ .object = .empty };
+    if (drawing.object.get("blocos")) |saved| for (saved.array.items, 0..) |*item, index| {
+        try item.object.put(memory, "fase", .{ .integer = phaseOf(graph, branches, @intCast(index)) });
+    };
     try problem.params.object.put(memory, "fluxo", drawing);
     return null;
 }
@@ -418,6 +625,11 @@ pub fn writeSummary(out: *std.Io.Writer, problem: *const Problem) !void {
     if (!std.mem.eql(u8, summary.text(stages, "decolagem", "6gdl"), "desligada")) try out.writeAll(" → decolagem");
     if (summary.boolean(stages, "restrições", true)) try out.writeAll(" → restrições");
     try out.writeAll(" → nota");
+    if (problem.param("fases")) |phases| if (phases == .array) for (phases.array.items) |item| {
+        if (item != .object) continue;
+        const listed = if (item.object.get("variáveis")) |entries| if (entries == .array) entries.array.items.len else 0 else 0;
+        try out.print(" → depois {s} em {d} variáveis", .{ summary.methodLabel(&summary.configuration_methods, summary.text(item.object, "método", "gerações")), listed });
+    };
 }
 
 // ---------------------------------------------------------------------- testes
@@ -439,13 +651,13 @@ test "o fluxo do problema volta igual para o problema" {
     var graph = try fromProblem(std.testing.allocator, &problem);
     defer graph.deinit();
     try std.testing.expect(check(&graph) == null);
-    // a busca recebe as duas livres (mais a entrada livre no fim); sem voa nem sensibilidade
-    try std.testing.expectEqual(@as(usize, 3), graph.inputsOf(find(&graph, "busca").?).len);
+    // a busca recebe a partida e as duas livres (mais a entrada livre no fim); sem voa nem sensibilidade
+    try std.testing.expectEqual(@as(usize, 4), graph.inputsOf(find(&graph, "busca").?).len);
     try std.testing.expect(find(&graph, "voa") == null and find(&graph, "sensibilidade") == null);
     try std.testing.expectEqualStrings("CMA-ES", graph.getParam(find(&graph, "busca").?, "metodo").?);
 
     // tirar a área e as restrições e trocar a nota: a área fica presa, as restrições desligam
-    graph.disconnect(find(&graph, "busca").?, 1);
+    graph.disconnect(find(&graph, "busca").?, 2);
     const constraints = find(&graph, "restricoes").?;
     const before = graph.source(constraints, 0).?.from;
     const after = graph.links.items[for (graph.links.items, 0..) |link, k| {
@@ -500,7 +712,7 @@ test "o fluxo recusa nota ligada numa entrada de avião" {
     const score = try graph.add("nota", 0, 0);
     const best = try graph.add("objetivo", 0, 0);
     const penalty = try graph.add("penalidade", 0, 0);
-    try graph.connect(variable, 0, search, 0);
+    try graph.connect(variable, 0, search, 255);
     try graph.connect(search, 0, build, 0);
     try graph.connect(build, 0, score, 0);
     try graph.connect(score, 0, penalty, 0);
@@ -508,4 +720,59 @@ test "o fluxo recusa nota ligada numa entrada de avião" {
     try std.testing.expectEqual(Fault{ .mismatch = best }, check(&graph).?);
     try graph.connect(penalty, 0, best, 0);
     try std.testing.expect(check(&graph) == null);
+}
+
+test "duas Buscas em sequência viram as fases da rodada e voltam iguais" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    var problem: Problem = .{ .variables = &variables, .scoring = "MTOW" };
+    var graph = try fromProblem(std.testing.allocator, &problem);
+    defer graph.deinit();
+
+    // a segunda Busca: parte da Maior nota da primeira e mexe só no afilamento, com a sua nota
+    const first_best = find(&graph, "objetivo").?;
+    const variable = try graph.add("variavel", 0, 900);
+    try graph.setParam(variable, "entrada", "wing.taper");
+    try graph.setParam(variable, "minimo", "0.5");
+    try graph.setParam(variable, "maximo", "0.9");
+    const second = try graph.add("busca", 240, 900);
+    try graph.setParam(second, "metodo", "CMA-ES");
+    try graph.connect(variable, 0, second, 255);
+    const build = try graph.add("montar", 480, 900);
+    const score = try graph.add("nota", 720, 900);
+    const best = try graph.add("objetivo", 960, 900);
+    try graph.connect(second, 0, build, 0);
+    try graph.connect(build, 0, score, 0);
+    try graph.connect(score, 0, best, 0);
+    try std.testing.expectEqual(Fault.queue, check(&graph).?); // a partida solta: duas começam do projeto
+    try graph.connect(first_best, 0, second, 0);
+    // a sensibilidade estava na primeira: passa para o fim
+    const sensitivity = find(&graph, "sensibilidade").?;
+    graph.disconnect(sensitivity, 0);
+    try graph.connect(best, 0, sensitivity, 0);
+    try std.testing.expect(check(&graph) == null);
+
+    try std.testing.expect((try toProblem(memory, &graph, &problem)) == null);
+    const phases = problem.param("fases").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), phases.len);
+    try std.testing.expectEqualStrings("cma-es", summary.text(phases[0].object, "método", ""));
+    try std.testing.expect(!summary.boolean(phases[0].object, "restrições", true));
+    try std.testing.expectEqual(@as(f64, 0), summary.number(phases[0].object, "penalidade", 1));
+    const listed = phases[0].object.get("variáveis").?.array.items;
+    try std.testing.expectEqualStrings("wing.taper", summary.text(listed[0].object, "chave", ""));
+    try std.testing.expectEqual(@as(f64, 0.5), summary.number(listed[0].object, "mínimo", 0));
+    try std.testing.expectEqual(@as(usize, 1), problem.freeCount()); // o afilamento não fica livre na primeira
+
+    // de novo do problema: as duas Buscas, ligadas, nos mesmos lugares
+    var again = try fromProblem(std.testing.allocator, &problem);
+    defer again.deinit();
+    try std.testing.expect(check(&again) == null);
+    var count: usize = 0;
+    for (again.nodes.items, 0..) |node, index| if (std.mem.eql(u8, again.library.kinds[node.kind].id, "busca")) {
+        count += 1;
+        if (again.source(@intCast(index), 0) != null) try std.testing.expectEqual(@as(f32, 900), node.y);
+    };
+    try std.testing.expectEqual(@as(usize, 2), count);
 }
