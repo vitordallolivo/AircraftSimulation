@@ -14,6 +14,7 @@ const theme = @import("theme.zig");
 const widgets = @import("widgets.zig");
 const dialogs = @import("dialogs.zig");
 const scroll = @import("scroll.zig");
+const undo = @import("undo.zig");
 
 const blocks = core.blocks;
 const reading_mod = core.formula_reading;
@@ -80,6 +81,11 @@ pub const Editor = struct {
     /// a janela da fórmula aberta: o bloco e o parâmetro em edição (o texto fica em `formula_text` até Aplicar)
     formula: ?struct { node: u32, index: usize } = null,
     formula_text: [512:0]u8 = @splat(0),
+    // Ctrl+Z / Ctrl+Shift+Z: o diagrama em texto antes de cada mudança, e o de agora
+    undo_steps: undo.History = .{},
+    redo_steps: undo.History = .{},
+    snapshot: []u8 = &.{},
+    moved: bool = false, // um bloco andou neste arraste (vira um passo só, ao soltar)
 
     /// verdadeiro enquanto o editor está aberto
     pub fn active(editor: *const Editor) bool {
@@ -100,6 +106,7 @@ pub const Editor = struct {
         editor.message[0] = 0;
         editor.fit_pending = true;
         editor.markSaved();
+        editor.resetHistory();
     }
 
     /// troca o diagrama aberto por outro (o "Abrir" de quem usa); o novo conta como salvo
@@ -113,6 +120,7 @@ pub const Editor = struct {
         editor.editing = null;
         editor.fit_pending = true;
         editor.markSaved();
+        editor.resetHistory();
     }
 
     /// fecha o editor e solta a memória
@@ -121,6 +129,122 @@ pub const Editor = struct {
         editor.graph = null;
         if (editor.saved_text.len > 0) editor.gpa.free(editor.saved_text);
         editor.saved_text = &.{};
+        editor.undo_steps.clear();
+        editor.redo_steps.clear();
+        if (editor.snapshot.len > 0) editor.gpa.free(editor.snapshot);
+        editor.snapshot = &.{};
+    }
+
+    /// esquece o que dava para desfazer e guarda o diagrama de agora como o ponto de partida
+    fn resetHistory(editor: *Editor) void {
+        editor.undo_steps.clear();
+        editor.redo_steps.clear();
+        editor.takeSnapshot();
+    }
+
+    fn takeSnapshot(editor: *Editor) void {
+        if (editor.snapshot.len > 0) editor.gpa.free(editor.snapshot);
+        editor.snapshot = editor.toJson(editor.gpa) catch &.{};
+    }
+
+    /// volta o diagrama para `text` (desfazer, refazer); o de agora vai para a pilha `keep`
+    fn travel(editor: *Editor, from: *undo.History, keep: *undo.History, name: []const u8) void {
+        const graph = &(editor.graph orelse return);
+        const text = from.pop() orelse {
+            editor.say("Nada para {s}.", .{name});
+            return;
+        };
+        defer from.release(text);
+        const fresh = blocks.Graph.load(editor.gpa, graph.library, text) catch {
+            editor.say("Não deu para {s}.", .{name});
+            return;
+        };
+        if (editor.snapshot.len > 0) keep.push(editor.snapshot);
+        graph.deinit();
+        editor.graph = fresh;
+        editor.selected = null;
+        editor.editing = null;
+        editor.takeSnapshot();
+        editor.dirty = !std.mem.eql(u8, editor.snapshot, editor.saved_text);
+        editor.message[0] = 0;
+    }
+
+    /// Ctrl+Z
+    pub fn undoStep(editor: *Editor) void {
+        editor.travel(&editor.undo_steps, &editor.redo_steps, "desfazer");
+    }
+
+    /// Ctrl+Shift+Z (ou Ctrl+Y)
+    pub fn redoStep(editor: *Editor) void {
+        editor.travel(&editor.redo_steps, &editor.undo_steps, "refazer");
+    }
+
+    /// Ctrl+C: o bloco escolhido vai para a área de transferência (como um diagrama de um bloco só, em texto)
+    pub fn copySelected(editor: *Editor) bool {
+        const graph = &(editor.graph orelse return false);
+        const node = editor.selected orelse {
+            editor.say("Escolha um bloco para copiar.", .{});
+            return false;
+        };
+        var single = blocks.Graph.init(editor.gpa, graph.library);
+        defer single.deinit();
+        const kind = graph.kindOf(node);
+        const item = graph.nodes.items[node];
+        const copy = single.add(kind.id, item.x, item.y) catch return false;
+        for (kind.params, item.params) |definition, value| single.setParam(copy, definition.name, value) catch {};
+        var out: std.Io.Writer.Allocating = .init(editor.gpa);
+        defer out.deinit();
+        single.save(&out.writer) catch return false;
+        const text = editor.gpa.dupeZ(u8, out.written()) catch return false;
+        defer editor.gpa.free(text);
+        rl.setClipboardText(text);
+        editor.say("\"{s}\" copiado.", .{kind.label});
+        return true;
+    }
+
+    /// Ctrl+V: os blocos da área de transferência entram no diagrama, um pouco ao lado, com as ligações entre eles
+    pub fn paste(editor: *Editor) void {
+        const graph = &(editor.graph orelse return);
+        const text = rl.getClipboardText();
+        var pasted = blocks.Graph.load(editor.gpa, graph.library, text) catch {
+            editor.say("A área de transferência não tem um bloco deste editor.", .{});
+            return;
+        };
+        defer pasted.deinit();
+        if (pasted.nodes.items.len == 0) return;
+        const first: u32 = @intCast(graph.nodes.items.len);
+        for (pasted.nodes.items, 0..) |item, k| {
+            const kind = pasted.kindOf(@intCast(k));
+            const node = graph.add(kind.id, item.x + 40, item.y + 40) catch return;
+            for (kind.params, item.params) |definition, value| graph.setParam(node, definition.name, value) catch {};
+        }
+        for (pasted.links.items) |link| graph.connect(first + link.from, link.from_port, first + link.to, link.to_port) catch {};
+        editor.selected = first;
+        editor.changed();
+    }
+
+    /// os atalhos do teclado (fora de um campo de texto): Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl+X, Ctrl+C, Ctrl+V
+    fn shortcuts(editor: *Editor) void {
+        if (editor.editing_any()) return;
+        const control = rl.isKeyDown(.left_control) or rl.isKeyDown(.right_control) or rl.isKeyDown(.left_super) or rl.isKeyDown(.right_super);
+        if (!control) return;
+        const shift = rl.isKeyDown(.left_shift) or rl.isKeyDown(.right_shift);
+        if (rl.isKeyPressed(.z)) {
+            if (shift) editor.redoStep() else editor.undoStep();
+        } else if (rl.isKeyPressed(.y)) {
+            editor.redoStep();
+        } else if (rl.isKeyPressed(.c)) {
+            _ = editor.copySelected();
+        } else if (rl.isKeyPressed(.x)) {
+            if (editor.copySelected()) {
+                const graph = &editor.graph.?;
+                graph.remove(editor.selected.?);
+                editor.selected = null;
+                editor.changed();
+            }
+        } else if (rl.isKeyPressed(.v)) {
+            editor.paste();
+        }
     }
 
     /// o diagrama em JSON (para gravar); a memória é de quem chama
@@ -141,6 +265,10 @@ pub const Editor = struct {
     fn changed(editor: *Editor) void {
         editor.dirty = true;
         editor.message[0] = 0;
+        // o diagrama de antes vai para o Ctrl+Z; uma mudança nova apaga o que dava para refazer
+        if (editor.snapshot.len > 0) editor.undo_steps.push(editor.snapshot);
+        editor.redo_steps.clear();
+        editor.takeSnapshot();
     }
 
     fn say(editor: *Editor, comptime fmt: []const u8, args: anytype) void {
@@ -297,7 +425,7 @@ pub const Editor = struct {
         }) else if (lacking) |found| widgets.format(&buffer, "\"{s}\" não roda: precisa de {s} (clique no bloco para ver)", .{ graph.kindOf(found.node).label, found.need }) else widgets.format(&buffer, "{d} blocos, {d} ligações. Tudo ligado.", .{ graph.nodes.items.len, graph.links.items.len });
         const color = if (own.len > 0 or graph.check() != null or lacking != null) theme.colors.warning else theme.colors.muted;
         theme.text(ui.fonts.regular, shown, rect.x, rect.y + 3, 15, color);
-        theme.text(ui.fonts.regular, "arrastar o fundo: andar · rodinha: aproximar · Delete: tirar o bloco", rect.x + rect.width - 470, rect.y + 3, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, "arrastar o fundo: andar · rodinha: aproximar · Delete: tirar · Ctrl+Z/Ctrl+Shift+Z · Ctrl+X/C/V", rect.x + rect.width - 690, rect.y + 3, 14, theme.colors.muted);
     }
 
     // ------------------------------------------------------------------ paleta
@@ -431,6 +559,7 @@ pub const Editor = struct {
                     item.x = @round(x / 10) * 10;
                     item.y = @round(y / 10) * 10;
                     editor.dirty = true;
+                    editor.moved = true;
                 }
             } else if (editor.panning) {
                 const delta = rl.getMouseDelta();
@@ -471,6 +600,10 @@ pub const Editor = struct {
             }
             editor.wiring = null;
             editor.dropping = null;
+            if (editor.moved) { // o arraste inteiro é um passo do Ctrl+Z
+                editor.moved = false;
+                editor.changed();
+            }
             editor.moving = null;
             editor.panning = false;
         }
@@ -480,6 +613,7 @@ pub const Editor = struct {
             editor.selected = null;
             editor.changed();
         };
+        editor.shortcuts(); // por último: desfazer troca o diagrama inteiro
     }
 
     /// a escala e o lugar que mostram todos os blocos
