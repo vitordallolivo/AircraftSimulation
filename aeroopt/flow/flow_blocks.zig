@@ -77,9 +77,9 @@ const kinds = [_]blocks.Kind{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.surface_methods), .default = summary.surface_methods[0].label },
         .{ .name = "avaliacoes", .label = "avaliações", .default = "12" },
     } },
-    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "O MTOW é a maior massa cuja corrida até passar a altura do obstáculo cabe na pista. Na 6GDL simplificada, o profundor é acionado sempre no mesmo ponto da pista (0 = na metade do x_warning) e a massa é achada por bisseção, uma simulação por massa. Na completa, cada massa procura o acionamento como a aba Missão (bem mais lenta). Com \"pista\", vale só a corrida calculada. Sem o bloco, também só a corrida.", .params = &.{
+    .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "O MTOW é a maior massa cuja corrida até passar a altura do obstáculo cabe na pista. Na 6GDL simplificada, o profundor é acionado sempre no mesmo ponto da pista (0 = a 10 % do x_warning) e a massa é achada por bisseção, uma simulação por massa. Na completa, cada massa procura o acionamento como a aba Missão (bem mais lenta). Com \"pista\", vale só a corrida calculada. Sem o bloco, também só a corrida.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
-        .{ .name = "acionamento", .label = "acionamento do profundor (m; 0 = metade do x_warning)", .default = "0" },
+        .{ .name = "acionamento", .label = "acionamento do profundor (m; 0 = 10 % do x_warning)", .default = "0" },
         .{ .name = "iteracoes", .label = "iterações da massa (simplificada)", .default = "20" },
     } },
     .{ .id = "restricoes", .label = "Restrições do problema", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Confere as restrições ligadas na aba Restrições das Variáveis (quem não cumpre perde a penalidade). Sem este bloco valem só as do projeto." },

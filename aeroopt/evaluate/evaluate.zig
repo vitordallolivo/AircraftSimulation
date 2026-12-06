@@ -244,9 +244,13 @@ fn takesOff(plane: *const aircraft_model.aircraft.Aircraft, mass: f64) bool {
     return outcome.best.ok;
 }
 
+/// onde o profundor é acionado quando não se diz (fração do x_warning): na pista de 8 m da Micro, o avião de partida
+/// decola com 1,85 kg acionando a 0,5 m, 1,67 kg a 2 m e não decola acionando a 3 m ou depois
+const default_trigger_fraction = 0.1;
+
 /// a decolagem simplificada: o profundor é acionado sempre no mesmo ponto da pista, com a deflexão máxima de cabrar
 pub const SimpleTakeoff = struct {
-    trigger: f64 = 0, // onde o profundor é acionado (m); 0 = na metade do x_warning
+    trigger: f64 = 0, // onde o profundor é acionado (m); 0 = a 10 % do x_warning
     iterations: usize = 20, // passos da bisseção da massa
 };
 
@@ -267,7 +271,7 @@ fn simpleMtow(plane: *const aircraft_model.aircraft.Aircraft, empty: f64, runway
     _ = aircraft_model.params.calibrate(plane, calibrated, &diagnosis) catch return std.math.nan(f64);
     const takeoff_opt = manager.takeoff_opt;
     var takeoffs = takeoff_opt.Takeoffs.init(memory, plane, calibrated.p.ap, plane.airfield.x_warning, plane.airfield.z_warning, 0.01, &diagnosis) catch return std.math.nan(f64);
-    const trigger: ?f64 = if (takeoffs.control == null) null else if (simple.trigger > 0) simple.trigger else 0.5 * plane.airfield.x_warning;
+    const trigger: ?f64 = if (takeoffs.control == null) null else if (simple.trigger > 0) simple.trigger else default_trigger_fraction * plane.airfield.x_warning;
     const base = takeoffs.instance.p;
     const Flyer = struct {
         fn passes(flyer: *takeoff_opt.Takeoffs, start: core.types.Params, at: ?f64, mass: f64) bool {
@@ -489,5 +493,6 @@ test "a decolagem no 6GDL do avião montado" {
     // vazio (3,78 kg) decola no voo simulado; com o MTOW da pista (8,61 kg) não (a conta é longa: fica fora do teste)
     try std.testing.expect(takesOff(&plane.plane, designed.result.empty));
 }
+
 
 
