@@ -35,6 +35,11 @@ pub const Kind = struct {
     formulas: []const []const u8 = &.{},
     /// pode ficar com entradas soltas (ex.: um bloco de etapa opcional)
     optional_inputs: bool = false,
+    /// as entradas saem do texto do parâmetro de fórmula (`{e:...}`): cada nome solto vira uma entrada, com o
+    /// próprio nome (`exp(a) + 100*sin(10*b + log(c))` tem as entradas a, b e c). `reserved` são os nomes que não
+    /// viram entrada (as funções, pi, e)
+    inputs_from_text: bool = false,
+    reserved: []const []const u8 = &.{},
     /// a força da operação da fórmula, para pôr parênteses só onde precisa: 0 = desconhecida (a saída vai sempre entre
     /// parênteses), 1 comparação, 2 soma, 3 produto, 4 sinal, 5 potência, 255 = um nome ou uma chamada `f(...)` (o que
     /// entra nela já está separado pelos parênteses da chamada)
@@ -50,6 +55,9 @@ pub const Kind = struct {
 /// os tipos de bloco que um editor oferece
 pub const Library = struct {
     kinds: []const Kind,
+    /// o bloco de fórmula livre (o que `Graph.collapse` cria) e o parâmetro do texto dele; vazio: a biblioteca não tem
+    formula_kind: []const u8 = "",
+    formula_param: []const u8 = "",
 
     /// o tipo com esse id
     pub fn find(library: *const Library, id: []const u8) ?usize {
@@ -64,6 +72,8 @@ pub const Node = struct {
     y: f32,
     /// um texto por parâmetro do tipo
     params: [][]const u8,
+    /// as entradas deste bloco, quando saem do texto (`Kind.inputs_from_text`)
+    ports: []const []const u8 = &.{},
 };
 
 /// a saída `from_port` do bloco `from` ligada na entrada `to_port` do bloco `to`
@@ -102,6 +112,12 @@ pub const Graph = struct {
         return &graph.library.kinds[graph.nodes.items[node].kind];
     }
 
+    /// os nomes das entradas do bloco (as do tipo, ou as tiradas do texto da fórmula)
+    pub fn inputsOf(graph: *const Graph, node: u32) []const []const u8 {
+        const kind = graph.kindOf(node);
+        return if (kind.inputs_from_text) graph.nodes.items[node].ports else kind.inputs;
+    }
+
     /// põe um bloco do tipo `id` em (x, y), com os parâmetros padrão; devolve o índice dele
     pub fn add(graph: *Graph, id: []const u8, x: f32, y: f32) Error!u32 {
         const kind_index = graph.library.find(id) orelse return error.UnknownKind;
@@ -109,13 +125,45 @@ pub const Graph = struct {
         const params = try graph.memory().alloc([]const u8, kind.params.len);
         for (kind.params, params) |definition, *value| value.* = definition.default;
         try graph.nodes.append(graph.memory(), .{ .kind = kind_index, .x = x, .y = y, .params = params });
-        return @intCast(graph.nodes.items.len - 1);
+        const node: u32 = @intCast(graph.nodes.items.len - 1);
+        try graph.refreshPorts(node);
+        return node;
     }
 
     /// troca o texto do parâmetro `name` do bloco `node`
     pub fn setParam(graph: *Graph, node: u32, name: []const u8, value: []const u8) Error!void {
         const k = graph.kindOf(node).param(name) orelse return error.BadPort;
         graph.nodes.items[node].params[k] = try graph.memory().dupe(u8, value);
+        if (graph.kindOf(node).params[k].kind == .expression) try graph.refreshPorts(node);
+    }
+
+    /// refaz as entradas de um bloco de fórmula a partir do texto; as ligações seguem pelo nome (a que perdeu o
+    /// nome sai)
+    fn refreshPorts(graph: *Graph, node: u32) Error!void {
+        const kind = graph.kindOf(node);
+        if (!kind.inputs_from_text) return;
+        const old = graph.nodes.items[node].ports;
+        var names: std.ArrayList([]const u8) = .empty;
+        for (kind.params, graph.nodes.items[node].params) |definition, value| {
+            if (definition.kind == .expression) try freeNames(graph.memory(), value, kind.reserved, &names);
+        }
+        graph.nodes.items[node].ports = names.items;
+        var k: usize = 0;
+        while (k < graph.links.items.len) {
+            const link = &graph.links.items[k];
+            if (link.to != node) {
+                k += 1;
+                continue;
+            }
+            const name = if (link.to_port < old.len) old[link.to_port] else "";
+            const new_port: ?usize = for (names.items, 0..) |candidate, port| {
+                if (std.mem.eql(u8, candidate, name)) break port;
+            } else null;
+            if (new_port) |port| {
+                link.to_port = @intCast(port);
+                k += 1;
+            } else _ = graph.links.orderedRemove(k);
+        }
     }
 
     /// o texto do parâmetro `name` do bloco `node`
@@ -157,7 +205,7 @@ pub const Graph = struct {
     /// Recusa a ligação que fecharia um ciclo
     pub fn connect(graph: *Graph, from: u32, from_port: u8, to: u32, to_port: u8) Error!void {
         if (from >= graph.nodes.items.len or to >= graph.nodes.items.len) return error.BadPort;
-        if (from_port >= graph.kindOf(from).outputs.len or to_port >= graph.kindOf(to).inputs.len) return error.BadPort;
+        if (from_port >= graph.kindOf(from).outputs.len or to_port >= graph.inputsOf(to).len) return error.BadPort;
         if (graph.reaches(to, from)) return error.Cycle;
         graph.disconnect(to, to_port);
         try graph.links.append(graph.memory(), .{ .from = from, .from_port = from_port, .to = to, .to_port = to_port });
@@ -200,7 +248,7 @@ pub const Graph = struct {
         for (graph.nodes.items, 0..) |node, index| {
             const kind = &graph.library.kinds[node.kind];
             if (kind.optional_inputs) continue;
-            for (0..kind.inputs.len) |port| {
+            for (0..graph.inputsOf(@intCast(index)).len) |port| {
                 if (graph.source(@intCast(index), @intCast(port)) == null) return .{ .node = @intCast(index), .port = @intCast(port), .what = .unconnected };
             }
         }
@@ -263,7 +311,7 @@ pub const Graph = struct {
 
     /// escreve `text`, trocando cada nome de entrada do bloco pela fórmula ligada nela
     fn expression(graph: *const Graph, writer: *std.Io.Writer, node: u32, text: []const u8) Error!void {
-        const inputs = graph.kindOf(node).inputs;
+        const inputs = graph.inputsOf(node);
         var k: usize = 0;
         while (k < text.len) {
             if (!isNameStart(text[k])) {
@@ -280,6 +328,82 @@ pub const Graph = struct {
             if (input) |port| try graph.inputFormula(writer, node, @intCast(port), 255) else try writer.writeAll(name);
             k = end;
         }
+    }
+
+    /// junta numa fórmula só a conta que chega no bloco `node` (a saída 0): os blocos de conta de antes dele somem
+    /// (os que mais ninguém usa) e entra um bloco `formula_id` com o texto da conta, ligado aos blocos de nome de que
+    /// ela depende (os blocos sem entrada que dão um nome, e os que dão um nome a uma conta, como um termo).
+    /// Devolve o bloco novo
+    pub fn collapse(graph: *Graph, node: u32, formula_id: []const u8, param_name: []const u8) Error!u32 {
+        const kind = graph.kindOf(node);
+        if (kind.formulas.len == 0) return error.BadPort;
+        var text: std.Io.Writer.Allocating = .init(graph.memory());
+        // o próprio bloco de destino entra na conta; as fontes que dão nome ficam
+        try graph.formula(&text.writer, node, 0);
+        // quem fica: os blocos que dão nome (e tudo antes deles); quem sai: o resto da árvore, se só ela usa
+        const count = graph.nodes.items.len;
+        const inside = try graph.arena.child_allocator.alloc(bool, count);
+        defer graph.arena.child_allocator.free(inside);
+        @memset(inside, false);
+        var named: std.ArrayList(struct { name: []const u8, node: u32 }) = .empty;
+        try graph.gather(node, inside, &named);
+        // um bloco de dentro que alimenta alguém de fora não pode sair: a conta fica com ele por nome? não, ele
+        // continua lá para o de fora, e a fórmula repete a conta (não muda o resultado)
+        const joined = try graph.add(formula_id, graph.nodes.items[node].x, graph.nodes.items[node].y);
+        try graph.setParam(joined, param_name, text.written());
+        for (graph.inputsOf(joined), 0..) |port_name, port| {
+            for (named.items) |entry| if (std.mem.eql(u8, entry.name, port_name)) {
+                try graph.connect(entry.node, 0, joined, @intCast(port));
+                break;
+            };
+        }
+        // quem lia o bloco passa a ler a fórmula
+        for (graph.links.items) |*link| if (link.from == node and link.from_port == 0) {
+            link.from = joined;
+        };
+        // tira os blocos de dentro que mais ninguém (de fora) usa, do último para o primeiro
+        var index = count;
+        while (index > 0) {
+            index -= 1;
+            if (!inside[index]) continue;
+            const used_outside = for (graph.links.items) |link| {
+                if (link.from == index and link.to < count and !inside[link.to]) break true;
+            } else false;
+            if (used_outside) continue;
+            graph.remove(@intCast(index));
+        }
+        return @intCast(graph.nodes.items.len - 1); // a fórmula é a última (os que saíram vinham antes dela)
+    }
+
+    /// marca a árvore de conta que chega em `node`, parando nos blocos que dão um nome (eles vão para `named`)
+    fn gather(graph: *Graph, node: u32, inside: []bool, named: anytype) Error!void {
+        if (inside[node]) return;
+        inside[node] = true;
+        for (0..graph.inputsOf(node).len) |port| {
+            const link = graph.source(node, @intCast(port)) orelse continue;
+            if (graph.givesName(link.from)) {
+                var buffer: [512]u8 = undefined;
+                var writer = std.Io.Writer.fixed(&buffer);
+                graph.formula(&writer, link.from, link.from_port) catch continue;
+                const name = try graph.arena.allocator().dupe(u8, writer.buffered());
+                const known = for (named.items) |entry| {
+                    if (entry.node == link.from) break true;
+                } else false;
+                if (!known) try named.append(graph.arena.allocator(), .{ .name = name, .node = link.from });
+                continue;
+            }
+            try graph.gather(link.from, inside, named);
+        }
+    }
+
+    /// o bloco dá um nome (e não uma conta): a fórmula dele é só um parâmetro e o texto é um nome, não um número
+    fn givesName(graph: *const Graph, node: u32) bool {
+        const kind = graph.kindOf(node);
+        if (kind.formulas.len == 0) return false;
+        const template = kind.formulas[0];
+        if (!std.mem.startsWith(u8, template, "{p:") or template[template.len - 1] != '}' or std.mem.indexOfScalar(u8, template[1..], '{') != null) return false;
+        const value = graph.getParam(node, template[3 .. template.len - 1]) orelse return false;
+        return value.len > 0 and isNameStart(value[0]) and isAtom(value);
     }
 
     /// grava o diagrama em JSON: os blocos (tipo, posição, parâmetros pelo nome) e as ligações
@@ -346,6 +470,39 @@ pub const Graph = struct {
     }
 };
 
+/// os nomes soltos de uma fórmula, na ordem em que aparecem e sem repetir (não entram números, chamadas de função
+/// e os nomes de `reserved`)
+pub fn freeNames(memory: std.mem.Allocator, text: []const u8, reserved: []const []const u8, out: *std.ArrayList([]const u8)) !void {
+    var k: usize = 0;
+    while (k < text.len) {
+        if (std.ascii.isDigit(text[k]) or (text[k] == '.' and k + 1 < text.len and std.ascii.isDigit(text[k + 1]))) {
+            // um número inteiro, com o expoente (1e-5)
+            while (k < text.len and (std.ascii.isDigit(text[k]) or text[k] == '.' or ((text[k] == 'e' or text[k] == 'E') and k + 1 < text.len and (std.ascii.isDigit(text[k + 1]) or text[k + 1] == '-' or text[k + 1] == '+')))) {
+                if (text[k] == 'e' or text[k] == 'E') k += 1;
+                k += 1;
+            }
+            continue;
+        }
+        if (!isNameStart(text[k])) {
+            k += 1;
+            continue;
+        }
+        var end = k;
+        while (end < text.len and (std.ascii.isAlphanumeric(text[end]) or text[end] == '_' or (text[end] == '.' and end + 1 < text.len and (std.ascii.isAlphanumeric(text[end + 1]) or text[end + 1] == '_')))) end += 1;
+        const name = text[k..end];
+        k = end;
+        var after = end;
+        while (after < text.len and text[after] == ' ') after += 1;
+        if (after < text.len and text[after] == '(') continue; // uma função
+        const skip = for (reserved) |word| {
+            if (std.mem.eql(u8, word, name)) break true;
+        } else for (out.items) |old| {
+            if (std.mem.eql(u8, old, name)) break true;
+        } else false;
+        if (!skip) try out.append(memory, try memory.dupe(u8, name));
+    }
+}
+
 /// um nome (com pontos) ou um número sem sinal
 fn isAtom(text: []const u8) bool {
     if (text.len == 0) return false;
@@ -367,6 +524,9 @@ fn number(value: ?std.json.Value) f32 {
 }
 
 const test_library = Library{ .kinds = &.{
+    .{ .id = "nome", .label = "Nome", .params = &.{.{ .name = "nome", .label = "nome", .kind = .text, .default = "a" }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
+    .{ .id = "livre", .label = "Fórmula livre", .inputs_from_text = true, .reserved = &.{ "pi", "e" }, .params = &.{.{ .name = "texto", .label = "fórmula", .kind = .expression, .default = "a" }}, .formulas = &.{"{e:texto}"} },
+    .{ .id = "produto", .label = "Produto", .inputs = &.{ "a", "b" }, .formulas = &.{"{0} * {1}"}, .precedence = 3 },
     .{ .id = "constante", .label = "Constante", .params = &.{.{ .name = "valor", .label = "valor", .default = "1" }}, .formulas = &.{"{p:valor}"} },
     .{ .id = "soma", .label = "Soma", .inputs = &.{ "a", "b" }, .formulas = &.{"{0} + {1}"} },
     .{ .id = "seno", .label = "Seno", .inputs = &.{"a"}, .formulas = &.{"sin({0})"} },
@@ -431,4 +591,48 @@ test "grava e abre o mesmo diagrama" {
     try std.testing.expectEqualStrings("sin(3)", try formulaText(&back, 1, &text));
     try std.testing.expectError(error.BadFile, Graph.load(std.testing.allocator, &test_library, "{\"blocos\": 3}"));
     try std.testing.expectError(error.UnknownKind, Graph.load(std.testing.allocator, &test_library, "{\"blocos\": [{\"tipo\": \"nada\"}]}"));
+}
+
+test "a fórmula tira as entradas do texto e a conta inteira vira uma fórmula só" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    try freeNames(arena.allocator(), "exp(a)+100*sin(10*b+log(c)) + 1e-5*a + pi + plane.surfaces.wing.x", &.{"pi"}, &names);
+    try std.testing.expectEqual(@as(usize, 4), names.items.len);
+    try std.testing.expectEqualStrings("c", names.items[2]);
+    try std.testing.expectEqualStrings("plane.surfaces.wing.x", names.items[3]);
+
+    var graph = Graph.init(std.testing.allocator, &test_library);
+    defer graph.deinit();
+    const a = try graph.add("nome", 0, 0);
+    try graph.setParam(a, "nome", "massa");
+    const b = try graph.add("nome", 0, 100);
+    try graph.setParam(b, "nome", "envergadura");
+    const two = try graph.add("constante", 0, 200);
+    try graph.setParam(two, "valor", "2");
+    const product = try graph.add("produto", 200, 0);
+    const sine = try graph.add("seno", 400, 0);
+    const sum = try graph.add("soma", 600, 0);
+    const end = try graph.add("nota", 800, 0);
+    try graph.connect(a, 0, product, 0);
+    try graph.connect(two, 0, product, 1);
+    try graph.connect(product, 0, sine, 0);
+    try graph.connect(sine, 0, sum, 0);
+    try graph.connect(b, 0, sum, 1);
+    try graph.connect(sum, 0, end, 0);
+    var before: [128]u8 = undefined;
+    const text_before = try formulaText(&graph, sum, &before);
+    // junta produto, seno e soma: sobram os dois nomes, a nota e a fórmula (a constante entra no texto)
+    const formula = try graph.collapse(sum, "livre", "texto");
+    try std.testing.expectEqual(@as(usize, 4), graph.nodes.items.len);
+    try std.testing.expectEqualStrings("(sin((massa * 2))) + envergadura", graph.getParam(formula, "texto").?); // aqui os blocos de teste não dizem a força (parênteses sempre)
+    try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(formula).len);
+    try std.testing.expect(graph.check() == null);
+    var after: [128]u8 = undefined;
+    try std.testing.expectEqualStrings(text_before, try formulaText(&graph, formula, &after));
+    // mudar o texto muda as entradas; a ligação que continua com o nome fica
+    try graph.setParam(formula, "texto", "envergadura ^ 2 + c");
+    try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(formula).len);
+    try std.testing.expect(graph.source(formula, 0) != null); // envergadura
+    try std.testing.expect(graph.source(formula, 1) == null); // c, nova
 }

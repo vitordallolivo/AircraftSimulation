@@ -50,7 +50,7 @@
     },
     {
       "tipo": "constante",
-      "x": 2000,
+      "x": 240,
       "y": 0,
       "parametros": {
         "valor": "1.05"
@@ -58,7 +58,7 @@
     },
     {
       "tipo": "termo",
-      "x": 2220,
+      "x": 460,
       "y": 0,
       "parametros": {
         "nome": "f_pv",
@@ -67,7 +67,7 @@
     },
     {
       "tipo": "constante",
-      "x": 2000,
+      "x": 240,
       "y": 140,
       "parametros": {
         "valor": "1"
@@ -75,7 +75,7 @@
     },
     {
       "tipo": "termo",
-      "x": 2220,
+      "x": 460,
       "y": 140,
       "parametros": {
         "nome": "f_pq",
@@ -83,19 +83,16 @@
       }
     },
     {
-      "tipo": "faixas",
-      "x": 2000,
+      "tipo": "formula",
+      "x": 240,
       "y": 280,
       "parametros": {
-        "limites": "1; 4; 8",
-        "valores": "250; 170; 110",
-        "fora": "0",
-        "conta": "se(x <= 1, 250, se(x <= 4, 170, se(x <= 8, 110, 0)))"
+        "texto": "se(s_to <= 1, 250, se(s_to <= 4, 170, se(s_to <= 8, 110, 0)))"
       }
     },
     {
       "tipo": "termo",
-      "x": 2220,
+      "x": 460,
       "y": 280,
       "parametros": {
         "nome": "f_dec",
@@ -103,344 +100,102 @@
       }
     },
     {
-      "tipo": "constante",
-      "x": 1780,
+      "tipo": "formula",
+      "x": 240,
       "y": 420,
       "parametros": {
-        "valor": "2"
+        "texto": "2 * min(c_lapes, c_liq)"
       }
     },
     {
-      "tipo": "minimo",
-      "x": 1780,
-      "y": 530,
-      "parametros": {}
-    },
-    {
-      "tipo": "produto",
-      "x": 2000,
-      "y": 480,
-      "parametros": {}
-    },
-    {
       "tipo": "termo",
-      "x": 2220,
-      "y": 480,
+      "x": 460,
+      "y": 420,
       "parametros": {
         "nome": "cp_m",
         "fonte": "(9.2)"
       }
     },
     {
-      "tipo": "divisao",
-      "x": 2000,
-      "y": 670,
-      "parametros": {}
+      "tipo": "formula",
+      "x": 240,
+      "y": 560,
+      "parametros": {
+        "texto": "cp_m / pv"
+      }
     },
     {
       "tipo": "termo",
-      "x": 2220,
-      "y": 670,
+      "x": 460,
+      "y": 560,
       "parametros": {
         "nome": "ee",
         "fonte": "EE = CP_M / PV (9.8.2)"
       }
     },
     {
-      "tipo": "constante",
-      "x": 1780,
-      "y": 810,
-      "parametros": {
-        "valor": "0.2"
-      }
-    },
-    {
-      "tipo": "constante",
-      "x": 1560,
-      "y": 920,
-      "parametros": {
-        "valor": "0.85"
-      }
-    },
-    {
-      "tipo": "constante",
-      "x": 1340,
-      "y": 1030,
-      "parametros": {
-        "valor": "0.85"
-      }
-    },
-    {
-      "tipo": "constante",
+      "tipo": "formula",
       "x": 240,
-      "y": 1140,
+      "y": 700,
       "parametros": {
-        "valor": "1000"
+        "texto": "max(0.2, 0.85 / (0.85 + exp((1000 * m_bat - 298) / 37.7 - 4.8)))"
       }
-    },
-    {
-      "tipo": "produto",
-      "x": 460,
-      "y": 1140,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 460,
-      "y": 1250,
-      "parametros": {
-        "valor": "298"
-      }
-    },
-    {
-      "tipo": "subtracao",
-      "x": 680,
-      "y": 1200,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 680,
-      "y": 1360,
-      "parametros": {
-        "valor": "37.7"
-      }
-    },
-    {
-      "tipo": "divisao",
-      "x": 900,
-      "y": 1280,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 900,
-      "y": 1470,
-      "parametros": {
-        "valor": "4.8"
-      }
-    },
-    {
-      "tipo": "subtracao",
-      "x": 1120,
-      "y": 1370,
-      "parametros": {}
-    },
-    {
-      "tipo": "exp",
-      "x": 1340,
-      "y": 1370,
-      "parametros": {}
-    },
-    {
-      "tipo": "soma",
-      "x": 1560,
-      "y": 1200,
-      "parametros": {}
-    },
-    {
-      "tipo": "divisao",
-      "x": 1780,
-      "y": 1060,
-      "parametros": {}
-    },
-    {
-      "tipo": "maximo",
-      "x": 2000,
-      "y": 940,
-      "parametros": {}
     },
     {
       "tipo": "termo",
-      "x": 2220,
-      "y": 940,
+      "x": 460,
+      "y": 700,
       "parametros": {
         "nome": "f_bat",
         "fonte": "(9.4), P_Bat em gramas"
       }
     },
     {
-      "tipo": "produto",
-      "x": 1120,
-      "y": 1610,
-      "parametros": {}
-    },
-    {
-      "tipo": "produto",
-      "x": 1340,
-      "y": 1610,
-      "parametros": {}
-    },
-    {
-      "tipo": "produto",
-      "x": 1560,
-      "y": 1610,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1340,
-      "y": 1720,
+      "tipo": "formula",
+      "x": 240,
+      "y": 840,
       "parametros": {
-        "valor": "0.08"
+        "texto": "f_pv * f_bat * f_pq * f_dec * cp_m ^ 0.08 * (0.095 / (0.1 + exp(-ee)) + 0.4)"
       }
-    },
-    {
-      "tipo": "potencia",
-      "x": 1560,
-      "y": 1720,
-      "parametros": {}
-    },
-    {
-      "tipo": "produto",
-      "x": 1780,
-      "y": 1670,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1340,
-      "y": 1830,
-      "parametros": {
-        "valor": "0.095"
-      }
-    },
-    {
-      "tipo": "constante",
-      "x": 1120,
-      "y": 1940,
-      "parametros": {
-        "valor": "0.1"
-      }
-    },
-    {
-      "tipo": "negativo",
-      "x": 900,
-      "y": 2050,
-      "parametros": {}
-    },
-    {
-      "tipo": "exp",
-      "x": 1120,
-      "y": 2050,
-      "parametros": {}
-    },
-    {
-      "tipo": "soma",
-      "x": 1340,
-      "y": 2000,
-      "parametros": {}
-    },
-    {
-      "tipo": "divisao",
-      "x": 1560,
-      "y": 1910,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1560,
-      "y": 2160,
-      "parametros": {
-        "valor": "0.4"
-      }
-    },
-    {
-      "tipo": "soma",
-      "x": 1780,
-      "y": 2040,
-      "parametros": {}
-    },
-    {
-      "tipo": "produto",
-      "x": 2000,
-      "y": 1850,
-      "parametros": {}
     },
     {
       "tipo": "termo",
-      "x": 2220,
-      "y": 1850,
+      "x": 460,
+      "y": 840,
       "parametros": {
         "nome": "p_m",
         "fonte": "(9.1)"
       }
     },
     {
-      "tipo": "constante",
-      "x": 1780,
-      "y": 2300,
+      "tipo": "formula",
+      "x": 240,
+      "y": 980,
       "parametros": {
-        "valor": "0.4"
+        "texto": "0.4 * max(1000 * b - 1800, 0)"
       }
-    },
-    {
-      "tipo": "constante",
-      "x": 1120,
-      "y": 2410,
-      "parametros": {
-        "valor": "1000"
-      }
-    },
-    {
-      "tipo": "produto",
-      "x": 1340,
-      "y": 2410,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1340,
-      "y": 2520,
-      "parametros": {
-        "valor": "1800"
-      }
-    },
-    {
-      "tipo": "subtracao",
-      "x": 1560,
-      "y": 2470,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1560,
-      "y": 2630,
-      "parametros": {
-        "valor": "0"
-      }
-    },
-    {
-      "tipo": "maximo",
-      "x": 1780,
-      "y": 2550,
-      "parametros": {}
-    },
-    {
-      "tipo": "produto",
-      "x": 2000,
-      "y": 2420,
-      "parametros": {}
     },
     {
       "tipo": "termo",
-      "x": 2220,
-      "y": 2420,
+      "x": 460,
+      "y": 980,
       "parametros": {
         "nome": "pd",
         "fonte": "NC[9.6.0.1], ΔB em mm"
       }
     },
     {
-      "tipo": "subtracao",
-      "x": 2000,
-      "y": 2770,
-      "parametros": {}
+      "tipo": "formula",
+      "x": 240,
+      "y": 1120,
+      "parametros": {
+        "texto": "p_m - pd"
+      }
     },
     {
       "tipo": "nota",
-      "x": 2220,
-      "y": 2770,
+      "x": 460,
+      "y": 1120,
       "parametros": {
         "nome": "SAE BRASIL AeroDesign 2026, classe Micro",
         "fonte": "Regulamento SAE BRASIL AeroDesign 2026 Rev03, seção 9.8, p. 86-87"
@@ -448,8 +203,8 @@
     },
     {
       "tipo": "condicao",
-      "x": 2220,
-      "y": 2910,
+      "x": 460,
+      "y": 1260,
       "parametros": {
         "op": "<=",
         "limite": "8",
@@ -457,37 +212,17 @@
       }
     },
     {
-      "tipo": "constante",
-      "x": 1560,
-      "y": 3050,
+      "tipo": "formula",
+      "x": 240,
+      "y": 1400,
       "parametros": {
-        "valor": "1000"
+        "texto": "1000 * b - 1800"
       }
-    },
-    {
-      "tipo": "produto",
-      "x": 1780,
-      "y": 3050,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1780,
-      "y": 3160,
-      "parametros": {
-        "valor": "1800"
-      }
-    },
-    {
-      "tipo": "subtracao",
-      "x": 2000,
-      "y": 3110,
-      "parametros": {}
     },
     {
       "tipo": "condicao",
-      "x": 2220,
-      "y": 3110,
+      "x": 460,
+      "y": 1400,
       "parametros": {
         "op": "<=",
         "limite": "50",
@@ -495,23 +230,17 @@
       }
     },
     {
-      "tipo": "constante",
-      "x": 1780,
-      "y": 3300,
+      "tipo": "formula",
+      "x": 240,
+      "y": 1540,
       "parametros": {
-        "valor": "1000"
+        "texto": "1000 * m_bat"
       }
     },
     {
-      "tipo": "produto",
-      "x": 2000,
-      "y": 3300,
-      "parametros": {}
-    },
-    {
       "tipo": "condicao",
-      "x": 2220,
-      "y": 3300,
+      "x": 460,
+      "y": 1540,
       "parametros": {
         "op": "<=",
         "limite": "550",
@@ -519,43 +248,17 @@
       }
     },
     {
-      "tipo": "constante",
-      "x": 1560,
-      "y": 3440,
+      "tipo": "formula",
+      "x": 240,
+      "y": 1680,
       "parametros": {
-        "valor": "2"
+        "texto": "cp_m / 2 - 0.3 * pv"
       }
-    },
-    {
-      "tipo": "divisao",
-      "x": 1780,
-      "y": 3440,
-      "parametros": {}
-    },
-    {
-      "tipo": "constante",
-      "x": 1560,
-      "y": 3550,
-      "parametros": {
-        "valor": "0.3"
-      }
-    },
-    {
-      "tipo": "produto",
-      "x": 1780,
-      "y": 3550,
-      "parametros": {}
-    },
-    {
-      "tipo": "subtracao",
-      "x": 2000,
-      "y": 3500,
-      "parametros": {}
     },
     {
       "tipo": "condicao",
-      "x": 2220,
-      "y": 3500,
+      "x": 460,
+      "y": 1680,
       "parametros": {
         "op": ">=",
         "limite": "0",
@@ -591,25 +294,31 @@
     [
       0,
       0,
-      13,
+      12,
       0
     ],
     [
       1,
       0,
-      13,
+      12,
       1
     ],
     [
       12,
       0,
-      14,
+      13,
       0
     ],
     [
       13,
       0,
       14,
+      0
+    ],
+    [
+      2,
+      0,
+      14,
       1
     ],
     [
@@ -619,411 +328,135 @@
       0
     ],
     [
-      15,
+      3,
       0,
       16,
       0
     ],
     [
-      2,
-      0,
-      16,
-      1
-    ],
-    [
       16,
       0,
       17,
+      0
+    ],
+    [
+      7,
+      0,
+      18,
+      0
+    ],
+    [
+      17,
+      0,
+      18,
+      1
+    ],
+    [
+      9,
+      0,
+      18,
+      2
+    ],
+    [
+      11,
+      0,
+      18,
+      3
+    ],
+    [
+      13,
+      0,
+      18,
+      4
+    ],
+    [
+      15,
+      0,
+      18,
+      5
+    ],
+    [
+      18,
+      0,
+      19,
+      0
+    ],
+    [
+      5,
+      0,
+      20,
+      0
+    ],
+    [
+      20,
+      0,
+      21,
+      0
+    ],
+    [
+      19,
+      0,
+      22,
       0
     ],
     [
       21,
       0,
       22,
-      0
-    ],
-    [
-      3,
-      0,
-      22,
       1
     ],
     [
       22,
       0,
-      24,
-      0
-    ],
-    [
       23,
-      0,
-      24,
-      1
+      0
     ],
     [
-      24,
+      4,
       0,
-      26,
+      24,
+      0
+    ],
+    [
+      5,
+      0,
+      25,
       0
     ],
     [
       25,
       0,
       26,
-      1
+      0
     ],
     [
-      26,
+      3,
       0,
-      28,
+      27,
       0
     ],
     [
       27,
       0,
       28,
-      1
+      0
     ],
     [
-      28,
+      13,
       0,
       29,
-      0
-    ],
-    [
-      20,
-      0,
-      30,
-      0
-    ],
-    [
-      29,
-      0,
-      30,
-      1
-    ],
-    [
-      19,
-      0,
-      31,
-      0
-    ],
-    [
-      30,
-      0,
-      31,
-      1
-    ],
-    [
-      18,
-      0,
-      32,
-      0
-    ],
-    [
-      31,
-      0,
-      32,
-      1
-    ],
-    [
-      32,
-      0,
-      33,
-      0
-    ],
-    [
-      7,
-      0,
-      34,
-      0
-    ],
-    [
-      33,
-      0,
-      34,
-      1
-    ],
-    [
-      34,
-      0,
-      35,
-      0
-    ],
-    [
-      9,
-      0,
-      35,
-      1
-    ],
-    [
-      35,
-      0,
-      36,
-      0
-    ],
-    [
-      11,
-      0,
-      36,
-      1
-    ],
-    [
-      15,
-      0,
-      38,
-      0
-    ],
-    [
-      37,
-      0,
-      38,
-      1
-    ],
-    [
-      36,
-      0,
-      39,
-      0
-    ],
-    [
-      38,
-      0,
-      39,
-      1
-    ],
-    [
-      17,
-      0,
-      42,
-      0
-    ],
-    [
-      42,
-      0,
-      43,
-      0
-    ],
-    [
-      41,
-      0,
-      44,
-      0
-    ],
-    [
-      43,
-      0,
-      44,
-      1
-    ],
-    [
-      40,
-      0,
-      45,
-      0
-    ],
-    [
-      44,
-      0,
-      45,
-      1
-    ],
-    [
-      45,
-      0,
-      47,
-      0
-    ],
-    [
-      46,
-      0,
-      47,
-      1
-    ],
-    [
-      39,
-      0,
-      48,
-      0
-    ],
-    [
-      47,
-      0,
-      48,
-      1
-    ],
-    [
-      48,
-      0,
-      49,
-      0
-    ],
-    [
-      51,
-      0,
-      52,
-      0
-    ],
-    [
-      5,
-      0,
-      52,
-      1
-    ],
-    [
-      52,
-      0,
-      54,
-      0
-    ],
-    [
-      53,
-      0,
-      54,
-      1
-    ],
-    [
-      54,
-      0,
-      56,
-      0
-    ],
-    [
-      55,
-      0,
-      56,
-      1
-    ],
-    [
-      50,
-      0,
-      57,
-      0
-    ],
-    [
-      56,
-      0,
-      57,
-      1
-    ],
-    [
-      57,
-      0,
-      58,
-      0
-    ],
-    [
-      49,
-      0,
-      59,
-      0
-    ],
-    [
-      58,
-      0,
-      59,
-      1
-    ],
-    [
-      59,
-      0,
-      60,
-      0
-    ],
-    [
-      4,
-      0,
-      61,
-      0
-    ],
-    [
-      62,
-      0,
-      63,
-      0
-    ],
-    [
-      5,
-      0,
-      63,
-      1
-    ],
-    [
-      63,
-      0,
-      65,
-      0
-    ],
-    [
-      64,
-      0,
-      65,
-      1
-    ],
-    [
-      65,
-      0,
-      66,
-      0
-    ],
-    [
-      67,
-      0,
-      68,
-      0
-    ],
-    [
-      3,
-      0,
-      68,
-      1
-    ],
-    [
-      68,
-      0,
-      69,
-      0
-    ],
-    [
-      15,
-      0,
-      71,
-      0
-    ],
-    [
-      70,
-      0,
-      71,
-      1
-    ],
-    [
-      72,
-      0,
-      73,
       0
     ],
     [
       2,
       0,
-      73,
+      29,
       1
     ],
     [
-      71,
+      29,
       0,
-      74,
-      0
-    ],
-    [
-      73,
-      0,
-      74,
-      1
-    ],
-    [
-      74,
-      0,
-      75,
+      30,
       0
     ]
   ]

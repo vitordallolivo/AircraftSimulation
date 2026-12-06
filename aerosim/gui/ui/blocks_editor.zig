@@ -136,8 +136,9 @@ pub const Editor = struct {
 
     // ------------------------------------------------------------------ geometria
 
-    fn nodeHeight(kind: *const blocks.Kind) f32 {
-        const rows: f32 = @floatFromInt(@max(@max(kind.inputs.len, kind.outputs.len), 1));
+    fn nodeHeight(graph: *const blocks.Graph, node: u32) f32 {
+        const kind = graph.kindOf(node);
+        const rows: f32 = @floatFromInt(@max(@max(graph.inputsOf(node).len, kind.outputs.len), 1));
         return header_height + rows * port_height + footer_height;
     }
 
@@ -153,7 +154,7 @@ pub const Editor = struct {
         const graph = &editor.graph.?;
         const item = graph.nodes.items[node];
         const corner = editor.toScreen(canvas, item.x, item.y);
-        return .{ .x = corner.x, .y = corner.y, .width = node_width * editor.zoom, .height = nodeHeight(graph.kindOf(node)) * editor.zoom };
+        return .{ .x = corner.x, .y = corner.y, .width = node_width * editor.zoom, .height = nodeHeight(graph, node) * editor.zoom };
     }
 
     fn inputPoint(editor: *const Editor, canvas: rl.Rectangle, node: u32, port: usize) rl.Vector2 {
@@ -180,6 +181,15 @@ pub const Editor = struct {
         widgets.rounded(box, 10, theme.colors.background);
         widgets.roundedLines(box, 10, theme.colors.line);
 
+        // com a pergunta de fechar aberta, o resto é só desenho: o clique é da pergunta (desenhada por último)
+        const asking = editor.asking_close;
+        const saved = .{ ui.clicked, ui.pressed, ui.held, ui.wheel };
+        if (asking) {
+            ui.clicked = false;
+            ui.pressed = false;
+            ui.held = false;
+            ui.wheel = 0;
+        }
         const action = editor.drawToolbar(ui, .{ .x = box.x, .y = box.y, .width = box.width, .height = toolbar_height });
         if (action) |chosen| return chosen;
         const body_top = box.y + toolbar_height;
@@ -193,7 +203,14 @@ pub const Editor = struct {
         editor.drawPalette(ui, palette);
         editor.drawCanvas(ui, canvas);
         editor.drawStatus(ui, .{ .x = box.x + 12, .y = box.y + box.height - 26, .width = box.width - 24, .height = 22 });
-        if (editor.asking_close) return editor.drawCloseQuestion(ui, box);
+        if (asking) {
+            ui.clicked = saved[0];
+            ui.pressed = saved[1];
+            ui.held = saved[2];
+            ui.wheel = saved[3];
+            ui.click_taken = false;
+            return editor.drawCloseQuestion(ui, box);
+        }
         if (!editor.editing_any() and rl.isKeyPressed(.escape)) {
             if (editor.dirty) editor.asking_close = true else return .close;
         }
@@ -257,7 +274,7 @@ pub const Editor = struct {
         const graph = &editor.graph.?;
         const own = std.mem.sliceTo(&editor.message, 0);
         const shown: [:0]const u8 = if (own.len > 0) widgets.format(&buffer, "{s}", .{own}) else if (graph.check()) |problem| widgets.format(&buffer, "Falta ligar a entrada \"{s}\" do bloco \"{s}\"", .{
-            graph.kindOf(problem.node).inputs[problem.port], graph.kindOf(problem.node).label,
+            graph.inputsOf(problem.node)[problem.port], graph.kindOf(problem.node).label,
         }) else widgets.format(&buffer, "{d} blocos, {d} ligações. Tudo ligado.", .{ graph.nodes.items.len, graph.links.items.len });
         const color = if (own.len > 0 or graph.check() != null) theme.colors.warning else theme.colors.muted;
         theme.text(ui.fonts.regular, shown, rect.x, rect.y + 3, 15, color);
@@ -350,7 +367,7 @@ pub const Editor = struct {
             index -= 1;
             const node: u32 = @intCast(index);
             const kind = graph.kindOf(node);
-            for (0..kind.inputs.len) |port| if (hovered_input == null and near(ui.mouse, editor.inputPoint(canvas, node, port), 10)) {
+            for (0..graph.inputsOf(node).len) |port| if (hovered_input == null and near(ui.mouse, editor.inputPoint(canvas, node, port), 10)) {
                 hovered_input = .{ .node = node, .port = @intCast(port) };
             };
             for (0..kind.outputs.len) |port| if (hovered_output == null and near(ui.mouse, editor.outputPoint(canvas, node, port), 10)) {
@@ -463,7 +480,7 @@ pub const Editor = struct {
             left = @min(left, node.x);
             top = @min(top, node.y);
             right = @max(right, node.x + node_width);
-            bottom = @max(bottom, node.y + nodeHeight(graph.kindOf(@intCast(k))));
+            bottom = @max(bottom, node.y + nodeHeight(graph, @intCast(k)));
         }
         const margin: f32 = 30;
         editor.zoom = std.math.clamp(@min((canvas.width - 2 * margin) / (right - left), (canvas.height - 2 * margin) / (bottom - top)), 0.75, 1); // abaixo de 0,75 o texto não se lê: o resto fica para rolar
@@ -495,7 +512,7 @@ pub const Editor = struct {
         ui.pushClip(.{ .x = head.x, .y = head.y, .width = head.width - 4, .height = head.height });
         theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{editor.headline(node, buffer[64..])}), head.x + 8 * zoom, head.y + 5 * zoom, size, theme.colors.on_accent);
         ui.popClip();
-        for (kind.inputs, 0..) |name, port| {
+        for (graph.inputsOf(node), 0..) |name, port| {
             const point = editor.inputPoint(canvas, node, port);
             const linked = graph.source(node, @intCast(port)) != null;
             rl.drawCircleV(point, port_radius * zoom, if (linked) theme.colors.accent else theme.colors.field);
@@ -584,7 +601,7 @@ pub const Editor = struct {
                 },
             }
         }
-        if (kind.inputs.len > 0 or kind.outputs.len > 0) {
+        if (graph.inputsOf(node).len > 0 or kind.outputs.len > 0) {
             y += 6;
             var writer = std.Io.Writer.fixed(buffer[0 .. buffer.len - 1]);
             if (kind.formulas.len > 0 and graph.check() == null) {
@@ -594,6 +611,17 @@ pub const Editor = struct {
                 theme.text(ui.fonts.regular, "Conta deste bloco", rect.x + 14, y, 14, theme.colors.label);
                 _ = widgets.paragraph(ui.fonts.mono, buffer[0..formula.len], rect.x + 14, y + 20, rect.width - 28, 13, theme.colors.ink);
             }
+        }
+        const library = graph.library;
+        const can_join = library.formula_kind.len > 0 and kind.formulas.len > 0 and graph.inputsOf(node).len > 0 and !std.mem.eql(u8, kind.id, library.formula_kind);
+        if (can_join and dialogs.button(ui, .{ .x = rect.x + 14, .y = rect.y + rect.height - 80, .width = rect.width - 28, .height = 30 }, "Juntar a conta numa fórmula")) {
+            if (graph.check() != null) {
+                editor.say("Ligue as entradas que faltam antes de juntar.", .{});
+            } else if (graph.collapse(node, library.formula_kind, library.formula_param)) |joined| {
+                editor.selected = joined;
+                editor.changed();
+            } else |failure| editor.say("Não deu para juntar ({s}).", .{@errorName(failure)});
+            return;
         }
         if (dialogs.button(ui, .{ .x = rect.x + 14, .y = rect.y + rect.height - 40, .width = rect.width - 28, .height = 30 }, "Tirar este bloco")) {
             graph.remove(node);

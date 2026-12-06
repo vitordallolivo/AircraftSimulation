@@ -372,7 +372,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:51`, `Node:61`, `Link:70`, `Problem:75`, `Graph:81`
+  tipos `ParamDef:13`, `Kind:26`, `Library:56`, `Node:69`, `Link:80`, `Problem:85`, `Graph:91`
+  fn `freeNames:475`
 - `core/src/util/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:60`, `checkScaled:69`
@@ -635,7 +636,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:21`, `Preview:24`, `Editor:38`
-  fn `matches:686`
+  fn `matches:714`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -731,7 +732,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Gene:29`, `Run:42`, `Graded:262`, `Reasons:359`
   fn `prepare:111`, `execute:203`, `quantitiesOf:272`, `grade:293`, `assignments:339`, `assignmentsOf:344`, `reasonName:374`, `reasons:405`
 - `aeroopt/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
-  fn `refresh:100`, `toToml:190`, `blockValues:220`, `fromToml:470`
+  fn `refresh:110`, `toToml:200`, `blockValues:230`, `fromToml:500`, `fromTomlSeparated:505`
 - `aeroopt/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
   tipos `ScoreEditor:20`
 - `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de

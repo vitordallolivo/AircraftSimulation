@@ -27,7 +27,17 @@ fn binary(comptime id: []const u8, comptime label: []const u8, comptime formula:
 }
 
 /// os blocos da pontuação
-pub const library = blocks.Library{ .kinds = &.{
+/// os nomes que não viram entrada de uma fórmula: as funções e as constantes da matemática
+const reserved_names = blk: {
+    var names: [scoring.functions.len + 2][]const u8 = undefined;
+    for (scoring.functions, 0..) |function, k| names[k] = function.name;
+    names[scoring.functions.len] = "pi";
+    names[scoring.functions.len + 1] = "e";
+    const frozen = names;
+    break :blk frozen;
+};
+
+pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = "texto", .kinds = &.{
     .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
     .{ .id = "valor", .label = "Valor do avião", .group = "Avião", .params = &.{.{ .name = "caminho", .label = "caminho no avião montado", .kind = .path, .default = "stall_speed" }}, .formulas = &.{"{p:caminho}"}, .precedence = 255 },
     .{ .id = "constante", .label = "Constante", .group = "Números", .params = &.{.{ .name = "valor", .label = "valor", .default = "1" }}, .formulas = &.{"{p:valor}"} },
@@ -57,7 +67,7 @@ pub const library = blocks.Library{ .kinds = &.{
     unary("teto", "Arredondar para cima", "ceil"),
     .{ .id = "comparacao", .label = "Comparação", .group = "Lógica", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "op", .label = "a ? b (dá 1 ou 0)", .kind = .choice, .default = "<=", .choices = &.{ "<", "<=", ">", ">=", "==", "!=" } }}, .formulas = &.{"{0} {p:op} {1}"}, .precedence = 1 },
     .{ .id = "se", .label = "Se … então … senão", .group = "Lógica", .inputs = &.{ "se", "então", "senão" }, .formulas = &.{"se({0}, {1}, {2})"}, .precedence = 255 },
-    .{ .id = "formula", .label = "Fórmula", .group = "Fórmula", .inputs = &.{ "x1", "x2", "x3", "x4" }, .optional_inputs = true, .params = &.{.{ .name = "texto", .label = "fórmula (x1 a x4 são as entradas; vale qualquer nome de entrada ou termo)", .kind = .expression, .default = "x1 + x2" }}, .formulas = &.{"{e:texto}"} },
+    .{ .id = "formula", .label = "Fórmula", .group = "Fórmula", .inputs_from_text = true, .reserved = &reserved_names, .params = &.{.{ .name = "texto", .label = "fórmula (cada nome vira uma entrada: exp(a) + 100*sin(10*b + log(c)))", .kind = .expression, .default = "a + b" }}, .formulas = &.{"{e:texto}"} },
     .{ .id = "termo", .label = "Termo", .group = "Pontuação", .inputs = &.{"valor"}, .params = &.{
         .{ .name = "nome", .label = "nome do termo (vira uma variável)", .kind = .text, .default = "termo" },
         .{ .name = "fonte", .label = "de onde vem (equação, regra)", .kind = .text, .default = "" },
@@ -248,6 +258,7 @@ const Builder = struct {
     names: std.StringHashMapUnmanaged(Out) = .empty,
     next_y: f32 = 0,
     input_row: f32 = 0,
+    shape: Shape = .separated,
 
     fn block(builder: *Builder, id: []const u8) !u32 {
         return builder.graph.add(id, 0, 0);
@@ -260,6 +271,25 @@ const Builder = struct {
         try builder.graph.setParam(node, if (is_quantity) "nome" else "caminho", name);
         builder.input_row += 1;
         try builder.names.put(builder.memory, name, .{ .node = node });
+        return .{ .node = node };
+    }
+
+    /// a expressão num bloco de fórmula só, com uma entrada por nome ligada na grandeza ou no termo daquele nome
+    /// (um nome sozinho liga direto; um número vira uma constante)
+    fn compact(builder: *Builder, text: []const u8) !Out {
+        const trimmed = std.mem.trim(u8, text, " ");
+        if (builder.names.get(trimmed)) |known| return known;
+        if (std.fmt.parseFloat(f64, trimmed)) |_| {
+            const node = try builder.block("constante");
+            try builder.graph.setParam(node, "valor", trimmed);
+            return .{ .node = node };
+        } else |_| {}
+        const node = try builder.block("formula");
+        try builder.graph.setParam(node, "texto", trimmed);
+        for (builder.graph.inputsOf(node), 0..) |name, port| {
+            const from = builder.names.get(name) orelse try builder.input(name);
+            try builder.graph.connect(from.node, from.port, node, @intCast(port));
+        }
         return .{ .node = node };
     }
 
@@ -468,6 +498,17 @@ fn lineComments(memory: std.mem.Allocator, text: []const u8) !std.StringHashMapU
 /// um .toml de pontuação aberto como blocos: cada conta vira os blocos dela (soma, produto, funções, faixas...),
 /// ligados às entradas e aos termos de que dependem; os comentários de cada termo viram a fonte dele
 pub fn fromToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8) !Graph {
+    return readToml(gpa, memory, text, .formulas);
+}
+
+/// cada conta separada em blocos de operação (soma, produto, seno...): o mapa grande
+pub fn fromTomlSeparated(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8) !Graph {
+    return readToml(gpa, memory, text, .separated);
+}
+
+const Shape = enum { formulas, separated };
+
+fn readToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8, shape: Shape) !Graph {
     const tree = try scoring.parseToml(memory, text);
     const root = tree.object;
     const comments = try lineComments(memory, text);
@@ -480,10 +521,11 @@ pub fn fromToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const
     const inputs_end: u32 = @intCast(graph.nodes.items.len);
     // cada conta: os blocos dela e o bloco de destino (termo, nota, condição) na coluna da direita
     const Target = struct { id: []const u8, name: ?[]const u8 = null };
+    builder.shape = shape;
     const add = struct {
         fn run(b: *Builder, expression: []const u8, target: Target) !u32 {
             const first: u32 = @intCast(b.graph.nodes.items.len);
-            const out = try b.explode(expression);
+            const out = if (b.shape == .separated) try b.explode(expression) else try b.compact(expression);
             const node = try b.block(target.id);
             try b.graph.connect(out.node, out.port, node, 0);
             if (target.name) |name| {
@@ -509,7 +551,7 @@ pub fn fromToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const
             const tier = entry.value_ptr.object;
             const source = if (tier.get("grandeza")) |value| if (value == .string) value.string else "0" else "0";
             const first: u32 = @intCast(graph.nodes.items.len);
-            const out = try builder.explode(source);
+            const out = if (shape == .separated) try builder.explode(source) else try builder.compact(source);
             const steps = try builder.join("faixas", &.{out});
             inline for (.{ "limites", "valores" }) |key| if (tier.get(key)) |list| if (list == .array) {
                 var joined: std.Io.Writer.Allocating = .init(memory);
@@ -621,10 +663,13 @@ test "as pontuações que vêm junto abertas como blocos voltam a dar a mesma no
     const memory = arena.allocator();
     for (scoring.bundled) |file| {
         const original = try scoring.compile(memory, file.text);
-        var graph = try fromToml(std.testing.allocator, memory, file.text);
+      for ([_]Shape{ .separated, .formulas }) |shape| {
+        var graph = try readToml(std.testing.allocator, memory, file.text, shape);
         defer graph.deinit();
-        // cada conta virou blocos (nenhuma fórmula em texto)
-        for (graph.nodes.items) |node| try std.testing.expect(!std.mem.eql(u8, library.kinds[node.kind].id, "formula"));
+        // separado: nenhuma fórmula em texto; em fórmulas: bem menos blocos
+        if (shape == .separated) {
+            for (graph.nodes.items) |node| try std.testing.expect(!std.mem.eql(u8, library.kinds[node.kind].id, "formula"));
+        } else try std.testing.expect(graph.nodes.items.len < 40);
         const text = try toToml(memory, &graph, file.name);
         const again = try scoring.compile(memory, text);
         var quantities = std.EnumArray(scoring.Quantity, f64).initFill(0);
@@ -646,5 +691,6 @@ test "as pontuações que vêm junto abertas como blocos voltam a dar a mesma no
         try std.testing.expectEqualStrings(original.name, again.name);
         try std.testing.expectEqualStrings(original.source, again.source);
         try std.testing.expect(std.mem.indexOf(u8, text, "# (") != null or std.mem.indexOf(u8, text, "# N") != null);
+      }
     }
 }
