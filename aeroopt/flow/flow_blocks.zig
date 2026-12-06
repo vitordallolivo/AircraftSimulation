@@ -74,6 +74,15 @@ const kinds = [_]blocks.Kind{
         .{ .name = "ga_eta_mutacao", .label = "genético: espalhamento da polinomial (η; maior = passo menor)", .default = "20" },
         .{ .name = "ga_sigma", .label = "genético: passo da gaussiana (fração da faixa)", .default = "0.1" },
     } },
+    .{ .id = "condicao", .label = "Se … (condição da busca)", .group = "Busca", .inputs = &.{"melhor avião"}, .outputs = &.{ "sim", "não" }, .help = "Ligue na Maior nota de uma Busca. Depois de cada geração dela, confere a condição (contada só dentro dessa Busca): verdadeira, a Busca para e a rodada segue pela Busca ligada no \"sim\"; se a Busca roda todas as gerações sem a condição ficar verdadeira, segue pela ligada no \"não\". Uma saída sem nada ligado termina a rodada. Serve para trocar de método, de variáveis ou de etapas no meio da rodada (ex.: depois de 64 aviões, se nenhum fecha, passa para uma Busca só com a cauda).", .params = &.{
+        .{ .name = "medida", .label = "se", .kind = .choice, .choices = labelsOf(&summary.condition_measures), .default = summary.condition_measures[0].label },
+        .{ .name = "op", .label = "for", .kind = .choice, .choices = labelsOf(&summary.condition_ops), .default = summary.condition_ops[0].label },
+        .{ .name = "valor", .label = "a", .default = "64" },
+        .{ .name = "juncao", .label = "junta com a segunda comparação", .kind = .choice, .choices = labelsOf(&summary.condition_joins), .default = summary.condition_joins[0].label },
+        .{ .name = "medida2", .label = "segunda: se", .kind = .choice, .choices = labelsOf(&summary.condition_measures), .default = summary.condition_measures[2].label },
+        .{ .name = "op2", .label = "segunda: for", .kind = .choice, .choices = labelsOf(&summary.condition_ops), .default = summary.condition_ops[4].label },
+        .{ .name = "valor2", .label = "segunda: a", .default = "0" },
+    } },
     .{ .id = "montar", .label = "Montar o avião", .group = "Avaliação", .inputs = &.{"candidatos"}, .outputs = &.{"avião"}, .requires = &.{"asa"}, .provides = &.{"avião montado"}, .help = "Põe os valores nos rascunhos do projeto, guarda a asa e a empenagem e acha o ponto de projeto: o MTOW na pista, o peso vazio e a bateria." },
     .{ .id = "parte", .label = "Otimizar uma parte", .group = "Avaliação", .inputs = &.{"avião"}, .variadic = "variável", .outputs = &.{"avião"}, .requires = &.{"avião montado"}, .help = "Uma busca pequena dentro de cada avião: parte dos valores do candidato, muda só as variáveis ligadas aqui (a cauda, o motor, o que for) e fica com o melhor pela nota deste bloco. Custa (1 + aviões × gerações) avaliações a mais por avião. Pode repetir o bloco para otimizar partes diferentes, uma depois da outra.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&part_methods), .default = part_methods[0].label },
@@ -171,7 +180,7 @@ const BranchSettings = struct {
 
 /// desenha uma Busca com as suas variáveis e o ramo dela (montar → [etapas] → [restrições] → nota → [penalidade] →
 /// maior nota) a partir de `top`; devolve a Maior nota e onde o próximo ramo pode começar
-fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, with_stages: bool, partida: ?u32, top: f32, phase: i64) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
+fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, with_stages: bool, partida: ?blocks.Link, top: f32, phase: i64) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
     var buffer: [64]u8 = undefined;
     const stages = summary.section_of(problem, "etapas");
     const column: f32 = 240;
@@ -195,7 +204,7 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     try graph.setParam(search, "ga_eta_sbx", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_sbx", 15)}));
     try graph.setParam(search, "ga_eta_mutacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_mutação", 20)}));
     try graph.setParam(search, "ga_sigma", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_sigma", 0.1)}));
-    if (partida) |from| try graph.connect(from, 0, search, 0);
+    if (partida) |from| try graph.connect(from.from, from.from_port, search, 0);
     var row: f32 = top;
     for (variables) |variable| {
         const node = try graph.add("variavel", 0, row);
@@ -286,6 +295,28 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     return .{ .best = previous, .bottom = @max(row, y + 150) };
 }
 
+/// o "Se …" da busca `phase` (`params.condições` com a mesma `fase`), ligado na Maior nota `best`; nulo sem condição
+fn addCondition(graph: *blocks.Graph, problem: *const Problem, phase: i64, best: u32) (blocks.Error || error{NoSpaceLeft})!?u32 {
+    const conditions = problem.param("condições") orelse return null;
+    if (conditions != .array) return null;
+    var buffer: [64]u8 = undefined;
+    for (conditions.array.items) |item| {
+        if (item != .object or summary.number(item.object, "fase", -1) != @as(f64, @floatFromInt(phase))) continue;
+        const after = graph.nodes.items[best];
+        const node = try graph.add("condicao", after.x + 240, after.y);
+        try graph.connect(best, 0, node, 0);
+        try graph.setParam(node, "medida", summary.methodLabel(&summary.condition_measures, summary.text(item.object, "medida", "avaliados")));
+        try graph.setParam(node, "op", summary.methodLabel(&summary.condition_ops, summary.text(item.object, "op", ">=")));
+        try graph.setParam(node, "valor", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "valor", 0)}));
+        try graph.setParam(node, "juncao", summary.methodLabel(&summary.condition_joins, summary.text(item.object, "junção", "só")));
+        try graph.setParam(node, "medida2", summary.methodLabel(&summary.condition_measures, summary.text(item.object, "medida2", "fecham")));
+        try graph.setParam(node, "op2", summary.methodLabel(&summary.condition_ops, summary.text(item.object, "op2", "==")));
+        try graph.setParam(node, "valor2", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "valor2", 0)}));
+        return node;
+    }
+    return null;
+}
+
 /// uma variável de uma busca do pipeline (`params.fases[k].variáveis`)
 const PhaseVariable = struct { key: []const u8, lower: f64, upper: f64 };
 
@@ -314,6 +345,12 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
         .scoring = problem.scoring,
         .penalty = solverNumber(problem, "penalty", 10),
     }, free[0..free_count], true, null, 0, 0);
+    // cada busca: a Maior nota e o "Se …" dela (as de depois saem daqui)
+    var bests: [max_searches]u32 = undefined;
+    var ifs: [max_searches]?u32 = @splat(null);
+    bests[0] = placed.best;
+    ifs[0] = try addCondition(&graph, problem, 0, placed.best);
+    var bottom = placed.bottom;
 
     // as outras buscas do pipeline
     var phase_index: i64 = 1;
@@ -328,6 +365,10 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
             own[own_count] = .{ .key = key, .lower = summary.number(entry.object, "mínimo", input.lower), .upper = summary.number(entry.object, "máximo", input.upper) };
             own_count += 1;
         };
+        if (phase_index >= max_searches) break;
+        const parent: usize = @intFromFloat(std.math.clamp(summary.number(item.object, "depois", @floatFromInt(phase_index - 1)), 0, @as(f64, @floatFromInt(phase_index - 1))));
+        const ramo = summary.text(item.object, "ramo", "sempre");
+        const partida: blocks.Link = if (ifs[parent]) |node| (if (std.mem.eql(u8, ramo, "sim")) .{ .from = node, .from_port = 0, .to = 0, .to_port = 0 } else if (std.mem.eql(u8, ramo, "não")) .{ .from = node, .from_port = 1, .to = 0, .to_port = 0 } else .{ .from = bests[parent], .from_port = 0, .to = 0, .to_port = 0 }) else .{ .from = bests[parent], .from_port = 0, .to = 0, .to_port = 0 };
         placed = try addBranch(&graph, problem, .{
             .method = summary.text(item.object, "método", "gerações"),
             .population = summary.number(item.object, "população", 16),
@@ -336,7 +377,10 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
             .constraints = summary.boolean(item.object, "restrições", true),
             .scoring = summary.text(item.object, "pontuação", "MTOW"),
             .penalty = summary.number(item.object, "penalidade", 10),
-        }, own[0..own_count], false, placed.best, placed.bottom + 60, phase_index);
+        }, own[0..own_count], false, partida, bottom + 60, phase_index);
+        bests[@intCast(phase_index)] = placed.best;
+        ifs[@intCast(phase_index)] = try addCondition(&graph, problem, phase_index, placed.best);
+        bottom = placed.bottom;
         phase_index += 1;
     };
 
@@ -400,7 +444,7 @@ fn coordinate(value: ?Value) ?f32 {
 }
 
 /// quantas Buscas cabem num pipeline (as fases da rodada)
-pub const max_searches = 4;
+pub const max_searches = 8;
 /// quantos blocos "Otimizar uma parte" cabem num ramo
 pub const max_parts = 4;
 
@@ -429,7 +473,7 @@ pub const Fault = union(enum) {
             .no_variable => |node| std.fmt.bufPrint(buffer, "Ligue pelo menos uma variável em \"{s}\".", .{graph.kindOf(node).label}) catch "",
             .unknown_input => |node| std.fmt.bufPrint(buffer, "A variável \"{s}\" não é uma entrada do avião.", .{graph.getParam(node, "entrada") orelse ""}) catch "",
             .split => |node| std.fmt.bufPrint(buffer, "A saída de \"{s}\" vai para mais de um bloco; a avaliação de uma Busca segue uma linha só.", .{graph.kindOf(node).label}) catch "",
-            .queue => "As Buscas têm de formar uma fila: a primeira começa do avião do projeto (partida solta) e cada outra começa da Maior nota de uma só Busca.",
+            .queue => "As Buscas têm de formar uma árvore: só a primeira começa do avião do projeto (partida solta), cada outra começa da Maior nota de uma Busca ou de uma saída de um \"Se …\" ligado nela, e uma Maior nota tem no máximo um \"Se …\".",
             .too_many => std.fmt.bufPrint(buffer, "Cabem até {d} Buscas em sequência.", .{max_searches}) catch "",
             .too_many_parts => std.fmt.bufPrint(buffer, "Cabem até {d} blocos \"Otimizar uma parte\" em cada Busca.", .{max_parts}) catch "",
         };
@@ -448,6 +492,9 @@ const Branch = struct {
     part_count: u8 = 0,
     members: [16]u32 = undefined, // os blocos do ramo (sem as variáveis)
     member_count: u8 = 0,
+    parent: ?u8 = null, // a Busca (índice na ordem) depois da qual esta roda; nula na primeira
+    ramo: []const u8 = "sempre", // a saída da de antes: "sempre" (direto da Maior nota), "sim" ou "não" (de um "Se …")
+    condition: ?u32 = null, // o "Se …" ligado na Maior nota desta Busca
 };
 
 fn idOf(graph: *const blocks.Graph, node: u32) []const u8 {
@@ -490,7 +537,8 @@ fn walk(graph: *const blocks.Graph, search: u32) union(enum) { branch: Branch, f
     return .{ .fault = .{ .missing_in = .{ .search = search, .name = "Maior nota" } } };
 }
 
-/// as Buscas na ordem do pipeline, cada uma com o seu ramo
+/// as Buscas na ordem do pipeline (a primeira, depois as que saem dela, e assim por diante), cada uma com o seu ramo,
+/// a de antes e a saída por onde chega
 fn branchesOf(graph: *const blocks.Graph, out: *[max_searches]Branch) union(enum) { branches: []Branch, fault: Fault } {
     var searches: [max_searches]u32 = undefined;
     var search_count: usize = 0;
@@ -500,25 +548,42 @@ fn branchesOf(graph: *const blocks.Graph, out: *[max_searches]Branch) union(enum
         search_count += 1;
     };
     if (search_count == 0) return .{ .fault = .{ .missing = "Busca" } };
-    var count: usize = 0;
-    var from: ?u32 = null; // a Maior nota da Busca de antes (nula: a primeira, partida solta)
-    while (count < search_count) {
-        var next: ?u32 = null;
-        for (searches[0..search_count]) |search| {
-            const partida = graph.source(search, 0);
-            const matches = if (from) |best| partida != null and partida.?.from == best else partida == null;
-            if (!matches) continue;
-            if (next != null) return .{ .fault = .queue };
-            next = search;
-        }
-        const search = next orelse return .{ .fault = .queue };
-        switch (walk(graph, search)) {
-            .fault => |fault| return .{ .fault = fault },
-            .branch => |branch| out[count] = branch,
-        }
-        from = out[count].best;
-        count += 1;
+    // a primeira: a única com a partida solta
+    var root: ?u32 = null;
+    for (searches[0..search_count]) |search| if (graph.source(search, 0) == null) {
+        if (root != null) return .{ .fault = .queue };
+        root = search;
+    };
+    switch (walk(graph, root orelse return .{ .fault = .queue })) {
+        .fault => |fault| return .{ .fault = fault },
+        .branch => |branch| out[0] = branch,
     }
+    var count: usize = 1;
+    var cursor: usize = 0;
+    while (cursor < count) : (cursor += 1) {
+        const best = out[cursor].best;
+        // o "Se …" ligado nesta Maior nota (no máximo um)
+        for (graph.links.items) |link| {
+            if (link.from != best or !std.mem.eql(u8, idOf(graph, link.to), "condicao")) continue;
+            if (out[cursor].condition != null) return .{ .fault = .queue };
+            out[cursor].condition = link.to;
+        }
+        // as Buscas que saem daqui: direto da Maior nota ou de uma saída do "Se …"
+        for (searches[0..search_count]) |search| {
+            const partida = graph.source(search, 0) orelse continue;
+            const ramo: []const u8 = if (partida.from == best) "sempre" else if (out[cursor].condition != null and partida.from == out[cursor].condition.?) (if (partida.from_port == 0) "sim" else "não") else continue;
+            for (out[0..count]) |seen| if (seen.search == search) return .{ .fault = .queue };
+            if (count == max_searches) return .{ .fault = .too_many };
+            switch (walk(graph, search)) {
+                .fault => |fault| return .{ .fault = fault },
+                .branch => |branch| out[count] = branch,
+            }
+            out[count].parent = @intCast(cursor);
+            out[count].ramo = ramo;
+            count += 1;
+        }
+    }
+    if (count != search_count) return .{ .fault = .queue }; // uma Busca que não sai de nenhuma
     return .{ .branches = out[0..count] };
 }
 
@@ -546,7 +611,8 @@ pub fn check(graph: *const blocks.Graph) ?Fault {
         const output = graph.kindOf(link.from).outputs[link.from_port];
         const target = graph.kindOf(link.to);
         const wanted = if (link.to_port >= target.inputs.len) "valor" else if (std.mem.eql(u8, target.inputs[link.to_port], "partida")) "melhor avião" else target.inputs[link.to_port];
-        if (!std.mem.eql(u8, output, wanted)) return .{ .mismatch = link.to };
+        const from_condition = std.mem.eql(u8, graph.kindOf(link.from).id, "condicao") and std.mem.eql(u8, wanted, "melhor avião") and std.mem.eql(u8, target.id, "busca");
+        if (!from_condition and !std.mem.eql(u8, output, wanted)) return .{ .mismatch = link.to };
     }
     for (graph.nodes.items, 0..) |node, index| if (std.mem.eql(u8, graph.library.kinds[node.kind].id, "variavel")) {
         if (inputs.find(graph.getParam(@intCast(index), "entrada") orelse "") == null) return .{ .unknown_input = @intCast(index) };
@@ -706,10 +772,27 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try item.put(memory, "penalidade", .{ .float = if (branch.penalty) |node| @max(parsed(graph.getParam(node, "por_motivo").?, 10), 0) else 0 });
         try item.put(memory, "restrições", .{ .bool = branch.constraints != null });
         try item.put(memory, "variáveis", try variablesOf(memory, graph, branch.search));
+        try item.put(memory, "depois", .{ .integer = branch.parent orelse 0 });
+        try item.put(memory, "ramo", .{ .string = branch.ramo });
         try phases.append(.{ .object = item });
     }
+    // as condições ("Se …") de cada busca, pelo índice dela na ordem
+    var conditions: std.json.Array = .init(memory);
+    for (branches, 0..) |branch, k| if (branch.condition) |node| {
+        var item: std.json.ObjectMap = .empty;
+        try item.put(memory, "fase", .{ .integer = @intCast(k) });
+        try item.put(memory, "medida", .{ .string = keyOf(&summary.condition_measures, graph.getParam(node, "medida").?) });
+        try item.put(memory, "op", .{ .string = keyOf(&summary.condition_ops, graph.getParam(node, "op").?) });
+        try item.put(memory, "valor", .{ .float = parsed(graph.getParam(node, "valor").?, 0) });
+        try item.put(memory, "junção", .{ .string = keyOf(&summary.condition_joins, graph.getParam(node, "juncao").?) });
+        try item.put(memory, "medida2", .{ .string = keyOf(&summary.condition_measures, graph.getParam(node, "medida2").?) });
+        try item.put(memory, "op2", .{ .string = keyOf(&summary.condition_ops, graph.getParam(node, "op2").?) });
+        try item.put(memory, "valor2", .{ .float = parsed(graph.getParam(node, "valor2").?, 0) });
+        try conditions.append(.{ .object = item });
+    };
     if (problem.params != .object) problem.params = .{ .object = .empty };
     try problem.params.object.put(memory, "fases", .{ .array = phases });
+    try problem.params.object.put(memory, "condições", .{ .array = conditions });
 
     // as partes otimizadas dentro de cada candidato, na ordem dos ramos
     var parts: std.json.Array = .init(memory);
@@ -976,4 +1059,69 @@ test "Otimizar uma parte vai para params.partes e volta no mesmo ramo" {
     const rebuilt = find(&again, "parte").?;
     try std.testing.expectEqual(find(&again, "montar").?, again.source(rebuilt, 0).?.from);
     try std.testing.expectEqual(@as(f32, 300), again.nodes.items[rebuilt].y);
+}
+
+test "um \"Se …\" na Maior nota abre dois caminhos e volta igual do problema" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    var problem: Problem = .{ .variables = &variables, .scoring = "MTOW" };
+    var graph = try fromProblem(std.testing.allocator, &problem);
+    defer graph.deinit();
+    const first_best = find(&graph, "objetivo").?;
+    const sensitivity = find(&graph, "sensibilidade").?;
+    graph.remove(sensitivity);
+
+    // se, depois de 32 aviões, nenhum fecha: uma Busca só com a cauda; senão, uma Busca no afilamento
+    const condition = try graph.add("condicao", 1200, 0);
+    try graph.connect(first_best, 0, condition, 0);
+    try graph.setParam(condition, "medida", "aviões avaliados");
+    try graph.setParam(condition, "op", "≥");
+    try graph.setParam(condition, "valor", "32");
+    try graph.setParam(condition, "juncao", "e");
+    try graph.setParam(condition, "medida2", "aviões que fecham");
+    try graph.setParam(condition, "op2", "=");
+    try graph.setParam(condition, "valor2", "0");
+    const Add = struct {
+        fn search(target: *blocks.Graph, key: []const u8, top: f32, from: u32, port: u8) !void {
+            const variable = try target.add("variavel", 0, top);
+            try target.setParam(variable, "entrada", key);
+            const node = try target.add("busca", 240, top);
+            try target.connect(variable, 0, node, 255);
+            const build = try target.add("montar", 480, top);
+            const score = try target.add("nota", 720, top);
+            const best = try target.add("objetivo", 960, top);
+            try target.connect(node, 0, build, 0);
+            try target.connect(build, 0, score, 0);
+            try target.connect(score, 0, best, 0);
+            try target.connect(from, port, node, 0);
+        }
+    };
+    try Add.search(&graph, "tail.VH", 900, condition, 0);
+    try Add.search(&graph, "wing.taper", 1200, condition, 1);
+    try std.testing.expect(check(&graph) == null);
+
+    try std.testing.expect((try toProblem(memory, &graph, &problem)) == null);
+    const phases = problem.param("fases").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), phases.len);
+    try std.testing.expectEqualStrings("sim", summary.text(phases[0].object, "ramo", ""));
+    try std.testing.expectEqualStrings("não", summary.text(phases[1].object, "ramo", ""));
+    try std.testing.expectEqual(@as(f64, 0), summary.number(phases[1].object, "depois", -1));
+    const conditions = problem.param("condições").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), conditions.len);
+    try std.testing.expectEqualStrings("avaliados", summary.text(conditions[0].object, "medida", ""));
+    try std.testing.expectEqualStrings("e", summary.text(conditions[0].object, "junção", ""));
+    try std.testing.expectEqual(@as(f64, 32), summary.number(conditions[0].object, "valor", 0));
+
+    // de novo do problema: o "Se …" e as duas saídas ligadas
+    var again = try fromProblem(std.testing.allocator, &problem);
+    defer again.deinit();
+    try std.testing.expect(check(&again) == null);
+    var found: [max_searches]Branch = undefined;
+    const branches = branchesOf(&again, &found).branches;
+    try std.testing.expectEqual(@as(usize, 3), branches.len);
+    try std.testing.expect(branches[0].condition != null);
+    try std.testing.expectEqualStrings("sim", branches[1].ramo);
+    try std.testing.expectEqualStrings("não", branches[2].ramo);
 }

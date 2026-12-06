@@ -28,7 +28,7 @@ pub const why_length = 240;
 /// o maior número de motivos diferentes que o gráfico "Por que não fecha" conta
 pub const max_reasons = 12;
 /// quantas buscas em sequência (pipeline) uma rodada pode ter
-pub const max_phases = 4;
+pub const max_phases = 8;
 /// quantos blocos "Otimizar uma parte" cabem na rodada (somando as buscas)
 pub const max_parts = 4;
 const maximize = core.optim.maximize;
@@ -46,6 +46,84 @@ pub const Phase = struct {
     scoring: scoring_mod.Scoring = .{},
     penalty: f64 = 10,
     constraints: bool = true, // as restrições do problema valem nesta busca
+    parent: ?u8 = null, // a busca depois da qual esta roda (nula: a primeira)
+    branch: Outcome = .always, // em que saída da busca de antes esta roda
+    condition: ?Condition = null, // checada a cada geração: verdadeira, a busca para e segue pelo "sim"
+};
+
+/// como uma busca terminou: pela condição dela ("sim") ou rodando todas as gerações ("não")
+pub const Outcome = enum {
+    always,
+    yes,
+    no,
+
+    fn fromKey(key: []const u8) Outcome {
+        if (std.mem.eql(u8, key, "sim")) return .yes;
+        if (std.mem.eql(u8, key, "não")) return .no;
+        return .always;
+    }
+};
+
+/// a condição de uma busca (o bloco "Se …"): uma ou duas comparações sobre o que a busca já fez
+pub const Condition = struct {
+    pub const Measure = enum { evaluated, generations, feasible, feasible_last, stalled, diversity, best };
+    pub const Op = enum { at_least, above, at_most, below, equal };
+    pub const Join = enum { only, both, either, but_not };
+    pub const Clause = struct { measure: Measure = .generations, op: Op = .at_least, value: f64 = 0 };
+
+    first: Clause = .{},
+    second: Clause = .{},
+    join: Join = .only,
+
+    fn measureOf(key: []const u8) Measure {
+        const keys = [_][]const u8{ "avaliados", "gerações", "fecham", "fecham_geração", "sem_melhora", "diversidade", "melhor" };
+        for (keys, 0..) |candidate, k| if (std.mem.eql(u8, candidate, key)) return @enumFromInt(k);
+        return .generations;
+    }
+
+    fn opOf(key: []const u8) Op {
+        const keys = [_][]const u8{ ">=", ">", "<=", "<", "==" };
+        for (keys, 0..) |candidate, k| if (std.mem.eql(u8, candidate, key)) return @enumFromInt(k);
+        return .at_least;
+    }
+
+    fn joinOf(key: []const u8) Join {
+        const keys = [_][]const u8{ "só", "e", "ou", "e não" };
+        for (keys, 0..) |candidate, k| if (std.mem.eql(u8, candidate, key)) return @enumFromInt(k);
+        return .only;
+    }
+
+    /// lê `{medida, op, valor, junção, medida2, op2, valor2}` (as chaves de `summary.condition_*`)
+    pub fn fromValue(item: Value) Condition {
+        return .{
+            .first = .{ .measure = measureOf(textOf(item, "medida", "gerações")), .op = opOf(textOf(item, "op", ">=")), .value = number(item, "valor", 0) },
+            .second = .{ .measure = measureOf(textOf(item, "medida2", "gerações")), .op = opOf(textOf(item, "op2", ">=")), .value = number(item, "valor2", 0) },
+            .join = joinOf(textOf(item, "junção", "só")),
+        };
+    }
+
+    fn holds(clause: Clause, measured: f64) bool {
+        if (std.math.isNan(measured)) return false;
+        return switch (clause.op) {
+            .at_least => measured >= clause.value,
+            .above => measured > clause.value,
+            .at_most => measured <= clause.value,
+            .below => measured < clause.value,
+            .equal => @abs(measured - clause.value) < 1e-9,
+        };
+    }
+
+    /// verdadeira com os números da busca (`measures` na ordem de `Measure`)
+    pub fn met(condition: Condition, measures: [@typeInfo(Measure).@"enum".fields.len]f64) bool {
+        const a = holds(condition.first, measures[@intFromEnum(condition.first.measure)]);
+        const b = holds(condition.second, measures[@intFromEnum(condition.second.measure)]);
+        return switch (condition.join) {
+            .only => a,
+            .both => a and b,
+            .either => a or b,
+            .but_not => a and !b,
+        };
+    }
 };
 
 /// uma parte otimizada dentro de cada candidato (o bloco "Otimizar uma parte"): antes da nota da busca, uma busca
@@ -141,6 +219,10 @@ pub const Run = struct {
     fixed: [max_genes]f64 = @splat(std.math.nan(f64)),
     generation_offset: usize = 0,
     current_phase: u8 = 0,
+    phase_first: usize = 0, // a primeira avaliação da busca que está rodando
+    phase_fired: bool = false, // a condição da busca que está rodando ficou verdadeira (ela para e segue pelo "sim")
+    phase_trace: [max_phases]u8 = undefined, // as buscas na ordem em que rodaram
+    phase_trace_count: usize = 0,
 
     // ---- escrito pela rodada; a tela lê até `evaluated`
     values: [max_evaluations][max_genes]f64 = undefined, // o valor de cada gene (lista: o índice da opção)
@@ -281,6 +363,13 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
         if (run.phase_count == max_phases or item != .object) break;
         try preparePhase(run, memory, io, item, lists);
     };
+    // as condições das buscas (o bloco "Se …"): `params.condições` [{fase, medida, op, valor, junção, ...}]
+    if (problem.param("condições")) |conditions| if (conditions == .array) for (conditions.array.items) |item| {
+        if (item != .object) continue;
+        const index = integer(item, "fase", 0);
+        if (index >= run.phase_count) continue;
+        run.phases[index].condition = Condition.fromValue(item);
+    };
     // as etapas de cada candidato
     const budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações", 24), 1, 400));
     const fly_budget: usize = @intCast(std.math.clamp(integer(stages, "avaliações_voa", budget), 1, 400));
@@ -369,6 +458,9 @@ fn preparePhase(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, l
         .seed = @intCast(std.math.clamp(integer(item, "semente", 1), 0, std.math.maxInt(i32))),
         .penalty = number(item, "penalidade", 10),
         .constraints = if (item.object.get("restrições")) |flag| flag != .bool or flag.bool else true,
+        // sem "depois", a busca de antes na lista (o pipeline em fila de sempre)
+        .parent = @intCast(@min(integer(item, "depois", run.phase_count - 1), run.phase_count - 1)),
+        .branch = Outcome.fromKey(textOf(item, "ramo", "sempre")),
     };
     if (phase.method != .genetic) phase.population = @min(phase.population, @min(cmaes.max_lambda, differential.max_np));
     phase.scoring = scoring_mod.load(memory, io, textOf(item, "pontuação", "MTOW")) catch |failure| switch (failure) {
@@ -538,9 +630,13 @@ pub fn execute(run: *Run, io: std.Io) void {
     run.phases[0].penalty = run.penalty;
     run.generation_offset = 0;
     run.fixed = @splat(std.math.nan(f64)); // a primeira busca: os genes que ela não muda ficam no valor do avião
-    for (run.phases[0..run.phase_count], 0..) |phase, k| {
-        if (run.stop.load(.acquire)) break;
-        if (k > 0) {
+    run.phase_trace_count = 0;
+    var next_phase: ?usize = 0;
+    while (next_phase) |k| {
+        next_phase = null;
+        const phase = run.phases[k];
+        if (run.stop.load(.acquire) or run.phase_trace_count == max_phases) break;
+        if (run.phase_trace_count > 0) {
             // as outras buscas partem do melhor avião da busca de antes
             const done = run.evaluated.load(.acquire);
             const best_before = run.best(done) orelse break;
@@ -549,6 +645,10 @@ pub fn execute(run: *Run, io: std.Io) void {
         }
         if (run.generation_offset + phase.generations > max_generations) break;
         run.current_phase = @intCast(k);
+        run.phase_trace[run.phase_trace_count] = @intCast(k);
+        run.phase_trace_count += 1;
+        run.phase_first = run.evaluated.load(.acquire);
+        run.phase_fired = false;
         run.method = phase.method;
         run.population = phase.population;
         run.generations = phase.generations;
@@ -563,13 +663,63 @@ pub fn execute(run: *Run, io: std.Io) void {
             run.genes[j].lower = phase.lower[j];
             run.genes[j].upper = phase.upper[j];
         };
-        if (run.active_count == 0) continue;
-        switch (run.method) {
+        if (run.active_count > 0) switch (run.method) {
             .genetic => executeGenetic(run, io),
             .cma_es => executeCmaEs(run, io),
             .differential => executeDifferential(run, io),
+        };
+        // a próxima: a primeira busca ligada nesta pela saída em que ela terminou (ou ligada direto)
+        const outcome: Outcome = if (run.phase_fired) .yes else .no;
+        for (run.phases[0..run.phase_count], 0..) |candidate, j| {
+            if (j == 0 or candidate.parent == null or candidate.parent.? != k) continue;
+            if (candidate.branch == .always or candidate.branch == outcome) {
+                next_phase = j;
+                break;
+            }
         }
     }
+}
+
+/// os números da busca que está rodando, na ordem de `Condition.Measure`
+pub fn phaseMeasures(run: *const Run) [@typeInfo(Condition.Measure).@"enum".fields.len]f64 {
+    const done = run.evaluated.load(.acquire);
+    const first = @min(run.phase_first, done);
+    const generations = run.generations_done.load(.acquire) -| run.generation_offset;
+    var feasible: f64 = 0;
+    var best_score = std.math.nan(f64);
+    for (first..done) |i| {
+        if (run.ok[i]) feasible += 1;
+        if (!std.math.isNan(run.score[i]) and (std.math.isNan(best_score) or run.score[i] > best_score)) best_score = run.score[i];
+    }
+    // a última geração: as `population` avaliações mais novas da busca
+    const last_count = @min(run.population, done - first);
+    var feasible_last: f64 = 0;
+    for (done - last_count..done) |i| feasible_last += @floatFromInt(@intFromBool(run.ok[i]));
+    // gerações sem melhorar: desde a última vez que a melhor nota da busca subiu
+    var stalled: f64 = 0;
+    if (generations > 1) {
+        const last = run.generation_offset + generations - 1;
+        var g = last;
+        while (g > run.generation_offset and !(run.generation_best[g] > run.generation_best[g - 1])) : (g -= 1) stalled += 1;
+    }
+    const diversity = if (generations > 0) run.generation_diversity[run.generation_offset + generations - 1] else std.math.nan(f64);
+    return .{
+        @floatFromInt(done - first),
+        @floatFromInt(generations),
+        feasible,
+        if (last_count > 0) 100 * feasible_last / @as(f64, @floatFromInt(last_count)) else std.math.nan(f64),
+        stalled,
+        diversity,
+        best_score,
+    };
+}
+
+/// depois de cada geração: verdadeiro se a condição da busca ficou verdadeira (ela para e segue pelo "sim")
+fn phaseShouldEnd(run: *Run) bool {
+    const condition = run.phases[run.current_phase].condition orelse return false;
+    if (!condition.met(phaseMeasures(run))) return false;
+    run.phase_fired = true;
+    return true;
 }
 
 /// a linha de valores de um candidato: os genes da busca vêm de `active_values`, os outros de `fixed`
@@ -639,6 +789,7 @@ fn executeCmaEs(run: *Run, io: std.Io) void {
     for (0..run.generations) |generation| {
         cmaes.ask(state, points[0 .. count * run.active_count]);
         if (!evaluateNormalized(run, io, generation, points[0 .. count * run.active_count], count, fitness[0..count], &best_so_far)) break;
+        if (phaseShouldEnd(run)) break;
         cmaes.tell(state, points[0 .. count * run.active_count], fitness[0..count]);
     }
 }
@@ -657,9 +808,11 @@ fn executeDifferential(run: *Run, io: std.Io) void {
     if (!differential.initPop(gene_count, count, middle[0..gene_count], seed, population[0 .. count * gene_count])) return;
     var best_so_far = -std.math.inf(f64);
     if (!evaluateNormalized(run, io, 0, population[0 .. count * gene_count], count, fitness[0..count], &best_so_far)) return;
+    if (phaseShouldEnd(run)) return;
     for (1..run.generations) |generation| {
         if (!differential.trialsWith(gene_count, count, population[0 .. count * gene_count], fitness[0..count], .{}, seed, generation, trials[0 .. count * gene_count])) return;
         if (!evaluateNormalized(run, io, generation, trials[0 .. count * gene_count], count, trial_fitness[0..count], &best_so_far)) return;
+        if (phaseShouldEnd(run)) return;
         _ = differential.select(gene_count, count, population[0 .. count * gene_count], fitness[0..count], trials[0 .. count * gene_count], trial_fitness[0..count]);
     }
 }
@@ -687,6 +840,7 @@ fn executeGenetic(run: *Run, io: std.Io) void {
         if (done < first + population) break; // parou no meio da geração
         recordGeneration(run, generation, first, population, &fitness, &best_so_far);
         run.generation_diversity[run.generation_offset + generation] = genetic.diversity(&config, genes[0 .. population * gene_count]);
+        if (phaseShouldEnd(run)) break;
         for (0..population) |k| if (!run.ok[first + k] and (failed_rows + 1) * gene_count <= failed.len) {
             @memcpy(failed[failed_rows * gene_count .. (failed_rows + 1) * gene_count], genes[k * gene_count .. (k + 1) * gene_count]);
             failed_rows += 1;
@@ -1315,4 +1469,27 @@ test "as etapas Voa e Superfícies mexem nas contínuas dentro da faixa" {
         if (run.ok[i]) try std.testing.expect(!std.math.isNan(run.score[i]));
     }
     try std.testing.expect(moved);
+}
+
+test "condição da busca: uma ou duas comparações, juntas por e, ou, e não" {
+    var measures: [@typeInfo(Condition.Measure).@"enum".fields.len]f64 = @splat(0);
+    measures[@intFromEnum(Condition.Measure.evaluated)] = 40;
+    measures[@intFromEnum(Condition.Measure.feasible)] = 0;
+    const after_32: Condition = .{ .first = .{ .measure = .evaluated, .op = .at_least, .value = 32 } };
+    try std.testing.expect(after_32.met(measures));
+    var none_feasible = after_32;
+    none_feasible.join = .both;
+    none_feasible.second = .{ .measure = .feasible, .op = .equal, .value = 0 };
+    try std.testing.expect(none_feasible.met(measures));
+    measures[@intFromEnum(Condition.Measure.feasible)] = 3;
+    try std.testing.expect(!none_feasible.met(measures));
+    var but_not = none_feasible;
+    but_not.join = .but_not;
+    try std.testing.expect(but_not.met(measures));
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const read = Condition.fromValue(try std.json.parseFromSliceLeaky(Value, arena.allocator(), "{\"medida\":\"sem_melhora\",\"op\":\">=\",\"valor\":3,\"junção\":\"ou\",\"medida2\":\"diversidade\",\"op2\":\"<\",\"valor2\":0.2}", .{}));
+    try std.testing.expectEqual(Condition.Measure.stalled, read.first.measure);
+    try std.testing.expectEqual(Condition.Join.either, read.join);
+    try std.testing.expectEqual(Condition.Op.below, read.second.op);
 }

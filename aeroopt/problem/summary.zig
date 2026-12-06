@@ -76,6 +76,18 @@ pub const ga_selections = [_]Method{ .{ .key = "torneio", .label = "torneio (o m
 pub const ga_crossovers = [_]Method{ .{ .key = "sbx", .label = "SBX (filho perto de um dos pais)" }, .{ .key = "1 ponto", .label = "1 ponto de corte" }, .{ .key = "2 pontos", .label = "2 pontos de corte" } };
 pub const ga_mutations = [_]Method{ .{ .key = "polinomial", .label = "polinomial (passo de Deb)" }, .{ .key = "gaussiana", .label = "gaussiana (passo normal)" } };
 pub const ga_curves = [_]Method{ .{ .key = "reta", .label = "reta (da sorteada a 0 no fim)" }, .{ .key = "sigmoide invertida", .label = "sigmoide invertida (cai no meio)" }, .{ .key = "sigmoide", .label = "sigmoide (sobe no meio)" }, .{ .key = "desligada", .label = "desligada (mutação fixa)" } };
+/// o que a condição de uma busca mede (bloco "Se …" do fluxo), contado só dentro da busca
+pub const condition_measures = [_]Method{
+    .{ .key = "avaliados", .label = "aviões avaliados" },
+    .{ .key = "gerações", .label = "gerações" },
+    .{ .key = "fecham", .label = "aviões que fecham" },
+    .{ .key = "fecham_geração", .label = "% que fecha na última geração" },
+    .{ .key = "sem_melhora", .label = "gerações sem melhorar a nota" },
+    .{ .key = "diversidade", .label = "diversidade da última geração" },
+    .{ .key = "melhor", .label = "melhor nota" },
+};
+pub const condition_ops = [_]Method{ .{ .key = ">=", .label = "≥" }, .{ .key = ">", .label = ">" }, .{ .key = "<=", .label = "≤" }, .{ .key = "<", .label = "<" }, .{ .key = "==", .label = "=" } };
+pub const condition_joins = [_]Method{ .{ .key = "só", .label = "só a primeira" }, .{ .key = "e", .label = "e" }, .{ .key = "ou", .label = "ou" }, .{ .key = "e não", .label = "e não" } };
 pub const yes_no = [_]Method{ .{ .key = "sim", .label = "sim" }, .{ .key = "não", .label = "não" } };
 
 pub const sensitivity_methods = [_]Method{ .{ .key = "local", .label = "modelo local" }, .{ .key = "eixos", .label = "um por vez" }, .{ .key = "morris", .label = "Morris" } };
