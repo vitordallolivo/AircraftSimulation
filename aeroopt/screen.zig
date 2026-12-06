@@ -167,6 +167,19 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "otimizar")) screen.optimize();
         if (std.mem.eql(u8, action, "melhor")) screen.select_best = true;
         if (std.mem.eql(u8, action, "sensibilidade")) screen.tab = 1;
+        if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
+        if (std.mem.startsWith(u8, action, "bloco=")) screen.panel.score_editor.editor.selected = std.fmt.parseInt(u32, action[6..], 10) catch null;
+        if (std.mem.startsWith(u8, action, "novo=")) { // um bloco novo do tipo dado, ao lado dos outros, escolhido
+            const editor = &screen.panel.score_editor.editor;
+            if (editor.graph) |*graph| if (graph.add(action[5..], 1100, 100)) |node| {
+                editor.selected = node;
+            } else |_| {};
+        }
+        if (std.mem.startsWith(u8, action, "busca=")) {
+            const typed = action[6..];
+            const filter = &screen.panel.score_editor.editor.filter;
+            @memcpy(filter[0..@min(typed.len, filter.len - 1)], typed[0..@min(typed.len, filter.len - 1)]);
+        }
         if (std.mem.startsWith(u8, action, "graficos=")) screen.best_plots.tab = @min(std.fmt.parseInt(usize, action[9..], 10) catch 0, screen.best_plots.tabs.len - 1);
     }
 

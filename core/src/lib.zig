@@ -55,6 +55,8 @@ pub const zon_json = @import("util/zon_json.zig");
 pub const xflr5 = @import("util/xflr5.zig");
 /// qualquer número dentro de um struct pelo caminho (`plane.surfaces.wing.span`), achado na compilação
 pub const paths = @import("util/paths.zig");
+/// diagrama de blocos ligados (qualquer biblioteca de blocos): ligar, ordem de cálculo, fórmula, gravar e abrir
+pub const blocks = @import("util/blocks.zig");
 pub const autotune = @import("control/autotune.zig");
 pub const linear = @import("sim/linear.zig");
 pub const static_stability = @import("sim/static.zig");

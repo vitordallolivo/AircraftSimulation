@@ -16,6 +16,7 @@ const inputs = @import("inputs.zig");
 const summaries = @import("summary.zig");
 const link = @import("project_link.zig");
 const store = design.store;
+const ScoreEditor = @import("score_editor.zig").ScoreEditor;
 
 const Problem = problem_mod.Problem;
 const Value = std.json.Value;
@@ -75,6 +76,8 @@ pub const Panel = struct {
     running: bool = false,
     progress: f32 = 0,
     message: [200:0]u8 = [_:0]u8{0} ** 200,
+    /// o editor de blocos da pontuação (aberto pelo submenu Pontuação)
+    score_editor: ScoreEditor = .{},
 
     fn memory(panel: *Panel) std.mem.Allocator {
         return panel.arena.allocator();
@@ -175,7 +178,7 @@ pub const Panel = struct {
 
     /// verdadeiro com um submenu ou uma janela de arquivo aberta (a tela de baixo não recebe o clique)
     pub fn modal(panel: *const Panel) bool {
-        return panel.menu != null or panel.list_item != null or panel.picker.open;
+        return panel.menu != null or panel.list_item != null or panel.picker.open or panel.score_editor.active();
     }
 
     /// a coluna da esquerda; devolve o que se pediu (otimizar, parar)
@@ -257,6 +260,21 @@ pub const Panel = struct {
                 .none => {},
             }
         }
+        panel.score_editor.draw(ui, whole);
+        if (panel.score_editor.saved_path) |path| {
+            panel.score_editor.saved_path = null;
+            if (panel.problem) |*opened| {
+                opened.scoring = panel.memory().dupe(u8, path) catch opened.scoring;
+                if (panel.menu != null and panel.menu.? == .score) panel.fillScore(opened);
+            }
+        }
+    }
+
+    /// abre o editor de blocos com a pontuação do problema (os prints)
+    pub fn openScoreEditor(panel: *Panel) void {
+        const opened = &(panel.problem orelse return);
+        if (panel.menu != null and panel.menu.? == .score) panel.applyScore(opened);
+        panel.score_editor.open(opened.scoring, if (panel.project_data) |project| project.root else null);
     }
 
     // ------------------------------------------------------------------ resumos
@@ -337,6 +355,7 @@ pub const Panel = struct {
             .constraints => panel.drawConstraints(ui, body, opened),
             .score, .categories, .settings => _ = panel.menu_form.draw(ui, body),
         }
+        if (part == .score and widgets.primaryButton(ui, .{ .x = box.x + 20, .y = box.y + box.height - 46, .width = 250, .height = 32 }, "Criar ou editar em blocos", true)) return panel.openScoreEditor();
         if (part != .variables and part != .constraints) _ = panel.menu_form.drawOpen(ui);
         if (dialogs.button(ui, .{ .x = box.x + box.width - 250, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "Cancelar")) return panel.closeMenu(false);
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 130, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "OK", true)) return panel.closeMenu(true);

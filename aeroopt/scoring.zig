@@ -19,7 +19,7 @@ const Value = std.json.Value;
 const ObjectMap = std.json.ObjectMap;
 
 /// os arquivos que vêm com o programa (o navegador não tem a pasta)
-const bundled = [_]struct { name: []const u8, text: []const u8 }{
+pub const bundled = [_]struct { name: []const u8, text: []const u8 }{
     .{ .name = "sae_br_2026_micro", .text = @embedFile("pontuacao/sae_br_2026_micro.toml") },
     .{ .name = "sae_br_2026_regular", .text = @embedFile("pontuacao/sae_br_2026_regular.toml") },
 };

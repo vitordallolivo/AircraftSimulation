@@ -13,5 +13,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "screen.zig", "tests.zig", "evaluate.zig", "run.zig", "sensitivity.zig", "sensitivity_tab.zig", "outputs.zig", "aircraft_values.zig", "scoring.zig", "plane_view.zig", "best_plots.zig", "pontuacao", "problem.zig", "inputs.zig", "summary.zig", "problem_panel.zig", "project_link.zig" },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "screen.zig", "tests.zig", "evaluate.zig", "run.zig", "sensitivity.zig", "sensitivity_tab.zig", "outputs.zig", "aircraft_values.zig", "score_blocks.zig", "score_editor.zig", "scoring.zig", "plane_view.zig", "best_plots.zig", "pontuacao", "problem.zig", "inputs.zig", "summary.zig", "problem_panel.zig", "project_link.zig" },
 }

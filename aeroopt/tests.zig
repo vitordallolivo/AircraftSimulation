@@ -11,4 +11,5 @@ test {
     _ = @import("sensitivity.zig");
     _ = @import("outputs.zig");
     _ = @import("aircraft_values.zig");
+    _ = @import("score_blocks.zig");
 }

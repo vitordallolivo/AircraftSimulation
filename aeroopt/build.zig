@@ -47,6 +47,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "raylib", .module = raylib },
             .{ .name = "raygui", .module = raygui },
+            .{ .name = "aerosim", .module = core },
         },
     });
     // onde estão os programas (o aerosim, para "Abrir no aerosim"), o mesmo da tela inicial

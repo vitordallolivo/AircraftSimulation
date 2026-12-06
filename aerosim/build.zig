@@ -110,6 +110,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "raylib", .module = raylib },
             .{ .name = "raygui", .module = raygui },
+            .{ .name = "aerosim", .module = core },
         },
     });
     // a versão e a impressão dos fontes deste programa (o que a sala confere ao entrar)
