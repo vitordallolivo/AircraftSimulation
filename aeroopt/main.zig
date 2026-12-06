@@ -6,7 +6,7 @@
 //! No modo --shot a tela é desenhada alguns quadros e salva numa imagem (para os prints sem interação).
 const std = @import("std");
 const ui = @import("ui");
-const screen_mod = @import("screen.zig");
+const screen_mod = @import("gui/screen.zig");
 
 // a `Io` padrão (a do `std.debug.print`): no navegador a de `ui/browser_io.zig`, porque a `Threaded` não compila
 // para emscripten

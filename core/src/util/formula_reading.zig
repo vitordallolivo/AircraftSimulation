@@ -1,6 +1,6 @@
 //! Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
 //! parênteses) para a tela pintar cada uma de uma cor, e a árvore da conta (o que é feito primeiro) para mostrar
-//! como o texto foi entendido. A gramática é a das fórmulas das pontuações (`aeroopt/scoring.zig`):
+//! como o texto foi entendido. A gramática é a das fórmulas das pontuações (`aeroopt/scoring/scoring.zig`):
 //!
 //!     comparação = soma ((< ≤ > ≥ == != ≠) soma)?
 //!     soma = produto ((+ −) produto)*;  produto = sinal ((* /) sinal)*;  sinal = (− +) sinal | potência

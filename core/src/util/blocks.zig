@@ -6,7 +6,7 @@
 //! Os blocos de conta escrevem a fórmula da saída a partir das entradas (`Kind.formulas`): `({0} + {1})`, com
 //! `{0}` a entrada 0 e `{p:nome}` o parâmetro `nome`. `{e:nome}` é um parâmetro que já é uma fórmula: nele, os
 //! nomes das entradas (`a`, `b`...) são trocados pelo que está ligado nelas. Assim um diagrama vira texto de conta,
-//! que o compilador de expressões de quem usa (por exemplo `aeroopt/scoring.zig`) entende.
+//! que o compilador de expressões de quem usa (por exemplo `aeroopt/scoring/scoring.zig`) entende.
 const std = @import("std");
 
 /// um parâmetro de um tipo de bloco (o valor sempre é guardado como texto)

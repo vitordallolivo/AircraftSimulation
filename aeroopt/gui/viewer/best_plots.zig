@@ -7,8 +7,8 @@ const rl = @import("raylib");
 const ui_kit = @import("ui");
 const manager = @import("manager");
 const aircraft_model = @import("aircraft_model");
-const evaluate = @import("evaluate.zig");
-const run_mod = @import("run.zig");
+const evaluate = @import("../../evaluate/evaluate.zig");
+const run_mod = @import("../../run/run.zig");
 
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;

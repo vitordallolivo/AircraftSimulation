@@ -4,9 +4,9 @@
 const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
-const run_mod = @import("run.zig");
-const sensitivity = @import("sensitivity.zig");
-const screen_mod = @import("screen.zig");
+const run_mod = @import("../../run/run.zig");
+const sensitivity = @import("../../run/sensitivity.zig");
+const charts = @import("../optimize/charts.zig");
 
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
@@ -144,7 +144,7 @@ pub const Tab = struct {
             swings[k] = if (std.math.isFinite(row.swing)) row.swing else 0;
         }
         var bar_title: [64:0]u8 = undefined;
-        screen_mod.bars(ui, .{ .x = x0, .y = y, .width = width, .height = bars_height }, widgets.format(&bar_title, "Quanto mexe na nota (±{d:.0} % da faixa)", .{result.step * 100}), labels[0..rows.len], swings[0..rows.len], "{d:.3}");
+        charts.bars(ui, .{ .x = x0, .y = y, .width = width, .height = bars_height }, widgets.format(&bar_title, "Quanto mexe na nota (±{d:.0} % da faixa)", .{result.step * 100}), labels[0..rows.len], swings[0..rows.len], "{d:.3}");
         y += bars_height + gap;
 
         // a tabela

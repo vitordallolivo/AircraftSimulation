@@ -5,7 +5,7 @@
 //! função é pura: o mesmo candidato dá o mesmo resultado em qualquer máquina (o que a sala P2P vai precisar).
 const std = @import("std");
 const design = @import("design");
-const inputs = @import("inputs.zig");
+const inputs = @import("../problem/inputs.zig");
 const aircraft_values = @import("aircraft_values.zig");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");

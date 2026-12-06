@@ -12,9 +12,9 @@
 //! em `params.fluxo`, só para abrir igual da próxima vez.
 const std = @import("std");
 const core = @import("aerosim");
-const problem_mod = @import("problem.zig");
-const inputs = @import("inputs.zig");
-const summary = @import("summary.zig");
+const problem_mod = @import("../problem/problem.zig");
+const inputs = @import("../problem/inputs.zig");
+const summary = @import("../problem/summary.zig");
 
 const blocks = core.blocks;
 const Value = std.json.Value;

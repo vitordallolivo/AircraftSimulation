@@ -11,7 +11,7 @@
 //! lista), `[tabela]`, `[tabela.sub]`, `[[lista]]` e os comentários com `#`.
 const std = @import("std");
 const core = @import("aerosim");
-const aircraft_values = @import("aircraft_values.zig");
+const aircraft_values = @import("../evaluate/aircraft_values.zig");
 
 const expr = core.optim.expr;
 const types = core.optim.types;
@@ -20,8 +20,8 @@ const ObjectMap = std.json.ObjectMap;
 
 /// os arquivos que vêm com o programa (o navegador não tem a pasta)
 pub const bundled = [_]struct { name: []const u8, text: []const u8 }{
-    .{ .name = "sae_br_2026_micro", .text = @embedFile("pontuacao/sae_br_2026_micro.toml") },
-    .{ .name = "sae_br_2026_regular", .text = @embedFile("pontuacao/sae_br_2026_regular.toml") },
+    .{ .name = "sae_br_2026_micro", .text = @embedFile("../pontuacao/sae_br_2026_micro.toml") },
+    .{ .name = "sae_br_2026_regular", .text = @embedFile("../pontuacao/sae_br_2026_regular.toml") },
 };
 
 /// as grandezas que o avaliador entrega para a nota (SI)

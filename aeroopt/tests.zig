@@ -1,16 +1,16 @@
 //! Os testes sem janela da interface do aeroopt: a rodada, o problema (`.opt.json`), o catálogo das
 //! entradas e os resumos da esquerda.
 test {
-    _ = @import("problem.zig");
-    _ = @import("inputs.zig");
-    _ = @import("summary.zig");
-    _ = @import("project_link.zig");
-    _ = @import("evaluate.zig");
-    _ = @import("run.zig");
-    _ = @import("scoring.zig");
-    _ = @import("sensitivity.zig");
-    _ = @import("outputs.zig");
-    _ = @import("aircraft_values.zig");
-    _ = @import("score_blocks.zig");
-    _ = @import("flow_blocks.zig");
+    _ = @import("problem/problem.zig");
+    _ = @import("problem/inputs.zig");
+    _ = @import("problem/summary.zig");
+    _ = @import("problem/project_link.zig");
+    _ = @import("evaluate/evaluate.zig");
+    _ = @import("run/run.zig");
+    _ = @import("scoring/scoring.zig");
+    _ = @import("run/sensitivity.zig");
+    _ = @import("run/outputs.zig");
+    _ = @import("evaluate/aircraft_values.zig");
+    _ = @import("scoring/score_blocks.zig");
+    _ = @import("flow/flow_blocks.zig");
 }

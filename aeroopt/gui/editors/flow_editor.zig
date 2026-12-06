@@ -6,9 +6,9 @@ const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
-const flow_blocks = @import("flow_blocks.zig");
-const problem_mod = @import("problem.zig");
-const evaluate = @import("evaluate.zig");
+const flow_blocks = @import("../../flow/flow_blocks.zig");
+const problem_mod = @import("../../problem/problem.zig");
+const evaluate = @import("../../evaluate/evaluate.zig");
 
 pub const FlowEditor = struct {
     editor: ui_kit.blocks_editor.Editor = .{ .open_caption = "Padrão" },

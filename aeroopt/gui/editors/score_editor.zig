@@ -8,11 +8,11 @@ const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
 const dialogs = ui_kit.dialogs;
 const core = @import("aerosim");
-const scoring = @import("scoring.zig");
-const score_blocks = @import("score_blocks.zig");
-const evaluate = @import("evaluate.zig");
-const run_mod = @import("run.zig");
-const aircraft_values = @import("aircraft_values.zig");
+const scoring = @import("../../scoring/scoring.zig");
+const score_blocks = @import("../../scoring/score_blocks.zig");
+const evaluate = @import("../../evaluate/evaluate.zig");
+const run_mod = @import("../../run/run.zig");
+const aircraft_values = @import("../../evaluate/aircraft_values.zig");
 
 const Value = std.json.Value;
 const max_nodes = 256;

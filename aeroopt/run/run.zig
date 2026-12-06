@@ -9,11 +9,11 @@
 //! rodada, e o avaliador as confere.
 const std = @import("std");
 const core = @import("aerosim");
-const evaluate = @import("evaluate.zig");
-const inputs = @import("inputs.zig");
-const problem_mod = @import("problem.zig");
+const evaluate = @import("../evaluate/evaluate.zig");
+const inputs = @import("../problem/inputs.zig");
+const problem_mod = @import("../problem/problem.zig");
 const design = @import("design");
-const scoring_mod = @import("scoring.zig");
+const scoring_mod = @import("../scoring/scoring.zig");
 
 const genetic = core.optim.ga;
 const cmaes = core.optim.cmaes;

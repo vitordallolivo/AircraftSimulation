@@ -5,8 +5,8 @@ const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const aircraft_model = @import("aircraft_model");
-const evaluate = @import("evaluate.zig");
-const run_mod = @import("run.zig");
+const evaluate = @import("../../evaluate/evaluate.zig");
+const run_mod = @import("../../run/run.zig");
 
 const view3d = ui_kit.view3d;
 const widgets = ui_kit.widgets;

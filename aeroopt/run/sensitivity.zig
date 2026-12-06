@@ -22,8 +22,8 @@
 //! variáveis de unidades diferentes.
 const std = @import("std");
 const core = @import("aerosim");
-const inputs = @import("inputs.zig");
-const problem_mod = @import("problem.zig");
+const inputs = @import("../problem/inputs.zig");
+const problem_mod = @import("../problem/problem.zig");
 const run_mod = @import("run.zig");
 
 const localfit = core.optim.localfit;

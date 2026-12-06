@@ -7,7 +7,7 @@
 //! - o projeto da sprint com o avião escolhido (os valores dele nos rascunhos das etapas, a asa e o conjunto já
 //!   guardados), que o aerosim abre com todas as análises.
 const std = @import("std");
-const evaluate = @import("evaluate.zig");
+const evaluate = @import("../evaluate/evaluate.zig");
 const run_mod = @import("run.zig");
 const sensitivity = @import("sensitivity.zig");
 
@@ -173,7 +173,7 @@ pub fn saveProject(memory: std.mem.Allocator, io: std.Io, run: *const run_mod.Ru
 
 test "o CSV de uma rodada curta tem uma linha por avião e as colunas do cabeçalho" {
     const design = @import("design");
-    const problem_mod = @import("problem.zig");
+    const problem_mod = @import("../problem/problem.zig");
     const io = std.testing.io;
     var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();

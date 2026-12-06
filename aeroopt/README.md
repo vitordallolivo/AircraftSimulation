@@ -36,3 +36,14 @@ não fecha: velocidade de estol 13,1 m/s acima dos 11 m/s pedidos
 
 As pontuações dos regulamentos estão em `pontuacao/`. O avaliador usa as etapas de `aerosim/design`, e as buscas vêm
 do núcleo (`core/src/optim`).
+
+O código fica separado pelo que cada parte faz:
+
+| Pasta | O que tem |
+|---|---|
+| `problem/` | o problema (`.opt.json`), o catálogo das variáveis, os resumos e a ligação com o projeto da sprint |
+| `evaluate/` | a avaliação de um candidato e os valores do avião que a pontuação lê |
+| `run/` | a rodada (as buscas, as fases e as etapas), a sensibilidade e os CSV gravados |
+| `scoring/` | a pontuação dos regulamentos e a biblioteca de blocos dela |
+| `flow/` | a biblioteca de blocos do fluxo da otimização |
+| `gui/` | a tela; `optimize/` (a aba Otimizar: o painel do problema e os gráficos), `sensitivity/` (a aba Sensibilidade), `viewer/` (o avião selecionado: vista 3D e gráficos das análises), `editors/` (os editores de blocos) |

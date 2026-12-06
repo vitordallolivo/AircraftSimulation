@@ -702,66 +702,86 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:238`, `shaded:262`, `triangle:270`, `gradientTriangle:280`, `litTriangle:292`, `quad:298`, `segment:315`, `arrow:320`, `floor:332`, `bodyAxes:344`
 - `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:64`, `Splitter:342`, `HeightGrip:375`, `Status:709`
-  fn `paragraph:239`, `paragraphHeight:244`, `fitted:317`, `caretToEnd:330`, `replaceOnType:422`, `helpMark:447`, `checkBox:456`, `disclosure:472`, `glow:516`, `rounded:526`, `roundedLines:531`, `header:537`, `programName:560`, `clock:577`, `shimmer:583`, `switchMark:617`, `modeButton:625`, `tabBar:637`, `primaryButton:663`, `progressBar:674`, `card:685`, `labeledCard:693`, `statusColor:699`, `tableRow:712`, `format:719`
+  tipos `Ui:64`, `Splitter:342`, `HeightGrip:375`, `Status:725`
+  fn `paragraph:239`, `paragraphHeight:244`, `fitted:317`, `caretToEnd:330`, `replaceOnType:422`, `helpMark:447`, `checkBox:456`, `disclosure:472`, `glow:516`, `rounded:526`, `roundedLines:531`, `header:537`, `programName:560`, `clock:577`, `shimmer:583`, `switchMark:617`, `modeButton:625`, `tabBar:637`, `primaryButton:679`, `progressBar:690`, `card:701`, `labeledCard:709`, `statusColor:715`, `tableRow:728`, `format:735`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)
 
 **aeroopt/**
 
-- `aeroopt/aircraft_values.zig` — Qualquer número do avião montado, pelo caminho (`stall_speed`, `plane.surfaces.wing.span`...). A busca é a do
-- `aeroopt/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
-  tipos `BestPlots:53`
 - `aeroopt/build.zig` — Interface do aeroopt em Zig (raylib e raygui). As peças comuns das telas vêm da interface do aerosim
   fn `build:12`
-- `aeroopt/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
+- `aeroopt/main.zig` — A interface do aeroopt em Zig (raylib e raygui), com as peças da interface do aerosim.
+- `aeroopt/tests.zig` — Os testes sem janela da interface do aeroopt: a rodada, o problema (`.opt.json`), o catálogo das
+
+**aeroopt/evaluate/**
+
+- `aeroopt/evaluate/aircraft_values.zig` — Qualquer número do avião montado, pelo caminho (`stall_speed`, `plane.surfaces.wing.span`...). A busca é a do
+- `aeroopt/evaluate/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
   tipos `Assignment:19`, `Point:22`, `Designed:64`, `Checks:130`, `Flight:278`
   fn `assign:39`, `assemble:76`, `point:138`, `pointWith:143`, `flight:286`
-- `aeroopt/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
+
+**aeroopt/flow/**
+
+- `aeroopt/flow/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
   tipos `Fault:362`
   fn `fromProblem:253`, `check:494`, `toProblem:578`, `planeTags:679`, `writeSummary:699`
-- `aeroopt/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
+
+**aeroopt/gui/**
+
+- `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
+  tipos `Screen:49`
+- `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
-- `aeroopt/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
+- `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
+  tipos `ScoreEditor:20`
+- `aeroopt/gui/optimize/charts.zig` — Os gráficos da aba Otimizar que não dependem da tela: os eixos do mapa (as variáveis livres e as grandezas do
+  tipos `Result:15`, `Axis:38`, `Columns:83`
+  fn `axisValue:44`, `axisCount:60`, `axisAt:64`, `axisLabel:70`, `padded:99`, `drawPaths:106`, `bars:180`
+- `aeroopt/gui/optimize/problem_panel.zig` — A esquerda do aeroopt: o projeto da sprint, abrir e gravar o problema (`.opt.json`), um botão por parte do
+  tipos `Request:48`, `Panel:53`
+- `aeroopt/gui/sensitivity/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
+  tipos `Tab:19`
+- `aeroopt/gui/viewer/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
+  tipos `BestPlots:53`
+- `aeroopt/gui/viewer/plane_view.zig` — O avião selecionado em 3D: o candidato é montado de novo (`evaluate.assemble`) fora do laço da tela, as peças saem
+  tipos `Built:20`, `PlaneView:34`
+
+**aeroopt/problem/**
+
+- `aeroopt/problem/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
   tipos `Group:8`, `Source:37`, `Input:40`
   fn `find:150`, `label:156`, `groupOf:161`
-- `aeroopt/main.zig` — A interface do aeroopt em Zig (raylib e raygui), com as peças da interface do aerosim.
-- `aeroopt/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`rodadas_aeroopt/<problema>_<data>/`):
-  tipos `RunFolder:48`
-  fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
-- `aeroopt/plane_view.zig` — O avião selecionado em 3D: o candidato é montado de novo (`evaluate.assemble`) fora do laço da tela, as peças saem
-  tipos `Built:20`, `PlaneView:34`
-- `aeroopt/problem.zig` — O problema do aeroopt como arquivo (`.opt.json`, formato "aeroopt/1"): o que pode variar no avião e entre que
+- `aeroopt/problem/problem.zig` — O problema do aeroopt como arquivo (`.opt.json`, formato "aeroopt/1"): o que pode variar no avião e entre que
   tipos `VariableKind:15`, `Comparison:40`, `Variable:65`, `Constraint:76`, `Problem:85`
   fn `parse:127`, `load:153`, `write:159`
-- `aeroopt/problem_panel.zig` — A esquerda do aeroopt: o projeto da sprint, abrir e gravar o problema (`.opt.json`), um botão por parte do
-  tipos `Request:48`, `Panel:53`
-- `aeroopt/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
+- `aeroopt/problem/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `fromProject:117`, `foldBounds:157`
-- `aeroopt/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:37`, `Part:53`, `Stage:65`, `Gene:82`, `Method:93`, `Run:109`, `Graded:605`, `Reasons:910`
-  fn `prepare:211`, `execute:424`, `quantitiesOf:615`, `grade:636`, `gradeWith:641`, `sameValues:878`, `assignments:887`, `assignmentsOf:892`, `reasonName:925`, `reasons:956`
-- `aeroopt/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
-  tipos `Opened:258`
-  fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:339`, `fromToml:609`, `fromTomlSeparated:614`
-- `aeroopt/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
-  tipos `ScoreEditor:20`
-- `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
-  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Scoring:86`
-  fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
-- `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:122`
-  fn `bars:823`
-- `aeroopt/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
-  tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
-  fn `compute:281`
-- `aeroopt/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
-  tipos `Tab:19`
-- `aeroopt/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
+- `aeroopt/problem/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:44`
   fn `isolate:77`, `categoryLabel:86`, `hasCategory:91`, `choiceList:99`, `methodIndex:107`, `methodLabel:112`, `section_of:117`, `text:122`, `number:127`, `boolean:136`, `writeSummary:159`
-- `aeroopt/tests.zig` — Os testes sem janela da interface do aeroopt: a rodada, o problema (`.opt.json`), o catálogo das
+
+**aeroopt/run/**
+
+- `aeroopt/run/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`rodadas_aeroopt/<problema>_<data>/`):
+  tipos `RunFolder:48`
+  fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
+- `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
+  tipos `Phase:37`, `Part:53`, `Stage:65`, `Gene:82`, `Method:93`, `Run:109`, `Graded:605`, `Reasons:912`
+  fn `prepare:211`, `execute:424`, `quantitiesOf:615`, `grade:636`, `gradeWith:641`, `sameValues:880`, `assignments:889`, `assignmentsOf:894`, `reasonName:927`, `reasons:958`
+- `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
+  tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
+  fn `compute:281`
+
+**aeroopt/scoring/**
+
+- `aeroopt/scoring/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
+  tipos `Opened:258`
+  fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:339`, `fromToml:609`, `fromTomlSeparated:614`
+- `aeroopt/scoring/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
+  tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Scoring:86`
+  fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
 
 
 ## Zig · tela inicial do pacote (`launcher`)
