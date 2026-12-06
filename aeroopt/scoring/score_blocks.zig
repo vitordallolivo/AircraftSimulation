@@ -38,8 +38,8 @@ const reserved_names = blk: {
 };
 
 pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = "texto", .kinds = &.{
-    .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
-    .{ .id = "valor", .label = "Valor do avião", .group = "Avião", .params = &.{.{ .name = "caminho", .label = "caminho no avião montado", .kind = .path, .default = "stall_speed" }}, .formulas = &.{"{p:caminho}"}, .precedence = 255 },
+    .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .hidden = true, .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
+    .{ .id = "valor", .label = "Grandeza do avião", .group = "Avião", .help = "Um número do avião: escolha na lista, separada por componente (Asa, EH, EV, Fuselagem, Motor, Hélice, Bateria, Trem, Massas, Desempenho, Decolagem, Estabilidade). Digite para buscar pelo nome ou pelo caminho.", .params = &.{.{ .name = "caminho", .label = "grandeza", .kind = .path, .default = "mtow" }}, .formulas = &.{"{p:caminho}"}, .precedence = 255 },
     .{ .id = "constante", .label = "Constante", .group = "Números", .params = &.{.{ .name = "valor", .label = "valor", .default = "1" }}, .formulas = &.{"{p:valor}"} },
     .{ .id = "pi", .label = "π", .group = "Números", .formulas = &.{"pi"}, .precedence = 255 },
     .{ .id = "euler", .label = "e", .group = "Números", .formulas = &.{"e"}, .precedence = 255 },
@@ -388,9 +388,9 @@ const Builder = struct {
 
     fn input(builder: *Builder, name: []const u8) !Out {
         if (builder.names.get(name)) |known| return known;
-        const is_quantity = scoring.Quantity.named(name) != null;
-        const node = try builder.graph.add(if (is_quantity) "grandeza" else "valor", 0, builder.input_row * 100);
-        try builder.graph.setParam(node, if (is_quantity) "nome" else "caminho", name);
+        // as grandezas do avaliador e os caminhos vão no mesmo bloco (o catálogo único)
+        const node = try builder.graph.add("valor", 0, builder.input_row * 100);
+        try builder.graph.setParam(node, "caminho", name);
         builder.input_row += 1;
         try builder.names.put(builder.memory, name, .{ .node = node });
         return .{ .node = node };

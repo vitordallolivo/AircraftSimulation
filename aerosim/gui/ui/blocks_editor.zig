@@ -440,6 +440,7 @@ pub const Editor = struct {
         var groups: [16][]const u8 = undefined;
         var group_count: usize = 0;
         for (library.kinds) |kind| {
+            if (kind.hidden) continue;
             const known = for (groups[0..group_count]) |group| {
                 if (std.mem.eql(u8, group, kind.group)) break true;
             } else false;
@@ -457,7 +458,7 @@ pub const Editor = struct {
             y += 28;
             if (!open) continue;
             for (library.kinds, 0..) |kind, kind_index| {
-                if (!std.mem.eql(u8, kind.group, group)) continue;
+                if (kind.hidden or !std.mem.eql(u8, kind.group, group)) continue;
                 const item: rl.Rectangle = .{ .x = rect.x + 12, .y = y, .width = rect.width - 34, .height = 26 };
                 const hover = ui.hovering(item);
                 widgets.rounded(item, 5, if (hover) theme.colors.hover else theme.colors.field);

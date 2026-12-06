@@ -28,6 +28,8 @@ pub const Kind = struct {
     label: []const u8,
     /// a gaveta da paleta onde o bloco aparece
     group: []const u8 = "",
+    /// fora da paleta: o bloco só existe para abrir os desenhos antigos (ex.: um que outro bloco substituiu)
+    hidden: bool = false,
     /// uma frase sobre o que o bloco faz (a tela mostra ao selecionar)
     help: []const u8 = "",
     /// o que o bloco precisa para rodar ("asa", "controle", "avião montado"...): cada um vem de um bloco antes dele

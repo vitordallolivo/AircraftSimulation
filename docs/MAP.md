@@ -375,8 +375,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:68`, `Node:81`, `Link:92`, `Problem:97`, `Graph:103`
-  fn `freeNames:557`
+  tipos `ParamDef:13`, `Kind:26`, `Library:70`, `Node:83`, `Link:94`, `Problem:99`, `Graph:105`
+  fn `freeNames:559`
 - `core/src/util/formula_reading.zig` — Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
   tipos `TokenKind:14`, `Token:17`, `Node:94`, `Fault:107`, `Reading:125`
   fn `tokenize:20`, `read:224`
@@ -642,7 +642,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:23`, `Preview:26`, `Editor:40`
-  fn `matches:1145`
+  fn `matches:1146`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -718,6 +718,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/evaluate/**
 
 - `aeroopt/evaluate/aircraft_values.zig` — Qualquer número do avião montado, pelo caminho (`stall_speed`, `plane.surfaces.wing.span`...). A busca é a do
+- `aeroopt/evaluate/catalog.zig` — O catálogo das grandezas do avião, separado por componente (Asa, EH, EV, Fuselagem, Motor, Hélice, Bateria, Trem,
+  tipos `Component:13`, `Entry:49`, `Listed:221`
+  fn `find:193`, `componentOf:199`, `textOf:224`, `list:232`, `keysAndTexts:267`
 - `aeroopt/evaluate/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
   tipos `Assignment:20`, `Point:23`, `Designed:98`, `Checks:164`, `SimpleTakeoff:260`, `Flight:384`
   fn `assign:40`, `applyCategory:59`, `assemble:110`, `point:174`, `pointWith:179`, `flight:392`
@@ -728,8 +731,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/flow/**
 
 - `aeroopt/flow/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:454`
-  fn `fromProblem:328`, `check:613`, `toProblem:717`, `planeTags:857`, `writeSummary:888`
+  tipos `Fault:472`
+  fn `fromProblem:332`, `check:649`, `toProblem:756`, `planeTags:908`, `writeSummary:952`
 
 **aeroopt/gui/**
 
@@ -738,7 +741,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
 - `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
-  tipos `ScoreEditor:20`
+  tipos `ScoreEditor:21`
 - `aeroopt/gui/optimize/charts.zig` — Os gráficos da aba Otimizar que não dependem da tela: os eixos do mapa (as variáveis livres e as grandezas do
   tipos `Result:15`, `Axis:38`, `Columns:83`
   fn `axisValue:44`, `axisCount:60`, `axisAt:64`, `axisLabel:70`, `padded:99`, `drawPaths:106`, `bars:180`
@@ -776,8 +779,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `RunFolder:48`
   fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:38`, `Outcome:59`, `Condition:72`, `Part:136`, `Stage:148`, `Gene:165`, `Method:176`, `Run:192`, `Graded:927`, `Reasons:1234`
-  fn `prepare:304`, `execute:657`, `phaseMeasures:721`, `quantitiesOf:937`, `grade:958`, `gradeWith:963`, `sameValues:1202`, `assignments:1211`, `assignmentsOf:1216`, `reasonName:1249`, `reasons:1280`
+  tipos `Phase:38`, `Loop:60`, `Outcome:74`, `Condition:87`, `Part:151`, `Stage:163`, `Gene:180`, `Method:191`, `Run:207`, `Graded:975`, `Reasons:1282`
+  fn `prepare:324`, `execute:687`, `phaseMeasures:764`, `quantitiesOf:985`, `grade:1006`, `gradeWith:1011`, `sameValues:1250`, `assignments:1259`, `assignmentsOf:1264`, `reasonName:1297`, `reasons:1328`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

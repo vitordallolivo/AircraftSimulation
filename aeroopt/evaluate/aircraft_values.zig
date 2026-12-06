@@ -47,3 +47,4 @@ test "os caminhos do avião de exemplo: campos, listas pelo papel e pelo índice
         try std.testing.expect(back == entry.value or (std.math.isNan(back) and std.math.isNan(entry.value)));
     }
 }
+

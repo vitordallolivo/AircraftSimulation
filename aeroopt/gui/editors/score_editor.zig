@@ -13,6 +13,7 @@ const score_blocks = @import("../../scoring/score_blocks.zig");
 const evaluate = @import("../../evaluate/evaluate.zig");
 const run_mod = @import("../../run/run.zig");
 const aircraft_values = @import("../../evaluate/aircraft_values.zig");
+const catalog = @import("../../evaluate/catalog.zig");
 
 const Value = std.json.Value;
 const max_nodes = 256;
@@ -79,13 +80,18 @@ pub const ScoreEditor = struct {
             if (evaluate.assemble(std.heap.page_allocator, io, root, &.{})) |designed| {
                 score_editor.designed = designed;
                 score_editor.quantities = run_mod.quantitiesOf(designed.result);
-                if (designed.plane) |plane| if (aircraft_values.list(memory, plane)) |entries| {
-                    const paths: [][]const u8 = memory.alloc([]const u8, entries.len) catch &.{};
-                    for (entries, paths) |entry, *path| path.* = entry.path;
-                    score_editor.editor.paths = paths;
-                } else |_| {};
+                // o catálogo único: as grandezas por componente, com o nome e a unidade
+                if (catalog.keysAndTexts(memory, designed.plane)) |listed| {
+                    score_editor.editor.paths = listed.keys;
+                    score_editor.editor.path_labels = listed.texts;
+                } else |_| {}
             } else |_| {}
         }
+        // sem avião de partida: só as grandezas com nome
+        if (score_editor.editor.paths.len == 0) if (catalog.keysAndTexts(memory, null)) |listed| {
+            score_editor.editor.paths = listed.keys;
+            score_editor.editor.path_labels = listed.texts;
+        } else |_| {};
         score_editor.editor.preview = .{ .context = score_editor, .text = previewText };
         score_editor.cache_hash = 0;
     }
@@ -117,6 +123,7 @@ pub const ScoreEditor = struct {
         score_editor.designed = null;
         _ = score_editor.arena.reset(.free_all);
         score_editor.editor.paths = &.{};
+        score_editor.editor.path_labels = &.{};
         score_editor.editor.preview = null;
     }
 
