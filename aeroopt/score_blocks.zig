@@ -1,8 +1,8 @@
 //! A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
 //! funções, lógica, fórmula livre, termos, faixas, condições de voo válido e a nota) e a tradução entre o diagrama
-//! (`core.blocks.Graph`) e o arquivo de pontuação (.toml) que `scoring.zig` compila. O diagrama é gravado ao lado do
-//! .toml (`<nome>.blocos.json`), com as posições, para abrir de novo igual; um .toml sem diagrama abre como blocos
-//! de fórmula ligados aos termos (`fromToml`).
+//! (`core.blocks.Graph`) e o arquivo de pontuação (.toml) que `scoring.zig` compila. O desenho dos blocos fica no
+//! fim do próprio .toml (`[desenho]` e `[[desenho_bloco]]`, que a conta não lê), para abrir de novo igual: um arquivo
+//! só. Um .toml sem desenho (ou com a conta mudada à mão) abre como blocos de fórmula ligados aos termos (`fromToml`).
 const std = @import("std");
 const core = @import("aerosim");
 const scoring = @import("scoring.zig");
@@ -210,7 +210,7 @@ pub fn toToml(memory: std.mem.Allocator, graph: *Graph, name: []const u8) Error!
     const out = &text.writer;
     const own_name = graph.getParam(score_node, "nome") orelse "";
     const source = graph.getParam(score_node, "fonte") orelse "";
-    try out.print("# feito no editor de blocos (o diagrama fica no .blocos.json ao lado)\nnome = \"{s}\"\n", .{if (own_name.len > 0) own_name else name});
+    try out.print("# feito no editor de blocos (o desenho dos blocos fica no fim deste arquivo)\nnome = \"{s}\"\n", .{if (own_name.len > 0) own_name else name});
     if (source.len > 0) try out.print("fonte = \"{s}\"\n", .{source});
     try writeInputs(out, try inputNames(memory, graph));
     try writeTerms(memory, out, graph, true);
@@ -223,6 +223,115 @@ pub fn toToml(memory: std.mem.Allocator, graph: *Graph, name: []const u8) Error!
         });
     }
     return text.toOwnedSlice();
+}
+
+/// o arquivo inteiro: a conta (`toToml`) e, no fim, o desenho dos blocos (onde cada um fica, os parâmetros e as
+/// ligações), que a conta não lê. Um arquivo só guarda as duas coisas
+pub fn toTomlWithDrawing(memory: std.mem.Allocator, graph: *Graph, name: []const u8) Error![]u8 {
+    const account = try toToml(memory, graph, name);
+    var text: std.Io.Writer.Allocating = .init(memory);
+    const out = &text.writer;
+    try out.writeAll(account);
+    try out.writeAll("\n" ++ drawing_marker ++ "\n[desenho]\nligacoes = [");
+    for (graph.links.items, 0..) |link, k| try out.print("{s}[{d}, {d}, {d}, {d}]", .{ if (k > 0) ", " else "", link.from, link.from_port, link.to, link.to_port });
+    try out.writeAll("]\n");
+    for (graph.nodes.items) |node| {
+        const kind = &graph.library.kinds[node.kind];
+        try out.print("\n[[desenho_bloco]]\ntipo = \"{s}\"\nx = {d}\ny = {d}\n", .{ kind.id, @round(node.x), @round(node.y) });
+        for (kind.params, node.params) |definition, value| {
+            try out.print("parametro_{s} = \"", .{definition.name});
+            for (value) |char| {
+                if (char == '"' or char == '\\') try out.writeByte('\\');
+                try out.writeByte(if (char == '\n') ' ' else char);
+            }
+            try out.writeAll("\"\n");
+        }
+    }
+    return text.toOwnedSlice();
+}
+
+/// a linha que separa a conta do desenho no arquivo
+pub const drawing_marker = "# ---- o desenho do editor de blocos (onde cada bloco fica); a conta acima não depende dele";
+
+/// um arquivo de pontuação aberto como blocos: com o desenho no fim, os blocos voltam como estavam (se a conta não
+/// foi mudada à mão depois); sem ele, cada conta vira um bloco de fórmula
+pub const Opened = struct {
+    graph: Graph,
+    /// o arquivo tinha desenho, mas a conta foi mudada fora do editor: os blocos foram refeitos da conta
+    drawing_stale: bool = false,
+};
+
+/// abre um .toml de pontuação no editor (o desenho do fim, ou os blocos feitos da conta)
+pub fn openToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8) !Opened {
+    const tree = try scoring.parseToml(memory, text);
+    const drawn = tree.object.get("desenho_bloco") orelse return .{ .graph = try fromToml(gpa, memory, text) };
+    if (drawn != .array) return .{ .graph = try fromToml(gpa, memory, text) };
+    var graph = Graph.init(gpa, &library);
+    errdefer graph.deinit();
+    for (drawn.array.items) |item| {
+        if (item != .object) return error.BadFile;
+        const id = item.object.get("tipo") orelse return error.BadFile;
+        if (id != .string) return error.BadFile;
+        const node = try graph.add(id.string, coordinate(item.object.get("x")), coordinate(item.object.get("y")));
+        var entries = item.object.iterator();
+        while (entries.next()) |entry| {
+            if (!std.mem.startsWith(u8, entry.key_ptr.*, "parametro_") or entry.value_ptr.* != .string) continue;
+            graph.setParam(node, entry.key_ptr.*["parametro_".len..], entry.value_ptr.string) catch {};
+        }
+    }
+    if (tree.object.get("desenho")) |drawing| if (drawing == .object) if (drawing.object.get("ligacoes")) |links| if (links == .array) for (links.array.items) |link| {
+        if (link != .array or link.array.items.len != 4) return error.BadFile;
+        var parts: [4]u32 = undefined;
+        for (link.array.items, &parts) |part, *out| out.* = if (part == .float and part.float >= 0) @intFromFloat(part.float) else return error.BadFile;
+        try graph.connect(parts[0], @intCast(parts[1]), parts[2], @intCast(parts[3]));
+    };
+    // a conta do desenho tem de ser a do arquivo (alguém pode ter mudado a conta à mão)
+    const name = if (tree.object.get("nome")) |value| if (value == .string) value.string else "" else "";
+    const redone = toToml(memory, &graph, name) catch "";
+    if (!sameAccount(redone, text)) {
+        graph.deinit();
+        return .{ .graph = try fromToml(gpa, memory, text), .drawing_stale = true };
+    }
+    return .{ .graph = graph };
+}
+
+fn coordinate(value: ?std.json.Value) f32 {
+    return switch (value orelse return 0) {
+        .float => |x| @floatCast(x),
+        .integer => |x| @floatFromInt(x),
+        else => 0,
+    };
+}
+
+/// as duas contas são iguais, linha a linha, sem os comentários, as linhas vazias e o desenho do fim
+fn sameAccount(first: []const u8, second: []const u8) bool {
+    var left = std.mem.splitScalar(u8, first, '\n');
+    var right = std.mem.splitScalar(u8, second, '\n');
+    while (true) {
+        const a = nextAccountLine(&left);
+        const b = nextAccountLine(&right);
+        if (a == null or b == null) return a == null and b == null;
+        if (!std.mem.eql(u8, a.?, b.?)) return false;
+    }
+}
+
+fn nextAccountLine(lines: *std.mem.SplitIterator(u8, .scalar)) ?[]const u8 {
+    while (lines.next()) |raw| {
+        if (std.mem.startsWith(u8, raw, drawing_marker)) return null;
+        var line = std.mem.trim(u8, raw, " \t\r");
+        // o comentário do fim da linha (a fonte de um termo) não é conta
+        var quoted = false;
+        for (line, 0..) |char, k| {
+            if (char == '"') quoted = !quoted;
+            if (char == '#' and !quoted) {
+                line = std.mem.trim(u8, line[0..k], " \t");
+                break;
+            }
+        }
+        if (line.len == 0) continue;
+        return line;
+    }
+    return null;
 }
 
 /// o valor de cada bloco para um avião de amostra (NaN onde não dá para calcular): monta um .toml com os termos que
@@ -655,6 +764,34 @@ test "o diagrama vira um .toml que compila e dá a mesma nota" {
     // sem nota não grava
     graph.remove(score);
     try std.testing.expectError(error.NoScore, toToml(memory, &graph, "teste"));
+}
+
+test "a conta e o desenho no mesmo arquivo: abre igual, e a conta mudada à mão refaz os blocos" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    for (scoring.bundled) |file| {
+        var opened = try openToml(std.testing.allocator, memory, file.text);
+        defer opened.graph.deinit();
+        try std.testing.expect(!opened.drawing_stale);
+        opened.graph.nodes.items[0].x = 1234; // mexer num bloco: o desenho guarda
+        const text = try toTomlWithDrawing(memory, &opened.graph, file.name);
+        const original = try scoring.compile(memory, file.text);
+        const again = try scoring.compile(memory, text); // o desenho não atrapalha a conta
+        try std.testing.expectEqual(original.validity.len, again.validity.len);
+        var reopened = try openToml(std.testing.allocator, memory, text);
+        defer reopened.graph.deinit();
+        try std.testing.expect(!reopened.drawing_stale);
+        try std.testing.expectEqual(opened.graph.nodes.items.len, reopened.graph.nodes.items.len);
+        try std.testing.expectEqual(opened.graph.links.items.len, reopened.graph.links.items.len);
+        try std.testing.expectEqual(@as(f32, 1234), reopened.graph.nodes.items[0].x);
+        // a nota mudada no texto (fora do editor): os blocos saem da conta nova
+        const note = std.mem.indexOf(u8, text, "[nota]\nexpressao = \"").? + "[nota]\nexpressao = \"".len;
+        const changed = try std.mem.concat(memory, u8, &.{ text[0..note], "2 * ", text[note..] });
+        var edited = try openToml(std.testing.allocator, memory, changed);
+        defer edited.graph.deinit();
+        try std.testing.expect(edited.drawing_stale);
+    }
 }
 
 test "as pontuações que vêm junto abertas como blocos voltam a dar a mesma nota" {

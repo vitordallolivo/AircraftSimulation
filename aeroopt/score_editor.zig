@@ -1,7 +1,7 @@
 //! "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
 //! (`score_blocks.zig`), o avião de partida do projeto como amostra (o valor de cada bloco aparece embaixo dele) e
-//! todos os caminhos de números do avião montado para o bloco "Valor do avião". Salvar grava o .toml e o diagrama
-//! ao lado (`<nome>.blocos.json`); a pontuação do problema passa a ser esse arquivo.
+//! todos os caminhos de números do avião montado para o bloco "Valor do avião". Salvar grava um arquivo só, o .toml:
+//! a conta e, no fim dele, o desenho dos blocos; a pontuação do problema passa a ser esse arquivo.
 const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
@@ -47,7 +47,6 @@ pub const ScoreEditor = struct {
         const io = ui_kit.system.io();
         score_editor.target_len = 0;
         var title: []const u8 = spec;
-        var graph_text: []const u8 = "";
         var toml_text: ?[]const u8 = null;
         if (std.ascii.eqlIgnoreCase(spec, "MTOW") or std.ascii.eqlIgnoreCase(spec, "EE")) {
             toml_text = std.fmt.allocPrint(memory, "entradas = [\"{s}\"]\n[nota]\nexpressao = \"{s}\"\n", .{ if (std.ascii.eqlIgnoreCase(spec, "EE")) "ee" else "mtow", if (std.ascii.eqlIgnoreCase(spec, "EE")) "ee" else "mtow" }) catch null;
@@ -60,8 +59,6 @@ pub const ScoreEditor = struct {
                 if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |found| {
                     toml_text = found;
                     score_editor.setTarget(path);
-                    const json_path = std.fmt.allocPrint(memory, "{s}.blocos.json", .{path[0 .. path.len - 5]}) catch "";
-                    graph_text = std.Io.Dir.cwd().readFileAlloc(io, json_path, memory, .limited(1 << 22)) catch "";
                 } else |_| {}
             };
             if (toml_text == null) for (scoring.bundled) |file| if (std.mem.eql(u8, file.name, std.fs.path.stem(stem))) {
@@ -75,19 +72,8 @@ pub const ScoreEditor = struct {
         }
         var header: [140]u8 = undefined;
         const caption = std.fmt.bufPrint(&header, "Pontuação em blocos: {s}", .{title}) catch "Pontuação em blocos";
-        if (graph_text.len > 0) {
-            score_editor.editor.begin(std.heap.page_allocator, &score_blocks.library, graph_text, caption) catch {
-                graph_text = "";
-            };
-        }
-        if (graph_text.len == 0) {
-            score_editor.editor.begin(std.heap.page_allocator, &score_blocks.library, "", caption) catch return;
-            if (toml_text) |found| if (score_blocks.fromToml(std.heap.page_allocator, memory, found)) |graph| {
-                score_editor.editor.graph.?.deinit();
-                score_editor.editor.graph = graph;
-                score_editor.editor.markSaved();
-            } else |_| {};
-        }
+        score_editor.editor.begin(std.heap.page_allocator, &score_blocks.library, "", caption) catch return;
+        if (toml_text) |found| score_editor.loadToml(found);
         // a amostra: o avião de partida montado uma vez
         if (base) |root| {
             if (evaluate.assemble(std.heap.page_allocator, io, root, &.{})) |designed| {
@@ -104,9 +90,23 @@ pub const ScoreEditor = struct {
         score_editor.cache_hash = 0;
     }
 
+    /// troca o diagrama aberto pelo do texto de um .toml (o desenho do fim, ou os blocos feitos da conta)
+    fn loadToml(score_editor: *ScoreEditor, text: []const u8) void {
+        const opened = score_blocks.openToml(std.heap.page_allocator, score_editor.arena.allocator(), text) catch |failure| {
+            _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Não deu para abrir a pontuação ({s}).", .{@errorName(failure)}) catch {};
+            return;
+        };
+        if (score_editor.editor.graph) |*graph| graph.deinit();
+        score_editor.editor.graph = opened.graph;
+        score_editor.editor.selected = null;
+        score_editor.editor.fit_pending = true;
+        score_editor.editor.markSaved();
+        if (opened.drawing_stale) _ = std.fmt.bufPrintZ(&score_editor.editor.message, "A conta foi mudada fora do editor: os blocos foram refeitos a partir dela.", .{}) catch {};
+    }
+
     fn setTarget(score_editor: *ScoreEditor, path: []const u8) void {
         const length = @min(path.len, score_editor.target.len);
-        @memcpy(score_editor.target[0..length], path[0..length]);
+        std.mem.copyForwards(u8, score_editor.target[0..length], path[0..length]); // `path` pode ser o próprio alvo (Salvar no mesmo arquivo)
         score_editor.target_len = length;
     }
 
@@ -156,7 +156,7 @@ pub const ScoreEditor = struct {
         const memory = score_editor.arena.allocator();
         const path = if (std.mem.endsWith(u8, path_in, ".toml")) path_in else std.fmt.allocPrint(memory, "{s}.toml", .{path_in}) catch return false;
         const name = std.fs.path.stem(path);
-        var toml = score_blocks.toToml(memory, graph, name) catch |failure| {
+        var toml = score_blocks.toTomlWithDrawing(memory, graph, name) catch |failure| {
             score_editor.sayFailure(failure);
             return false;
         };
@@ -164,7 +164,6 @@ pub const ScoreEditor = struct {
             _ = std.fmt.bufPrintZ(&score_editor.editor.message, "A conta não fecha ({s}); confira as fórmulas.", .{@errorName(failure)}) catch {};
             return false;
         };
-        const json = score_editor.editor.toJson(memory) catch return false;
         const io = ui_kit.system.io();
         // o cabeçalho de comentários do arquivo que já existe (as fontes, o que fica de fora da nota) continua em cima
         if (std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20))) |old| {
@@ -176,16 +175,14 @@ pub const ScoreEditor = struct {
             }
             if (end > 0) toml = std.mem.concat(memory, u8, &.{ old[0..end], toml }) catch toml;
         } else |_| {}
-        const json_path = std.fmt.allocPrint(memory, "{s}.blocos.json", .{path[0 .. path.len - 5]}) catch return false;
         std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = toml }) catch {
             _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Não deu para gravar {s}.", .{path}) catch {};
             return false;
         };
-        std.Io.Dir.cwd().writeFile(io, .{ .sub_path = json_path, .data = json }) catch {};
         score_editor.setTarget(path);
         score_editor.editor.markSaved();
         score_editor.saved_path = score_editor.target[0..score_editor.target_len];
-        _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Gravado em {s} (e o diagrama em {s}).", .{ std.fs.path.basename(path), std.fs.path.basename(json_path) }) catch {};
+        _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Gravado em {s} (a conta e o desenho dos blocos).", .{std.fs.path.basename(path)}) catch {};
         return true;
     }
 
@@ -231,7 +228,7 @@ pub const ScoreEditor = struct {
         switch (action) {
             .open => {
                 score_editor.pending = .open;
-                score_editor.picker.show("Abrir pontuação (.toml ou .blocos.json)", "aeroopt/pontuacao", &.{ ".toml", ".json" });
+                score_editor.picker.show("Abrir pontuação (.toml)", "aeroopt/pontuacao", &.{".toml"});
             },
             .save => _ = score_editor.save(),
             .save_and_close => {
@@ -251,22 +248,7 @@ pub const ScoreEditor = struct {
             _ = std.fmt.bufPrintZ(&score_editor.editor.message, "Não deu para abrir {s}.", .{path}) catch {};
             return;
         };
-        if (std.mem.endsWith(u8, path, ".json")) {
-            score_editor.editor.replace(bytes) catch {
-                _ = std.fmt.bufPrintZ(&score_editor.editor.message, "{s} não é um diagrama de pontuação.", .{std.fs.path.basename(path)}) catch {};
-                return;
-            };
-            if (std.mem.endsWith(u8, path, ".blocos.json")) score_editor.setTarget(std.fmt.allocPrint(memory, "{s}.toml", .{path[0 .. path.len - ".blocos.json".len]}) catch "");
-            return;
-        }
-        const graph = score_blocks.fromToml(std.heap.page_allocator, memory, bytes) catch {
-            _ = std.fmt.bufPrintZ(&score_editor.editor.message, "{s} não é uma pontuação que eu leia.", .{std.fs.path.basename(path)}) catch {};
-            return;
-        };
-        score_editor.editor.graph.?.deinit();
-        score_editor.editor.graph = graph;
-        score_editor.editor.selected = null;
-        score_editor.editor.markSaved();
+        score_editor.loadToml(bytes);
         score_editor.setTarget(path);
     }
 };

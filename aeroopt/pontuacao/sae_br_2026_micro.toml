@@ -13,7 +13,7 @@
 #   F_PV (9.3): acerto da previsão do PV, entre 0,95 e 1,05 -> constante f_pv
 #   F_PQ: abertura do paraquedas do LAPES, 1 / 0,5 / 0,2 -> constante f_pq
 #   P_AC (9.5), B_CF (9.6), B_RC (9.7): bônus de previsão da carga, de repetibilidade e de tempo de retirada
-# feito no editor de blocos (o diagrama fica no .blocos.json ao lado)
+# feito no editor de blocos (o desenho dos blocos fica no fim deste arquivo)
 nome = "SAE BRASIL AeroDesign 2026, classe Micro"
 fonte = "Regulamento SAE BRASIL AeroDesign 2026 Rev03, seção 9.8, p. 86-87"
 entradas = ["c_lapes", "c_liq", "pv", "m_bat", "s_to", "b"]
@@ -54,3 +54,210 @@ expressao = "cp_m / 2 - 0.3 * pv"
 op = ">="
 valor = 0
 fonte = "R[10.2.1.1]: carga mínima 0,3 PV em cada missão"
+
+# ---- o desenho do editor de blocos (onde cada bloco fica); a conta acima não depende dele
+[desenho]
+ligacoes = [[6, 0, 7, 0], [8, 0, 9, 0], [4, 0, 10, 0], [10, 0, 11, 0], [0, 0, 12, 0], [1, 0, 12, 1], [12, 0, 13, 0], [13, 0, 14, 0], [2, 0, 14, 1], [14, 0, 15, 0], [3, 0, 16, 0], [16, 0, 17, 0], [7, 0, 18, 0], [17, 0, 18, 1], [9, 0, 18, 2], [11, 0, 18, 3], [13, 0, 18, 4], [15, 0, 18, 5], [18, 0, 19, 0], [5, 0, 20, 0], [20, 0, 21, 0], [19, 0, 22, 0], [21, 0, 22, 1], [22, 0, 23, 0], [4, 0, 24, 0], [5, 0, 25, 0], [25, 0, 26, 0], [3, 0, 27, 0], [27, 0, 28, 0], [13, 0, 29, 0], [2, 0, 29, 1], [29, 0, 30, 0]]
+
+[[desenho_bloco]]
+tipo = "grandeza"
+x = 0
+y = 0
+parametro_nome = "c_lapes"
+
+[[desenho_bloco]]
+tipo = "grandeza"
+x = 0
+y = 100
+parametro_nome = "c_liq"
+
+[[desenho_bloco]]
+tipo = "grandeza"
+x = 0
+y = 200
+parametro_nome = "pv"
+
+[[desenho_bloco]]
+tipo = "grandeza"
+x = 0
+y = 300
+parametro_nome = "m_bat"
+
+[[desenho_bloco]]
+tipo = "grandeza"
+x = 0
+y = 400
+parametro_nome = "s_to"
+
+[[desenho_bloco]]
+tipo = "grandeza"
+x = 0
+y = 500
+parametro_nome = "b"
+
+[[desenho_bloco]]
+tipo = "constante"
+x = 240
+y = 0
+parametro_valor = "1.05"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 0
+parametro_nome = "f_pv"
+parametro_fonte = "(9.3) com o PV previsto igual ao medido"
+
+[[desenho_bloco]]
+tipo = "constante"
+x = 240
+y = 140
+parametro_valor = "1"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 140
+parametro_nome = "f_pq"
+parametro_fonte = "paraquedas abriu (9.8.2)"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 280
+parametro_texto = "se(s_to <= 1, 250, se(s_to <= 4, 170, se(s_to <= 8, 110, 0)))"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 280
+parametro_nome = "f_dec"
+parametro_fonte = "F_Dec (9.8.2): 250 até 1 m, 170 até 4 m, 110 até 8 m; além de 8 m o voo não vale (R[9.4.0.1])"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 420
+parametro_texto = "2 * min(c_lapes, c_liq)"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 420
+parametro_nome = "cp_m"
+parametro_fonte = "(9.2)"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 560
+parametro_texto = "cp_m / pv"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 560
+parametro_nome = "ee"
+parametro_fonte = "EE = CP_M / PV (9.8.2)"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 700
+parametro_texto = "max(0.2, 0.85 / (0.85 + exp((1000 * m_bat - 298) / 37.7 - 4.8)))"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 700
+parametro_nome = "f_bat"
+parametro_fonte = "(9.4), P_Bat em gramas"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 840
+parametro_texto = "f_pv * f_bat * f_pq * f_dec * cp_m ^ 0.08 * (0.095 / (0.1 + exp(-ee)) + 0.4)"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 840
+parametro_nome = "p_m"
+parametro_fonte = "(9.1)"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 980
+parametro_texto = "0.4 * max(1000 * b - 1800, 0)"
+
+[[desenho_bloco]]
+tipo = "termo"
+x = 460
+y = 980
+parametro_nome = "pd"
+parametro_fonte = "NC[9.6.0.1], ΔB em mm"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 1120
+parametro_texto = "p_m - pd"
+
+[[desenho_bloco]]
+tipo = "nota"
+x = 460
+y = 1120
+parametro_nome = "SAE BRASIL AeroDesign 2026, classe Micro"
+parametro_fonte = "Regulamento SAE BRASIL AeroDesign 2026 Rev03, seção 9.8, p. 86-87"
+
+[[desenho_bloco]]
+tipo = "condicao"
+x = 460
+y = 1260
+parametro_op = "<="
+parametro_limite = "8"
+parametro_fonte = "R[9.4.0.1]"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 1400
+parametro_texto = "1000 * b - 1800"
+
+[[desenho_bloco]]
+tipo = "condicao"
+x = 460
+y = 1400
+parametro_op = "<="
+parametro_limite = "50"
+parametro_fonte = "NC[9.6.0.1]: acima de 50 mm o voo não vale"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 1540
+parametro_texto = "1000 * m_bat"
+
+[[desenho_bloco]]
+tipo = "condicao"
+x = 460
+y = 1540
+parametro_op = "<="
+parametro_limite = "550"
+parametro_fonte = "R[9.7.1.3]"
+
+[[desenho_bloco]]
+tipo = "formula"
+x = 240
+y = 1680
+parametro_texto = "cp_m / 2 - 0.3 * pv"
+
+[[desenho_bloco]]
+tipo = "condicao"
+x = 460
+y = 1680
+parametro_op = ">="
+parametro_limite = "0"
+parametro_fonte = "R[10.2.1.1]: carga mínima 0,3 PV em cada missão"

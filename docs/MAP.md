@@ -740,7 +740,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Gene:31`, `Method:42`, `Run:58`, `Graded:378`, `Reasons:475`
   fn `prepare:128`, `execute:233`, `quantitiesOf:388`, `grade:409`, `assignments:455`, `assignmentsOf:460`, `reasonName:490`, `reasons:521`
 - `aeroopt/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
-  fn `refresh:110`, `toToml:200`, `blockValues:230`, `fromToml:500`, `fromTomlSeparated:505`
+  tipos `Opened:258`
+  fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:339`, `fromToml:609`, `fromTomlSeparated:614`
 - `aeroopt/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
   tipos `ScoreEditor:20`
 - `aeroopt/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
