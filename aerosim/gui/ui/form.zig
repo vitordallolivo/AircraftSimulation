@@ -69,6 +69,7 @@ pub const Form = struct {
     editing: ?usize = null, // número sendo digitado
     open_choice: ?usize = null, // escolha com a lista aberta
     opening: bool = false, // a lista abriu neste quadro (o raygui veria o mesmo clique e fecharia)
+    open_drawn: bool = false, // a lista aberta já foi desenhada neste quadro (`drawOpen` uma vez só)
     edit_text: [32:0]u8 = [_:0]u8{0} ** 32,
     edit_fresh: bool = false, // o valor antigo está todo marcado: digitar troca ele inteiro
     edit_start: usize = 0,
@@ -119,6 +120,7 @@ pub const Form = struct {
     /// desenha o formulário a partir de (x, y), sem rolagem própria (dentro de uma área rolável de quem chama, que
     /// soma `contentHeight` ao y). Depois de fechar o recorte, chamar `drawOpen` para a lista aberta ficar por cima
     pub fn drawAt(form: *Form, ui: *widgets.Ui, x: f32, top: f32, width: f32) bool {
+        form.open_drawn = false;
         form.origin = .{ .x = x, .y = top };
         form.width = width;
         form.measureControls(ui, width);
@@ -157,6 +159,9 @@ pub const Form = struct {
 
     /// a lista aberta de uma escolha, por cima do resto (fora de qualquer recorte)
     pub fn drawOpen(form: *Form, ui: *widgets.Ui) bool {
+        // uma vez por quadro: chamada de novo, a lista leria o mesmo clique outra vez (abria e fechava sozinha)
+        if (form.open_drawn) return false;
+        form.open_drawn = true;
         const index = form.open_choice orelse return false;
         return form.drawOpenChoice(ui, index);
     }

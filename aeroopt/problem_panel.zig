@@ -132,6 +132,36 @@ pub const Panel = struct {
         panel.say("gravado em {s}", .{std.fs.path.basename(path)});
     }
 
+    /// começa do zero, sem arquivo nenhum: o avião de partida é o projeto em branco (os valores padrão de cada etapa)
+    /// e o problema tem todas as entradas do catálogo, com a asa (envergadura e área) livre e o MTOW como nota. É o
+    /// começo de quando o regulamento acabou de sair e ainda não se sabe como o avião vai ser
+    pub fn newProblem(panel: *Panel) void {
+        var fresh = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        const fresh_memory = fresh.allocator();
+        const variables = fresh_memory.alloc(problem_mod.Variable, inputs.all.len) catch {
+            fresh.deinit();
+            return;
+        };
+        for (inputs.all, variables) |item, *variable| variable.* = .{
+            .key = item.key,
+            .kind = item.kind,
+            .lower = item.lower,
+            .upper = item.upper,
+            .group = item.group.label(),
+            .free = std.mem.eql(u8, item.key, "wing.span") or std.mem.eql(u8, item.key, "wing.area"),
+        };
+        if (panel.project_data == null) {
+            panel.project_data = store.empty(std.heap.page_allocator, "") catch null;
+            panel.project_len = 0;
+        }
+        panel.arena.deinit();
+        panel.arena = fresh;
+        panel.problem = .{ .name = "novo", .variables = variables, .scoring = "MTOW" };
+        panel.menu = null;
+        panel.path_len = 0;
+        panel.say("problema novo: avião em branco, envergadura e área livres, nota = MTOW (mude em cada botão)", .{});
+    }
+
     /// abre o projeto da sprint (o avião de partida e os valores de cada entrada) e monta o problema a partir das
     /// variáveis dele, como a tela antiga
     pub fn openProject(panel: *Panel, path: []const u8) void {
@@ -194,7 +224,7 @@ pub const Panel = struct {
         var buffer: [std.fs.max_path_bytes + 32]u8 = undefined;
 
         y = section(ui, "Projeto da sprint", x, y, width);
-        const project_name = if (panel.project_len > 0) std.fs.path.basename(panel.project[0..panel.project_len]) else "nenhum (o avião de partida vem dele)";
+        const project_name = if (panel.project_len > 0) std.fs.path.basename(panel.project[0..panel.project_len]) else if (panel.project_data != null) "em branco (os valores padrão de cada etapa)" else "nenhum (o avião de partida vem dele)";
         theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{project_name}), x, y, 14, if (panel.project_len > 0) theme.colors.ink else theme.colors.muted);
         y += 22;
         if (dialogs.button(ui, .{ .x = x, .y = y, .width = width, .height = 30 }, "Abrir projeto…")) {
@@ -248,6 +278,9 @@ pub const Panel = struct {
 
     /// as janelas por cima da tela inteira: o submenu aberto e a de arquivo
     pub fn drawModal(panel: *Panel, ui: *widgets.Ui, whole: rl.Rectangle) void {
+        // o editor de blocos fica por cima de tudo e com todo o mouse: o submenu de baixo não é desenhado (ele
+        // pegaria o clique antes)
+        if (panel.score_editor.active()) return panel.drawScoreEditor(ui, whole);
         if (panel.menu) |part| panel.drawMenu(ui, whole, part);
         if (panel.list_item) |item| panel.drawList(ui, whole, item);
         if (panel.picker.draw(ui, whole)) |path| {
@@ -260,6 +293,9 @@ pub const Panel = struct {
                 .none => {},
             }
         }
+    }
+
+    fn drawScoreEditor(panel: *Panel, ui: *widgets.Ui, whole: rl.Rectangle) void {
         panel.score_editor.draw(ui, whole);
         if (panel.score_editor.saved_path) |path| {
             panel.score_editor.saved_path = null;
@@ -339,6 +375,7 @@ pub const Panel = struct {
         defer if (covered) {
             ui.clicked = clicked;
             ui.wheel = wheel;
+            ui.click_taken = false; // o clique é da lista de cima, que é desenhada depois
         };
         if (!covered and rl.isKeyPressed(.escape)) return panel.closeMenu(false);
         rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });

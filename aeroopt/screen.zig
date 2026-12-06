@@ -140,7 +140,8 @@ pub const Screen = struct {
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
-        _ = widgets.format(&screen.panel.message, "abra o projeto da sprint (o avião de partida) e aperte Otimizar", .{});
+        // começa com um problema novo sobre o avião em branco: dá para mexer em tudo e otimizar sem abrir nada
+        screen.panel.newProblem();
     }
 
     /// abre um problema (`.opt.json`) ou um projeto da sprint pela linha de comando ou pela página
@@ -206,10 +207,8 @@ pub const Screen = struct {
         const panel = &screen.panel;
         if (screen.job.running()) return;
         const problem = if (panel.problem) |*opened| opened else return;
-        const project = if (panel.project_data) |*opened| opened else {
-            warn("A rodada não começou", "abra o projeto da sprint: é dele que sai o avião de partida");
-            return;
-        };
+        if (panel.project_data == null) panel.project_data = design.store.empty(std.heap.page_allocator, "") catch null; // o avião em branco
+        const project = if (panel.project_data) |*opened| opened else return;
         if (screen.run == null) {
             screen.run = std.heap.page_allocator.create(run_mod.Run) catch return;
             screen.run.?.* = .{};

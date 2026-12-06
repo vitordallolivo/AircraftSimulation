@@ -634,8 +634,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Args:17`, `Click:33`
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
-  tipos `Action:20`, `Preview:23`, `Editor:37`
-  fn `matches:689`
+  tipos `Action:21`, `Preview:24`, `Editor:38`
+  fn `matches:686`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -695,8 +695,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:238`, `shaded:262`, `triangle:270`, `gradientTriangle:280`, `litTriangle:292`, `quad:298`, `segment:315`, `arrow:320`, `floor:332`, `bodyAxes:344`
 - `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:13`, `Splitter:250`, `HeightGrip:283`, `Status:617`
-  fn `paragraph:187`, `paragraphHeight:192`, `caretToEnd:238`, `replaceOnType:330`, `helpMark:355`, `checkBox:364`, `disclosure:380`, `glow:424`, `rounded:434`, `roundedLines:439`, `header:445`, `programName:468`, `clock:485`, `shimmer:491`, `switchMark:525`, `modeButton:533`, `tabBar:545`, `primaryButton:571`, `progressBar:582`, `card:593`, `labeledCard:601`, `statusColor:607`, `tableRow:620`, `format:627`
+  tipos `Ui:64`, `Splitter:302`, `HeightGrip:335`, `Status:669`
+  fn `paragraph:239`, `paragraphHeight:244`, `caretToEnd:290`, `replaceOnType:382`, `helpMark:407`, `checkBox:416`, `disclosure:432`, `glow:476`, `rounded:486`, `roundedLines:491`, `header:497`, `programName:520`, `clock:537`, `shimmer:543`, `switchMark:577`, `modeButton:585`, `tabBar:597`, `primaryButton:623`, `progressBar:634`, `card:645`, `labeledCard:653`, `statusColor:659`, `tableRow:672`, `format:679`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)
@@ -739,7 +739,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `objective:141`, `load:153`, `parseToml:170`, `compile:515`
 - `aeroopt/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:122`
-  fn `bars:818`
+  fn `bars:817`
 - `aeroopt/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

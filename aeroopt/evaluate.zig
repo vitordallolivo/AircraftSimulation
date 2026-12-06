@@ -153,3 +153,13 @@ test "um candidato do projeto de exemplo" {
     try std.testing.expect(!result.ok and std.mem.indexOf(u8, result.why, "velocidade de estol") != null);
     try std.testing.expectApproxEqAbs(@as(f64, 2.0), result.span, 1e-9);
 }
+
+test "um projeto em branco também monta um avião (o regulamento acabou de sair, ainda sem avião de partida)" {
+    const io = std.testing.io;
+    var blank = try store.empty(std.heap.page_allocator, "");
+    defer blank.deinit();
+    var designed = try assemble(std.heap.page_allocator, io, blank.root, &.{});
+    defer designed.deinit();
+    try std.testing.expect(designed.plane != null);
+    try std.testing.expect(designed.result.mtow > 0);
+}

@@ -13,6 +13,7 @@ const core = @import("aerosim");
 const theme = @import("theme.zig");
 const widgets = @import("widgets.zig");
 const dialogs = @import("dialogs.zig");
+const scroll = @import("scroll.zig");
 
 const blocks = core.blocks;
 
@@ -54,13 +55,15 @@ pub const Editor = struct {
     wiring: ?struct { node: u32, port: u8 } = null,
     dropping: ?usize = null, // o tipo puxado da paleta
     closed_groups: [16]bool = @splat(false),
-    palette_scroll: f32 = 0,
+    palette_area: scroll.ScrollArea = .{},
     // o parâmetro em edição no quadro da direita (índice do parâmetro; `filter_field` é a busca de caminhos)
     editing: ?usize = null,
     edit_text: [256:0]u8 = @splat(0),
+    edit_fresh: bool = false, // número recém-aberto: a primeira tecla troca o valor inteiro
+    edit_start: usize = 0,
     filter: [96:0]u8 = @splat(0),
     filter_editing: bool = false,
-    path_scroll: f32 = 0,
+    path_area: scroll.ScrollArea = .{},
     /// os caminhos que um parâmetro de caminho pode ter (dados por quem usa)
     paths: []const []const u8 = &.{},
     preview: ?Preview = null,
@@ -267,13 +270,8 @@ pub const Editor = struct {
         const graph = &editor.graph.?;
         const library = graph.library;
         widgets.rounded(rect, 8, theme.colors.panel);
-        if (ui.hovering(rect) and ui.wheel != 0) {
-            editor.palette_scroll = @max(0, editor.palette_scroll - ui.wheel * 40);
-            ui.wheel = 0;
-        }
-        ui.pushClip(rect);
-        defer ui.popClip();
-        var y = rect.y + 8 - editor.palette_scroll;
+        const top = editor.palette_area.begin(ui, rect);
+        var y = top + 8;
         var buffer: [96]u8 = undefined;
         var groups: [16][]const u8 = undefined;
         var group_count: usize = 0;
@@ -287,7 +285,7 @@ pub const Editor = struct {
             }
         }
         for (groups[0..group_count], 0..) |group, group_index| {
-            const head: rl.Rectangle = .{ .x = rect.x + 6, .y = y, .width = rect.width - 12, .height = 26 };
+            const head: rl.Rectangle = .{ .x = rect.x + 6, .y = y, .width = rect.width - 24, .height = 26 };
             const open = !editor.closed_groups[group_index];
             widgets.disclosure(head.x + 8, head.y + 13, 8, open, theme.colors.accent);
             theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{if (group.len > 0) group else "Blocos"}), head.x + 20, head.y + 5, 15, theme.colors.accent);
@@ -296,7 +294,7 @@ pub const Editor = struct {
             if (!open) continue;
             for (library.kinds, 0..) |kind, kind_index| {
                 if (!std.mem.eql(u8, kind.group, group)) continue;
-                const item: rl.Rectangle = .{ .x = rect.x + 12, .y = y, .width = rect.width - 24, .height = 26 };
+                const item: rl.Rectangle = .{ .x = rect.x + 12, .y = y, .width = rect.width - 34, .height = 26 };
                 const hover = ui.hovering(item);
                 widgets.rounded(item, 5, if (hover) theme.colors.hover else theme.colors.field);
                 widgets.roundedLines(item, 5, theme.colors.line);
@@ -309,8 +307,7 @@ pub const Editor = struct {
             }
             y += 4;
         }
-        const content = y + editor.palette_scroll - rect.y;
-        editor.palette_scroll = @min(editor.palette_scroll, @max(0, content - rect.height));
+        editor.palette_area.end(ui, rect, y);
     }
 
     // ------------------------------------------------------------------ área de desenho
@@ -427,13 +424,15 @@ pub const Editor = struct {
                     else => editor.say("Não deu para ligar ({s}).", .{@errorName(failure)}),
                 }
             };
-            if (editor.dropping) |kind_index| if (inside) {
-                const world = editor.toWorld(canvas, ui.mouse);
+            // soltar na área de desenho põe o bloco ali; um clique simples na paleta põe no meio do que se vê
+            if (editor.dropping) |kind_index| {
+                const at: rl.Vector2 = if (inside) ui.mouse else .{ .x = canvas.x + canvas.width / 2 - 60, .y = canvas.y + canvas.height / 2 - 30 };
+                const world = editor.toWorld(canvas, at);
                 if (graph.add(graph.library.kinds[kind_index].id, @round(world.x / 10) * 10, @round(world.y / 10) * 10)) |node| {
                     editor.selected = node;
                     editor.changed();
                 } else |_| {}
-            };
+            }
             editor.wiring = null;
             editor.dropping = null;
             editor.moving = null;
@@ -606,7 +605,9 @@ pub const Editor = struct {
     fn textField(editor: *Editor, ui: *widgets.Ui, field: rl.Rectangle, node: u32, index: usize, value: []const u8) void {
         const graph = &editor.graph.?;
         if (editor.editing != null and editor.editing.? == index) {
-            if (rg.textBox(field, &editor.edit_text, true)) {
+            const done = rg.textBox(field, &editor.edit_text, true);
+            if (graph.kindOf(node).params[index].kind == .number) widgets.replaceOnType(ui, field, &editor.edit_text, &editor.edit_fresh, editor.edit_start);
+            if (done) {
                 editor.editing = null;
                 graph.setParam(node, graph.kindOf(node).params[index].name, std.mem.sliceTo(&editor.edit_text, 0)) catch {};
                 editor.changed();
@@ -626,6 +627,8 @@ pub const Editor = struct {
             const length = @min(value.len, editor.edit_text.len - 1);
             @memcpy(editor.edit_text[0..length], value[0..length]);
             widgets.caretToEnd(ui, &editor.edit_text);
+            editor.edit_fresh = true;
+            editor.edit_start = length;
         }
     }
 
@@ -650,14 +653,9 @@ pub const Editor = struct {
         }
         const list: rl.Rectangle = .{ .x = rect.x, .y = rect.y + 34, .width = rect.width, .height = @max(60, rect.height - 34 - 44) };
         widgets.rounded(list, 5, theme.colors.field);
-        if (ui.hovering(list) and ui.wheel != 0) {
-            editor.path_scroll = @max(0, editor.path_scroll - ui.wheel * 60);
-            ui.wheel = 0;
-        }
-        ui.pushClip(list);
-        defer ui.popClip();
+        const top = editor.path_area.begin(ui, list);
         const words = std.mem.sliceTo(&editor.filter, 0);
-        var y = list.y + 4 - editor.path_scroll;
+        var y = top + 4;
         var shown: usize = 0;
         var buffer: [160]u8 = undefined;
         for (editor.paths) |path| {
@@ -667,7 +665,7 @@ pub const Editor = struct {
                 y += 22;
                 continue;
             }
-            const row: rl.Rectangle = .{ .x = list.x + 2, .y = y, .width = list.width - 4, .height = 22 };
+            const row: rl.Rectangle = .{ .x = list.x + 2, .y = y, .width = list.width - 16, .height = 22 };
             if (row.y + row.height > list.y) {
                 if (ui.hovering(row)) rl.drawRectangleRec(row, theme.colors.hover);
                 theme.text(ui.fonts.mono, widgets.format(&buffer, "{s}", .{path}), row.x + 4, row.y + 4, 13, theme.colors.ink);
@@ -678,8 +676,7 @@ pub const Editor = struct {
             }
             y += 22;
         }
-        const content = y + editor.path_scroll - list.y;
-        editor.path_scroll = @min(editor.path_scroll, @max(0, content - list.height));
+        editor.path_area.end(ui, list, y);
         if (shown == 0) theme.text(ui.fonts.regular, "nenhum caminho com essas palavras", list.x + 6, list.y + 6, 14, theme.colors.muted);
         return list.y + list.height + 8;
     }

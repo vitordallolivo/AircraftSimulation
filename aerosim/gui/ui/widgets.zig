@@ -9,6 +9,57 @@ const tex = @import("tex.zig");
 const system = @import("system.zig");
 const pointer_mod = @import("pointer.zig");
 
+/// Os cliques rápidos: o toque de um touchpad ou de uma tela (e o xdotool) desce e sobe o botão entre dois quadros.
+/// O raylib só compara o estado de um quadro com o do anterior, então esse clique sumia (às vezes o botão funcionava,
+/// às vezes não). Aqui o aviso do GLFW passa por nós antes do raylib: a subida que chega no mesmo quadro da descida é
+/// entregue só no quadro seguinte, e o raylib (e o raygui) veem o clique inteiro: desceu num quadro, subiu no outro.
+const quick_clicks = struct {
+    const Callback = *const fn (window: ?*anyopaque, button: c_int, action: c_int, mods: c_int) callconv(.c) void;
+    extern fn glfwGetCurrentContext() ?*anyopaque;
+    extern fn glfwSetMouseButtonCallback(window: ?*anyopaque, callback: ?Callback) ?Callback;
+
+    var hooked = false;
+    var previous: ?Callback = null;
+    var window: ?*anyopaque = null;
+    var pressed_now = [_]bool{false} ** 3; // desceu desde o começo deste quadro
+    var held_release = [_]?c_int{null} ** 3; // a subida guardada (os mods), para o próximo quadro
+    var due_release = [_]?c_int{null} ** 3; // a subida que sai no começo deste quadro
+
+    fn forward(button: c_int, action: c_int, mods: c_int) void {
+        if (previous) |chained| chained(window, button, action, mods);
+    }
+
+    fn callback(from: ?*anyopaque, button: c_int, action: c_int, mods: c_int) callconv(.c) void {
+        window = from;
+        if (button >= 0 and button < 3) {
+            const index: usize = @intCast(button);
+            if (action == 1) pressed_now[index] = true;
+            if (action == 0 and pressed_now[index]) {
+                held_release[index] = mods;
+                return;
+            }
+        }
+        forward(button, action, mods);
+    }
+
+    /// no começo do quadro, antes de ler o mouse
+    fn update() void {
+        if (system.in_browser) return;
+        if (!hooked) {
+            hooked = true;
+            window = glfwGetCurrentContext() orelse return;
+            previous = glfwSetMouseButtonCallback(window, callback);
+            return;
+        }
+        for (0..3) |index| {
+            if (due_release[index]) |mods| forward(@intCast(index), 0, mods);
+            due_release[index] = held_release[index];
+            held_release[index] = null;
+            pressed_now[index] = false;
+        }
+    }
+};
+
 /// o que todo widget precisa: fontes, logo e o estado do mouse neste quadro
 pub const Ui = struct {
     fonts: theme.Fonts,
@@ -71,6 +122,7 @@ pub const Ui = struct {
 
     /// lê o mouse (ou o dedo) no começo do quadro
     pub fn beginFrame(ui: *Ui) void {
+        quick_clicks.update();
         const mouse = rl.getMousePosition();
         const finger: ?pointer_mod.Point = if (system.in_browser and rl.getTouchPointCount() > 0) point: {
             const touched = rl.getTouchPosition(0);
