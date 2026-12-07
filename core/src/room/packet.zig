@@ -10,7 +10,7 @@ const std = @import("std");
 /// "SALA" em ASCII, a marca do começo de todo pacote
 pub const magic: u32 = std.mem.readInt(u32, "SALA", .little);
 /// a versão do protocolo; muda quando o formato muda, e versões diferentes não conversam
-pub const protocol_version: u8 = 1;
+pub const protocol_version: u8 = 2;
 /// tamanho do cabeçalho em bytes
 pub const header_size = 16;
 /// maior conteúdo de um pacote (bytes); o resto vai em vários pacotes
@@ -20,7 +20,7 @@ pub const max_frame = header_size + max_payload;
 
 /// o que o pacote leva
 pub const Kind = enum(u8) {
-    /// quem quer entrar: nome, programa, versão, impressão dos fontes e a senha (resumida)
+    /// quem quer entrar: nome, programa, versão e impressão dos fontes (a senha vem depois, em `join_proof`)
     join_request = 1,
     /// o mestre aceitou: o número do participante e o nome da sala
     join_accepted = 2,
@@ -44,6 +44,10 @@ pub const Kind = enum(u8) {
     work_job = 11,
     /// o resultado de um trabalho (quem ajuda → mestre): número e bytes
     work_result = 12,
+    /// o desafio do mestre a quem pediu para entrar: um número aleatório só desta conexão
+    join_challenge = 13,
+    /// a resposta ao desafio: HMAC-SHA256 do número com a senha resumida como chave
+    join_proof = 14,
 };
 
 pub const Error = error{

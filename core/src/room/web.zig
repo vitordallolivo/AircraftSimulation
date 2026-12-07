@@ -31,6 +31,17 @@ pub const Request = struct {
     path: []const u8,
     /// a chave do aperto de mão, quando o navegador quer um WebSocket
     websocket_key: ?[]const u8 = null,
+    /// o endereço que o navegador usou ("192.168.0.10:47800")
+    host: []const u8 = "",
+    /// a página que abriu o WebSocket ("http://192.168.0.10:47800"); o navegador sempre manda
+    origin: ?[]const u8 = null,
+
+    /// verdadeiro se o WebSocket veio da própria página do mestre (ou de um programa, que não manda `Origin`). Uma
+    /// página de outro site aberta no navegador de alguém da rede não consegue falar com a sala
+    pub fn sameOrigin(request: Request) bool {
+        const origin = request.origin orelse return true;
+        return std.mem.startsWith(u8, origin, "http://") and std.mem.eql(u8, origin["http://".len..], request.host);
+    }
 };
 
 /// lê a linha do pedido e os cabeçalhos; só GET é aceito
@@ -49,6 +60,8 @@ pub fn parseRequest(bytes: []const u8) error{BadRequest}!Request {
         const name = std.mem.trim(u8, line[0..colon], " ");
         const value = std.mem.trim(u8, line[colon + 1 ..], " \t");
         if (std.ascii.eqlIgnoreCase(name, "Sec-WebSocket-Key")) request.websocket_key = value;
+        if (std.ascii.eqlIgnoreCase(name, "Host")) request.host = value;
+        if (std.ascii.eqlIgnoreCase(name, "Origin")) request.origin = value;
         if (std.ascii.eqlIgnoreCase(name, "Upgrade") and std.ascii.eqlIgnoreCase(value, "websocket")) upgrade = true;
     }
     if (!upgrade) request.websocket_key = null;
@@ -83,6 +96,9 @@ pub fn fileHeader(content_type: []const u8, length: u64, buffer: []u8) error{NoS
 /// a resposta de um arquivo que não existe (ou de um pedido recusado)
 pub const not_found = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 15\r\n" ++
     "Connection: close\r\n\r\nNão encontrado";
+/// a resposta a um WebSocket aberto por uma página de outro site
+pub const forbidden = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 8\r\n" ++
+    "Connection: close\r\n\r\nProibido";
 
 /// o tipo do arquivo pela extensão
 pub fn contentType(path: []const u8) []const u8 {
@@ -107,7 +123,8 @@ pub fn sitePath(request_path: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, request_path, "/")) return null;
     const relative = request_path[1..];
     if (relative.len == 0) return "index.html";
-    if (std.mem.indexOfScalar(u8, relative, '\\') != null or std.mem.indexOfScalar(u8, relative, '%') != null) return null;
+    // `\` e `:` são separador e unidade no Windows ("C:/..." sairia da pasta); `%` seria um caminho codificado
+    if (std.mem.indexOfAny(u8, relative, "\\%:") != null) return null;
     var parts = std.mem.splitScalar(u8, relative, '/');
     while (parts.next()) |part| if (part.len == 0 or std.mem.eql(u8, part, "..") or std.mem.eql(u8, part, ".")) return null;
     return relative;
@@ -207,6 +224,11 @@ test "pedido HTTP: página, WebSocket e caminhos recusados" {
     const socket = try parseRequest("GET /sala HTTP/1.1\r\nHost: x\r\nupgrade: WebSocket\r\nConnection: Upgrade\r\n" ++
         "Sec-WebSocket-Key: abc==\r\nSec-WebSocket-Version: 13\r\n\r\n");
     try std.testing.expectEqualStrings("abc==", socket.websocket_key.?);
+    try std.testing.expect(socket.sameOrigin()); // sem Origin: um programa
+    const own = try parseRequest("GET /sala HTTP/1.1\r\nHost: 10.0.0.2:47800\r\nOrigin: http://10.0.0.2:47800\r\n\r\n");
+    try std.testing.expect(own.sameOrigin());
+    const other = try parseRequest("GET /sala HTTP/1.1\r\nHost: 10.0.0.2:47800\r\nOrigin: https://site.qualquer\r\n\r\n");
+    try std.testing.expect(!other.sameOrigin());
     try std.testing.expectError(error.BadRequest, parseRequest("POST / HTTP/1.1\r\n\r\n"));
     try std.testing.expect(looksHttp("GET /"));
     try std.testing.expect(!looksHttp("SALA"));
@@ -217,6 +239,9 @@ test "pedido HTTP: página, WebSocket e caminhos recusados" {
     try std.testing.expect(sitePath("/../segredo") == null);
     try std.testing.expect(sitePath("/a//b") == null);
     try std.testing.expect(sitePath("/%2e%2e/x") == null);
+    try std.testing.expect(sitePath("/..\\segredo") == null);
+    try std.testing.expect(sitePath("/a\\b") == null);
+    try std.testing.expect(sitePath("/C:/Windows/win.ini") == null);
     try std.testing.expectEqualStrings("application/wasm", contentType("aeroopt.wasm"));
     try std.testing.expectEqualStrings("application/octet-stream", contentType("dados.bin"));
 }

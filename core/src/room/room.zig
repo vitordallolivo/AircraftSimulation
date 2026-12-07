@@ -119,8 +119,11 @@ pub const Member = struct {
     state: State = .free,
     name: Name = .{},
     program: Name = .{},
+    /// (mestre) o desafio mandado a quem pediu para entrar
+    nonce: [32]u8 = @splat(0),
 
-    pub const State = enum { free, waiting, accepted };
+    /// `challenged`: pediu para entrar e ainda não respondeu o desafio da senha
+    pub const State = enum { free, challenged, waiting, accepted };
 };
 
 /// quem você é: o que vai no pedido de entrada e o que o mestre confere
@@ -153,6 +156,8 @@ pub const Room = struct {
     version: Name,
     sources: [32]u8,
     password_hash: [32]u8,
+    /// (mestre) de onde saem os desafios da senha
+    csprng: std.Random.DefaultCsprng = undefined,
     transport: Transport,
     border: Border,
 
@@ -220,9 +225,11 @@ pub const Room = struct {
         try room.sendFrame(0, .work_result, writer.position);
     }
 
-    /// prepara a sala como mestre (em `room`, que o programa guarda; a sala é grande demais para a pilha)
-    pub fn host(room: *Room, transport: Transport, border: Border, room_name: []const u8, password: []const u8, identity: Identity) packet.Error!void {
+    /// prepara a sala como mestre (em `room`, que o programa guarda; a sala é grande demais para a pilha). `seed` são
+    /// 32 bytes aleatórios do sistema (`Io.random`): deles saem os desafios da senha
+    pub fn host(room: *Room, transport: Transport, border: Border, room_name: []const u8, password: []const u8, identity: Identity, seed: [32]u8) packet.Error!void {
         try room.setup(.host, transport, border, room_name, password, identity);
+        room.csprng = .init(seed);
         room.members[0] = .{ .state = .accepted, .name = room.identity_name, .program = room.program };
     }
 
@@ -234,7 +241,6 @@ pub const Room = struct {
         try writer.text(room.program.slice());
         try writer.text(room.version.slice());
         try writer.raw(&room.sources);
-        try writer.raw(&room.password_hash);
         try room.sendFrame(0, .join_request, writer.position);
     }
 
@@ -422,6 +428,7 @@ pub const Room = struct {
                 if (member_id >= max_members) return error.TooLarge;
                 switch (frame.header.kind) {
                     .join_request => try room.onJoinRequest(connection, &reader),
+                    .join_proof => try room.onJoinProof(connection, &reader),
                     .changes_proposed => {
                         if (room.members[member_id].state != .accepted) return error.WrongRole;
                         try room.onProposed(member_id, frame.payload);
@@ -438,6 +445,12 @@ pub const Room = struct {
                 }
             },
             .guest => switch (frame.header.kind) {
+                .join_challenge => {
+                    const nonce = try reader.raw(32);
+                    var writer = room.payloadWriter();
+                    try writer.raw(&proofHash(room.password_hash, nonce[0..32].*));
+                    try room.sendFrame(0, .join_proof, writer.position);
+                },
                 .join_accepted => {
                     room.self_id = try reader.int(u16);
                     if (room.self_id == 0 or room.self_id >= max_members) return error.TooLarge;
@@ -501,17 +514,35 @@ pub const Room = struct {
         const program = try Name.from(try reader.text());
         const version = try Name.from(try reader.text());
         const sources = try reader.raw(32);
-        const password = try reader.raw(32);
         if (member_id >= max_members) return room.refuseConnection(connection, .full);
+        if (room.members[member_id].state != .free) return error.WrongRole;
         if (!std.mem.eql(u8, sources, &room.sources)) {
             room.last_refusal = .{ .reason = .version, .name = name, .version = version };
             @memcpy(&room.last_refusal.sources, sources);
             room.pushEvent(.version_mismatch);
             return room.refuseConnection(connection, .version);
         }
-        if (!std.mem.eql(u8, password, &room.password_hash)) return room.refuseConnection(connection, .password);
-        room.members[member_id] = .{ .state = .waiting, .name = name, .program = program };
-        room.pushEvent(.{ .join_request = member_id });
+        // a senha não vai no pedido: o mestre manda um número aleatório e quem pediu devolve o HMAC dele com a senha
+        // resumida, então copiar o pacote de outra pessoa não serve para entrar
+        const member = &room.members[member_id];
+        member.* = .{ .state = .challenged, .name = name, .program = program };
+        room.csprng.fill(&member.nonce);
+        var writer = room.payloadWriter();
+        try writer.raw(&member.nonce);
+        try room.sendFrame(connection, .join_challenge, writer.position);
+    }
+
+    fn onJoinProof(room: *Room, connection: u16, reader: *packet.Reader) !void {
+        const member = &room.members[connection + 1];
+        if (member.state != .challenged) return error.WrongRole;
+        const proof = try reader.raw(32);
+        const expected = proofHash(room.password_hash, member.nonce);
+        if (!std.crypto.timing_safe.eql([32]u8, proof[0..32].*, expected)) {
+            member.* = .{};
+            return room.refuseConnection(connection, .password);
+        }
+        member.state = .waiting;
+        room.pushEvent(.{ .join_request = connection + 1 });
     }
 
     fn onProposed(room: *Room, author: u16, payload: []const u8) !void {
@@ -588,6 +619,13 @@ pub fn passwordHash(room_name: []const u8, password: []const u8) [32]u8 {
     hasher.update(&.{0});
     hasher.update(password);
     return hasher.finalResult();
+}
+
+/// a resposta ao desafio da senha: HMAC-SHA256 do número do mestre, com a senha resumida como chave (RFC 2104)
+pub fn proofHash(password_hash: [32]u8, nonce: [32]u8) [32]u8 {
+    var out: [32]u8 = undefined;
+    std.crypto.auth.hmac.sha2.HmacSha256.create(&out, &nonce, &password_hash);
+    return out;
 }
 
 /// escreve o quanto couber das linhas num lote; devolve quantas foram

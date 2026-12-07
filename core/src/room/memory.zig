@@ -146,7 +146,7 @@ const Fixture = struct {
     }
 
     fn host(fixture: *Fixture) !void {
-        try fixture.rooms[0].host(fixture.network.transport(0), fixture.tables[0].border(), "Projeto", "asa", .{ .name = "Vitor", .program = "aerosim", .version = "0.3.2", .sources = sources_ok });
+        try fixture.rooms[0].host(fixture.network.transport(0), fixture.tables[0].border(), "Projeto", "asa", .{ .name = "Vitor", .program = "aerosim", .version = "0.3.2", .sources = sources_ok }, @splat(7));
     }
 
     fn join(fixture: *Fixture, node: u16, password: []const u8, sources: [32]u8) !void {
@@ -225,6 +225,48 @@ test "sala: senha errada e versão diferente são recusadas; o mestre pode recus
     try fixture.rooms[0].refuse(1);
     fixture.network.deliver();
     try std.testing.expectEqual(room_module.Event{ .refused = .host }, fixture.rooms[1].nextEvent().?);
+}
+
+test "sala: a prova da senha copiada de outra entrada não serve; quem não foi aceito não recebe nada" {
+    const fixture = try Fixture.create();
+    defer fixture.destroy();
+    try fixture.tables[0].applyChange(&.{ .action = .create, .kind = try .from("variante"), .element = try .from("A") });
+    try fixture.host();
+
+    // Ana entra com a senha certa, mas o mestre ainda não aceitou
+    try fixture.join(1, "asa", sources_ok);
+    try std.testing.expectEqual(room_module.Event{ .join_request = 1 }, fixture.rooms[0].nextEvent().?);
+    const copied = room_module.proofHash(room_module.passwordHash("Projeto", "asa"), fixture.rooms[0].members[1].nonce);
+
+    // quem escutou a rede não sabe a senha (a tentativa dele é recusada) e então repete o pedido e a prova de Ana pela
+    // conexão 1 (nó 2): o desafio novo é outro número
+    try fixture.join(2, "não sei", sources_ok);
+    fixture.network.deliver();
+    try std.testing.expectEqual(room_module.Event{ .refused = .password }, fixture.rooms[2].nextEvent().?);
+    fixture.network.reopen(2);
+    var buffer: [packet.max_frame]u8 = undefined;
+    var writer: packet.Writer = .{ .bytes = buffer[packet.header_size..] };
+    try writer.text("Intruso");
+    try writer.text("aerosim");
+    try writer.text("0.3.2");
+    try writer.raw(&sources_ok);
+    fixture.rooms[0].receive(1, try packet.seal(&buffer, .join_request, 0, writer.position));
+    try std.testing.expectEqual(room_module.Member.State.challenged, fixture.rooms[0].members[2].state);
+    try std.testing.expect(!std.mem.eql(u8, &fixture.rooms[0].members[1].nonce, &fixture.rooms[0].members[2].nonce));
+    writer = .{ .bytes = buffer[packet.header_size..] };
+    try writer.raw(&copied);
+    fixture.rooms[0].receive(1, try packet.seal(&buffer, .join_proof, 0, writer.position));
+    try std.testing.expectEqual(room_module.Member.State.free, fixture.rooms[0].members[2].state);
+    try std.testing.expect(fixture.rooms[0].nextEvent() == null); // o mestre nem vê o pedido
+
+    // o mestre transmite antes de aceitar Ana: nada chega a ela
+    fixture.network.deliver();
+    try fixture.rooms[0].record(try fixture.tables[0].edit("variante", "A", "corda", .{ .number = 0.3 }));
+    try fixture.rooms[0].transmit();
+    fixture.network.deliver();
+    try std.testing.expect(!fixture.rooms[1].joined);
+    try std.testing.expect(fixture.tables[1].get("variante", "A", "corda") == null);
+    try std.testing.expectEqual(@as(u32, 0), fixture.rooms[1].last_order);
 }
 
 test "sala: quem está mexendo no mesmo campo fica com conflito, não é atropelado" {

@@ -309,6 +309,7 @@ pub const Lan = struct {
         var writer = connection.stream.writer(lan.io, &connection.write_buffer);
         if (request.websocket_key) |key| {
             if (!std.mem.eql(u8, request.path, web.socket_path)) return lan.reply(&writer.interface, web.not_found);
+            if (!request.sameOrigin()) return lan.reply(&writer.interface, web.forbidden);
             var response: [256]u8 = undefined;
             // o aperto de mão sai desta thread, antes de a sala saber da conexão (ela só manda depois do pedido de
             // entrada, que vem depois daqui), então não disputa o `write_buffer` com `send`
@@ -507,7 +508,7 @@ test "rede local: anúncio, entrar e trocar uma mudança pelo TCP de verdade (na
     _ = try state.tables[0].edit("variante", "A", "envergadura", .{ .number = 1.5 });
     try state.lans[0].listen(io, 0);
     defer state.lans[0].stop();
-    try state.rooms[0].host(state.lans[0].transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aerosim", .version = "0.3.2", .sources = sources });
+    try state.rooms[0].host(state.lans[0].transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aerosim", .version = "0.3.2", .sources = sources }, @splat(7));
     try state.finder.start(io, 0);
     defer state.finder.stop();
     const finder_port = state.finder.socket.?.address.getPort();
@@ -593,7 +594,7 @@ test "navegador: a página e o WebSocket na porta da sala (na própria máquina)
     try state.lan.listen(io, 0);
     defer state.lan.stop();
     state.lan.serveSite(site.dir);
-    try state.host.host(state.lan.transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = sources });
+    try state.host.host(state.lan.transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = sources }, @splat(7));
     const address: net.IpAddress = .{ .ip4 = .loopback(state.lan.port) };
 
     // a página
@@ -629,18 +630,46 @@ test "navegador: a página e o WebSocket na porta da sala (na própria máquina)
     try std.testing.expect(std.mem.indexOf(u8, response[0..length], "101 Switching Protocols") != null);
     try std.testing.expect(std.mem.indexOf(u8, response[0..length], "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != null);
 
-    try state.guest.join(.{ .context = &state.capture, .vtable = &.{ .send = Capture.send, .close = Capture.close } }, state.tables[1].border(), "Laboratório", "", .{ .name = "Navegador", .program = "aeroopt", .version = "0.3.3", .sources = sources });
-    const join = state.capture.bytes[0..state.capture.length];
-    const mask = [4]u8{ 1, 2, 3, 4 };
-    var frame: [600]u8 = undefined;
-    frame[0] = 0x82;
-    frame[1] = 0x80 | 126;
-    std.mem.writeInt(u16, frame[2..4], @intCast(join.len), .big);
-    frame[4..8].* = mask;
-    @memcpy(frame[8..][0..join.len], join);
-    web.unmask(mask, 0, frame[8..][0..join.len]);
-    try writer.interface.writeAll(frame[0 .. 8 + join.len]);
-    try writer.interface.flush();
+    // quadros do lado da página: mandar mascarado, ler um quadro inteiro
+    const Page = struct {
+        fn send(page_writer: *Io.Writer, bytes: []const u8) !void {
+            const mask = [4]u8{ 1, 2, 3, 4 };
+            var frame: [600]u8 = undefined;
+            frame[0] = 0x82;
+            frame[1] = 0x80 | 126;
+            std.mem.writeInt(u16, frame[2..4], @intCast(bytes.len), .big);
+            frame[4..8].* = mask;
+            @memcpy(frame[8..][0..bytes.len], bytes);
+            web.unmask(mask, 0, frame[8..][0..bytes.len]);
+            try page_writer.writeAll(frame[0 .. 8 + bytes.len]);
+            try page_writer.flush();
+        }
+        fn read(page_reader: *Io.Reader, out: []u8) ![]u8 {
+            var header_bytes: [10]u8 = undefined;
+            try page_reader.readSliceAll(header_bytes[0..2]);
+            const header_size = web.frameHeaderSize(header_bytes[0..2].*);
+            try page_reader.readSliceAll(header_bytes[2..header_size]);
+            const header = try web.readFrameHeader(header_bytes[0..header_size]);
+            try std.testing.expectEqual(web.Opcode.binary, header.opcode);
+            try page_reader.readSliceAll(out[0..@intCast(header.length)]);
+            return out[0..@intCast(header.length)];
+        }
+    };
+    const capture_transport: room_module.Transport = .{ .context = &state.capture, .vtable = &.{ .send = Capture.send, .close = Capture.close } };
+    try state.guest.join(capture_transport, state.tables[1].border(), "Laboratório", "", .{ .name = "Navegador", .program = "aeroopt", .version = "0.3.3", .sources = sources });
+    try Page.send(&writer.interface, state.capture.bytes[0..state.capture.length]);
+
+    // o mestre responde com o desafio; a sala da página devolve a prova (que o transporte de mentira captura)
+    var incoming: [packet.max_frame]u8 = undefined;
+    challenged: for (0..2000) |_| {
+        state.lan.poll(&state.host);
+        for (state.host.members) |member| if (member.state == .challenged) break :challenged;
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
+    } else return error.Timeout;
+    const challenge = try Page.read(&reader.interface, &incoming);
+    try std.testing.expectEqual(packet.Kind.join_challenge, (try packet.readHeader(challenge[0..packet.header_size])).kind);
+    state.guest.receive(0, challenge);
+    try Page.send(&writer.interface, state.capture.bytes[0..state.capture.length]);
 
     // a página usou uma vaga que só volta a ficar livre no `poll`, então o navegador pode estar em outra
     const member_id: u16 = waiting: for (0..2000) |_| {
@@ -650,14 +679,7 @@ test "navegador: a página e o WebSocket na porta da sala (na própria máquina)
     } else return error.Timeout;
     try state.host.accept(member_id);
 
-    var header_bytes: [10]u8 = undefined;
-    try reader.interface.readSliceAll(header_bytes[0..2]);
-    const header_size = web.frameHeaderSize(header_bytes[0..2].*);
-    try reader.interface.readSliceAll(header_bytes[2..header_size]);
-    const header = try web.readFrameHeader(header_bytes[0..header_size]);
-    try std.testing.expectEqual(web.Opcode.binary, header.opcode);
-    var accepted: [packet.max_frame]u8 = undefined;
-    try reader.interface.readSliceAll(accepted[0..@intCast(header.length)]);
+    const accepted = try Page.read(&reader.interface, &incoming);
     const answer = try packet.readHeader(accepted[0..packet.header_size]);
     try std.testing.expectEqual(packet.Kind.join_accepted, answer.kind);
 }

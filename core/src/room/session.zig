@@ -44,7 +44,9 @@ pub const Session = struct {
             else => return err,
         };
         errdefer session.lan.stop();
-        try session.room.host(session.lan.transport(), border, room_name, password, identity);
+        var seed: [32]u8 = undefined;
+        io.randomSecure(&seed) catch io.random(&seed);
+        try session.room.host(session.lan.transport(), border, room_name, password, identity, seed);
         session.room_ready = true;
         try session.lan.announce(&session.room, null);
         session.status = .hosting;
