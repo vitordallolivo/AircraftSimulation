@@ -607,6 +607,243 @@ fn number(value: ?std.json.Value) f32 {
     };
 }
 
+/// os tamanhos de um bloco na tela, para arrumar o desenho (os mesmos do editor)
+pub const Layout = struct {
+    width: f32 = 180,
+    header: f32 = 26,
+    port: f32 = 22,
+    footer: f32 = 22,
+    /// a folga entre duas colunas e entre dois blocos da mesma coluna
+    gap_x: f32 = 90,
+    gap_y: f32 = 28,
+
+    /// a altura do bloco `node` (título, uma linha por entrada ou saída, rodapé com o valor)
+    pub fn height(layout: Layout, graph: *const Graph, node: u32) f32 {
+        const rows: f32 = @floatFromInt(@max(@max(graph.inputsOf(node).len, graph.kindOf(node).outputs.len), 1));
+        return layout.header + rows * layout.port + layout.footer;
+    }
+
+    fn portY(layout: Layout, port: u8) f32 {
+        return layout.header + (@as(f32, @floatFromInt(port)) + 0.5) * layout.port;
+    }
+};
+
+/// Arruma o desenho em colunas, da esquerda (o que entra) para a direita (o resultado), com o mínimo de ligações
+/// cruzadas (desenho em camadas, de Sugiyama, Tagawa e Toda, 1981): (1) cada bloco vai para uma coluna, logo antes
+/// de quem usa a saída dele; (2) uma ligação que pula colunas ganha pontos de passagem, um por coluna, que reservam
+/// o caminho dela (uma saída usada longe divide os mesmos pontos, como um barramento); (3) a ordem em cada coluna sai
+/// da média das posições dos vizinhos (baricentro), ida e volta várias vezes; (4) a altura de cada bloco fica o mais
+/// perto possível da porta que o liga, sem encostar no vizinho (mínimos quadrados com ordem, por blocos adjacentes).
+pub fn arrange(graph: *Graph, scratch: std.mem.Allocator, layout: Layout) !void {
+    const count = graph.nodes.items.len;
+    if (count == 0) return;
+    var arena_state = std.heap.ArenaAllocator.init(scratch);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // ordem topológica (Kahn); o que sobra num ciclo entra no fim, e as ligações para trás não contam
+    const rank = try arena.alloc(usize, count);
+    const topo = try arena.alloc(u32, count);
+    {
+        const indegree = try arena.alloc(u32, count);
+        @memset(indegree, 0);
+        for (graph.links.items) |link| if (link.from != link.to) {
+            indegree[link.to] += 1;
+        };
+        var placed = try arena.alloc(bool, count);
+        @memset(placed, false);
+        var filled: usize = 0;
+        // as fontes na ordem da altura de agora, para começar perto do desenho que já existe
+        var sources: std.ArrayList(u32) = .empty;
+        for (0..count) |node| if (indegree[node] == 0) try sources.append(arena, @intCast(node));
+        var head: usize = 0;
+        while (filled < count) {
+            if (head == sources.items.len) { // ciclo: solta o primeiro que falta
+                for (0..count) |node| if (!placed[node]) {
+                    try sources.append(arena, @intCast(node));
+                    break;
+                };
+            }
+            const node = sources.items[head];
+            head += 1;
+            if (placed[node]) continue;
+            placed[node] = true;
+            topo[filled] = node;
+            rank[node] = filled;
+            filled += 1;
+            for (graph.links.items) |link| if (link.from == node and link.from != link.to and !placed[link.to]) {
+                indegree[link.to] -|= 1;
+                if (indegree[link.to] == 0) try sources.append(arena, link.to);
+            };
+        }
+    }
+    const forward = struct {
+        fn is(ranks: []const usize, link: Link) bool {
+            return ranks[link.from] < ranks[link.to];
+        }
+    }.is;
+
+    // (1) colunas: o caminho mais longo desde as entradas, depois cada bloco empurrado para logo antes de quem o usa
+    const column = try arena.alloc(i32, count);
+    @memset(column, 0);
+    for (topo) |node| for (graph.links.items) |link| if (link.from == node and forward(rank, link)) {
+        column[link.to] = @max(column[link.to], column[node] + 1);
+    };
+    var reverse_at = count;
+    while (reverse_at > 0) {
+        reverse_at -= 1;
+        const node = topo[reverse_at];
+        var nearest: ?i32 = null;
+        for (graph.links.items) |link| if (link.from == node and forward(rank, link)) {
+            nearest = @min(nearest orelse column[link.to], column[link.to]);
+        };
+        if (nearest) |next| column[node] = @max(column[node], next - 1);
+    }
+    var columns: usize = 0;
+    for (column) |value| columns = @max(columns, @as(usize, @intCast(value)) + 1);
+
+    // (2) os itens: os blocos e os pontos de passagem; cada trecho liga dois itens de colunas vizinhas
+    const Item = struct { column: usize, height: f32, y: f32 = 0, key: f32 = 0, place: usize = 0 };
+    const Segment = struct { from: usize, from_y: f32, to: usize, to_y: f32 };
+    var items: std.ArrayList(Item) = .empty;
+    for (0..count) |node| try items.append(arena, .{
+        .column = @intCast(column[node]),
+        .height = layout.height(graph, @intCast(node)),
+        .y = graph.nodes.items[node].y,
+    });
+    var segments: std.ArrayList(Segment) = .empty;
+    // um barramento por saída: os pontos de passagem dela, um por coluna, criados quando alguém longe precisa
+    var buses: std.AutoHashMapUnmanaged(u64, std.ArrayList(usize)) = .empty;
+    for (graph.links.items) |link| {
+        if (!forward(rank, link)) continue;
+        const start: usize = @intCast(column[link.from]);
+        const end: usize = @intCast(column[link.to]);
+        const out_y = layout.portY(link.from_port);
+        const in_y = layout.portY(link.to_port);
+        if (end == start + 1) {
+            try segments.append(arena, .{ .from = link.from, .from_y = out_y, .to = link.to, .to_y = in_y });
+            continue;
+        }
+        const entry = try buses.getOrPut(arena, (@as(u64, link.from) << 8) | link.from_port);
+        if (!entry.found_existing) entry.value_ptr.* = .empty;
+        const bus = entry.value_ptr;
+        while (bus.items.len < end - start - 1) { // estende o barramento até a coluna antes do destino
+            const point = items.items.len;
+            try items.append(arena, .{ .column = start + 1 + bus.items.len, .height = 0, .y = graph.nodes.items[link.from].y + out_y });
+            if (bus.items.len == 0)
+                try segments.append(arena, .{ .from = link.from, .from_y = out_y, .to = point, .to_y = 0 })
+            else
+                try segments.append(arena, .{ .from = bus.items[bus.items.len - 1], .from_y = 0, .to = point, .to_y = 0 });
+            try bus.append(arena, point);
+        }
+        try segments.append(arena, .{ .from = bus.items[end - start - 2], .from_y = 0, .to = link.to, .to_y = in_y });
+    }
+
+    // (3) a ordem em cada coluna: começa pela altura de agora e segue a média das posições dos vizinhos
+    const lists = try arena.alloc(std.ArrayList(usize), columns);
+    for (lists) |*list| list.* = .empty;
+    for (items.items, 0..) |item, index| try lists[item.column].append(arena, index);
+    const all = items.items;
+    const by = struct {
+        fn key(context: []const Item, left: usize, right: usize) bool {
+            return context[left].key < context[right].key;
+        }
+    };
+    for (lists) |list| {
+        for (list.items) |index| all[index].key = all[index].y;
+        std.mem.sort(usize, list.items, all, by.key);
+        for (list.items, 0..) |index, place| all[index].place = place;
+    }
+    const sums = try arena.alloc(f32, all.len);
+    const weights = try arena.alloc(f32, all.len);
+    for (0..24) |sweep| {
+        const down = sweep % 2 == 0;
+        var step: usize = 0;
+        while (step < columns) : (step += 1) {
+            const current = if (down) step else columns - 1 - step;
+            @memset(sums, 0);
+            @memset(weights, 0);
+            for (segments.items) |segment| {
+                const mine, const other, const offset = if (down) .{ segment.to, segment.from, segment.from_y } else .{ segment.from, segment.to, segment.to_y };
+                if (all[mine].column != current) continue;
+                sums[mine] += @as(f32, @floatFromInt(all[other].place)) + offset / 1000;
+                weights[mine] += 1;
+            }
+            const list = lists[current].items;
+            for (list) |index| all[index].key = if (weights[index] > 0) sums[index] / weights[index] else @floatFromInt(all[index].place);
+            std.mem.sort(usize, list, all, by.key);
+            for (list, 0..) |index, place| all[index].place = place;
+        }
+    }
+
+    // (4) as alturas: cada item perto de onde os vizinhos o puxam, na ordem da coluna e sem encostar
+    for (lists) |list| {
+        var y: f32 = 0;
+        for (list.items) |index| {
+            all[index].y = y;
+            y += all[index].height + layout.gap_y;
+        }
+    }
+    const wanted = try arena.alloc(f32, all.len);
+    for (0..30) |pass| {
+        const down = pass % 2 == 0;
+        @memset(sums, 0);
+        @memset(weights, 0);
+        for (segments.items) |segment| {
+            // o item puxado fica com a porta na altura da porta do outro lado
+            if (down) {
+                sums[segment.to] += all[segment.from].y + segment.from_y - segment.to_y;
+                weights[segment.to] += 1;
+            } else {
+                sums[segment.from] += all[segment.to].y + segment.to_y - segment.from_y;
+                weights[segment.from] += 1;
+            }
+        }
+        for (all, 0..) |item, index| wanted[index] = if (weights[index] > 0) sums[index] / weights[index] else item.y;
+        for (lists) |list| try settle(arena, all, list.items, wanted, layout.gap_y);
+    }
+
+    var top: f32 = std.math.floatMax(f32);
+    for (all[0..count]) |item| top = @min(top, item.y);
+    for (graph.nodes.items, all[0..count]) |*node, item| {
+        node.x = @as(f32, @floatFromInt(item.column)) * (layout.width + layout.gap_x);
+        node.y = @round((item.y - top) / 2) * 2;
+    }
+}
+
+/// As alturas de uma coluna o mais perto de `wanted`, na ordem dada e com `gap` entre um e outro: tirando o espaço
+/// que os de cima ocupam, sobra uma sequência que só pode crescer, e a melhor (mínimos quadrados) junta os vizinhos
+/// fora de ordem num bloco com a média deles (regressão isotônica, por blocos adjacentes).
+fn settle(arena: std.mem.Allocator, all: anytype, list: []const usize, wanted: []const f32, gap: f32) !void {
+    if (list.len == 0) return;
+    const Pool = struct { sum: f32, size: f32 };
+    var pools: std.ArrayList(Pool) = .empty;
+    var offsets = try arena.alloc(f32, list.len);
+    var offset: f32 = 0;
+    for (list, 0..) |index, place| {
+        offsets[place] = offset;
+        offset += all[index].height + gap;
+        try pools.append(arena, .{ .sum = wanted[index] - offsets[place], .size = 1 });
+        while (pools.items.len > 1) {
+            const last = pools.items[pools.items.len - 1];
+            const before = &pools.items[pools.items.len - 2];
+            if (before.sum / before.size <= last.sum / last.size) break;
+            before.sum += last.sum;
+            before.size += last.size;
+            _ = pools.pop();
+        }
+    }
+    var place: usize = 0;
+    for (pools.items) |pool| {
+        const level = pool.sum / pool.size;
+        var left = pool.size;
+        while (left > 0) : (left -= 1) {
+            all[list[place]].y = level + offsets[place];
+            place += 1;
+        }
+    }
+}
+
 const test_library = Library{ .kinds = &.{
     .{ .id = "nome", .label = "Nome", .params = &.{.{ .name = "nome", .label = "nome", .kind = .text, .default = "a" }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
     .{ .id = "livre", .label = "Fórmula livre", .inputs_from_text = true, .reserved = &.{ "pi", "e" }, .params = &.{.{ .name = "texto", .label = "fórmula", .kind = .expression, .default = "a" }}, .formulas = &.{"{e:texto}"} },
@@ -789,4 +1026,21 @@ test "entradas fixas antes das que crescem, e a fixa opcional pode ficar solta" 
     graph.disconnect(refine, 1);
     try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(refine).len);
     try std.testing.expectEqual(b, graph.source(refine, 0).?.from); // a fixa não se mexe
+}
+
+test "arrumar: entradas à esquerda, resultado à direita, sem blocos encostados" {
+    var graph = Graph.init(std.testing.allocator, &test_library);
+    defer graph.deinit();
+    const a = try graph.add("nome", 500, 500);
+    const b = try graph.add("nome", -300, 20);
+    const sum = try graph.add("livre", 0, 0);
+    try graph.setParam(sum, "texto", "a + b");
+    try graph.connect(a, 0, sum, 0);
+    try graph.connect(b, 0, sum, 1);
+    try arrange(&graph, std.testing.allocator, .{});
+    const nodes = graph.nodes.items;
+    try std.testing.expect(nodes[a].x < nodes[sum].x and nodes[a].x == nodes[b].x);
+    const layout: Layout = .{};
+    const upper, const lower = if (nodes[a].y < nodes[b].y) .{ a, b } else .{ b, a };
+    try std.testing.expect(nodes[upper].y + layout.height(&graph, upper) + layout.gap_y <= nodes[lower].y + 1);
 }

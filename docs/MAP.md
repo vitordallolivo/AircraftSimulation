@@ -377,8 +377,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:70`, `Node:83`, `Link:94`, `Problem:99`, `Graph:105`
-  fn `freeNames:559`
+  tipos `ParamDef:13`, `Kind:26`, `Library:70`, `Node:83`, `Link:94`, `Problem:99`, `Graph:105`, `Layout:611`
+  fn `freeNames:559`, `arrange:637`
 - `core/src/util/formula_reading.zig` — Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
   tipos `TokenKind:14`, `Token:17`, `Node:94`, `Fault:107`, `Reading:125`
   fn `tokenize:20`, `read:224`
@@ -643,8 +643,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Args:17`, `Click:33`
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
-  tipos `Action:23`, `Preview:26`, `Editor:40`
-  fn `matches:1146`
+  tipos `Action:23`, `Preview:26`, `Editor:42`
+  fn `matches:1158`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`

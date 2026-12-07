@@ -33,6 +33,8 @@ const header_height: f32 = 26;
 const port_height: f32 = 22;
 const footer_height: f32 = 22;
 const port_radius: f32 = 6;
+/// os mesmos tamanhos, para o "Organizar" do núcleo
+const layout: blocks.Layout = .{ .width = node_width, .header = header_height, .port = port_height, .footer = footer_height };
 const palette_width: f32 = 230;
 const inspector_width: f32 = 300;
 const toolbar_height: f32 = 48;
@@ -262,6 +264,17 @@ pub const Editor = struct {
         editor.dirty = false;
     }
 
+    /// "Organizar": os blocos em colunas, do que entra para o resultado, com o mínimo de ligações cruzadas
+    pub fn organize(editor: *Editor) void {
+        const graph = &(editor.graph orelse return);
+        blocks.arrange(graph, editor.gpa, layout) catch {
+            editor.say("Não deu para organizar.", .{});
+            return;
+        };
+        editor.changed();
+        editor.fit_pending = true;
+    }
+
     fn changed(editor: *Editor) void {
         editor.dirty = true;
         editor.message[0] = 0;
@@ -278,9 +291,7 @@ pub const Editor = struct {
     // ------------------------------------------------------------------ geometria
 
     fn nodeHeight(graph: *const blocks.Graph, node: u32) f32 {
-        const kind = graph.kindOf(node);
-        const rows: f32 = @floatFromInt(@max(@max(graph.inputsOf(node).len, kind.outputs.len), 1));
-        return header_height + rows * port_height + footer_height;
+        return layout.height(graph, node);
     }
 
     fn toScreen(editor: *const Editor, canvas: rl.Rectangle, x: f32, y: f32) rl.Vector2 {
@@ -372,6 +383,7 @@ pub const Editor = struct {
         const title = std.mem.sliceTo(&editor.title, 0);
         theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}{s}", .{ title, if (editor.dirty) " •" else "" }), bar.x + 18, bar.y + 14, 19, theme.colors.accent);
         if (dialogs.button(ui, .{ .x = bar.x + bar.width - 16 - 4 * 112 - 112, .y = bar.y + 9, .width = 104, .height = 32 }, "Ver tudo")) editor.fit_pending = true;
+        if (dialogs.button(ui, .{ .x = bar.x + bar.width - 16 - 4 * 112 - 2 * 112, .y = bar.y + 9, .width = 104, .height = 32 }, "Organizar")) editor.organize();
         const captions = [_][:0]const u8{ editor.open_caption, "Salvar", "Cancelar", "Fechar" };
         const actions = [_]Action{ .open, .save, .cancel, .close };
         var x = bar.x + bar.width - 16;
@@ -487,7 +499,7 @@ pub const Editor = struct {
         // aproximar com a rodinha, em volta do mouse
         if (inside and ui.wheel != 0 and !editor.editing_any()) {
             const before = editor.toWorld(canvas, ui.mouse);
-            editor.zoom = std.math.clamp(editor.zoom * (1 + 0.1 * ui.wheel), 0.4, 1.8);
+            editor.zoom = std.math.clamp(editor.zoom * (1 + 0.1 * ui.wheel), 0.2, 1.8);
             const after = editor.toWorld(canvas, ui.mouse);
             editor.pan.x += before.x - after.x;
             editor.pan.y += before.y - after.y;
@@ -637,7 +649,7 @@ pub const Editor = struct {
             bottom = @max(bottom, node.y + nodeHeight(graph, @intCast(k)));
         }
         const margin: f32 = 30;
-        editor.zoom = std.math.clamp(@min((canvas.width - 2 * margin) / (right - left), (canvas.height - 2 * margin) / (bottom - top)), 0.75, 1); // abaixo de 0,75 o texto não se lê: o resto fica para rolar
+        editor.zoom = std.math.clamp(@min((canvas.width - 2 * margin) / (right - left), (canvas.height - 2 * margin) / (bottom - top)), 0.2, 1); // todos os blocos na tela; a rodinha aproxima para ler
         editor.pan = .{ .x = left - margin / editor.zoom, .y = top - margin / editor.zoom };
     }
 

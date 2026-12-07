@@ -776,6 +776,7 @@ fn readToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8,
     var left: f32 = 0;
     for (graph.nodes.items[inputs_end..]) |node| left = @min(left, node.x);
     for (graph.nodes.items[inputs_end..]) |*node| node.x += 240 - left;
+    try core.blocks.arrange(&graph, memory, .{}); // em colunas, com o mínimo de ligações cruzadas
     return graph;
 }
 
