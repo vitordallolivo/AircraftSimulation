@@ -1,7 +1,15 @@
 # Roda os checks (os mesmos do `zig build check -- --tudo`, tools/check.zig) a cada PR para a main (uma rodada
-# por push no PR; o push na 0.3_dev sozinho não dispara, para não rodar duas vezes o mesmo commit). Dois jobs em
-# paralelo, um por parte; cada um sobe o relatório em Markdown como artefato (aba Actions -> a rodada -> Artifacts). No PC, o mesmo:
-#   python -m ziglang build check -- --tudo --relatorio relatorio.md
+# por push no PR; o push na 0.3_dev sozinho não dispara, para não rodar duas vezes o mesmo commit).
+#
+# Uma máquina só, em etapas, para não ocupar várias VMs do GitHub:
+#   mapa do código (refaz e, se mudou, faz o commit no próprio PR) -> núcleo e AeroDrive -> regressão bit a bit
+#   -> livro e tracking -> compila para Linux -> compila para a web -> compila para o Windows (cruzado, daqui)
+# Uma etapa que falha não esconde as seguintes (`!cancelled()`): a rodada mostra tudo o que quebrou de uma vez, e a
+# rodada fica vermelha se qualquer uma falhou. Os relatórios em Markdown sobem como artefato (aba Actions -> a
+# rodada -> Artifacts). No PC, o mesmo: python -m ziglang build check -- --tudo --relatorio relatorio.md
+#
+# O commit do mapa usa o token que o próprio GitHub dá a cada rodada (sem segredo), e um push feito por ele não
+# dispara outra rodada.
 name: testes
 
 on:
@@ -9,40 +17,31 @@ on:
     branches: [main]
   workflow_dispatch: # botão "Run workflow" na aba Actions
 
-permissions:
-  contents: read
-
 # um push novo na mesma branch cancela a rodada anterior, que já ficou velha
 concurrency:
   group: testes-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: ${{ matrix.nome }}
+  testes:
+    name: testes e compilação
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false # uma parte quebrada não esconde o resultado das outras
-      matrix:
-        include:
-          - nome: núcleo e AeroDrive
-            grupos: fundação,aerodrive
-            arquivo: nucleo-aerodrive
-          - nome: regressão bit a bit
-            grupos: regressão
-            arquivo: regressao
+    timeout-minutes: 120
+    permissions:
+      contents: write # só para o commit do mapa do código no PR
     steps:
-      # o histórico inteiro: a regressão compara com a origin/main numa cópia separada (git worktree)
-      - uses: actions/checkout@v4
+      # a branch do PR (não o merge de teste), para o commit do mapa ir nela; o histórico inteiro, porque a
+      # regressão compara com a origin/main numa cópia separada (git worktree)
+      - uses: actions/checkout@v7
         with:
+          ref: ${{ github.head_ref || github.ref_name }}
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      # bibliotecas do sistema: raylib nativo (AeroDrive e a tela do aerosim)
+      # bibliotecas do sistema: raylib nativo (AeroDrive, a tela do aerosim e o pacote Linux)
       - name: Bibliotecas do sistema
         run: >
           sudo apt-get update && sudo apt-get install -y
@@ -51,51 +50,8 @@ jobs:
       - name: Zig 0.16.0
         run: pip install "ziglang==0.16.0"
 
-      # pacotes do Zig (raylib) e o cache de compilação entre uma rodada e outra
-      - uses: actions/cache@v4
-        with:
-          path: |
-            aerodrive/zig-pkg
-            aerosim/zig-pkg
-            ~/.cache/zig
-          key: zig-testes-${{ runner.os }}-${{ hashFiles('aerodrive/build.zig.zon', 'aerosim/build.zig.zon') }}
-
-      # retratos da regressão, um por commit (~/.cache/aerosim-checks): o da main só se calcula uma vez
-      - if: matrix.grupos == 'regressão'
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/aerosim-checks/*.txt
-          key: retratos-${{ github.sha }}
-          restore-keys: retratos-
-
-      - name: Checks
-        run: python -m ziglang build check -- --tudo --grupos "${{ matrix.grupos }}" --relatorio "$PWD/relatorio.md"
-
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: relatorio-${{ matrix.arquivo }}
-          path: relatorio.md
-          if-no-files-found: ignore
-
-  # o que o pacotes.yml compila na tag, só compilado (sem site, zips nem instalador): um erro de empacotar aparece no PR
-  compilar:
-    name: compila para ${{ matrix.alvo }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        alvo: [web, windows, linux]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Zig 0.16.0
-        run: pip install "ziglang==0.16.0"
-      # o mesmo cache do pacotes.yml (o emsdk do navegador fica no zig-pkg de cada programa)
-      - uses: actions/cache@v4
+      # pacotes do Zig (raylib, e o emsdk do navegador no zig-pkg de cada programa) e o cache de compilação
+      - uses: actions/cache@v6
         with:
           path: |
             launcher/zig-pkg
@@ -103,28 +59,62 @@ jobs:
             aeroopt/zig-pkg
             aerodrive/zig-pkg
             ~/.cache/zig
-          key: zig-pacotes-${{ matrix.alvo }}-${{ hashFiles('*/build.zig.zon') }}
-      - name: Bibliotecas do raylib (Linux)
-        if: matrix.alvo == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
-      - name: Compilar
-        run: python -m ziglang build pacote -- --alvo ${{ matrix.alvo }} --so-compilar --sem-python
+          key: zig-ci-${{ hashFiles('*/build.zig.zon') }}
+          restore-keys: zig-ci-
 
-  # o livro (todos os .md) e a página do tracking como artefato, para ver antes do merge; são os mesmos que o site.yml publica
-  tracking:
-    name: livro e tracking
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # retratos da regressão, um por commit (~/.cache/aerosim-checks): o da main só se calcula uma vez
+      - uses: actions/cache@v6
         with:
-          python-version: "3.12"
-      - name: Zig 0.16.0
-        run: pip install "ziglang==0.16.0"
-      - name: Gerar a página
+          path: ~/.cache/aerosim-checks/*.txt
+          key: retratos-${{ github.sha }}
+          restore-keys: retratos-
+
+      - name: Mapa do código
+        run: |
+          python -m ziglang build mapa
+          if [ "${{ github.event_name }}" = "pull_request" ] && ! git diff --quiet -- docs/MAP.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Mapa do código atualizado pelo CI" -- docs/MAP.md
+            git push origin "HEAD:${{ github.head_ref }}"
+          fi
+
+      - name: Núcleo e AeroDrive
+        if: ${{ !cancelled() }}
+        run: python -m ziglang build check -- --tudo --grupos "fundação,aerodrive" --relatorio "$PWD/relatorio-nucleo-aerodrive.md"
+
+      - name: Regressão bit a bit
+        if: ${{ !cancelled() }}
+        run: python -m ziglang build check -- --tudo --grupos "regressão" --relatorio "$PWD/relatorio-regressao.md"
+
+      # o livro (todos os .md) e a página do tracking, os mesmos que o site.yml publica
+      - name: Livro e tracking
+        if: ${{ !cancelled() }}
         run: python -m ziglang build tracking -- --check && python -m ziglang build site -- --saida livro
-      - uses: actions/upload-artifact@v4
+
+      # o que o pacotes.yml compila na tag, só compilado (sem site, zips nem instalador): um erro de empacotar aparece no PR
+      - name: Compila para Linux
+        if: ${{ !cancelled() }}
+        run: python -m ziglang build pacote -- --alvo linux --so-compilar --sem-python
+
+      - name: Compila para a web
+        if: ${{ !cancelled() }}
+        run: python -m ziglang build pacote -- --alvo web --so-compilar --sem-python
+
+      - name: Compila para o Windows
+        if: ${{ !cancelled() }}
+        run: python -m ziglang build pacote -- --alvo windows --so-compilar --sem-python
+
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorios
+          path: relatorio-*.md
+          if-no-files-found: ignore
+
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
         with:
           name: livro
           path: livro
+          if-no-files-found: ignore
