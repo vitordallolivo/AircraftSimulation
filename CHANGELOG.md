@@ -6,7 +6,9 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 - Correção: o site não montava, porque o aeroopt no navegador tentava abrir threads, que o navegador de hoje não tem. Agora o mesmo código usa threads no app instalado e roda em série no navegador.
 - Correção: um pull request agora confere se o site, o Windows e o Linux compilam, sem montar os pacotes; antes o erro só aparecia na hora de publicar.
-- A sala de cálculo do aeroopt agora também aceita quem está no navegador: o app que abre a sala serve a página do aeroopt na mesma porta, e quem abre o endereço mostrado na janela "Sala…" entra com a senha e ajuda a avaliar os aviões, sem instalar nada.
+- A sala de cálculo do aeroopt agora também aceita quem está no navegador: o app que abre a sala serve a página do aeroopt na mesma porta, e quem abre o endereço mostrado na janela "Sala…" entra com a senha e ajuda a avaliar os aviões, sem instalar nada. A janela do mestre mostra também um QR code com esse endereço, para abrir pela câmera do celular.
+- Segurança da sala: antes, o resumo da senha ia sempre igual e quem escutasse a rede podia repeti-lo para entrar; agora cada entrada responde a um desafio novo. Cada senha errada de um computador faz esperar o dobro antes da próxima tentativa e, depois de 10, ele fica bloqueado até a sala fechar. Uma conexão que não entra na sala em 10 segundos cai, e um computador não abre mais que 8 conexões, então conexões paradas não travam mais a sala. Uma página de outro site não consegue abrir a sala.
+- Lançar uma versão agora é só dar merge na `main`: a tag e o Release, com os zips que a tela "Versões" baixa, os instaladores e o texto deste changelog, saem sozinhos. Antes era preciso criar a tag à mão, e um Release criado antes fazia a publicação falhar.
 
 ## v0.3.2 (na `0.3_dev`, fechada em 2026-12-07)
 

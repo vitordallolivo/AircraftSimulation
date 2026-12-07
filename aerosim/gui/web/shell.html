@@ -141,14 +141,21 @@
       arrived.length = 0;
       socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/sala');
       socket.binaryType = 'arraybuffer';
-      socket.onmessage = (event) => { if (event.data instanceof ArrayBuffer) arrived.push(new Uint8Array(event.data)); };
+      // a fila tem limite: um mestre que manda sem parar não enche a memória da página
+      socket.onmessage = (event) => {
+        if (!(event.data instanceof ArrayBuffer)) return;
+        if (arrived.length >= 4096) { socket.close(); return; }
+        arrived.push(new Uint8Array(event.data));
+      };
     };
     Module.salaState = () => {
       if (!socket || socket.readyState >= WebSocket.CLOSING) return arrived.length ? 'open' : 'closed';
       return socket.readyState === WebSocket.OPEN ? 'open' : 'connecting';
     };
     Module.salaTake = (pointer, capacity) => {
-      if (!arrived.length || arrived[0].length > capacity) return 0;
+      if (!arrived.length) return 0;
+      // maior que o pacote da sala: não é do mestre de verdade; fecha em vez de travar a fila
+      if (arrived[0].length > capacity) { arrived.length = 0; if (socket) socket.close(); socket = null; return 0; }
       const bytes = arrived.shift();
       Module.HEAPU8.set(bytes, pointer);
       return bytes.length;
