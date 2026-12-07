@@ -18,6 +18,7 @@ const storage = @import("app/storage.zig");
 const platform = @import("sys/platform.zig");
 const browser = @import("sys/browser.zig");
 const browser_io = @import("sys/browser_io.zig");
+const display = @import("ui/display.zig");
 
 pub const main = if (platform.in_browser) browserMain else nativeMain;
 
@@ -197,6 +198,7 @@ fn browserMain() !void {
     rl.initWindow(size.width, size.height, "AeroDrive");
     setIcon();
     rl.setExitKey(.null); // Esc é "voltar"/pausa
+    followViewport(); // o fator da tela antes das fontes: elas já nascem no tamanho ampliado
     const app = try app_mod.App.init(browser_io.io, gpa, paths_mod.browser, browser_storage.storage());
     browser_app = app;
     app.begin();
@@ -205,11 +207,22 @@ fn browserMain() !void {
     std.os.emscripten.emscripten_set_main_loop(browserFrame, 0, 1);
 }
 
+/// o maior fator entre os pixels da tela e os do desenho: acima disso o quadro fica caro e a
+/// diferença não se vê
+const max_display_scale = 3;
+
 /// a janela do jogo acompanha a página: celular girado, tela cheia ligada ou desligada, barra do
-/// navegador aparecendo
+/// navegador aparecendo. O jogo desenha na área lógica de `browser.viewportSize`, e o canvas tem
+/// os pixels de verdade da tela embaixo dele: o desenho é ampliado pelo fator entre os dois
+/// (`display.scale`) em vez de o navegador esticar uma imagem pequena (o que borrava no celular)
 fn followViewport() void {
     const size = browser.viewportSize();
-    if (size.width != rl.getScreenWidth() or size.height != rl.getScreenHeight()) rl.setWindowSize(size.width, size.height);
+    const screen = browser.screenPixels();
+    const ratio: f32 = if (screen.height < 1) 1 else @floatCast(std.math.clamp(screen.height / @as(f64, @floatFromInt(size.height)), 0.25, max_display_scale));
+    if (ratio != display.scale) display.setScale(ratio);
+    const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size.width)) * ratio));
+    const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size.height)) * ratio));
+    if (width != rl.getScreenWidth() or height != rl.getScreenHeight()) rl.setWindowSize(width, height);
 }
 
 /// um quadro no navegador: o .json que chegou da página (se houver) e o jogo

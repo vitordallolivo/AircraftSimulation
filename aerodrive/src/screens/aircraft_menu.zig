@@ -8,6 +8,7 @@
 //! janela (o arquivo arrastado abre direto, sem diálogo de sistema).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const library = @import("../app/library.zig");
 const theme = @import("../ui/theme.zig");
@@ -76,8 +77,8 @@ pub const AircraftMenu = struct {
 
     pub fn frame(m: *AircraftMenu, app: *App, dt: f64) Next {
         m.app = app;
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Aeronave", "escolha o arquivo; o modelo troca na hora");
 

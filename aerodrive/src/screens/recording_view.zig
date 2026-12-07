@@ -2,6 +2,7 @@
 //! e o gráfico escolhido à direita, com os valores sob o mouse. ← → também trocam de gráfico.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const datalog = @import("../record/datalog.zig");
 const pages = @import("../record/pages.zig");
@@ -49,8 +50,8 @@ pub const RecordingView = struct {
     }
 
     pub fn frame(v: *RecordingView, app: *App, _: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         rl.clearBackground(theme.panel);
         var buf: [256]u8 = undefined;
         const dir = app.viewer_dir[0..app.viewer_dir_len];

@@ -2,6 +2,7 @@
 //! em exposição, viva (o controle mexe nas superfícies e o gatilho gira a hélice).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
@@ -40,8 +41,8 @@ pub const MainMenu = struct {
     }
 
     pub fn frame(m: *MainMenu, app: *App, dt: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         const left = @max(360, W * 0.34);
         const r3: rl.Rectangle = .{ .x = left, .y = 0, .width = W - left, .height = H };
         rl.clearBackground(theme.panel);

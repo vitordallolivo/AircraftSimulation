@@ -7,6 +7,7 @@
 //! Nenhuma tela conhece as outras: elas pedem `.{ .open = .aircraft }`, `.back`, `.home`, `.quit`.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const model = @import("../model/aircraft.zig");
 const sk = @import("../model/skeleton.zig");
 const features = @import("../model/features.zig");
@@ -518,6 +519,7 @@ pub const App = struct {
         app.reader.touch_enabled = app.top() == .flight; // manches por toque só no voo (nos menus, toque = clique)
         app.ui.begin(dt);
         rl.beginDrawing();
+        display.restoreScale();
         const next = app.frameOf(app.top(), dt);
         if (app.top() == .flight) app.captureFrame(dt);
         if (app.settings.dev_overlay) dev_overlay.draw(app);

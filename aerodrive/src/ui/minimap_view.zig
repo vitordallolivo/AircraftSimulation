@@ -2,6 +2,7 @@
 //! o avião (triângulo na proa) e o vento. A escala vem de `world/minimap.zig`.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const v3 = @import("../math/vec3.zig");
 const field = @import("../world/field.zig");
 const mm = @import("../world/minimap.zig");
@@ -37,7 +38,7 @@ pub fn draw(f: *const theme.Fonts, r: rl.Rectangle, in: Input) void {
             return .{ .x = s[0], .y = s[1] };
         }
     };
-    rl.beginScissorMode(@intFromFloat(r.x), @intFromFloat(r.y), @intFromFloat(r.width), @intFromFloat(r.height));
+    display.beginScissor(r);
     // pista
     const a = P.v(m, .{ rw.n - rw.L / 2, rw.e, 0 });
     const c = P.v(m, .{ rw.n + rw.L / 2, rw.e, 0 });

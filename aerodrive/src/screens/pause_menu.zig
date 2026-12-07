@@ -2,6 +2,7 @@
 //! câmera (as mesmas telas do menu inicial), parar/começar a gravação, recomeçar ou sair.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const platform = @import("../sys/platform.zig");
 const theme = @import("../ui/theme.zig");
@@ -17,8 +18,8 @@ pub const PauseMenu = struct {
 
     pub fn frame(_: *PauseMenu, app: *App, _: f64) Next {
         app.screens.flight.drawFrozen(app);
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = W, .height = H }, theme.shade);
         const pw: f32 = @min(460, W - 40);
         const ph: f32 = 80 + 10 * 50 + 10;

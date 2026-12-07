@@ -5,6 +5,7 @@
 //! câmera, recomeçar.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const v3 = @import("../math/vec3.zig");
 const app_mod = @import("../app/app.zig");
 const settings = @import("../app/settings.zig");
@@ -170,8 +171,8 @@ pub const Flight = struct {
 
     fn draw(fl: *Flight, app: *App, f: *const dm_mod.Frame) void {
         const plane = &(app.plane orelse return);
-        const W = rl.getScreenWidth();
-        const H = rl.getScreenHeight();
+        const W = display.width();
+        const H = display.height();
         rl.clearBackground(theme.sky);
         rl.drawRectangleGradientV(0, 0, W, H, theme.sky, theme.sky_low);
         rl.beginMode3D(render.camera3d(fl.cams[fl.camIndex()].view()));
@@ -187,13 +188,14 @@ pub const Flight = struct {
         }
         plane.scene.draw(pose.body(f.pos_ned, f.phi, f.theta, f.psi), f.drive, payload);
         rl.endMode3D();
+        display.restoreScale();
         fl.hud(app, f);
     }
 
     fn hud(fl: *const Flight, app: *App, f: *const dm_mod.Frame) void {
         const ft = &app.fonts;
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         const dm = &app.dm.?;
         var buf: [128]u8 = undefined;
 

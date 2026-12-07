@@ -864,6 +864,7 @@ fn exportPlot(ui: *widgets.Ui, rect: rl.Rectangle, axes: Axes, series: []const S
     const clicked = ui.clicked;
     ui.mouse = .{ .x = -1e6, .y = -1e6 };
     ui.clicked = false;
+    const screen_scale = ui.clip_scale;
     ui.clip_origin = .{ .x = rect.x, .y = rect.y };
     ui.clip_scale = scale;
     rl.beginTextureMode(target);
@@ -872,8 +873,9 @@ fn exportPlot(ui: *widgets.Ui, rect: rl.Rectangle, axes: Axes, series: []const S
     drawLines(ui, rect, axes, series, state, false);
     rl.endMode2D();
     rl.endTextureMode();
+    widgets.restoreDisplayScale();
     ui.clip_origin = .{ .x = 0, .y = 0 };
-    ui.clip_scale = 1;
+    ui.clip_scale = screen_scale;
     ui.mouse = mouse;
     ui.clicked = clicked;
     ui.resumeClips(clips);

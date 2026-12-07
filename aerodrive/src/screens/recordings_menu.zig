@@ -3,6 +3,7 @@
 //! apagar o vídeo ou a gravação inteira (aperta duas vezes para confirmar).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const recorder = @import("../record/recorder.zig");
 const platform = @import("../sys/platform.zig");
@@ -37,8 +38,8 @@ pub const RecordingsMenu = struct {
     }
 
     pub fn frame(m: *RecordingsMenu, app: *App, _: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         rl.clearBackground(theme.panel);
         var buf: [1200]u8 = undefined;
         widgets.header(&app.fonts, "Voos gravados", std.fmt.bufPrintZ(&buf, "pasta: {s}", .{app.paths.recordings}) catch null);

@@ -3,6 +3,7 @@
 //! Tudo fica lembrado para este avião. "Decolar" abre o voo.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
@@ -25,7 +26,7 @@ const fpss = [_][:0]const u8{ "60", "30" };
 
 pub const FlyMenu = struct {
     pub fn frame(_: *FlyMenu, app: *App, _: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
+        const W: f32 = @floatFromInt(display.width());
         rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Voar", if (app.plane) |p| p.name else "nenhum avião aberto");
         const s = app.session();

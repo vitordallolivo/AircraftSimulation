@@ -3,6 +3,7 @@
 //! Planos (XY…) usam a mesma escala nos dois eixos.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const theme = @import("theme.zig");
 const pages = @import("../record/pages.zig");
 const datalog = @import("../record/datalog.zig");
@@ -70,7 +71,7 @@ pub fn draw(f: *const theme.Fonts, r: rl.Rectangle, page: *const pages.Page, t: 
     f.draw(page.ylabel, r.x + 8, a.y - 22, 15, theme.text);
 
     // curvas (no máximo ~2000 segmentos)
-    rl.beginScissorMode(@intFromFloat(a.x), @intFromFloat(a.y), @intFromFloat(a.width), @intFromFloat(a.height));
+    display.beginScissor(a);
     var lx = a.x + a.width;
     var k: usize = 0;
     for (page.ys) |s| {

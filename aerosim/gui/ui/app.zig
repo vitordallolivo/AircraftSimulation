@@ -168,8 +168,9 @@ pub fn run(init: std.process.Init, title: [:0]const u8, screen: anytype) !void {
 
 /// um quadro: a tela, os menus dos gráficos por cima e a dica do mouse
 fn drawFrame(ui: *widgets.Ui, screen: anytype, shot: bool) void {
-    const width: f32 = @floatFromInt(rl.getScreenWidth());
-    const height: f32 = @floatFromInt(rl.getScreenHeight());
+    // as medidas do desenho: os pixels da tela divididos pelo fator do celular (no PC, os próprios pixels)
+    const width: f32 = @as(f32, @floatFromInt(rl.getScreenWidth())) / theme.display_scale;
+    const height: f32 = @as(f32, @floatFromInt(rl.getScreenHeight())) / theme.display_scale;
     ui.beginFrame();
     if (shot) ui.wheel = 0; // o print não rola sozinho
     if (injected_click) |click| { // o clique=X,Y do print
@@ -183,6 +184,7 @@ fn drawFrame(ui: *widgets.Ui, screen: anytype, shot: bool) void {
         injected_click = null;
     }
     rl.beginDrawing();
+    widgets.restoreDisplayScale();
     // com o menu de um gráfico ou o seletor de exportar aberto, a tela não recebe o clique nem a roda
     const busy = plot.overlayActive();
     const clicked = ui.clicked;
@@ -219,6 +221,7 @@ pub fn runBrowser(title: [:0]const u8, screen: anytype) !void {
                 pending_file_length = 0;
                 if (@hasDecl(Screen, "openFile")) current.openFile(path);
             }
+            fitCanvas(&ui);
             drawFrame(&ui, current, false);
         }
     };
@@ -231,6 +234,30 @@ pub fn runBrowser(title: [:0]const u8, screen: anytype) !void {
     Loop.current = screen;
     screen.start();
     std.os.emscripten.emscripten_set_main_loop(Loop.frame, 0, 1);
+}
+
+/// o maior fator de pixels da tela por pixel da página: acima de 3 o desenho fica caro e a diferença não se vê
+const max_display_scale = 3;
+
+extern "c" fn emscripten_get_element_css_size(target: [*:0]const u8, width: *f64, height: *f64) c_int;
+
+/// no navegador, a área de desenho no tamanho físico da tela. O raylib cria o canvas com os pixels da página (412 de
+/// largura num celular de 1080), e o navegador estica a imagem 2,6 vezes: tudo sai borrado. Aqui o canvas ganha os
+/// pixels de verdade (página × `devicePixelRatio`), o desenho continua nas medidas da página, ampliado pelo fator
+/// (`theme.display_scale`), e as letras saem de fontes já no tamanho ampliado. Roda a cada quadro: girar o celular,
+/// mudar o zoom da página ou trocar de monitor muda o fator, e o raylib volta o canvas ao tamanho da página quando a
+/// janela muda de tamanho
+fn fitCanvas(ui: *widgets.Ui) void {
+    var page_width: f64 = 0;
+    var page_height: f64 = 0;
+    _ = emscripten_get_element_css_size("#canvas", &page_width, &page_height);
+    if (page_width < 1 or page_height < 1) return;
+    const ratio = std.math.clamp(std.os.emscripten.emscripten_get_device_pixel_ratio(), 1, max_display_scale);
+    const scale: f32 = @floatCast(ratio);
+    if (scale != theme.display_scale) ui.setDisplayScale(scale);
+    const width: i32 = @intFromFloat(@round(page_width * ratio));
+    const height: i32 = @intFromFloat(@round(page_height * ratio));
+    if (rl.getScreenWidth() != width or rl.getScreenHeight() != height) rl.setWindowSize(width, height);
 }
 
 var pending_file: [std.fs.max_path_bytes]u8 = undefined;

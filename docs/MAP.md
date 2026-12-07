@@ -427,7 +427,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/app/**
 
 - `aerodrive/src/app/app.zig` — O jogo inteiro: o que as telas dividem (fontes, widgets, configurações, o avião carregado, som,
-  tipos `Id:53`, `Next:55`, `Plane:64`, `Screens:83`, `App:98`
+  tipos `Id:54`, `Next:56`, `Plane:65`, `Screens:84`, `App:99`
 - `aerodrive/src/app/library.zig` — Biblioteca de aviões: os `.aero` (e os `.json` antigos) das pastas de exemplos e de "meus aviões" (os salvos pela
   tipos `Group:19`, `Entry:31`, `Library:39`
   fn `scan:54`, `fingerprint:92`, `safeFileName:130`, `entryName:151`
@@ -473,8 +473,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/input/channels.zig` — Canais de comando: o que está apertado no controle (eixos −1..1, gatilhos 0..1, botões) ->
   tipos `Source:15`, `Pad:46`, `Action:66`, `Bindings:100`, `Scheme:126`, `Curve:152`, `Raw:175`, `Commands:191`, `Profile:193`, `Inputs:224`, `State:227`
 - `aerodrive/src/input/gamepad.zig` — Leitura do controle e do teclado (raylib) → o que está apertado (`channels.Raw`) + botões de
-  tipos `Actions:24`, `Reader:34`
-  fn `toRaylib:119`, `pressedButton:141`
+  tipos `Actions:25`, `Reader:35`
+  fn `toRaylib:120`, `pressedButton:142`
 - `aerodrive/src/input/touch.zig` — Controles por toque (celular, tablet): dois manches virtuais e dois botões, desenhados sobre o
   tipos `Point:16`, `Stick:18`, `Button:23`, `ButtonArea:25`, `Layout:30`, `State:58`, `Controls:74`
   fn `layout:38`
@@ -522,30 +522,30 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/screens/**
 
 - `aerodrive/src/screens/aircraft_menu.zig` — Aeronave: escolher o arquivo (exemplos e "meus aviões" da GUI) — o modelo 3D troca na hora —,
-  tipos `AircraftMenu:24`
-  fn `compass:160`
+  tipos `AircraftMenu:25`
+  fn `compass:161`
 - `aerodrive/src/screens/camera_menu.zig` — Câmera: distância e altura da perseguição (em envergaduras), campo de visão e a câmera
-  tipos `CameraMenu:20`
+  tipos `CameraMenu:21`
 - `aerodrive/src/screens/control_menu.zig` — Controle, em duas abas:
-  tipos `ControlMenu:31`
+  tipos `ControlMenu:32`
 - `aerodrive/src/screens/flight.zig` — Voo: o drive_manager avança a física em tempo real; no manual, o controle (com as curvas do
-  tipos `Flight:40`
+  tipos `Flight:41`
 - `aerodrive/src/screens/fly_menu.zig` — Voar: onde começa (chão ou mesa), onde pousa (chão ou plataforma), quem pilota no começo
-  tipos `FlyMenu:26`
+  tipos `FlyMenu:27`
 - `aerodrive/src/screens/main_menu.zig` — Menu inicial: logo da Albatroz, "AeroDrive", o avião escolhido e os itens; à direita a aeronave
-  tipos `MainMenu:25`
+  tipos `MainMenu:26`
 - `aerodrive/src/screens/options_menu.zig` — Opções (do menu inicial): Controle, Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
-  tipos `OptionsMenu:12`
+  tipos `OptionsMenu:13`
 - `aerodrive/src/screens/pause_menu.zig` — Pausa (Start / Esc no voo): o voo congelado por trás e o menu — continuar, ajustar controle e
-  tipos `PauseMenu:13`
+  tipos `PauseMenu:14`
 - `aerodrive/src/screens/recording_view.zig` — Dados de um voo gravado: a lista de gráficos disponíveis à esquerda (as grandezas da aba Missão)
-  tipos `RecordingView:15`
+  tipos `RecordingView:16`
 - `aerodrive/src/screens/recordings_menu.zig` — Voos gravados: as gravações (mais novas primeiro); escolhida uma: assistir o vídeo aqui dentro
-  tipos `RecordingsMenu:15`
+  tipos `RecordingsMenu:16`
 - `aerodrive/src/screens/sound_menu.zig` — Som: volume geral e o teste — o acelerador de teste (ou o gatilho / W e S) muda a altura e o
-  tipos `SoundMenu:12`
+  tipos `SoundMenu:13`
 - `aerodrive/src/screens/video_view.zig` — Assistir o vídeo de um voo gravado dentro do jogo. A / Espaço: pausa e continua · ← →: volta e
-  tipos `VideoView:13`
+  tipos `VideoView:14`
 
 **aerodrive/src/sim/**
 
@@ -566,8 +566,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/sys/**
 
 - `aerodrive/src/sys/browser.zig` — A ponte com a página no navegador (só no alvo web). As funções `extern` estão em JS, em
-  tipos `Size:65`, `TriggerSide:88`, `ImportedFile:121`
-  fn `fileSize:32`, `fileRead:38`, `fileWrite:43`, `folderList:48`, `pathRemove:60`, `viewportSize:69`, `openFilePicker:74`, `download:79`, `touchSeen:84`, `gamepadTrigger:91`, `videoStart:99`, `videoStop:104`, `leave:109`, `setFrameRate:114`, `takeImport:141`, `queueImport:148`
+  tipos `Size:65`, `TriggerSide:100`, `ImportedFile:133`
+  fn `fileSize:32`, `fileRead:38`, `fileWrite:43`, `folderList:48`, `pathRemove:60`, `viewportSize:69`, `screenPixels:77`, `openFilePicker:86`, `download:91`, `touchSeen:96`, `gamepadTrigger:103`, `videoStart:111`, `videoStop:116`, `leave:121`, `setFrameRate:126`, `takeImport:153`, `queueImport:160`
 - `aerodrive/src/sys/browser_io.zig` — O `std.Io` do navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o
 - `aerodrive/src/sys/keep_awake.zig` — Não deixa a tela escurecer nem apagar com o jogo aberto. Jogar só com o controle não conta como
   tipos `KeepAwake:20`
@@ -579,27 +579,29 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/ui/**
 
 - `aerodrive/src/ui/dev_overlay.zig` — Painel de desenvolvedor (F3, como no Minecraft): quadros por segundo, tempo do quadro, memória
-  fn `draw:8`
+  fn `draw:9`
+- `aerodrive/src/ui/display.zig` — As medidas da tela em que o jogo desenha. No PC são os pixels da janela. No navegador o canvas
+  fn `width:14`, `height:19`, `setScale:29`, `restoreScale:36`, `beginScissor:42`, `touchPosition:53`
 - `aerodrive/src/ui/glyphs.zig` — Símbolos dos botões nas dicas da tela: com controle ligado, o botão do Xbox (símbolo branco
   tipos `Btn:13`, `Hint:19`
   fn `fromPad:15`, `padShown:28`, `button:33`, `key:91`, `hints:102`, `hintsWidth:116`
 - `aerodrive/src/ui/minimap_view.zig` — Desenha o minimapa (plano XY, norte para cima): pista, percurso planejado, rastro, carga solta,
-  tipos `Input:10`
-  fn `draw:20`
+  tipos `Input:11`
+  fn `draw:21`
 - `aerodrive/src/ui/plot.zig` — Gráfico de linhas (raylib) para os voos gravados: eixos com marcas redondas, grade fraca,
-  fn `draw:17`
+  fn `draw:18`
 - `aerodrive/src/ui/preview.zig` — Janela 3D dentro de um menu (a aeronave girando, o zoom numa superfície, a vista da câmera de
-  tipos `Preview:12`
+  tipos `Preview:13`
 - `aerodrive/src/ui/showcase.zig` — A aeronave em exposição num retângulo do menu: gira devagar sozinha, arrastar gira, a roda
   tipos `Showcase:14`
 - `aerodrive/src/ui/theme.zig` — Aparência das telas (mesma linguagem da GUI: fundo claro, azul nos títulos, pouco texto), a
-  tipos `Fonts:38`
-  fn `commandBar:71`
+  tipos `Fonts:39`
+  fn `commandBar:74`
 - `aerodrive/src/ui/touch_view.zig` — Desenha os controles por toque (`input/touch.zig`) sobre o voo: os dois manches com a bolinha
-  fn `draw:14`
+  fn `draw:15`
 - `aerodrive/src/ui/widgets.zig` — Widgets dos menus (modo imediato): cada quadro a tela chama `begin`, os widgets na ordem em que
-  tipos `Nav:32`, `Ui:41`, `Row:280`, `ScrollList:283`, `Column:340`
-  fn `touchMode:19`, `header:358`, `footer:364`
+  tipos `Nav:33`, `Ui:42`, `Row:281`, `ScrollList:284`, `Column:341`
+  fn `touchMode:20`, `header:359`, `footer:365`
 
 **aerodrive/src/util/**
 
@@ -651,7 +653,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `aerosim/gui/ui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
   tipos `Args:17`, `Click:33`
-  fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
+  fn `parseArgs:40`, `run:100`, `runBrowser:213`, `openFromPage:268`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:23`, `Preview:26`, `Editor:42`
   fn `matches:1193`
@@ -683,7 +685,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
 - `aerosim/gui/ui/plot.zig` — Gráfico de linhas dentro de um cartão: eixos com marcas redondas, grade fraca, as curvas na paleta do tema
   tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:405`, `DataExport:413`
-  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:472`, `clearPick:478`, `overlayActive:626`, `overlay:631`, `drawMarker:985`, `cloud:1039`, `ramp:1058`, `colorBar:1074`, `drawFrame:1094`
+  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:472`, `clearPick:478`, `overlayActive:626`, `overlay:631`, `drawMarker:987`, `cloud:1041`, `ramp:1060`, `colorBar:1076`, `drawFrame:1096`
 - `aerosim/gui/ui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
 - `aerosim/gui/ui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
@@ -702,8 +704,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/ui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `aerosim/gui/ui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:46`, `Fonts:248`, `Program:298`, `Logo:301`
-  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `spacing:281`, `text:286`, `textWidth:292`
+  tipos `Palette:19`, `Mode:46`, `Fonts:257`, `Program:307`, `Logo:310`
+  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `exact:204`, `spacing:290`, `text:295`, `textWidth:301`
 - `aerosim/gui/ui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
   fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
 - `aerosim/gui/ui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico
@@ -712,10 +714,10 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `pressed:50`
 - `aerosim/gui/ui/view3d.zig` — Vista 3D dentro de um cartão, com as mesmas ideias da vista do aerosim em Python (`aerosim/gui/widgets/view3d.py`
   tipos `Kind:17`, `View:100`
-  fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:238`, `shaded:262`, `triangle:270`, `gradientTriangle:280`, `litTriangle:292`, `quad:298`, `segment:315`, `arrow:320`, `floor:332`, `bodyAxes:344`
+  fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:65`, `Splitter:343`, `HeightGrip:376`, `Status:726`
-  fn `paragraph:240`, `paragraphHeight:245`, `fitted:318`, `caretToEnd:331`, `replaceOnType:423`, `helpMark:448`, `checkBox:457`, `disclosure:473`, `glow:517`, `rounded:527`, `roundedLines:532`, `header:538`, `programName:561`, `clock:578`, `shimmer:584`, `switchMark:618`, `modeButton:626`, `tabBar:638`, `primaryButton:680`, `progressBar:691`, `card:702`, `labeledCard:710`, `statusColor:716`, `tableRow:729`, `format:736`, `qrCode:745`
+  tipos `Ui:65`, `Splitter:359`, `HeightGrip:392`, `Status:743`
+  fn `restoreDisplayScale:242`, `paragraph:256`, `paragraphHeight:261`, `fitted:334`, `caretToEnd:347`, `replaceOnType:439`, `helpMark:464`, `checkBox:473`, `disclosure:489`, `glow:534`, `rounded:544`, `roundedLines:549`, `header:555`, `programName:578`, `clock:595`, `shimmer:601`, `switchMark:635`, `modeButton:643`, `tabBar:655`, `primaryButton:697`, `progressBar:708`, `card:719`, `labeledCard:727`, `statusColor:733`, `tableRow:746`, `format:753`, `qrCode:762`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)

@@ -7,6 +7,7 @@
 //!             o botão novo. Botão já usado troca de lugar com o antigo (nunca dois iguais).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const features = @import("../model/features.zig");
 const ch = @import("../input/channels.zig");
@@ -54,7 +55,7 @@ pub const ControlMenu = struct {
     pub fn frame(m: *ControlMenu, app: *App, dt: f64) Next {
         rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Controle", "de onde vem cada comando, a curva de cada um e os botões do voo");
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
+        const W: f32 = @floatFromInt(display.width());
         const lw = @min(540, W * 0.4);
         var col: widgets.Column = .{ .x = 40, .y = 108, .w = lw, .gap = 6 };
         if (m.capturing == null) {
@@ -66,8 +67,8 @@ pub const ControlMenu = struct {
     }
 
     fn commands(m: *ControlMenu, app: *App, dt: f64, col: *widgets.Column) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         const p = app.profile();
         var sc: usize = @intFromEnum(p.scheme);
         if (app.ui.choice(col.next(42), "Esquema", &sc, &schemes)) p.applyScheme(@enumFromInt(sc));
@@ -172,8 +173,8 @@ pub const ControlMenu = struct {
     }
 
     fn buttons(m: *ControlMenu, app: *App, dt: f64, col: *widgets.Column) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         const b = &app.profile().buttons;
         if (m.capturing) |a| { // esperando o botão novo: só ele (ou Esc) conta
             m.capture_t += dt;

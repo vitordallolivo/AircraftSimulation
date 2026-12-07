@@ -635,7 +635,7 @@ pub const Screen = struct {
         x_range = padded(x_range, 0.05);
         y_range = padded(y_range, 0.06);
         const frame = plot.drawFrame(ui, area, .{ .title = "", .x_label = x_label, .y_label = y_label }, x_range, y_range, 0, false);
-        rl.beginScissorMode(@intFromFloat(frame.area.x), @intFromFloat(frame.area.y), @intFromFloat(frame.area.width), @intFromFloat(frame.area.height));
+        ui.pushClip(frame.area); // o recorte da Ui conta o fator da tela do celular
         if (ee_lines) for ([_]f64{ 0.5, 1.0, 1.5, 2.0, 3.0 }) |ee| {
             const end = frame.toScreen(x_range.high, ee * x_range.high);
             rl.drawLineEx(frame.toScreen(0, 0), end, 1, theme.colors.grid);
@@ -670,7 +670,7 @@ pub const Screen = struct {
             var text: [16:0]u8 = undefined;
             theme.text(ui.fonts.mono, widgets.format(&text, "nº {d}", .{i + 1}), at.x + 12, at.y - 6, 12, color);
         };
-        rl.endScissorMode();
+        ui.popClip();
         if (nearest) |i| if (ui.hovering(frame.area)) {
             var tip: [96:0]u8 = undefined;
             const text = widgets.format(&tip, "nº {d} · nota {d:.2} · MTOW {d:.3} kg", .{ i + 1, run.nota[i], run.mtow[i] });

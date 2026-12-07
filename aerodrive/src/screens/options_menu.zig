@@ -2,6 +2,7 @@
 //! painel de desempenho). Na pausa do voo os mesmos itens aparecem direto.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
@@ -11,7 +12,7 @@ const Next = app_mod.Next;
 
 pub const OptionsMenu = struct {
     pub fn frame(_: *OptionsMenu, app: *App, _: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
+        const W: f32 = @floatFromInt(display.width());
         rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Opções", null);
         var col: widgets.Column = .{ .x = 28, .y = 100, .w = @min(560, W - 56), .gap = 4 };

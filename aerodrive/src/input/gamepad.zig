@@ -16,6 +16,7 @@
 //! (só durante o voo: `touch_enabled`, que o App liga).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const ch = @import("channels.zig");
 const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
@@ -53,10 +54,10 @@ pub const Reader = struct {
         var fingers: [8]touch.Point = undefined;
         const count: usize = @intCast(std.math.clamp(rl.getTouchPointCount(), 0, fingers.len));
         for (fingers[0..count], 0..) |*finger, i| {
-            const position = rl.getTouchPosition(@intCast(i));
+            const position = display.touchPosition(@intCast(i));
             finger.* = .{ .x = position.x, .y = position.y };
         }
-        const area = touch.layout(@floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()));
+        const area = touch.layout(@floatFromInt(display.width()), @floatFromInt(display.height()));
         r.touch_state = r.touch_controls.update(area, fingers[0..count]);
         out.key_elev = r.touch_state.elevator;
         out.key_ail = r.touch_state.aileron;

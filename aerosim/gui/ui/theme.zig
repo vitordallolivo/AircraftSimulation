@@ -181,7 +181,12 @@ const Source = union(enum) { path: [:0]const u8, memory: []const u8 };
 var sources: [8]struct { texture: u32, source: Source } = undefined;
 var source_count: usize = 0;
 
-/// as cópias em cada tamanho já pedido
+/// quantos pixels da tela há em cada pixel do desenho. No PC é 1. No navegador é o `devicePixelRatio` da página (2 a 3
+/// num celular): a área de desenho tem o tamanho físico da tela, o desenho continua nas medidas da página, ampliado
+/// por este fator (`app.zig`), e as letras saem de uma cópia da fonte já nesse tamanho maior (`exact`)
+pub var display_scale: f32 = 1;
+
+/// as cópias em cada tamanho já pedido (em pixels da tela)
 var sized: [96]struct { texture: u32, pixels: i32, font: rl.Font } = undefined;
 var sized_count: usize = 0;
 
@@ -191,12 +196,14 @@ fn remember(font: rl.Font, source: Source) void {
     source_count += 1;
 }
 
-/// a fonte desenhada no tamanho exato `pixels`, um pixel da textura para um da tela. Reduzir uma textura grande (48
+/// a fonte desenhada no tamanho exato `size`, um pixel da textura para um da tela. Reduzir uma textura grande (48
 /// ou 28 px para 12 a 16) apaga os traços finos e deixa as letras borradas ou comprimidas; o desenho no tamanho certo
 /// sai como o sistema desenha. A cópia é feita na primeira vez e guardada; sem a origem (fonte padrão, navegador)
-/// ou com a lista cheia, fica a fonte original
-fn exact(font: rl.Font, pixels: i32) rl.Font {
-    if (pixels < 6 or pixels > 96) return font;
+/// ou com a lista cheia, fica a fonte original. Com `display_scale` maior que 1, a cópia tem `pixels` vezes o fator:
+/// desenhada no tamanho `pixels` e ampliada pelo fator, sai de novo um pixel da textura para um da tela
+pub fn exact(font: rl.Font, size: i32) rl.Font {
+    const pixels: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size)) * display_scale));
+    if (size < 6 or size > 96) return font;
     for (sized[0..sized_count]) |entry| {
         if (entry.texture == font.texture.id and entry.pixels == pixels) return entry.font;
     }
@@ -209,7 +216,9 @@ fn exact(font: rl.Font, pixels: i32) rl.Font {
         .path => |path| rl.loadFontEx(path, pixels, &cps),
         .memory => |bytes| rl.loadFontFromMemory(".ttf", bytes, pixels, &cps),
     } catch return font;
-    rl.setTextureFilter(copy.texture, .point);
+    // no fator 1 cada pixel da textura cai num da tela; com um fator quebrado (2,625) o texto começa no meio de um
+    // pixel, e o filtro bilinear evita letras com traços de larguras diferentes
+    rl.setTextureFilter(copy.texture, if (display_scale == 1) .point else .bilinear);
     sized[sized_count] = .{ .texture = font.texture.id, .pixels = pixels, .font = copy };
     sized_count += 1;
     return copy;

@@ -115,6 +115,15 @@ pub const Ui = struct {
         ui.setMode(std.meta.stringToEnum(theme.Mode, saved) orelse return, false);
     }
 
+    /// troca o fator de pixels da tela por pixel do desenho (`theme.display_scale`, o `devicePixelRatio` no
+    /// navegador): o mouse e os recortes passam a contar nas medidas do desenho e o raygui pega a fonte no tamanho novo
+    pub fn setDisplayScale(ui: *Ui, scale: f32) void {
+        theme.display_scale = scale;
+        ui.clip_scale = scale;
+        rl.setMouseScale(1 / scale, 1 / scale);
+        styleRaygui(ui.fonts.mono);
+    }
+
     /// libera fontes e logo
     pub fn deinit(ui: *Ui) void {
         ui.logo.deinit();
@@ -126,8 +135,8 @@ pub const Ui = struct {
         quick_clicks.update();
         const mouse = rl.getMousePosition();
         const finger: ?pointer_mod.Point = if (system.in_browser and rl.getTouchPointCount() > 0) point: {
-            const touched = rl.getTouchPosition(0);
-            break :point .{ .x = touched.x, .y = touched.y };
+            const touched = rl.getTouchPosition(0); // em pixels da tela; o mouse já vem nas medidas do desenho
+            break :point .{ .x = touched.x / theme.display_scale, .y = touched.y / theme.display_scale };
         } else null;
         const now = ui.pointer.update(.{ .mouse = .{ .x = mouse.x, .y = mouse.y }, .mouse_pressed = rl.isMouseButtonPressed(.left), .mouse_down = rl.isMouseButtonDown(.left), .finger = finger });
         ui.mouse = .{ .x = now.at.x, .y = now.at.y };
@@ -227,6 +236,13 @@ pub const Ui = struct {
         return true;
     }
 };
+
+/// volta a ampliar o desenho pelo `theme.display_scale`. O raylib zera a matriz do desenho no fim de uma textura
+/// (`endTextureMode`) e de uma câmera (`endMode2D`, `endMode3D`); quem desenha numa textura chama isto logo depois
+pub fn restoreDisplayScale() void {
+    if (theme.display_scale == 1) return;
+    rl.gl.rlScalef(theme.display_scale, theme.display_scale, 1);
+}
 
 fn intersection(a: rl.Rectangle, b: rl.Rectangle) rl.Rectangle {
     const left = @max(a.x, b.x);
@@ -487,7 +503,8 @@ fn rgba(color: rl.Color) i32 {
 
 /// o raygui (caixas de texto, listas, marcadores) no visual do tema
 fn styleRaygui(font: rl.Font) void {
-    rg.setFont(font);
+    // a cópia da fonte no tamanho do texto do raygui (já ampliado pelo `display_scale`); no fator 1, a fonte de sempre
+    rg.setFont(if (theme.display_scale == 1) font else theme.exact(font, 15));
     rg.setStyle(.default, .text_size, 15);
     rg.setStyle(.default, .text_spacing, 1);
     rg.setStyle(.default, .background_color, rgba(theme.colors.field));

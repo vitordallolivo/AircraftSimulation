@@ -132,8 +132,9 @@ pub const View = struct {
     /// começa a desenhar o 3D na textura do tamanho de `rect`, com a câmera olhando para `center` a uma distância
     /// que mostra uma cena de tamanho `size` (m); devolve falso se o retângulo é pequeno demais
     pub fn begin(view: *View, rect: rl.Rectangle, center: Body, size: f64) bool {
-        const width: i32 = @intFromFloat(@max(rect.width, 0));
-        const height: i32 = @intFromFloat(@max(rect.height, 0));
+        // a textura tem os pixels da tela (no celular, `display_scale` vezes o retângulo), para o 3D não sair borrado
+        const width: i32 = @intFromFloat(@max(rect.width * theme.display_scale, 0));
+        const height: i32 = @intFromFloat(@max(rect.height * theme.display_scale, 0));
         if (width < 8 or height < 8) return false;
         if (view.texture) |texture| {
             if (texture.texture.width != width or texture.texture.height != height) view.deinit();
@@ -165,6 +166,7 @@ pub const View = struct {
         _ = view;
         rl.endMode3D();
         rl.endTextureMode();
+        widgets.restoreDisplayScale();
     }
 
     /// guarda um texto preso a um ponto do 3D (escrito por cima em `blit`)
@@ -183,14 +185,14 @@ pub const View = struct {
         const ahead = (world.x - eye.x) * (look.x - eye.x) + (world.y - eye.y) * (look.y - eye.y) + (world.z - eye.z) * (look.z - eye.z);
         if (!view.orthographic and ahead <= 0) return null;
         const at = rl.getWorldToScreenEx(world, view.camera, target.texture.width, target.texture.height);
-        return .{ .x = rect.x + at.x, .y = rect.y + at.y };
+        return .{ .x = rect.x + at.x / theme.display_scale, .y = rect.y + at.y / theme.display_scale };
     }
 
     /// o raio do olho pelo ponto `point` da tela (a imagem colada em `rect`), nos eixos do corpo: a origem e a direção
     /// (unitária). Serve para saber qual peça está embaixo do mouse
     pub fn ray(view: *const View, point: rl.Vector2, rect: rl.Rectangle) ?[2]Body {
         const target = view.texture orelse return null;
-        const world = rl.getScreenToWorldRayEx(.{ .x = point.x - rect.x, .y = point.y - rect.y }, view.camera, target.texture.width, target.texture.height);
+        const world = rl.getScreenToWorldRayEx(.{ .x = (point.x - rect.x) * theme.display_scale, .y = (point.y - rect.y) * theme.display_scale }, view.camera, target.texture.width, target.texture.height);
         return .{ toBody(world.position), toBody(world.direction) };
     }
 
@@ -223,13 +225,20 @@ pub const View = struct {
     pub fn blit(view: *const View, ui: *widgets.Ui, rect: rl.Rectangle) void {
         const target = view.texture orelse return;
         const texture = target.texture;
-        rl.drawTextureRec(texture, .{ .x = 0, .y = 0, .width = @floatFromInt(texture.width), .height = @floatFromInt(-texture.height) }, .{ .x = rect.x, .y = rect.y }, .white);
+        const source: rl.Rectangle = .{ .x = 0, .y = 0, .width = @floatFromInt(texture.width), .height = @floatFromInt(-texture.height) };
+        if (theme.display_scale == 1) {
+            rl.drawTextureRec(texture, source, .{ .x = rect.x, .y = rect.y }, .white);
+        } else {
+            const scale = theme.display_scale;
+            const shown: rl.Rectangle = .{ .x = rect.x, .y = rect.y, .width = source.width / scale, .height = -source.height / scale };
+            rl.drawTexturePro(texture, source, shown, .{ .x = 0, .y = 0 }, 0, .white);
+        }
         // os textos ficam dentro da vista: um ponto fora dela não escreve por cima do que está ao lado
         ui.pushClip(rect);
         defer ui.popClip();
         for (view.labels[0..view.label_count]) |item| {
             const at = rl.getWorldToScreenEx(item.position, view.camera, texture.width, texture.height);
-            theme.text(ui.fonts.regular, item.text, rect.x + at.x, rect.y + at.y - 7, 13, item.color);
+            theme.text(ui.fonts.regular, item.text, rect.x + at.x / theme.display_scale, rect.y + at.y / theme.display_scale - 7, 13, item.color);
         }
     }
 };

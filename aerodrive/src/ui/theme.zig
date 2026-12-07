@@ -2,6 +2,7 @@
 //! fonte com acentos (procura uma do sistema; sem nenhuma, usa a do raylib) e os widgets simples.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const platform = @import("../sys/platform.zig");
 
 pub const bg: rl.Color = .{ .r = 245, .g = 246, .b = 250, .a = 255 }; // fundo do 3D (o da GUI)
@@ -46,7 +47,9 @@ pub const Fonts = struct {
         @memcpy(cps[224..], &extra);
         for (candidates) |p| {
             if (rl.fileExists(p)) {
-                const f = rl.loadFontEx(p, 40, &cps) catch continue;
+                // no celular as letras são ampliadas pelo fator da tela: o atlas já nasce maior
+                const atlas: i32 = @intFromFloat(@round(40 * @max(1, display.scale)));
+                const f = rl.loadFontEx(p, atlas, &cps) catch continue;
                 rl.setTextureFilter(f.texture, .bilinear);
                 return .{ .body = f, .owned = true };
             }

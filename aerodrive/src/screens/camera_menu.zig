@@ -2,6 +2,7 @@
 //! inicial; a prévia mostra o avião voando sobre a pista exatamente como vai ficar.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const settings = @import("../app/settings.zig");
 const cam = @import("../camera/camera.zig");
@@ -27,8 +28,8 @@ pub const CameraMenu = struct {
     }
 
     pub fn frame(m: *CameraMenu, app: *App, dt: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         m.t += dt;
         rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Câmera", "perseguição: atrás e acima do avião, seguindo a proa");

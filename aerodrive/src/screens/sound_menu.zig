@@ -2,6 +2,7 @@
 //! volume da hélice, e a velocidade de teste muda o som do vento, igual ao voo.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
@@ -15,7 +16,7 @@ pub const SoundMenu = struct {
     test_wind: f64 = 15, // m/s
 
     pub fn frame(m: *SoundMenu, app: *App, dt: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
+        const W: f32 = @floatFromInt(display.width());
         rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Som", "o som da hélice sobe e fica mais alto com o motor");
         var col: widgets.Column = .{ .x = 40, .y = 120, .w = @min(620, W - 80), .gap = 8 };

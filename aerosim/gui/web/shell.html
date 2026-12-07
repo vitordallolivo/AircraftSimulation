@@ -16,7 +16,9 @@
 <style>
   html, body { margin: 0; height: 100%; background: #e9ebef; overflow: hidden; }
   /* touch-action: o dedo vai para a tela (rolar, puxar a folha), não para o navegador (zoom, rolar a página) */
-  canvas { display: block; position: fixed; inset: 0; outline: none; touch-action: none; }
+  /* o canvas ocupa a página; os pixels dele são os da tela (página × devicePixelRatio, em ui/app.zig), por isso o
+     tamanho na página vem daqui e não do tamanho do canvas */
+  canvas { display: block; position: fixed; inset: 0; width: 100% !important; height: 100% !important; outline: none; touch-action: none; }
   #bar {
     position: fixed; top: 4px; right: 8px; z-index: 2; display: flex; gap: 6px;
     font: 12px/1.4 ui-monospace, "DejaVu Sans Mono", Consolas, monospace;

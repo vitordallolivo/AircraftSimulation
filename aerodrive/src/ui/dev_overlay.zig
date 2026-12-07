@@ -2,6 +2,7 @@
 //! e CPU do processo, tela, controle e, no voo, o tempo simulado e a posição.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const app_mod = @import("../app/app.zig");
 const theme = @import("theme.zig");
 
@@ -21,7 +22,7 @@ pub fn draw(app: *app_mod.App) void {
     add(&lines, &bufs, &n, "AeroDrive · {d} fps · quadro {d:.1} ms", .{ rl.getFPS(), 1000 * rl.getFrameTime() });
     if (s.ram_bytes) |b| add(&lines, &bufs, &n, "RAM {d:.1} MB", .{@as(f64, @floatFromInt(b)) / (1024 * 1024)}) else add(&lines, &bufs, &n, "RAM —", .{});
     if (s.cpu_percent) |c| add(&lines, &bufs, &n, "CPU {d:.0} % (de um núcleo)", .{c}) else add(&lines, &bufs, &n, "CPU —", .{});
-    add(&lines, &bufs, &n, "tela {d}×{d} · alvo {d} fps", .{ rl.getScreenWidth(), rl.getScreenHeight(), app.settings.fps });
+    add(&lines, &bufs, &n, "tela {d}×{d} · alvo {d} fps", .{ display.width(), display.height(), app.settings.fps });
     if (rl.isGamepadAvailable(0)) add(&lines, &bufs, &n, "controle: {s}", .{rl.getGamepadName(0)}) else add(&lines, &bufs, &n, "controle: nenhum (teclado)", .{});
     add(&lines, &bufs, &n, "som: {s}", .{if (app.audio.available()) "ok" else "sem saída"});
     if (app.dm) |dm| {
@@ -31,7 +32,7 @@ pub fn draw(app: *app_mod.App) void {
     }
     var w: f32 = 0;
     for (lines[0..n]) |l| w = @max(w, f.width(l, 15));
-    const x: f32 = @as(f32, @floatFromInt(rl.getScreenWidth())) / 2 - w / 2 - 10;
+    const x: f32 = @as(f32, @floatFromInt(display.width())) / 2 - w / 2 - 10;
     rl.drawRectangleRounded(.{ .x = x, .y = 8, .width = w + 20, .height = @as(f32, @floatFromInt(n)) * 19 + 12 }, 0.1, 6, .{ .r = 0, .g = 0, .b = 0, .a = 170 });
     for (lines[0..n], 0..) |l, i| f.draw(l, x + 10, 14 + @as(f32, @floatFromInt(i)) * 19, 15, .{ .r = 230, .g = 240, .b = 230, .a = 255 });
 }

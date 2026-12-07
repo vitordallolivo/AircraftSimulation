@@ -70,6 +70,18 @@ pub fn viewportSize() Size {
     return .{ .width = @max(320, aerodrive_viewport_width()), .height = @max(240, aerodrive_viewport_height()) };
 }
 
+extern fn emscripten_get_element_css_size(target: [*:0]const u8, width: *f64, height: *f64) c_int;
+
+/// quantos pixels de verdade a tela tem embaixo do canvas (o tamanho dele na página ×
+/// `devicePixelRatio`); zero antes de a página mostrar o canvas
+pub fn screenPixels() struct { width: f64, height: f64 } {
+    var page_width: f64 = 0;
+    var page_height: f64 = 0;
+    _ = emscripten_get_element_css_size("#canvas", &page_width, &page_height);
+    const ratio = std.os.emscripten.emscripten_get_device_pixel_ratio();
+    return .{ .width = page_width * ratio, .height = page_height * ratio };
+}
+
 /// abre o seletor de arquivo (.json) da página; o arquivo escolhido chega por `takeImport`
 pub fn openFilePicker() void {
     aerodrive_open_file_picker();

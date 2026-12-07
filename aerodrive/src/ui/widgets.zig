@@ -7,6 +7,7 @@
 //! lugar a um botão "← voltar" (as teclas não existem no celular).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const theme = @import("theme.zig");
 const glyphs = @import("glyphs.zig");
 const platform = @import("../sys/platform.zig");
@@ -22,7 +23,7 @@ pub fn touchMode() bool {
 
 /// onde fica o botão "← voltar" do rodapé (com toque)
 fn backButtonRect() Rect {
-    const H: f32 = @floatFromInt(rl.getScreenHeight());
+    const H: f32 = @floatFromInt(display.height());
     return .{ .x = 16, .y = H - 60, .width = 170, .height = 48 };
 }
 pub const Hint = glyphs.Hint;
@@ -374,7 +375,7 @@ pub fn footer(f: *const theme.Fonts, items: []const Hint) void {
         }
         return;
     }
-    const H: f32 = @floatFromInt(rl.getScreenHeight());
+    const H: f32 = @floatFromInt(display.height());
     _ = glyphs.hints(f, 40, H - 38, items, theme.muted);
 }
 
