@@ -111,6 +111,11 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
         if (std.mem.eql(u8, action, "fluxo")) screen.panel.openFlowEditor(); // o editor do fluxo da otimização
         if (std.mem.startsWith(u8, action, "fluxo_bloco=")) screen.panel.flow_editor.editor.selected = std.fmt.parseInt(u32, action[12..], 10) catch null;
+        if (std.mem.startsWith(u8, action, "fluxo_rolar=")) { // o quadro da direita do fluxo rolado (o bloco de fluxo_bloco)
+            screen.panel.flow_editor.editor.inspector_node = screen.panel.flow_editor.editor.selected;
+            screen.panel.flow_editor.editor.inspector_area.offset = std.fmt.parseFloat(f32, action[12..]) catch 0;
+            screen.panel.flow_editor.editor.inspector_area.content_height = 1e5; // o quadro ainda não foi desenhado
+        }
         if (std.mem.startsWith(u8, action, "bloco=")) screen.panel.score_editor.editor.selected = std.fmt.parseInt(u32, action[6..], 10) catch null;
         if (std.mem.startsWith(u8, action, "blocos=")) screen.panel.score_editor.open(action[7..], if (screen.panel.project_data) |project| project.root else null);
         if (std.mem.startsWith(u8, action, "formula=")) screen.panel.score_editor.editor.openFormulaOf(std.fmt.parseInt(u32, action[8..], 10) catch 0);
