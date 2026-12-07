@@ -38,6 +38,8 @@ pub const Transport = struct {
     pub const VTable = struct {
         send: *const fn (context: *anyopaque, connection: u16, bytes: []const u8) SendError!void,
         close: *const fn (context: *anyopaque, connection: u16) void,
+        /// quem está do outro lado (o IP, na rede): as senhas erradas contam por ele. Nulo: cada conexão conta sozinha
+        peer: ?*const fn (context: *anyopaque, connection: u16) u64 = null,
     };
 
     /// manda um pacote inteiro
@@ -48,6 +50,55 @@ pub const Transport = struct {
     /// fecha uma conexão (a sala recusou ou saiu)
     pub fn close(transport: Transport, connection: u16) void {
         transport.vtable.close(transport.context, connection);
+    }
+
+    /// quem está do outro lado da conexão (o mesmo número para as conexões do mesmo computador)
+    pub fn peer(transport: Transport, connection: u16) u64 {
+        const peer_of = transport.vtable.peer orelse return (1 << 63) | @as(u64, connection);
+        return peer_of(transport.context, connection);
+    }
+};
+
+/// (mestre) as senhas erradas por computador: a cada erro, ele espera o dobro (1 s, 2 s, 4 s...) antes de poder
+/// tentar de novo, e depois de `max_failures` erros fica bloqueado até a sala fechar. Assim, adivinhar a senha deixa
+/// de ser questão de minutos
+pub const PasswordGuard = struct {
+    /// erros até o bloqueio
+    pub const max_failures = 10;
+    const capacity = 64;
+    const Entry = struct { peer: u64 = 0, failures: u8 = 0, until_ms: i64 = 0 };
+
+    entries: [capacity]Entry = @splat(.{}),
+    count: usize = 0,
+
+    /// verdadeiro se `peer` ainda não pode tentar
+    pub fn blocked(guard: *const PasswordGuard, peer: u64, now_ms: i64) bool {
+        const entry = guard.entries[guard.indexOf(peer) orelse return false];
+        return entry.failures >= max_failures or now_ms < entry.until_ms;
+    }
+
+    /// conta um erro de `peer`
+    pub fn fail(guard: *PasswordGuard, peer: u64, now_ms: i64) void {
+        const entry = if (guard.indexOf(peer)) |found| &guard.entries[found] else blk: {
+            // cheia: o mais antigo dá a vaga (o bloqueio de quem errou muito continua no `until_ms` dos outros)
+            const index = if (guard.count < capacity) guard.count else oldest: {
+                var chosen: usize = 0;
+                for (guard.entries, 0..) |entry, index| if (entry.until_ms < guard.entries[chosen].until_ms) {
+                    chosen = index;
+                };
+                break :oldest chosen;
+            };
+            if (guard.count < capacity) guard.count += 1;
+            guard.entries[index] = .{ .peer = peer };
+            break :blk &guard.entries[index];
+        };
+        entry.failures +|= 1;
+        entry.until_ms = now_ms + (@as(i64, 1000) << @intCast(@min(entry.failures - 1, 12)));
+    }
+
+    fn indexOf(guard: *const PasswordGuard, peer: u64) ?usize {
+        for (guard.entries[0..guard.count], 0..) |entry, index| if (entry.peer == peer) return index;
+        return null;
     }
 };
 
@@ -64,6 +115,8 @@ pub const RefuseReason = enum(u8) {
     full = 3,
     /// o mestre recusou
     host = 4,
+    /// muitas senhas erradas deste computador: espere (ou, depois de muitas, até a sala fechar)
+    blocked = 5,
 };
 
 /// o que a sala avisa ao programa
@@ -158,6 +211,10 @@ pub const Room = struct {
     password_hash: [32]u8,
     /// (mestre) de onde saem os desafios da senha
     csprng: std.Random.DefaultCsprng = undefined,
+    /// (mestre) as senhas erradas por computador
+    guard: PasswordGuard = .{},
+    /// (mestre) o relógio em milissegundos, que o canal atualiza a cada `poll` (a sala não lê relógio)
+    now_ms: i64 = 0,
     transport: Transport,
     border: Border,
 
@@ -516,6 +573,7 @@ pub const Room = struct {
         const sources = try reader.raw(32);
         if (member_id >= max_members) return room.refuseConnection(connection, .full);
         if (room.members[member_id].state != .free) return error.WrongRole;
+        if (room.guard.blocked(room.transport.peer(connection), room.now_ms)) return room.refuseConnection(connection, .blocked);
         if (!std.mem.eql(u8, sources, &room.sources)) {
             room.last_refusal = .{ .reason = .version, .name = name, .version = version };
             @memcpy(&room.last_refusal.sources, sources);
@@ -539,6 +597,7 @@ pub const Room = struct {
         const expected = proofHash(room.password_hash, member.nonce);
         if (!std.crypto.timing_safe.eql([32]u8, proof[0..32].*, expected)) {
             member.* = .{};
+            room.guard.fail(room.transport.peer(connection), room.now_ms);
             return room.refuseConnection(connection, .password);
         }
         member.state = .waiting;

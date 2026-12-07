@@ -126,6 +126,7 @@ comptime {
 // room: a sala (pacote, mudanças, borda, sala com participantes na memória, rede local de verdade na máquina)
 comptime {
     if (wanted("room")) {
+        _ = @import("util/qr.zig");
         _ = @import("room/packet.zig");
         _ = @import("room/changes.zig");
         _ = @import("room/border.zig");

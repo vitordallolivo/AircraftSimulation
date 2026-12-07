@@ -218,7 +218,8 @@ test "sala: senha errada e versão diferente são recusadas; o mestre pode recus
     try std.testing.expectEqualStrings("0.3.1", fixture.rooms[0].last_refusal.version.slice());
     try std.testing.expectEqualStrings("090909", &fixture.rooms[0].last_refusal.shortSources());
 
-    // de novo, certo, e o mestre recusa
+    // de novo, certo (depois da espera de 1 s pela senha errada), e o mestre recusa
+    fixture.rooms[0].now_ms += 1_000;
     fixture.network.reopen(1);
     _ = fixture.rooms[1].nextEvent(); // o aviso de que a conexão fechou
     try fixture.join(1, "asa", sources_ok);
@@ -244,6 +245,7 @@ test "sala: a prova da senha copiada de outra entrada não serve; quem não foi 
     fixture.network.deliver();
     try std.testing.expectEqual(room_module.Event{ .refused = .password }, fixture.rooms[2].nextEvent().?);
     fixture.network.reopen(2);
+    fixture.rooms[0].now_ms += 1_000; // a espera pela senha errada
     var buffer: [packet.max_frame]u8 = undefined;
     var writer: packet.Writer = .{ .bytes = buffer[packet.header_size..] };
     try writer.text("Intruso");
@@ -267,6 +269,39 @@ test "sala: a prova da senha copiada de outra entrada não serve; quem não foi 
     try std.testing.expect(!fixture.rooms[1].joined);
     try std.testing.expect(fixture.tables[1].get("variante", "A", "corda") == null);
     try std.testing.expectEqual(@as(u32, 0), fixture.rooms[1].last_order);
+}
+
+test "sala: cada senha errada faz esperar o dobro, e depois de 10 o computador fica bloqueado" {
+    const fixture = try Fixture.create();
+    defer fixture.destroy();
+    try fixture.host();
+    fixture.rooms[0].now_ms = 1_000;
+
+    try fixture.join(1, "errada", sources_ok);
+    fixture.network.deliver();
+    try std.testing.expectEqual(room_module.Event{ .refused = .password }, fixture.rooms[1].nextEvent().?);
+    // logo em seguida, mesmo com a senha certa: tem de esperar 1 s
+    fixture.network.reopen(1);
+    _ = fixture.rooms[1].nextEvent();
+    try fixture.join(1, "asa", sources_ok);
+    try std.testing.expectEqual(room_module.Event{ .refused = .blocked }, fixture.rooms[1].nextEvent().?);
+    // passado 1 s, a certa entra
+    fixture.rooms[0].now_ms += 1_000;
+    fixture.network.reopen(1);
+    _ = fixture.rooms[1].nextEvent();
+    try fixture.join(1, "asa", sources_ok);
+    try std.testing.expectEqual(room_module.Event{ .join_request = 1 }, fixture.rooms[0].nextEvent().?);
+
+    var guard: room_module.PasswordGuard = .{};
+    var now: i64 = 0;
+    for (0..room_module.PasswordGuard.max_failures) |failure| {
+        try std.testing.expect(!guard.blocked(42, now));
+        guard.fail(42, now);
+        try std.testing.expect(guard.blocked(42, now)); // espera 1, 2, 4... s
+        now += @as(i64, 1000) << @intCast(failure);
+    }
+    try std.testing.expect(guard.blocked(42, now + 1_000_000_000)); // bloqueado de vez
+    try std.testing.expect(!guard.blocked(43, now)); // os outros computadores não
 }
 
 test "sala: quem está mexendo no mesmo campo fica com conflito, não é atropelado" {

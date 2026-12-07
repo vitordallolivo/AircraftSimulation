@@ -285,6 +285,7 @@ pub fn refusedPopup(reason: room.RefuseReason) popup.Popup {
         .full => "A sala está cheia.",
         .host => "O mestre não deixou você entrar.",
         .version => "A sala está em outra versão.",
+        .blocked => "Muitas senhas erradas deste computador. Espere um pouco e tente de novo.",
     });
     result.addButton("OK");
     return result;

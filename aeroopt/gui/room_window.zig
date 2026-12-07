@@ -162,6 +162,7 @@ pub const Window = struct {
                     .version => "outra versão do aeroopt",
                     .full => "a sala está cheia",
                     .host => "o mestre recusou",
+                    .blocked => "muitas senhas erradas; espere e tente de novo",
                 } }),
                 else => widgets.format(&line, "Ajudando na sala «{s}»", .{helper.room_name.slice()}),
             };
@@ -208,6 +209,7 @@ pub const Window = struct {
                     .version => "outra versão do aeroopt",
                     .full => "a sala está cheia",
                     .host => "o mestre recusou",
+                    .blocked => "muitas senhas erradas; espere e tente de novo",
                 }}), inner.x + 10, y + 6, 14, theme.colors.warning);
                 y += 30;
             }

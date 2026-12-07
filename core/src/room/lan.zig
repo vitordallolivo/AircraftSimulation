@@ -75,6 +75,14 @@ const Connection = struct {
     closed_here: bool = false,
     /// é um navegador: os pacotes vão e vêm dentro de quadros do WebSocket
     websocket: bool = false,
+    /// o computador do outro lado (o IP): as senhas erradas e o limite de conexões contam por ele
+    peer: u64 = 0,
+    /// quando a conexão abriu (ms do relógio de `poll`; 0 até o primeiro `poll` ver a conexão)
+    opened_ms: i64 = 0,
+    /// (thread que lê) mandando um arquivo do site: o prazo de entrar não vale enquanto isso
+    sending_file: std.atomic.Value(bool) = .init(false),
+    /// o prazo acabou e a conexão já foi derrubada
+    expired: bool = false,
     inbox: Inbox = .{},
     read_buffer: [4096]u8 = undefined,
     write_buffer: [4096]u8 = undefined,
@@ -95,6 +103,20 @@ pub const Error = net.IpAddress.ListenError || net.IpAddress.ConnectError || net
     AlreadyStarted,
 };
 
+/// (mestre) quanto tempo uma conexão tem para virar participante (pedido de entrada respondido) antes de cair;
+/// uma conexão parada não segura uma vaga da sala
+pub const join_deadline_ms = 10_000;
+/// (mestre) conexões abertas ao mesmo tempo por computador (a página abre umas 4 para os arquivos e 1 para a sala)
+pub const max_connections_per_peer = 8;
+
+/// o número de um computador: o IP, sem a porta
+fn peerOf(address: net.IpAddress) u64 {
+    return switch (address) {
+        .ip4 => |ip4| std.mem.readInt(u32, &ip4.bytes, .big),
+        .ip6 => |ip6| std.hash.Wyhash.hash(0, &ip6.bytes),
+    };
+}
+
 /// o canal da rede local de uma sala (mestre ou participante); grande (as filas), então fica numa variável estática
 pub const Lan = struct {
     io: Io = undefined,
@@ -107,6 +129,8 @@ pub const Lan = struct {
     accept_thread: ?std.Thread = null,
     connections: [room_module.max_members - 1]Connection = @splat(.{}),
     frame: [packet.max_frame]u8 = undefined,
+    /// (mestre) o prazo para uma conexão virar participante (os testes encurtam)
+    join_deadline_ms: i64 = join_deadline_ms,
     /// (mestre) a pasta com a página do programa para o navegador; nula: só o WebSocket, e os arquivos dão 404
     site: ?Io.Dir = null,
 
@@ -119,7 +143,7 @@ pub const Lan = struct {
 
     /// o transporte que a sala usa
     pub fn transport(lan: *Lan) room_module.Transport {
-        return .{ .context = lan, .vtable = &.{ .send = send, .close = close } };
+        return .{ .context = lan, .vtable = &.{ .send = send, .close = close, .peer = peer } };
     }
 
     /// (mestre) espera conexões em `port` (0: o sistema escolhe; a porta fica em `lan.port`)
@@ -170,9 +194,12 @@ pub const Lan = struct {
     /// (na thread do programa, a cada quadro) entrega à sala os pacotes que chegaram, avisa das conexões que caíram
     /// e repete o anúncio
     pub fn poll(lan: *Lan, room: *Room) void {
+        const now_ms = Io.Clock.awake.now(lan.io).toMilliseconds();
+        room.now_ms = now_ms;
         for (&lan.connections, 0..) |*connection, index| {
             const state = connection.state.load(.acquire);
             if (state != .open and state != .ended) continue;
+            if (lan.role == .host and state == .open) lan.checkDeadline(room, connection, index, now_ms);
             while (connection.inbox.pop(&lan.frame)) |bytes| {
                 if (connection.closed_here) continue;
                 room.receive(@intCast(index), bytes);
@@ -191,6 +218,24 @@ pub const Lan = struct {
                 socket.send(lan.io, &lan.announce_target, lan.announce_bytes[0..lan.announce_length]) catch {};
             }
         }
+    }
+
+    /// derruba a conexão que passou do prazo sem virar participante (nem está baixando um arquivo do site)
+    fn checkDeadline(lan: *Lan, room: *const Room, connection: *Connection, index: usize, now_ms: i64) void {
+        if (connection.opened_ms == 0) connection.opened_ms = now_ms;
+        if (connection.expired or connection.sending_file.load(.acquire)) return;
+        const member_state = room.members[index + 1].state;
+        if (member_state == .waiting or member_state == .accepted) return;
+        if (now_ms - connection.opened_ms < lan.join_deadline_ms) return;
+        connection.expired = true;
+        // a thread que lê acorda com erro e marca `ended`; o próximo `poll` recolhe
+        connection.stream.shutdown(lan.io, .both) catch {};
+    }
+
+    fn peer(context: *anyopaque, index: u16) u64 {
+        const lan: *Lan = @ptrCast(@alignCast(context));
+        if (index >= lan.connections.len) return 0;
+        return lan.connections[index].peer;
     }
 
     /// fecha tudo e espera as threads acabarem
@@ -223,6 +268,10 @@ pub const Lan = struct {
         connection.stream = stream;
         connection.closed_here = false;
         connection.websocket = false;
+        connection.peer = peerOf(stream.socket.address);
+        connection.opened_ms = 0;
+        connection.expired = false;
+        connection.sending_file.store(false, .release);
         connection.inbox = .{};
         connection.state.store(.open, .release);
         connection.reader_thread = std.Thread.spawn(.{}, readLoop, .{ lan, connection }) catch |err| {
@@ -245,6 +294,15 @@ pub const Lan = struct {
             if (lan.stopping.load(.acquire)) {
                 stream.close(lan.io);
                 break;
+            }
+            const from = peerOf(stream.socket.address);
+            var same_peer: usize = 0;
+            for (&lan.connections) |*connection| {
+                if (connection.state.load(.acquire) != .free and connection.peer == from) same_peer += 1;
+            }
+            if (same_peer >= max_connections_per_peer) {
+                stream.close(lan.io); // este computador já tem conexões demais
+                continue;
             }
             const index = for (&lan.connections, 0..) |*connection, index| {
                 if (connection.state.cmpxchgStrong(.free, .opening, .acq_rel, .acquire) == null) break index;
@@ -327,6 +385,8 @@ pub const Lan = struct {
     }
 
     fn sendFile(lan: *Lan, writer: *Io.Writer, connection: *Connection, request_path: []const u8) void {
+        connection.sending_file.store(true, .release);
+        defer connection.sending_file.store(false, .release);
         const dir = lan.site orelse return lan.reply(writer, web.not_found);
         const path = web.sitePath(request_path) orelse return lan.reply(writer, web.not_found);
         const file = dir.openFile(lan.io, path, .{}) catch return lan.reply(writer, web.not_found);
@@ -682,4 +742,46 @@ test "navegador: a página e o WebSocket na porta da sala (na própria máquina)
     const accepted = try Page.read(&reader.interface, &incoming);
     const answer = try packet.readHeader(accepted[0..packet.header_size]);
     try std.testing.expectEqual(packet.Kind.join_accepted, answer.kind);
+}
+
+test "rede local: conexão parada cai no prazo e um computador não abre mais que o limite" {
+    const border = @import("border.zig");
+    const Table = border.SimpleTable(4, 8);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const State = struct { lan: Lan, host: Room, table: Table };
+    const state = try allocator.create(State);
+    defer allocator.destroy(state);
+    state.lan = .{ .join_deadline_ms = 200 };
+    state.table = .{};
+    try state.lan.listen(io, 0);
+    defer state.lan.stop();
+    try state.host.host(state.lan.transport(), state.table.border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = @splat(1) }, @splat(7));
+    const address: net.IpAddress = .{ .ip4 = .loopback(state.lan.port) };
+
+    // o mesmo computador abre o limite mais uma: a última é fechada logo de cara
+    var streams: [max_connections_per_peer + 1]net.Stream = undefined;
+    for (&streams) |*stream| stream.* = try address.connect(io, .{ .mode = .stream });
+    defer for (&streams) |*stream| stream.close(io);
+    var byte: [1]u8 = undefined;
+    var last_reader = streams[max_connections_per_peer].reader(io, &.{});
+    try std.testing.expectError(error.EndOfStream, last_reader.interface.readSliceAll(&byte));
+
+    // as outras não mandam nada: passado o prazo, o mestre derruba e as vagas voltam
+    const Count = struct {
+        fn open(lan: *Lan) usize {
+            var count: usize = 0;
+            for (&lan.connections) |*connection| if (connection.state.load(.acquire) != .free) {
+                count += 1;
+            };
+            return count;
+        }
+    };
+    for (0..400) |_| {
+        state.lan.poll(&state.host);
+        if (Count.open(&state.lan) == 0) break;
+        io.sleep(.fromMilliseconds(5), .awake) catch {};
+    } else return error.Timeout;
+    var first_reader = streams[0].reader(io, &.{});
+    if (first_reader.interface.readSliceAll(&byte)) |_| return error.StillOpen else |_| {}
 }

@@ -57,6 +57,8 @@ pub const xflr5 = @import("util/xflr5.zig");
 pub const paths = @import("util/paths.zig");
 /// diagrama de blocos ligados (qualquer biblioteca de blocos): ligar, ordem de cálculo, fórmula, gravar e abrir
 pub const blocks = @import("util/blocks.zig");
+/// QR code de um texto curto (o endereço da sala para o celular abrir)
+pub const qr = @import("util/qr.zig");
 /// trabalho em paralelo onde o alvo tem threads, em série onde não tem (o navegador)
 pub const parallel = @import("util/parallel.zig");
 /// como uma fórmula escrita é lida (as partes para pintar e a árvore da conta), sem calcular
