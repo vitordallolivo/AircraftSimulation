@@ -764,10 +764,9 @@ test "a nota da Micro 2026 de um avião, conferida à mão" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const scoring = try compile(arena.allocator(), bundled[0].text);
-    try std.testing.expectEqual(@as(usize, 6), scoring.inputs.len);
+    try std.testing.expectEqual(@as(usize, 5), scoring.inputs.len);
     var values = std.EnumArray(Quantity, f64).initFill(0);
-    values.set(.c_lapes, 0.6);
-    values.set(.c_liq, 0.6);
+    values.set(.cp, 1.2); // metade de água (0,6 kg: uma garrafa de 1 L), metade de LAPES
     values.set(.pv, 1.0);
     values.set(.m_bat, 0.3);
     values.set(.s_to, 3.0);
@@ -784,13 +783,39 @@ test "a nota da Micro 2026 de um avião, conferida à mão" {
     const wide = scoring.evaluate(values, &.{});
     try std.testing.expect(!wide.valid);
     try std.testing.expectApproxEqAbs(expected - 0.4 * 60.0, wide.score, 1e-9);
+    // pouca carga: a água não fica abaixo de uma garrafa de 500 mL (0,15 kg); com 0,2 kg, o LAPES leva 0,05 e
+    // CP_M = 2 · 0,05; sem carga para a garrafa, o voo não vale (9.3: as duas cargas no mesmo voo)
+    values.set(.b, 1.8);
+    values.set(.cp, 0.2);
+    const light = scoring.evaluate(values, &.{});
+    const light_cp: f64 = 2 * 0.05;
+    const light_expected = 1.05 * battery_factor * 170.0 * std.math.pow(f64, light_cp, 0.08) * (0.095 / (0.1 + @exp(-light_cp)) + 0.4);
+    try std.testing.expectApproxEqRel(light_expected, light.score, 1e-9);
+    values.set(.cp, 0.1);
+    try std.testing.expect(!scoring.evaluate(values, &.{}).valid);
+    // muita carga: a água para em 4,5 kg (três garrafas de 2 L) e o resto vai no LAPES; CP_M = 2 · 4,5
+    values.set(.cp, 12);
+    values.set(.pv, 3);
+    const heavy = scoring.evaluate(values, &.{});
+    const heavy_expected = 1.05 * battery_factor * 170.0 * std.math.pow(f64, 9.0, 0.08) * (0.095 / (0.1 + @exp(-3.0)) + 0.4);
+    try std.testing.expectApproxEqRel(heavy_expected, heavy.score, 1e-9);
 }
 
 test "a Regular 2026 compila e o MTOW é um objetivo simples" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const regular = try compile(arena.allocator(), bundled[1].text);
-    try std.testing.expectEqual(@as(usize, 2), regular.validity.len);
+    try std.testing.expectEqual(@as(usize, 1), regular.validity.len);
+    // N acima de 3 conta como 3 (7.7.4): a mesma nota com 3 e com 4 superfícies
+    var surfaces = std.EnumArray(Quantity, f64).initFill(0);
+    surfaces.set(.cp, 8);
+    surfaces.set(.pv, 4);
+    surfaces.set(.s_to, 40);
+    surfaces.set(.b, 3);
+    surfaces.set(.n_sup, 3);
+    const three = regular.evaluate(surfaces, &.{}).score;
+    surfaces.set(.n_sup, 4);
+    try std.testing.expectEqual(three, regular.evaluate(surfaces, &.{}).score);
     const simple = try objective(arena.allocator(), .mtow);
     var values = std.EnumArray(Quantity, f64).initFill(0);
     values.set(.mtow, 7.5);

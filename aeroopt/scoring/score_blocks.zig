@@ -406,6 +406,17 @@ const Builder = struct {
             try builder.graph.setParam(node, "valor", trimmed);
             return .{ .node = node };
         } else |_| {}
+        // um se(…) inteiro fica à vista: o bloco Se com a Comparação e os dois ramos (cada um compacto de novo)
+        if (ifParts(trimmed)) |parts| {
+            const condition = if (comparisonParts(parts[0])) |compared| blk: {
+                const left = try builder.compact(compared.left);
+                const right = try builder.compact(compared.right);
+                const out = try builder.join("comparacao", &.{ left, right });
+                try builder.graph.setParam(out.node, "op", compared.op);
+                break :blk out;
+            } else try builder.compact(parts[0]);
+            return builder.join("se", &.{ condition, try builder.compact(parts[1]), try builder.compact(parts[2]) });
+        }
         const node = try builder.block("formula");
         try builder.graph.setParam(node, "texto", trimmed);
         for (builder.graph.inputsOf(node), 0..) |name, port| {
@@ -628,6 +639,56 @@ pub fn fromTomlSeparated(gpa: std.mem.Allocator, memory: std.mem.Allocator, text
     return readToml(gpa, memory, text, .separated);
 }
 
+/// `se(a, b, c)` que ocupa o texto inteiro: os três pedaços (as vírgulas de dentro de parênteses não contam)
+fn ifParts(text: []const u8) ?[3][]const u8 {
+    if (!std.mem.startsWith(u8, text, "se(") or text[text.len - 1] != ')') return null;
+    var parts: [3][]const u8 = undefined;
+    var count: usize = 0;
+    var depth: usize = 0;
+    var start: usize = 3;
+    for (text[3..], 3..) |char, at| switch (char) {
+        '(' => depth += 1,
+        ')' => {
+            if (depth == 0) {
+                if (at != text.len - 1 or count != 2) return null; // o parêntese do se fecha antes do fim
+                parts[2] = std.mem.trim(u8, text[start..at], " ");
+                return parts;
+            }
+            depth -= 1;
+        },
+        ',' => if (depth == 0) {
+            if (count == 2) return null;
+            parts[count] = std.mem.trim(u8, text[start..at], " ");
+            count += 1;
+            start = at + 1;
+        },
+        else => {},
+    };
+    return null;
+}
+
+/// `a <= b` (fora de parênteses): os dois lados e o sinal
+fn comparisonParts(text: []const u8) ?struct { left: []const u8, right: []const u8, op: []const u8 } {
+    var depth: usize = 0;
+    for (text, 0..) |char, at| {
+        switch (char) {
+            '(' => depth += 1,
+            ')' => depth -|= 1,
+            '<', '>', '=', '!' => if (depth == 0) {
+                const two = at + 1 < text.len and text[at + 1] == '=';
+                const op = text[at .. at + @as(usize, if (two) 2 else 1)];
+                if (std.mem.eql(u8, op, "=") or std.mem.eql(u8, op, "!")) return null;
+                const left = std.mem.trim(u8, text[0..at], " ");
+                const right = std.mem.trim(u8, text[at + op.len ..], " ");
+                if (left.len == 0 or right.len == 0) return null;
+                return .{ .left = left, .right = right, .op = op };
+            },
+            else => {},
+        }
+    }
+    return null;
+}
+
 const Shape = enum { formulas, separated };
 
 fn readToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8, shape: Shape) !Graph {
@@ -816,10 +877,10 @@ test "as pontuações que vêm junto abertas como blocos voltam a dar a mesma no
       for ([_]Shape{ .separated, .formulas }) |shape| {
         var graph = try readToml(std.testing.allocator, memory, file.text, shape);
         defer graph.deinit();
-        // separado: nenhuma fórmula em texto; em fórmulas: bem menos blocos
+        // separado: nenhuma fórmula em texto; em fórmulas: menos blocos (os se() continuam blocos Se)
         if (shape == .separated) {
             for (graph.nodes.items) |node| try std.testing.expect(!std.mem.eql(u8, library.kinds[node.kind].id, "formula"));
-        } else try std.testing.expect(graph.nodes.items.len < 40);
+        } else try std.testing.expect(graph.nodes.items.len < 70);
         const text = try toToml(memory, &graph, file.name);
         const again = try scoring.compile(memory, text);
         var quantities = std.EnumArray(scoring.Quantity, f64).initFill(0);

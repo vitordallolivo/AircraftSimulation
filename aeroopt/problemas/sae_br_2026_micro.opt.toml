@@ -321,6 +321,24 @@ options = []
 group = "regras e massas"
 free = false
 
+[[variables]]
+key = "tail.incidence_extra"
+kind = "contínua"
+lo = -3.0
+hi = 3.0
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "req.takeoff_run"
+kind = "contínua"
+lo = 1.0
+hi = 8.0
+options = []
+group = "requisitos"
+free = true
+
 [[constraints]]
 key = "V_S"
 op = "≤"
@@ -567,6 +585,11 @@ chave = "rules.wing_z"
 "mínimo" = -0.2
 "máximo" = 0.05
 
+[[params.partes."variáveis"]]
+chave = "tail.incidence_extra"
+"mínimo" = -3.0
+"máximo" = 3.0
+
 [params.sensibilidade]
 ligada = true
 "método" = "local"
@@ -577,7 +600,7 @@ passo = 0.1
 semente = 1
 
 [params.fluxo]
-ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [5, 0, 0, 5], [0, 0, 6, 0], [6, 0, 7, 0], [7, 0, 8, 0], [9, 0, 8, 1], [10, 0, 8, 2], [11, 0, 8, 3], [12, 0, 8, 4], [13, 0, 8, 5], [14, 0, 8, 6], [15, 0, 8, 7], [16, 0, 8, 8], [17, 0, 8, 9], [18, 0, 8, 10], [19, 0, 8, 11], [20, 0, 8, 12], [21, 0, 8, 13], [22, 0, 8, 14], [8, 0, 23, 0], [23, 0, 24, 0], [24, 0, 25, 0], [25, 0, 26, 0], [26, 0, 27, 0], [27, 0, 28, 0]]
+ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [5, 0, 0, 5], [6, 0, 0, 6], [0, 0, 7, 0], [7, 0, 8, 0], [8, 0, 9, 0], [10, 0, 9, 1], [11, 0, 9, 2], [12, 0, 9, 3], [13, 0, 9, 4], [14, 0, 9, 5], [15, 0, 9, 6], [16, 0, 9, 7], [17, 0, 9, 8], [18, 0, 9, 9], [19, 0, 9, 10], [20, 0, 9, 11], [21, 0, 9, 12], [22, 0, 9, 13], [23, 0, 9, 14], [24, 0, 9, 15], [9, 0, 25, 0], [25, 0, 26, 0], [26, 0, 27, 0], [27, 0, 28, 0], [28, 0, 29, 0], [29, 0, 30, 0]]
 
 [[params.fluxo.blocos]]
 tipo = "busca"
@@ -668,6 +691,17 @@ minimo = "0"
 maximo = "1"
 
 [[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 400
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "req.takeoff_run"
+minimo = "1"
+maximo = "8"
+
+[[params.fluxo.blocos]]
 tipo = "montar"
 x = 480
 y = 0
@@ -701,7 +735,7 @@ semente = "1"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 400
+y = 480
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -712,7 +746,7 @@ maximo = "1.8"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 480
+y = 560
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -723,7 +757,7 @@ maximo = "0.6"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 560
+y = 640
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -734,7 +768,7 @@ maximo = "1"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 640
+y = 720
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -745,7 +779,7 @@ maximo = "0.7"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 720
+y = 800
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -756,7 +790,7 @@ maximo = "5"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 800
+y = 880
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -767,7 +801,7 @@ maximo = "0.95"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 880
+y = 960
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -778,7 +812,7 @@ maximo = "0.5"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 960
+y = 1040
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -789,7 +823,7 @@ maximo = "0.12"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1040
+y = 1120
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -800,7 +834,7 @@ maximo = "6"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1120
+y = 1200
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -811,7 +845,7 @@ maximo = "35"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1200
+y = 1280
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -822,7 +856,7 @@ maximo = "0.5"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1280
+y = 1360
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -833,7 +867,7 @@ maximo = "0.2"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1360
+y = 1440
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -844,7 +878,7 @@ maximo = "15"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1440
+y = 1520
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -853,9 +887,20 @@ minimo = "-0.2"
 maximo = "0.05"
 
 [[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1600
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.incidence_extra"
+minimo = "-3"
+maximo = "3"
+
+[[params.fluxo.blocos]]
 tipo = "decolagem"
 x = 480
-y = 590
+y = 612
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -867,7 +912,7 @@ deflexao = "10"
 [[params.fluxo.blocos]]
 tipo = "restricoes"
 x = 720
-y = 590
+y = 612
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -875,7 +920,7 @@ fase = 0
 [[params.fluxo.blocos]]
 tipo = "nota"
 x = 480
-y = 740
+y = 762
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -885,7 +930,7 @@ arquivo = ""
 [[params.fluxo.blocos]]
 tipo = "penalidade"
 x = 720
-y = 740
+y = 762
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -894,7 +939,7 @@ por_motivo = "10"
 [[params.fluxo.blocos]]
 tipo = "objetivo"
 x = 480
-y = 890
+y = 912
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -902,7 +947,7 @@ fase = 0
 [[params.fluxo.blocos]]
 tipo = "sensibilidade"
 x = 720
-y = 890
+y = 912
 fase = 0
 
 [params.fluxo.blocos.parametros]

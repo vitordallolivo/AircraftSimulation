@@ -321,6 +321,15 @@ options = []
 group = "regras e massas"
 free = false
 
+[[variables]]
+key = "tail.incidence_extra"
+kind = "contínua"
+lo = -3.0
+hi = 3.0
+options = []
+group = "empenagem"
+free = false
+
 [[constraints]]
 key = "V_S"
 op = "≤"
@@ -567,6 +576,11 @@ chave = "rules.wing_z"
 "mínimo" = -0.2
 "máximo" = 0.05
 
+[[params.partes."variáveis"]]
+chave = "tail.incidence_extra"
+"mínimo" = -3.0
+"máximo" = 3.0
+
 [params.sensibilidade]
 ligada = true
 "método" = "local"
@@ -577,7 +591,7 @@ passo = 0.1
 semente = 1
 
 [params.fluxo]
-ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [5, 0, 0, 5], [0, 0, 6, 0], [6, 0, 7, 0], [7, 0, 8, 0], [9, 0, 8, 1], [10, 0, 8, 2], [11, 0, 8, 3], [12, 0, 8, 4], [13, 0, 8, 5], [14, 0, 8, 6], [15, 0, 8, 7], [16, 0, 8, 8], [17, 0, 8, 9], [18, 0, 8, 10], [19, 0, 8, 11], [20, 0, 8, 12], [21, 0, 8, 13], [22, 0, 8, 14], [8, 0, 23, 0], [23, 0, 24, 0], [24, 0, 25, 0], [25, 0, 26, 0], [26, 0, 27, 0], [27, 0, 28, 0]]
+ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [5, 0, 0, 5], [0, 0, 6, 0], [6, 0, 7, 0], [7, 0, 8, 0], [9, 0, 8, 1], [10, 0, 8, 2], [11, 0, 8, 3], [12, 0, 8, 4], [13, 0, 8, 5], [14, 0, 8, 6], [15, 0, 8, 7], [16, 0, 8, 8], [17, 0, 8, 9], [18, 0, 8, 10], [19, 0, 8, 11], [20, 0, 8, 12], [21, 0, 8, 13], [22, 0, 8, 14], [23, 0, 8, 15], [8, 0, 24, 0], [24, 0, 25, 0], [25, 0, 26, 0], [26, 0, 27, 0], [27, 0, 28, 0], [28, 0, 29, 0]]
 
 [[params.fluxo.blocos]]
 tipo = "busca"
@@ -853,9 +867,20 @@ minimo = "-0.2"
 maximo = "0.05"
 
 [[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1520
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.incidence_extra"
+minimo = "-3"
+maximo = "3"
+
+[[params.fluxo.blocos]]
 tipo = "decolagem"
 x = 480
-y = 590
+y = 612
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -867,7 +892,7 @@ deflexao = "10"
 [[params.fluxo.blocos]]
 tipo = "restricoes"
 x = 720
-y = 590
+y = 612
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -875,7 +900,7 @@ fase = 0
 [[params.fluxo.blocos]]
 tipo = "nota"
 x = 480
-y = 740
+y = 762
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -885,7 +910,7 @@ arquivo = ""
 [[params.fluxo.blocos]]
 tipo = "penalidade"
 x = 720
-y = 740
+y = 762
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -894,7 +919,7 @@ por_motivo = "10"
 [[params.fluxo.blocos]]
 tipo = "objetivo"
 x = 480
-y = 890
+y = 912
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -902,7 +927,7 @@ fase = 0
 [[params.fluxo.blocos]]
 tipo = "sensibilidade"
 x = 720
-y = 890
+y = 912
 fase = 0
 
 [params.fluxo.blocos.parametros]

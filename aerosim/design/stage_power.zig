@@ -250,6 +250,9 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     plane.power_limit = rule(project, "power_limit");
     plane.environment.rho = density;
     plane.airfield.x_warning = firstConstraint(project, "s_to", plane.airfield.x_warning);
+    // a pista alvo, quando pedida, só encurta a da restrição
+    const takeoff_run = requirement(project, "takeoff_run");
+    if (takeoff_run > 0) plane.airfield.x_warning = @min(plane.airfield.x_warning, takeoff_run);
     plane.airfield.z_warning = requirement(project, "obstacle_h");
     if (store.flag(set_params, "flap_moment", false)) plane.modifiers = try memory.dupe(model.Modifier, &.{ .{ .kind = "solo.mccormick" }, .{ .kind = "comando.momento_flape" } });
 
