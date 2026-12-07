@@ -27,6 +27,9 @@ fn binary(comptime id: []const u8, comptime label: []const u8, comptime formula:
 }
 
 /// os blocos da pontuação
+/// os nomes que não viram entrada da conta de um bloco Repetir: os de sempre e o contador `i`
+const loop_reserved = reserved_names ++ [_][]const u8{"i"};
+
 /// os nomes que não viram entrada de uma fórmula: as funções e as constantes da matemática
 const reserved_names = blk: {
     var names: [scoring.functions.len + 2][]const u8 = undefined;
@@ -67,9 +70,30 @@ pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = 
     unary("teto", "Arredondar para cima", "ceil"),
     .{ .id = "comparacao", .label = "Comparação", .group = "Lógica", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "op", .label = "a ? b (dá 1 ou 0)", .kind = .choice, .default = "<=", .choices = &.{ "<", "<=", ">", ">=", "==", "!=" } }}, .formulas = &.{"{0} {p:op} {1}"}, .precedence = 1 },
     .{ .id = "se", .label = "Se … então … senão", .group = "Lógica", .inputs = &.{ "se", "então", "senão" }, .formulas = &.{"se({0}, {1}, {2})"}, .precedence = 255 },
+    .{ .id = "e", .label = "E (as duas)", .group = "Lógica", .help = "Dá 1 quando a e b são verdadeiras (diferentes de 0), senão 0.", .inputs = &.{ "a", "b" }, .formulas = &.{"min(({0}) != 0, ({1}) != 0)"}, .precedence = 255 },
+    .{ .id = "ou", .label = "Ou (alguma)", .group = "Lógica", .help = "Dá 1 quando a ou b é verdadeira (diferente de 0), senão 0.", .inputs = &.{ "a", "b" }, .formulas = &.{"max(({0}) != 0, ({1}) != 0)"}, .precedence = 255 },
+    .{ .id = "nao", .label = "Não", .group = "Lógica", .help = "Dá 1 quando a entrada é 0, senão 0.", .inputs = &.{"a"}, .formulas = &.{"({0}) == 0"}, .precedence = 1 },
+    .{ .id = "entre", .label = "Entre", .group = "Lógica", .help = "Dá 1 quando mínimo ≤ x ≤ máximo, senão 0.", .inputs = &.{ "x", "mínimo", "máximo" }, .formulas = &.{"min(({0}) >= ({1}), ({0}) <= ({2}))"}, .precedence = 255 },
+    .{ .id = "na_lista", .label = "Está na lista", .group = "Lógica", .help = "Dá 1 quando x é igual a um dos números da lista, senão 0.", .inputs = &.{"x"}, .params = &.{
+        .{ .name = "lista", .label = "lista (separada por ;)", .default = "1; 2; 3" },
+        .{ .name = "conta", .label = "", .kind = .hidden, .default = "0" },
+    }, .formulas = &.{"{e:conta}"}, .precedence = 255 },
+    .{ .id = "caso", .label = "Escolha (caso)", .group = "Lógica", .help = "Compara x com cada caso, em ordem: o primeiro igual dá o valor dele; nenhum igual dá o senão (switch case).", .inputs = &.{"x"}, .params = &.{
+        .{ .name = "casos", .label = "casos de x (separados por ;)", .default = "1; 2; 3" },
+        .{ .name = "valores", .label = "valor de cada caso (separados por ;)", .default = "10; 20; 30" },
+        .{ .name = "senao", .label = "senão (nenhum caso)", .default = "0" },
+        .{ .name = "conta", .label = "", .kind = .hidden, .default = "0" },
+    }, .formulas = &.{"{e:conta}"}, .precedence = 255 },
+    .{ .id = "repetir", .label = "Repetir (laço)", .group = "Lógica", .help = "A conta para i de um número até outro, juntando os resultados (soma, produto, menor ou maior): um laço for. Cada nome da conta, menos i, vira uma entrada.", .inputs_from_text = true, .reserved = &loop_reserved, .params = &.{
+        .{ .name = "texto", .label = "conta de cada volta (use i: a * i)", .kind = .expression, .default = "a * i" },
+        .{ .name = "de", .label = "i de", .default = "1" },
+        .{ .name = "ate", .label = "i até", .default = "3" },
+        .{ .name = "juntar", .label = "juntar as voltas por", .kind = .choice, .default = "soma", .choices = &.{ "soma", "produto", "menor", "maior" } },
+        .{ .name = "conta", .label = "", .kind = .hidden, .default = "0" },
+    }, .formulas = &.{"{e:conta}"}, .precedence = 255 },
     .{ .id = "formula", .label = "Fórmula", .group = "Fórmula", .inputs_from_text = true, .reserved = &reserved_names, .params = &.{.{ .name = "texto", .label = "fórmula (cada nome vira uma entrada: exp(a) + 100*sin(10*b + log(c)))", .kind = .expression, .default = "a + b" }}, .formulas = &.{"{e:texto}"} },
-    .{ .id = "termo", .label = "Termo", .group = "Pontuação", .inputs = &.{"valor"}, .params = &.{
-        .{ .name = "nome", .label = "nome do termo (vira uma variável)", .kind = .text, .default = "termo" },
+    .{ .id = "termo", .label = "Variável", .group = "Pontuação", .help = "Dá um nome à conta que chega: o nome vira uma variável da pontuação.", .inputs = &.{"valor"}, .params = &.{
+        .{ .name = "nome", .label = "nome da variável", .kind = .text, .default = "termo" },
         .{ .name = "fonte", .label = "de onde vem (equação, regra)", .kind = .text, .default = "" },
     }, .formulas = &.{"{p:nome}"}, .precedence = 255 },
     .{ .id = "faixas", .label = "Faixas", .group = "Pontuação", .inputs = &.{"x"}, .params = &.{
@@ -109,6 +133,32 @@ fn numbers(memory: std.mem.Allocator, text: []const u8) ![]f64 {
 /// refaz a conta escondida das faixas: `se(x <= l1, v1, se(x <= l2, v2, fora))` (NaN cai no `fora`, como no .toml)
 pub fn refresh(graph: *Graph, memory: std.mem.Allocator) Error!void {
     for (0..graph.nodes.items.len) |node| {
+        if (isNode(graph, node, "na_lista")) {
+            const list = try numbers(memory, graph.getParam(@intCast(node), "lista") orelse "");
+            if (list.len == 0) return error.BadTier;
+            var text: std.Io.Writer.Allocating = .init(memory);
+            try text.writer.writeAll("max(");
+            for (list, 0..) |item, k| try text.writer.print("{s}x == {d}", .{ if (k > 0) ", " else "", item });
+            try text.writer.writeAll(", 0)");
+            try graph.setParam(@intCast(node), "conta", text.written());
+            continue;
+        }
+        if (isNode(graph, node, "caso")) {
+            const cases = try numbers(memory, graph.getParam(@intCast(node), "casos") orelse "");
+            const values = try numbers(memory, graph.getParam(@intCast(node), "valores") orelse "");
+            const otherwise = try numbers(memory, graph.getParam(@intCast(node), "senao") orelse "0");
+            if (cases.len != values.len or cases.len == 0 or otherwise.len != 1) return error.BadTier;
+            var text: std.Io.Writer.Allocating = .init(memory);
+            for (cases, values) |case, value| try text.writer.print("se(x == {d}, {d}, ", .{ case, value });
+            try text.writer.print("{d}", .{otherwise[0]});
+            for (cases) |_| try text.writer.writeByte(')');
+            try graph.setParam(@intCast(node), "conta", text.written());
+            continue;
+        }
+        if (isNode(graph, node, "repetir")) {
+            try graph.setParam(@intCast(node), "conta", try unroll(memory, graph, @intCast(node)));
+            continue;
+        }
         if (!isNode(graph, node, "faixas")) continue;
         const limits = try numbers(memory, graph.getParam(@intCast(node), "limites") orelse "");
         const values = try numbers(memory, graph.getParam(@intCast(node), "valores") orelse "");
@@ -120,6 +170,40 @@ pub fn refresh(graph: *Graph, memory: std.mem.Allocator) Error!void {
         for (limits) |_| try text.writer.writeByte(')');
         try graph.setParam(@intCast(node), "conta", text.written());
     }
+}
+
+/// o laço do bloco Repetir aberto em conta: (a * 1) + (a * 2) + (a * 3), ou min/max das voltas (no máximo 1000)
+fn unroll(memory: std.mem.Allocator, graph: *const Graph, node: u32) Error![]const u8 {
+    const body = graph.getParam(node, "texto") orelse "0";
+    const first = std.fmt.parseFloat(f64, std.mem.trim(u8, graph.getParam(node, "de") orelse "", " ")) catch return error.BadTier;
+    const last = std.fmt.parseFloat(f64, std.mem.trim(u8, graph.getParam(node, "ate") orelse "", " ")) catch return error.BadTier;
+    if (last < first or last - first > 1000) return error.BadTier;
+    const join = graph.getParam(node, "juntar") orelse "soma";
+    const between, const opening = if (std.mem.eql(u8, join, "produto")) .{ " * ", "" } else if (std.mem.eql(u8, join, "menor")) .{ ", ", "min(" } else if (std.mem.eql(u8, join, "maior")) .{ ", ", "max(" } else .{ " + ", "" };
+    var text: std.Io.Writer.Allocating = .init(memory);
+    try text.writer.writeAll(opening);
+    var counter = first;
+    while (counter <= last) : (counter += 1) {
+        if (counter > first) try text.writer.writeAll(between);
+        try text.writer.writeByte('(');
+        // cada i solto (um nome inteiro, não um pedaço de outro) vira o número da volta
+        var k: usize = 0;
+        while (k < body.len) {
+            const starts_name = std.ascii.isAlphabetic(body[k]) or body[k] == '_';
+            if (!starts_name) {
+                try text.writer.writeByte(body[k]);
+                k += 1;
+                continue;
+            }
+            var end = k;
+            while (end < body.len and (std.ascii.isAlphanumeric(body[end]) or body[end] == '_' or body[end] == '.')) end += 1;
+            if (std.mem.eql(u8, body[k..end], "i")) try text.writer.print("({d})", .{counter}) else try text.writer.writeAll(body[k..end]);
+            k = end;
+        }
+        try text.writer.writeByte(')');
+    }
+    if (opening.len > 0) try text.writer.writeByte(')');
+    return text.written();
 }
 
 fn numberText(memory: std.mem.Allocator, value: std.json.Value) ![]const u8 {
@@ -845,6 +929,7 @@ test "o diagrama vira um .toml que compila e dá a mesma nota" {
     try graph.connect(steps, 0, total, 1);
     try graph.connect(total, 0, score, 0);
     try graph.connect(mtow, 0, condition, 0);
+    try graph.connect(condition, 0, score, 255); // a condição vale porque está ligada na nota
     const text = try toToml(memory, &graph, "teste");
     const compiled = try scoring.compile(memory, text);
     var quantities = std.EnumArray(scoring.Quantity, f64).initFill(0);
@@ -864,6 +949,58 @@ test "o diagrama vira um .toml que compila e dá a mesma nota" {
     // sem nota não grava
     graph.remove(score);
     try std.testing.expectError(error.NoScore, toToml(memory, &graph, "teste"));
+}
+
+test "lógica: e, ou, não, entre, está na lista, escolha (caso) e repetir (laço)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var graph = Graph.init(std.testing.allocator, &library);
+    defer graph.deinit();
+    const mass = try graph.add("grandeza", 0, 0); // mtow = 3
+    const span = try graph.add("grandeza", 0, 100);
+    try graph.setParam(span, "nome", "b"); // b = 2
+    const choice = try graph.add("caso", 200, 0); // mtow 3 -> 30
+    try graph.connect(mass, 0, choice, 0);
+    const listed = try graph.add("na_lista", 200, 100); // b em {1, 2} -> 1
+    try graph.setParam(listed, "lista", "1; 2");
+    try graph.connect(span, 0, listed, 0);
+    const low = try graph.add("constante", 0, 200);
+    try graph.setParam(low, "valor", "2.5");
+    const high = try graph.add("constante", 0, 300);
+    try graph.setParam(high, "valor", "3.5");
+    const inside = try graph.add("entre", 200, 200); // 2,5 <= 3 <= 3,5 -> 1
+    try graph.connect(mass, 0, inside, 0);
+    try graph.connect(low, 0, inside, 1);
+    try graph.connect(high, 0, inside, 2);
+    const both = try graph.add("e", 400, 100); // 1 e 1 -> 1
+    try graph.connect(listed, 0, both, 0);
+    try graph.connect(inside, 0, both, 1);
+    const negated = try graph.add("nao", 500, 100); // -> 0
+    try graph.connect(both, 0, negated, 0);
+    const either = try graph.add("ou", 600, 100); // 0 ou 1 -> 1
+    try graph.connect(negated, 0, either, 0);
+    try graph.connect(both, 0, either, 1);
+    const loop = try graph.add("repetir", 400, 0); // soma de a*i, i = 1..3, a = 30 -> 180
+    try graph.setParam(loop, "texto", "a * i + c * 0");
+    try graph.connect(choice, 0, loop, 0);
+    try graph.connect(either, 0, loop, 1);
+    const score = try graph.add("nota", 800, 0);
+    try graph.connect(loop, 0, score, 0);
+    const text = try toToml(memory, &graph, "lógica");
+    const compiled = try scoring.compile(memory, text);
+    var quantities = std.EnumArray(scoring.Quantity, f64).initFill(0);
+    quantities.set(.mtow, 3);
+    quantities.set(.b, 2);
+    try std.testing.expectApproxEqRel(@as(f64, 180), compiled.evaluate(quantities, &.{}).score, 1e-12);
+    var shown: [16]f64 = undefined;
+    blockValues(memory, &graph, quantities, Sample{}, &shown);
+    try std.testing.expectEqual(@as(f64, 1), shown[either]);
+    try std.testing.expectEqual(@as(f64, 0), shown[negated]);
+    // o mesmo laço juntando pelo maior: max(30, 60, 90)
+    try graph.setParam(loop, "juntar", "maior");
+    const greatest = try scoring.compile(memory, try toToml(memory, &graph, "lógica"));
+    try std.testing.expectApproxEqRel(@as(f64, 90), greatest.evaluate(quantities, &.{}).score, 1e-12);
 }
 
 test "a conta e o desenho no mesmo arquivo: abre igual, e a conta mudada à mão refaz os blocos" {

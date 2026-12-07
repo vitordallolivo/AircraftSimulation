@@ -37,6 +37,9 @@ pub const Palette = struct {
     note: rl.Color, // fundo das dicas e das legendas
     /// as cores das curvas, em ordem: 10 cores bem distintas no fundo do modo
     plot: [10]rl.Color,
+    /// as cores dos grupos de blocos de um editor (o título de cada bloco), em ordem: a primeira é o destaque, e o
+    /// texto `on_accent` se lê em cima de todas
+    groups: [6]rl.Color,
 };
 
 /// o modo das cores
@@ -66,6 +69,7 @@ pub const light: Palette = .{
         hex(0x0d5fd9), hex(0x2b8a3e), hex(0xae3ec9), hex(0xc92a2a), hex(0x0b7285),
         hex(0xe67700), hex(0x6741d9), hex(0xa61e4d), hex(0x5c940d), hex(0x343a40),
     },
+    .groups = .{ hex(0x0d5fd9), hex(0x2b8a3e), hex(0xae3ec9), hex(0xd9480f), hex(0x0b7285), hex(0x495057) },
 };
 
 /// o modo escuro: fundo quase preto, texto branco e o destaque em laranja, com brilho
@@ -92,6 +96,7 @@ pub const dark: Palette = .{
         hex(0x4dabf7), hex(0xff922b), hex(0x69db7c), hex(0xff6b6b), hex(0xb197fc),
         hex(0x3bc9db), hex(0xffd43b), hex(0xf783ac), hex(0xa9e34b), hex(0xced4da),
     },
+    .groups = .{ hex(0xff7a1a), hex(0x4dabf7), hex(0xb197fc), hex(0x69db7c), hex(0x3bc9db), hex(0xced4da) },
 };
 
 /// as cores em uso (as do modo escolhido por `setMode`)

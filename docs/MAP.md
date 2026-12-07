@@ -644,7 +644,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `parseArgs:40`, `run:100`, `runBrowser:211`, `openFromPage:241`
 - `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:23`, `Preview:26`, `Editor:42`
-  fn `matches:1158`
+  fn `matches:1179`
 - `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
 - `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -692,8 +692,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/ui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `aerosim/gui/ui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:43`, `Fonts:243`, `Program:293`, `Logo:296`
-  fn `hex:9`, `withAlpha:14`, `setMode:103`, `readable:112`, `plotColor:120`, `spacing:276`, `text:281`, `textWidth:287`
+  tipos `Palette:19`, `Mode:46`, `Fonts:248`, `Program:298`, `Logo:301`
+  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `spacing:281`, `text:286`, `textWidth:292`
 - `aerosim/gui/ui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
   fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
 - `aerosim/gui/ui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico
@@ -802,8 +802,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/scoring/**
 
 - `aeroopt/scoring/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
-  tipos `Opened:281`
-  fn `refresh:110`, `toToml:222`, `toTomlWithDrawing:253`, `openToml:288`, `blockValues:376`, `fromToml:657`, `fromTomlSeparated:662`
+  tipos `Opened:365`
+  fn `refresh:134`, `toToml:306`, `toTomlWithDrawing:337`, `openToml:372`, `blockValues:460`, `fromToml:741`, `fromTomlSeparated:746`
 - `aeroopt/scoring/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
   tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`, `Extra:170`, `Rule:173`, `Additions:176`, `Provided:196`
   fn `objective:153`, `load:165`, `loadWith:182`, `sourceText:203`, `parseToml:219`, `compile:570`, `namesIn:575`, `compileWith:605`, `modulesText:747`

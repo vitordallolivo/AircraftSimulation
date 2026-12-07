@@ -275,6 +275,24 @@ pub const Editor = struct {
         editor.fit_pending = true;
     }
 
+    /// a cor do grupo `group` da biblioteca: os grupos da paleta em ordem, depois os que só têm blocos escondidos
+    /// (os de desenhos antigos)
+    fn groupColor(library: *const blocks.Library, group: []const u8) rl.Color {
+        var seen: [16][]const u8 = undefined;
+        var count: usize = 0;
+        for ([_]bool{ false, true }) |hidden_pass| for (library.kinds) |kind| {
+            if (kind.hidden != hidden_pass) continue;
+            const known = for (seen[0..count]) |name| {
+                if (std.mem.eql(u8, name, kind.group)) break true;
+            } else false;
+            if (known or count == seen.len) continue;
+            if (std.mem.eql(u8, kind.group, group)) return theme.colors.groups[count % theme.colors.groups.len];
+            seen[count] = kind.group;
+            count += 1;
+        };
+        return theme.colors.accent;
+    }
+
     fn changed(editor: *Editor) void {
         editor.dirty = true;
         editor.message[0] = 0;
@@ -464,8 +482,9 @@ pub const Editor = struct {
         for (groups[0..group_count], 0..) |group, group_index| {
             const head: rl.Rectangle = .{ .x = rect.x + 6, .y = y, .width = rect.width - 24, .height = 26 };
             const open = !editor.closed_groups[group_index];
-            widgets.disclosure(head.x + 8, head.y + 13, 8, open, theme.colors.accent);
-            theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{if (group.len > 0) group else "Blocos"}), head.x + 20, head.y + 5, 15, theme.colors.accent);
+            const tint = groupColor(library, group);
+            widgets.disclosure(head.x + 8, head.y + 13, 8, open, tint);
+            theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}", .{if (group.len > 0) group else "Blocos"}), head.x + 20, head.y + 5, 15, tint);
             if (ui.clickedIn(head)) editor.closed_groups[group_index] = open;
             y += 28;
             if (!open) continue;
@@ -475,7 +494,8 @@ pub const Editor = struct {
                 const hover = ui.hovering(item);
                 widgets.rounded(item, 5, if (hover) theme.colors.hover else theme.colors.field);
                 widgets.roundedLines(item, 5, theme.colors.line);
-                theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{kind.label}), item.x + 8, item.y + 5, 14, theme.colors.ink);
+                rl.drawRectangleRec(.{ .x = item.x, .y = item.y + 4, .width = 4, .height = item.height - 8 }, tint);
+                theme.text(ui.fonts.regular, widgets.format(&buffer, "{s}", .{kind.label}), item.x + 10, item.y + 5, 14, theme.colors.ink);
                 if (hover and ui.pressed and !ui.click_taken) {
                     editor.dropping = kind_index;
                     ui.click_taken = true;
@@ -515,7 +535,7 @@ pub const Editor = struct {
         for (graph.links.items) |link| {
             const start = editor.outputPoint(canvas, link.from, link.from_port);
             const finish = editor.inputPoint(canvas, link.to, link.to_port);
-            rl.drawLineBezier(start, finish, 2.2 * editor.zoom, theme.colors.accent);
+            rl.drawLineBezier(start, finish, 2.2 * editor.zoom, groupColor(graph.library, graph.kindOf(link.from).group));
         }
 
         // blocos (o mouse do último para o primeiro: o de cima ganha)
@@ -674,7 +694,8 @@ pub const Editor = struct {
         widgets.rounded(rect, 8 * zoom, theme.colors.background);
         widgets.roundedLines(rect, 8 * zoom, if (is_bad) theme.colors.warning else if (is_selected) theme.colors.accent else theme.colors.line);
         const head: rl.Rectangle = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = header_height * zoom };
-        widgets.rounded(head, 8 * zoom, theme.colors.accent);
+        const tint = groupColor(graph.library, kind.group);
+        widgets.rounded(head, 8 * zoom, tint);
         var buffer: [256]u8 = undefined;
         var title_buffer: [160]u8 = undefined;
         const size = 14 * zoom;
@@ -683,13 +704,13 @@ pub const Editor = struct {
         for (graph.inputsOf(node), 0..) |name, port| {
             const point = editor.inputPoint(canvas, node, port);
             const linked = graph.source(node, @intCast(port)) != null;
-            rl.drawCircleV(point, port_radius * zoom, if (linked) theme.colors.accent else theme.colors.field);
-            rl.drawCircleLinesV(point, port_radius * zoom, theme.colors.accent);
+            rl.drawCircleV(point, port_radius * zoom, if (linked) tint else theme.colors.field);
+            rl.drawCircleLinesV(point, port_radius * zoom, tint);
             theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, name, 13 * zoom, rect.width / 2 - 14 * zoom, &buffer), point.x + 10 * zoom, point.y - 8 * zoom, 13 * zoom, theme.colors.label);
         }
         for (kind.outputs, 0..) |name, port| {
             const point = editor.outputPoint(canvas, node, port);
-            rl.drawCircleV(point, port_radius * zoom, theme.colors.accent);
+            rl.drawCircleV(point, port_radius * zoom, tint);
             const label = widgets.fitted(ui.fonts.regular, name, 13 * zoom, rect.width / 2 - 14 * zoom, &buffer);
             theme.text(ui.fonts.regular, label, point.x - 10 * zoom - theme.textWidth(ui.fonts.regular, label, 13 * zoom), point.y - 8 * zoom, 13 * zoom, theme.colors.label);
         }
