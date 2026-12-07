@@ -679,7 +679,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/ui/menus.zig` — As peças de escolha que as abas repetem: a lista de itens com um selecionado (a lista de candidatos de Perfis,
   tipos `ItemList:12`, `CheckItem:56`, `CheckMenu:65`
   fn `buttonGrid:41`, `checkedText:122`
-- `aerosim/gui/ui/native_dialog.zig` — A janela de abrir e de salvar arquivo do próprio sistema (a do GNOME, do KDE, do Windows ou do macOS), no lugar
+- `aerosim/gui/ui/native_dialog.zig` — A janela de abrir e de salvar arquivo (e de escolher uma pasta) do próprio sistema (a do GNOME, do KDE, do Windows ou do macOS), no lugar
   tipos `State:11`, `Dialog:13`
 - `aerosim/gui/ui/numbers.zig` — Números na tela sem janela (testáveis): o texto curto de um campo e as marcas "redondas" dos eixos.
   tipos `Range:45`
@@ -805,12 +805,12 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/run/context.zig` — O contexto de uma rodada para quem ajuda numa sala: tudo o que outro computador precisa para avaliar os mesmos
   tipos `List:17`, `Context:20`
   fn `write:30`, `read:66`, `prepareHelper:86`
-- `aeroopt/run/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`rodadas_aeroopt/<problema>_<data>/`):
-  tipos `RunFolder:48`
-  fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
+- `aeroopt/run/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`<pasta das rodadas>/<problema>_<data>/`; a pasta das
+  tipos `RunFolder:65`, `TrialsLog:105`
+  fn `writeCsv:20`, `defaultRoot:53`, `saveRunCsv:209`, `writeSensitivityCsv:219`, `saveSensitivityCsv:242`, `saveProject:272`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:40`, `GeneticSettings:62`, `Loop:72`, `Outcome:86`, `Condition:99`, `Part:163`, `Stage:180`, `Gene:197`, `Method:208`, `Run:224`, `Remote:1155`, `Graded:1387`, `Reasons:1725`
-  fn `prepare:345`, `additionsOf:714`, `usePhase:838`, `execute:859`, `phaseMeasures:925`, `encodeJob:1257`, `evaluateJob:1267`, `phaseOfJob:1279`, `quantitiesOf:1397`, `grade:1418`, `gradeWith:1423`, `evaluateFresh:1491`, `sameValues:1693`, `assignments:1702`, `assignmentsOf:1707`, `reasonName:1740`, `reasons:1771`
+  tipos `Phase:40`, `GeneticSettings:62`, `Loop:72`, `Outcome:86`, `Condition:99`, `Part:163`, `Stage:180`, `Gene:197`, `Method:208`, `Run:224`, `TrialStage:343`, `Trial:360`, `TrialSink:383`, `Remote:1206`, `Graded:1438`, `Reasons:1785`
+  fn `prepare:396`, `additionsOf:765`, `usePhase:889`, `execute:910`, `phaseMeasures:976`, `encodeJob:1308`, `evaluateJob:1318`, `phaseOfJob:1330`, `quantitiesOf:1448`, `grade:1469`, `gradeWith:1474`, `evaluateFresh:1542`, `sameValues:1753`, `assignments:1762`, `assignmentsOf:1767`, `reasonName:1800`, `reasons:1831`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

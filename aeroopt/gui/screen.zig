@@ -70,6 +70,14 @@ pub const Screen = struct {
     best_plots: best_plots_mod.BestPlots = .{},
     sensitivity: sensitivity_tab.Tab = .{},
     run_folder: outputs.RunFolder = .{}, // onde a rodada grava os CSV e os projetos
+    trials: outputs.TrialsLog = .{}, // os aviões tentados dentro das etapas e das partes, linha a linha
+    saved_rows: usize = 0, // quantas linhas o CSV da otimização já tem gravadas
+    saved_at: i96 = 0, // quando o CSV da otimização foi regravado (ns)
+    runs_root: [std.fs.max_path_bytes]u8 = undefined, // a pasta das rodadas (escolhida ao abrir ou a padrão)
+    runs_root_len: usize = 0,
+    folder_dialog: ui_kit.native_dialog.Dialog = .{}, // a janela do sistema que escolhe a pasta das rodadas, ao abrir
+    folder_answer: ?ui_kit.native_dialog.State = null, // a resposta já sabida (sem janela do sistema: .failed)
+    asking_folder: bool = false,
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
@@ -77,6 +85,51 @@ pub const Screen = struct {
         design.library.reload(ui_kit.system.io());
         // começa com um problema novo sobre o avião em branco: dá para mexer em tudo e otimizar sem abrir nada
         screen.panel.newProblem();
+        // a pasta das rodadas: a padrão até a pessoa escolher; no PC, a escolha abre logo (no print, só com acao=pasta)
+        var home_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const home = if (ui_kit.system.in_browser) "" else dialogs.home(&home_buffer);
+        var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        screen.setRunsRoot(outputs.defaultRoot(ui_kit.system.io(), &root_buffer, if (std.mem.eql(u8, home, ".")) "" else home));
+        if (!ui_kit.system.in_browser and !jobs.synchronous) screen.askRunsFolder();
+    }
+
+    fn setRunsRoot(screen: *Screen, folder: []const u8) void {
+        const length = @min(folder.len, screen.runs_root.len);
+        std.mem.copyForwards(u8, screen.runs_root[0..length], folder[0..length]);
+        screen.runs_root_len = length;
+    }
+
+    /// a pasta das rodadas
+    fn runsRoot(screen: *const Screen) []const u8 {
+        return screen.runs_root[0..screen.runs_root_len];
+    }
+
+    /// abre a janela do sistema de escolher pasta para as rodadas, começando na padrão (criada antes, para a janela
+    /// abrir nela). Sem janela do sistema (zenity ou kdialog faltando no Linux), não há escolha: o aviso diz a padrão
+    fn askRunsFolder(screen: *Screen) void {
+        std.Io.Dir.cwd().createDirPath(ui_kit.system.io(), screen.runsRoot()) catch {};
+        screen.asking_folder = true;
+        if (!screen.folder_dialog.beginFolder("Escolha a pasta onde o aeroopt grava as rodadas", screen.runsRoot())) screen.folder_answer = .failed;
+    }
+
+    /// a resposta da janela da pasta: escolheu, fica nela; cancelou (ou não há janela), o aviso diz a pasta padrão
+    fn drawFolderPicker(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
+        if (!screen.asking_folder) return;
+        const answer = screen.folder_answer orelse screen.folder_dialog.finished() orelse {
+            // a janela do sistema está aberta: a tela fica escurecida e sem reagir até ela fechar
+            ui.click_taken = true;
+            ui.wheel = 0;
+            rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 60 });
+            return;
+        };
+        screen.folder_answer = null;
+        screen.asking_folder = false;
+        if (answer == .chosen) return screen.setRunsRoot(screen.folder_dialog.path());
+        var message = popup.Popup.init(.info, "Pasta das rodadas", popup_tag);
+        message.addText(if (answer == .failed) "sem janela de pasta no sistema: as rodadas vão para" else "nenhuma pasta escolhida: as rodadas vão para");
+        message.addText(screen.runsRoot());
+        message.addButton("Fechar");
+        _ = popup.show(message);
     }
 
     /// abre um problema (`.opt.json`) ou um projeto da sprint pela linha de comando ou pela página
@@ -107,6 +160,8 @@ pub const Screen = struct {
         if (std.mem.startsWith(u8, action, "eixo_x=")) screen.axis_x = std.fmt.parseInt(usize, action[7..], 10) catch 0;
         if (std.mem.startsWith(u8, action, "eixo_y=")) screen.axis_y = std.fmt.parseInt(usize, action[7..], 10) catch 1;
         if (std.mem.eql(u8, action, "otimizar")) screen.optimize();
+        if (std.mem.eql(u8, action, "pasta")) screen.askRunsFolder(); // a escolha da pasta das rodadas
+        if (std.mem.eql(u8, action, "pasta_cancelar")) screen.folder_answer = .cancelled; // a pessoa cancelou
         if (std.mem.eql(u8, action, "melhor")) screen.select_best = true;
         if (std.mem.eql(u8, action, "sensibilidade")) screen.tab = 1;
         if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
@@ -187,9 +242,17 @@ pub const Screen = struct {
         };
         if (screen.generations_override > 0) run.generations = screen.generations_override;
         const problem_name = if (problem.name.len > 0) problem.name else if (panel.path_len > 0) panel.fileName()[0 .. std.mem.indexOf(u8, panel.fileName(), ".opt") orelse panel.fileName().len] else "rodada";
-        screen.run_folder.begin(ui_kit.system.io(), problem_name) catch {
+        screen.trials.end(ui_kit.system.io());
+        run.trials = null;
+        screen.saved_rows = 0;
+        if (screen.run_folder.begin(ui_kit.system.io(), screen.runsRoot(), problem_name)) |_| {
+            if (screen.trials.begin(ui_kit.system.io(), &screen.run_folder, run)) |_| {
+                run.trials = screen.trials.sink();
+            } else |_| {}
+        } else |_| {
             screen.run_folder.path_len = 0;
-        };
+            warn("A pasta da rodada não foi criada", screen.runsRoot());
+        }
         // os eixos do mapa: as duas primeiras contínuas, ou PV × carga paga
         var continuous: [2]?usize = .{ null, null };
         for (run.genes[0..run.gene_count], 0..) |gene, j| {
@@ -288,6 +351,17 @@ pub const Screen = struct {
         const done = run.evaluated.load(.acquire);
         if (screen.job.running()) {
             panel.progress = @as(f32, @floatFromInt(done)) / @as(f32, @floatFromInt(@max(run.total(), 1)));
+            // durante a rodada: os aviões tentados vão para o arquivo a cada quadro, e o CSV da otimização é
+            // regravado a cada segundo com os que já acabaram (uma rodada parada no meio não perde nada)
+            screen.trials.flush(ui_kit.system.io());
+            const now = std.Io.Clock.real.now(ui_kit.system.io()).nanoseconds;
+            if (screen.run_folder.path_len > 0 and done > screen.saved_rows and now - screen.saved_at >= std.time.ns_per_s) {
+                var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |_| {
+                    screen.saved_rows = done;
+                } else |_| {}
+                screen.saved_at = now;
+            }
         }
         if (screen.job.finished()) {
             panel.running = false;
@@ -308,10 +382,15 @@ pub const Screen = struct {
             } else {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, nenhum se montou", .{ if (stopped) "parada" else "fim", done });
             }
+            screen.trials.end(ui_kit.system.io());
+            run.trials = null;
             if (screen.run_folder.path_len > 0) {
-                var path_buffer: [300]u8 = undefined;
-                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |path| {
-                    summary.addText(std.fmt.bufPrint(&line, "CSV: {s}", .{path[0..@min(path.len, 100)]}) catch "");
+                var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |_| {
+                    screen.saved_rows = done;
+                    summary.addText("pasta da rodada:");
+                    summary.addText(screen.run_folder.folder());
+                    summary.addText(std.fmt.bufPrint(&line, "{d} aviões da busca e {d} tentados dentro das etapas gravados", .{ done, screen.trials.count }) catch "");
                 } else |_| summary.addText("o CSV da rodada não foi gravado");
             }
             summary.addButton("Fechar");
@@ -324,7 +403,7 @@ pub const Screen = struct {
         const result = screen.sensitivity.result orelse return;
         screen.sensitivity.saved[0] = 0;
         if (screen.run_folder.path_len == 0 or result.row_count == 0) return;
-        var path_buffer: [300]u8 = undefined;
+        var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = outputs.saveSensitivityCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, result) catch return;
         _ = widgets.format(&screen.sensitivity.saved, "{s}", .{path});
     }
@@ -333,7 +412,7 @@ pub const Screen = struct {
     fn saveProject(screen: *Screen, i: usize, buffer: []u8) ?[]const u8 {
         const run = screen.run orelse return null;
         if (screen.run_folder.path_len == 0) return null;
-        var folder_buffer: [300]u8 = undefined;
+        var folder_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const folder = std.fmt.bufPrint(&folder_buffer, "{s}/aviao{d}", .{ screen.run_folder.folder(), i + 1 }) catch return null;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
@@ -346,7 +425,7 @@ pub const Screen = struct {
 
     /// "Gravar projeto com este avião": o projeto vai para a pasta da rodada e o aviso diz onde
     fn keepProject(screen: *Screen, i: usize) void {
-        var buffer: [300]u8 = undefined;
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = screen.saveProject(i, &buffer) orelse return;
         var message = popup.Popup.init(.info, "Projeto gravado", popup_tag);
         message.addText(path);
@@ -357,7 +436,7 @@ pub const Screen = struct {
 
     /// "Abrir no aerosim": grava o projeto do avião e abre o aerosim com ele (todas as análises)
     fn openInAerosim(screen: *Screen, i: usize) void {
-        var buffer: [300]u8 = undefined;
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = screen.saveProject(i, &buffer) orelse return;
         const gpa = std.heap.page_allocator;
         const io = ui_kit.system.io();
@@ -386,7 +465,7 @@ pub const Screen = struct {
         screen.follow();
         rl.clearBackground(theme.colors.background);
         // com um submenu, um popup ou a janela de arquivo aberta, a tela de baixo não recebe o clique nem a roda
-        const modal = screen.panel.modal() or screen.room_window.open or popup.active();
+        const modal = screen.panel.modal() or screen.room_window.open or popup.active() or screen.asking_folder;
         const clicked = ui.clicked;
         const wheel = ui.wheel;
         if (modal) {
@@ -431,6 +510,7 @@ pub const Screen = struct {
         }
         screen.panel.drawModal(ui, .{ .x = 0, .y = 0, .width = width, .height = height });
         if (screen.room_window.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |action| screen.roomAction(action);
+        screen.drawFolderPicker(ui, width, height);
         if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |_| {}
     }
 
@@ -576,7 +656,7 @@ pub const Screen = struct {
             if (dialogs.button(ui, .{ .x = x0, .y = y, .width = button_width, .height = 36 }, "Gravar projeto com este avião")) screen.keepProject(i);
             if (!ui_kit.system.in_browser and dialogs.button(ui, .{ .x = x0 + button_width + gap, .y = y, .width = button_width, .height = 36 }, "Abrir no aerosim (todas as análises)")) screen.openInAerosim(i);
             if (screen.run_folder.path_len > 0) {
-                var folder_text: [300:0]u8 = undefined;
+                var folder_text: [std.fs.max_path_bytes + 100:0]u8 = undefined;
                 theme.text(ui.fonts.regular, widgets.format(&folder_text, "pasta da rodada (os CSV da otimização e da sensibilidade e os projetos): {s}", .{screen.run_folder.folder()}), x0, y + 44, 13, theme.colors.muted);
             }
         };

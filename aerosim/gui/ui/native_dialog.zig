@@ -1,4 +1,4 @@
-//! A janela de abrir e de salvar arquivo do próprio sistema (a do GNOME, do KDE, do Windows ou do macOS), no lugar
+//! A janela de abrir e de salvar arquivo (e de escolher uma pasta) do próprio sistema (a do GNOME, do KDE, do Windows ou do macOS), no lugar
 //! do seletor desenhado na tela. Ela já sabe dos favoritos, das pastas recentes, dos discos e das permissões do
 //! sistema, e o seletor de dentro não. O programa não liga em nenhuma biblioteca a mais: chama o que o sistema já
 //! tem (`zenity` ou `kdialog` no Linux, o PowerShell no Windows, o `osascript` no macOS), numa thread, e a tela
@@ -15,6 +15,7 @@ pub const Dialog = struct {
     thread: ?std.Thread = null,
     // o pedido (copiado: quem chamou pode mudar os dele enquanto a thread roda)
     saving: bool = false,
+    choosing_folder: bool = false, // escolher uma pasta, não um arquivo
     title: [96]u8 = undefined,
     title_len: usize = 0,
     start: [std.fs.max_path_bytes]u8 = undefined, // a pasta (abrir) ou a pasta/nome sugerido (salvar)
@@ -28,11 +29,21 @@ pub const Dialog = struct {
     /// abre a janela do sistema numa thread; falso se não dá (navegador, print, sem threads), e aí quem chama usa o
     /// seletor de dentro. `name` vazio é abrir; com nome, salvar
     pub fn begin(dialog: *Dialog, title: []const u8, folder: []const u8, extensions: []const []const u8, name: []const u8, saving: bool) bool {
+        return dialog.launch(title, folder, extensions, name, saving, false);
+    }
+
+    /// abre a janela do sistema de escolher uma pasta, começando em `folder`; falso se não dá (como `begin`)
+    pub fn beginFolder(dialog: *Dialog, title: []const u8, folder: []const u8) bool {
+        return dialog.launch(title, folder, &.{}, "", false, true);
+    }
+
+    fn launch(dialog: *Dialog, title: []const u8, folder: []const u8, extensions: []const []const u8, name: []const u8, saving: bool, choosing_folder: bool) bool {
         if (system.in_browser or builtin.single_threaded) return false;
         const io = system.process_io orelse return false;
         if (dialog.state.load(.acquire) == .running) return true;
         dialog.collect();
         dialog.saving = saving;
+        dialog.choosing_folder = choosing_folder;
         dialog.title_len = copy(&dialog.title, title);
         var absolute: [std.fs.max_path_bytes]u8 = undefined;
         const base_len = std.Io.Dir.cwd().realPathFile(io, folder, &absolute) catch copy(&absolute, folder);
@@ -142,6 +153,16 @@ fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, 
     switch (builtin.os.tag) {
         .windows => {
             if (which > 0) return null;
+            if (dialog.choosing_folder) {
+                const script = std.fmt.bufPrint(&scratch[0], "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; " ++
+                    "$d.Description = '{s}'; $d.SelectedPath = '{s}'; $d.ShowNewFolderButton = $true; " ++
+                    "if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.SelectedPath) }} else {{ exit 1 }}", .{ quoteless(title), quoteless(start) }) catch return null;
+                for ([_][]const u8{ "powershell", "-NoProfile", "-STA", "-Command", script }) |argument| {
+                    arguments[count] = argument;
+                    count += 1;
+                }
+                return arguments[0..count];
+            }
             const kind = if (dialog.saving) "SaveFileDialog" else "OpenFileDialog";
             const folder = if (dialog.saving) std.fs.path.dirname(start) orelse start else start;
             const name = if (dialog.saving) std.fs.path.basename(start) else "";
@@ -161,7 +182,9 @@ fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, 
         },
         .macos => {
             if (which > 0) return null;
-            const script = if (dialog.saving)
+            const script = if (dialog.choosing_folder)
+                std.fmt.bufPrint(&scratch[0], "POSIX path of (choose folder with prompt \"{s}\" default location (POSIX file \"{s}\"))", .{ quoteless(title), start }) catch return null
+            else if (dialog.saving)
                 std.fmt.bufPrint(&scratch[0], "POSIX path of (choose file name with prompt \"{s}\" default location (POSIX file \"{s}\") default name \"{s}\")", .{ quoteless(title), std.fs.path.dirname(start) orelse "/", std.fs.path.basename(start) }) catch return null
             else
                 std.fmt.bufPrint(&scratch[0], "POSIX path of (choose file with prompt \"{s}\" default location (POSIX file \"{s}\"))", .{ quoteless(title), start }) catch return null;
@@ -176,6 +199,10 @@ fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, 
                 arguments[1] = "--file-selection";
                 arguments[2] = std.fmt.bufPrint(&scratch[1], "--filename={s}", .{start}) catch return null;
                 count = 3;
+                if (dialog.choosing_folder) {
+                    arguments[count] = "--directory";
+                    count += 1;
+                }
                 // fora de um idioma UTF-8 (LANG=C) o GTK recusa um título com acento, e a janela nem abre
                 if (utf8Locale() or isAscii(title)) {
                     arguments[count] = std.fmt.bufPrint(&scratch[0], "--title={s}", .{title}) catch return null;
@@ -192,10 +219,10 @@ fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, 
             },
             1 => { // kdialog (KDE)
                 arguments[0] = "kdialog";
-                arguments[1] = if (dialog.saving) "--getsavefilename" else "--getopenfilename";
+                arguments[1] = if (dialog.choosing_folder) "--getexistingdirectory" else if (dialog.saving) "--getsavefilename" else "--getopenfilename";
                 arguments[2] = start;
                 count = 3;
-                if (patterns.len > 0) {
+                if (patterns.len > 0 and !dialog.choosing_folder) {
                     arguments[count] = patterns;
                     count += 1;
                 }
