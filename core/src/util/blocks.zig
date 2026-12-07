@@ -50,7 +50,7 @@ pub const Kind = struct {
     inputs_from_text: bool = false,
     reserved: []const []const u8 = &.{},
     /// entradas que crescem: com um nome aqui ("variável"), o bloco tem, depois das entradas fixas (`inputs`), uma
-    /// entrada para cada ligação mais uma livre no fim ("variável 1", "variável 2"...). Basta uma ligada
+    /// entrada para cada ligação mais uma livre no fim ("variável 1", "variável 2"... e "+ variável"). Basta uma ligada
     variadic: []const u8 = "",
     /// as entradas fixas que podem ficar soltas (ex.: o ponto de partida de uma busca que é a primeira)
     optional: []const []const u8 = &.{},
@@ -201,6 +201,8 @@ pub const Graph = struct {
         const names = try graph.memory().alloc([]const u8, fixed + connected + 1);
         @memcpy(names[0..fixed], kind.inputs);
         for (names[fixed..], 1..) |*name, number_of_port| name.* = try std.fmt.allocPrint(graph.memory(), "{s} {d}", .{ kind.variadic, number_of_port });
+        // a livre do fim diz que é para ligar mais uma (não é uma entrada esquecida)
+        names[names.len - 1] = try std.fmt.allocPrint(graph.memory(), "+ {s}", .{kind.variadic});
         graph.nodes.items[node].ports = names;
     }
 
@@ -1017,7 +1019,7 @@ test "as entradas que crescem: uma por ligação e uma livre no fim" {
     try graph.connect(b, 0, busca, 1);
     try graph.connect(c, 0, busca, 9); // além das que existem: vai para a livre
     try std.testing.expectEqual(@as(usize, 4), graph.inputsOf(busca).len);
-    try std.testing.expectEqualStrings("variável 4", graph.inputsOf(busca)[3]);
+    try std.testing.expectEqualStrings("+ variável", graph.inputsOf(busca)[3]);
     try std.testing.expect(graph.check() == null);
     graph.disconnect(busca, 1); // b sai; c desce para a entrada 2
     try std.testing.expectEqual(@as(usize, 3), graph.inputsOf(busca).len);
