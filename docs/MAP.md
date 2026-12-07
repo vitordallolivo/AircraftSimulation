@@ -377,8 +377,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/util/**
 
 - `core/src/util/blocks.zig` — Diagrama de blocos ligados, sem tela: o modelo que o editor de blocos da interface mostra e mexe. Serve para
-  tipos `ParamDef:13`, `Kind:26`, `Library:70`, `Node:83`, `Link:94`, `Problem:99`, `Graph:105`, `Layout:611`
-  fn `freeNames:559`, `arrange:637`
+  tipos `ParamDef:13`, `Kind:26`, `Library:70`, `Node:83`, `Link:94`, `Problem:99`, `Graph:105`, `Layout:612`
+  fn `freeNames:560`, `arrange:638`
 - `core/src/util/formula_reading.zig` — Como uma fórmula escrita é lida, sem calcular nada: as partes do texto (números, nomes, funções, operadores,
   tipos `TokenKind:14`, `Token:17`, `Node:94`, `Fault:107`, `Reading:125`
   fn `tokenize:20`, `read:224`
@@ -802,8 +802,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/scoring/**
 
 - `aeroopt/scoring/score_blocks.zig` — A pontuação em blocos: a biblioteca de blocos da nota (grandezas e qualquer número do avião, números, contas,
-  tipos `Opened:258`
-  fn `refresh:110`, `toToml:200`, `toTomlWithDrawing:230`, `openToml:265`, `blockValues:352`, `fromToml:633`, `fromTomlSeparated:638`
+  tipos `Opened:281`
+  fn `refresh:110`, `toToml:222`, `toTomlWithDrawing:253`, `openToml:288`, `blockValues:376`, `fromToml:657`, `fromTomlSeparated:662`
 - `aeroopt/scoring/scoring.zig` — A pontuação do aeroopt: um arquivo `.toml` por regulamento (`aeroopt/pontuacao`), traduzido para o programa de
   tipos `Quantity:28`, `Input:48`, `Validity:54`, `Comparison:62`, `Module:88`, `Scoring:97`, `Extra:170`, `Rule:173`, `Additions:176`, `Provided:196`
   fn `objective:153`, `load:165`, `loadWith:182`, `sourceText:203`, `parseToml:219`, `compile:570`, `namesIn:575`, `compileWith:605`, `modulesText:747`

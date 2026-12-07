@@ -290,8 +290,9 @@ pub const Graph = struct {
             const kind = &graph.library.kinds[node.kind];
             if (kind.optional_inputs) continue;
             const ports = graph.inputsOf(@intCast(index)).len;
-            // nas entradas que crescem, a última é a livre: basta uma ligada (a primeira delas)
-            const needed = if (kind.variadic.len > 0) @min(ports, kind.inputs.len + 1) else ports;
+            // nas entradas que crescem, a última é a livre: basta uma ligada (a primeira delas), ou nenhuma quando
+            // elas estão em `optional`
+            const needed = if (kind.variadic.len > 0) @min(ports, kind.inputs.len + @intFromBool(!contains(kind.optional, kind.variadic))) else ports;
             for (0..needed) |port| {
                 if (port < kind.inputs.len and contains(kind.optional, kind.inputs[port])) continue;
                 if (graph.source(@intCast(index), @intCast(port)) == null) return .{ .node = @intCast(index), .port = @intCast(port), .what = .unconnected };

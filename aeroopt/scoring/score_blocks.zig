@@ -19,11 +19,11 @@ const quantity_names = blk: {
 };
 
 fn unary(comptime id: []const u8, comptime label: []const u8, comptime function: []const u8) blocks.Kind {
-    return .{ .id = id, .label = label, .group = "Funções", .inputs = &.{"x"}, .formulas = &.{function ++ "({0})"}, .precedence = 255 };
+    return .{ .id = id, .label = label, .group = "Funções", .hidden = true, .inputs = &.{"x"}, .formulas = &.{function ++ "({0})"}, .precedence = 255 };
 }
 
 fn binary(comptime id: []const u8, comptime label: []const u8, comptime formula: []const u8, comptime precedence: u8) blocks.Kind {
-    return .{ .id = id, .label = label, .group = "Contas", .inputs = &.{ "a", "b" }, .formulas = &.{formula}, .precedence = precedence };
+    return .{ .id = id, .label = label, .group = "Contas", .hidden = true, .inputs = &.{ "a", "b" }, .formulas = &.{formula}, .precedence = precedence };
 }
 
 /// os blocos da pontuação
@@ -41,8 +41,8 @@ pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = 
     .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .hidden = true, .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
     .{ .id = "valor", .label = "Grandeza do avião", .group = "Avião", .help = "Um número do avião: escolha na lista, separada por componente (Asa, EH, EV, Fuselagem, Motor, Hélice, Bateria, Trem, Massas, Desempenho, Decolagem, Estabilidade). Digite para buscar pelo nome ou pelo caminho.", .params = &.{.{ .name = "caminho", .label = "grandeza", .kind = .path, .default = "mtow" }}, .formulas = &.{"{p:caminho}"}, .precedence = 255 },
     .{ .id = "constante", .label = "Constante", .group = "Números", .params = &.{.{ .name = "valor", .label = "valor", .default = "1" }}, .formulas = &.{"{p:valor}"} },
-    .{ .id = "pi", .label = "π", .group = "Números", .formulas = &.{"pi"}, .precedence = 255 },
-    .{ .id = "euler", .label = "e", .group = "Números", .formulas = &.{"e"}, .precedence = 255 },
+    .{ .id = "pi", .label = "π", .group = "Números", .hidden = true, .formulas = &.{"pi"}, .precedence = 255 },
+    .{ .id = "euler", .label = "e", .group = "Números", .hidden = true, .formulas = &.{"e"}, .precedence = 255 },
     binary("soma", "Soma", "{0} + {1}", 2),
     binary("subtracao", "Subtração", "{0} - {1}", 2),
     binary("produto", "Produto", "{0} * {1}", 3),
@@ -50,7 +50,7 @@ pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = 
     binary("potencia", "Potência", "{0} ^ {1}", 5),
     binary("minimo", "Mínimo", "min({0}, {1})", 255),
     binary("maximo", "Máximo", "max({0}, {1})", 255),
-    .{ .id = "negativo", .label = "Negativo", .group = "Contas", .inputs = &.{"x"}, .formulas = &.{"-{0}"}, .precedence = 4 },
+    .{ .id = "negativo", .label = "Negativo", .group = "Contas", .hidden = true, .inputs = &.{"x"}, .formulas = &.{"-{0}"}, .precedence = 4 },
     unary("modulo", "Módulo", "abs"),
     unary("exp", "Exponencial", "exp"),
     unary("ln", "Logaritmo natural", "ln"),
@@ -62,7 +62,7 @@ pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = 
     unary("arcoseno", "Arco seno", "asin"),
     unary("arcocosseno", "Arco cosseno", "acos"),
     unary("arcotangente", "Arco tangente", "atan"),
-    .{ .id = "atan2", .label = "Arco tangente (y, x)", .group = "Funções", .inputs = &.{ "y", "x" }, .formulas = &.{"atan2({0}, {1})"}, .precedence = 255 },
+    .{ .id = "atan2", .label = "Arco tangente (y, x)", .group = "Funções", .hidden = true, .inputs = &.{ "y", "x" }, .formulas = &.{"atan2({0}, {1})"}, .precedence = 255 },
     unary("piso", "Arredondar para baixo", "floor"),
     unary("teto", "Arredondar para cima", "ceil"),
     .{ .id = "comparacao", .label = "Comparação", .group = "Lógica", .inputs = &.{ "a", "b" }, .params = &.{.{ .name = "op", .label = "a ? b (dá 1 ou 0)", .kind = .choice, .default = "<=", .choices = &.{ "<", "<=", ">", ">=", "==", "!=" } }}, .formulas = &.{"{0} {p:op} {1}"}, .precedence = 1 },
@@ -78,12 +78,12 @@ pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = 
         .{ .name = "fora", .label = "valor acima do último limite", .default = "0" },
         .{ .name = "conta", .label = "", .kind = .hidden, .default = "0" },
     }, .formulas = &.{"{e:conta}"}, .precedence = 255 },
-    .{ .id = "condicao", .label = "Condição de voo válido", .group = "Pontuação", .inputs = &.{"valor"}, .outputs = &.{}, .params = &.{
+    .{ .id = "condicao", .label = "Condição de voo válido", .group = "Pontuação", .help = "Ligada na Nota: se o valor não cumpre o limite, o voo não vale e a nota é 0.", .inputs = &.{"valor"}, .outputs = &.{"válido"}, .formulas = &.{"{0} {p:op} {p:limite}"}, .precedence = 1, .params = &.{
         .{ .name = "op", .label = "o valor tem de ser", .kind = .choice, .default = "<=", .choices = &.{ "<=", ">=", "=" } },
         .{ .name = "limite", .label = "limite", .default = "0" },
         .{ .name = "fonte", .label = "regra (de onde vem)", .kind = .text, .default = "" },
     } },
-    .{ .id = "nota", .label = "Nota", .group = "Pontuação", .inputs = &.{"nota"}, .outputs = &.{}, .params = &.{
+    .{ .id = "nota", .label = "Nota", .group = "Pontuação", .help = "A nota do voo. Cada condição de voo válido ligada aqui zera a nota quando não é cumprida.", .inputs = &.{"nota"}, .variadic = "válido se", .optional = &.{"válido se"}, .outputs = &.{}, .params = &.{
         .{ .name = "nome", .label = "nome da pontuação", .kind = .text, .default = "" },
         .{ .name = "fonte", .label = "fonte (regulamento, seção, página)", .kind = .text, .default = "" },
     } },
@@ -196,6 +196,28 @@ fn writeTerms(memory: std.mem.Allocator, out: *std.Io.Writer, graph: *const Grap
     }
 }
 
+/// a saída de `node` chega na entrada de `target`
+fn linkedTo(graph: *const Graph, node: u32, target: u32) bool {
+    for (graph.links.items) |link| if (link.from == node and link.to == target) return true;
+    return false;
+}
+
+/// liga na Nota as condições de voo válido que estão soltas (os desenhos de antes, em que toda condição valia sem
+/// ligação; e as contas feitas do texto)
+fn linkConditions(graph: *Graph) !void {
+    var score: ?u32 = null;
+    for (0..graph.nodes.items.len) |node| if (isNode(graph, node, "nota")) {
+        score = @intCast(node);
+    };
+    const score_node = score orelse return;
+    for (0..graph.nodes.items.len) |node| {
+        if (!isNode(graph, node, "condicao")) continue;
+        var used = false;
+        for (graph.links.items) |link| used = used or link.from == node;
+        if (!used) try graph.connect(@intCast(node), 0, score_node, 255);
+    }
+}
+
 /// o arquivo de pontuação (.toml) do diagrama; recusa nota faltando ou repetida, termo sem nome e bloco solto
 pub fn toToml(memory: std.mem.Allocator, graph: *Graph, name: []const u8) Error![]u8 {
     try refresh(graph, memory);
@@ -218,6 +240,7 @@ pub fn toToml(memory: std.mem.Allocator, graph: *Graph, name: []const u8) Error!
     for (0..graph.nodes.items.len) |node| {
         if (!isNode(graph, node, "condicao")) continue;
         const id: u32 = @intCast(node);
+        if (!linkedTo(graph, id, score_node)) continue; // solta da Nota: não vale
         try out.print("\n[[validade]]\nexpressao = \"{s}\"\nop = \"{s}\"\nvalor = {s}\nfonte = \"{s}\"\n", .{
             try inputOf(memory, graph, id), graph.getParam(id, "op").?, graph.getParam(id, "limite").?, graph.getParam(id, "fonte").?,
         });
@@ -285,6 +308,7 @@ pub fn openToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const
         for (link.array.items, &parts) |part, *out| out.* = if (part == .float and part.float >= 0) @intFromFloat(part.float) else return error.BadFile;
         try graph.connect(parts[0], @intCast(parts[1]), parts[2], @intCast(parts[3]));
     };
+    try linkConditions(&graph);
     // a conta do desenho tem de ser a do arquivo (alguém pode ter mudado a conta à mão)
     const name = if (tree.object.get("nome")) |value| if (value == .string) value.string else "" else "";
     const redone = toToml(memory, &graph, name) catch "";
@@ -776,6 +800,7 @@ fn readToml(gpa: std.mem.Allocator, memory: std.mem.Allocator, text: []const u8,
     var left: f32 = 0;
     for (graph.nodes.items[inputs_end..]) |node| left = @min(left, node.x);
     for (graph.nodes.items[inputs_end..]) |*node| node.x += 240 - left;
+    try linkConditions(&graph);
     try core.blocks.arrange(&graph, memory, .{}); // em colunas, com o mínimo de ligações cruzadas
     return graph;
 }

@@ -13,7 +13,8 @@
 # as duas cargas e CP_M = 2·min(C_LAPES, C_Liq), então o melhor é metade de cada. A água vai em até 3 garrafas PET de
 # 500 mL, 1 L ou 2 L, cada uma entre 150 e 300 g, 400 e 750 g, 900 e 1500 g (Tabela 9.1, R[9.3.1.3]): juntando as
 # garrafas, qualquer massa de 0,15 a 4,5 kg dá. Abaixo de 0,15 kg de metade, a água é uma garrafa de 500 mL no
-# mínimo e o LAPES fica com o resto; acima de 4,5 kg, a água para em 4,5 e o resto vai no LAPES.
+# mínimo e o LAPES fica com o resto; acima de 4,5 kg, a água para em 4,5 e o resto vai no LAPES. Quantas garrafas
+# não muda a nota (só a massa de água conta): o limite de 3 garrafas é o teto de 4,5 kg.
 #
 # Fica de fora da nota otimizada (não depende do projeto, ou é ponto somado de operação):
 #   F_PV (9.3): acerto da previsão do PV, entre 0,95 e 1,05 -> constante f_pv
@@ -29,7 +30,6 @@ f_pq = "1"    # paraquedas abriu (9.8.2)
 f_dec = "se(s_to <= 1, 250, se(s_to <= 4, 170, se(s_to <= 8, 110, 0)))"    # F_Dec (9.8.2): 250 até 1 m, 170 até 4 m, 110 até 8 m; além de 8 m o voo não vale (R[9.4.0.1]). A Rev01 PT diz 230 até 1 m (a conferir qual revisão vale)
 liq = "se(cp / 2 < 0.15, 0.15, se(cp / 2 > 4.5, 4.5, cp / 2))"    # C_Liq: metade da carga, entre uma garrafa de 500 mL (0,15 kg) e três de 2 L (4,5 kg)
 lapes = "cp - liq"    # C_LAPES: o resto da carga
-garrafas = "se(liq <= 1.5, 1, se(liq <= 3, 2, 3))"    # quantas garrafas a água pede, no mínimo (uma de 2 L leva até 1,5 kg)
 cp_m = "2 * min(lapes, liq)"    # (9.2)
 ee = "cp_m / pv"    # EE = CP_M / PV (9.8.2)
 f_bat = "max(0.2, 0.85 / (0.85 + exp((1000 * m_bat - 298) / 37.7 - 4.8)))"    # (9.4), P_Bat em gramas
