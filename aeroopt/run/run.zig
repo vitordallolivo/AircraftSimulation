@@ -441,7 +441,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     };
     insideSearch(run, stages);
     const processes = integer(stages, "processos", 0); // 0: um por núcleo
-    run.workers = if (processes > 0) @min(processes, 16) else std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
+    run.workers = if (processes > 0) @min(processes, 16) else core.parallel.workers(16); // no navegador: 1
     run.evaluated.store(0, .release);
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);
@@ -1145,7 +1145,7 @@ fn evaluateBatch(run: *Run, io: std.Io, first: usize, count: usize) void {
     // com ajudantes numa sala, esta thread só reparte o trabalho; as outras fazem as contas daqui
     const remote = if (run.remote) |found| if (found.helping()) found else null else null;
     const extra = if (remote != null) @min(run.workers, count) else @min(run.workers, count) -| 1;
-    for (threads[0..extra]) |*thread| thread.* = std.Thread.spawn(.{}, Worker.work, .{ run, io, &next, first + count, first }) catch null;
+    for (threads[0..extra]) |*thread| thread.* = core.parallel.spawn(Worker.work, .{ run, io, &next, first + count, first }); // sem threads (o navegador): esta faz tudo
     if (remote) |helpers| dispatch(run, io, helpers, &next, first, count) else Worker.work(run, io, &next, first + count, first);
     for (threads[0..extra]) |thread| if (thread) |started| started.join();
     if (!run.stop.load(.acquire)) run.evaluated.store(first + count, .release);

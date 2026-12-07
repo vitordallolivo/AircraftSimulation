@@ -8,6 +8,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const design = @import("design");
+const core = @import("aerosim");
 const theme = ui_kit.theme;
 const widgets = ui_kit.widgets;
 const plot = ui_kit.plot;
@@ -233,7 +234,7 @@ pub const Screen = struct {
                 const found = window.found(index) orelse return;
                 window.finder.stop();
                 room_work.assistant.choose(found, password, name);
-                screen.help_thread = std.Thread.spawn(.{}, room_work.Helper.help, .{ &room_work.assistant, ui_kit.system.io(), null }) catch null;
+                screen.help_thread = core.parallel.spawn(room_work.Helper.help, .{ &room_work.assistant, ui_kit.system.io(), null });
             },
             .leave => {
                 if (room_work.own_room.open()) room_work.own_room.stop();

@@ -5,8 +5,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-/// sem threads neste alvo (a web): as contas rodam sempre na hora
-const no_threads = builtin.single_threaded or builtin.target.cpu.arch.isWasm();
+/// sem threads neste alvo (a web): as contas rodam sempre na hora. É a mesma regra de `core.parallel.available`;
+/// o módulo `ui` não depende do núcleo (o launcher usa a `ui` sem ele), então a regra se repete aqui
+const no_threads = builtin.single_threaded;
 
 /// verdadeiro: as contas rodam na hora, sem thread (o `--shot` liga, para o print sair com o resultado)
 pub var synchronous: bool = no_threads;
@@ -33,7 +34,8 @@ pub const Job = struct {
                 owner.done.store(true, .release);
             }
         };
-        job.thread = std.Thread.spawn(.{}, Wrapper.run, .{ job, args }) catch {
+        const spawned: ?std.Thread = if (comptime no_threads) null else std.Thread.spawn(.{}, Wrapper.run, .{ job, args }) catch null;
+        job.thread = spawned orelse {
             // sem thread: roda aqui mesmo
             @call(.auto, function, args);
             job.done.store(true, .release);

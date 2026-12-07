@@ -76,7 +76,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:71`, `optim:77`
+  tipos `structures:73`, `optim:79`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -385,6 +385,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/util/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:60`, `checkScaled:69`
+- `core/src/util/parallel.zig` — Trabalho em paralelo nos alvos que têm threads, e o mesmo código em série onde não há (o navegador de hoje).
+  fn `spawn:17`, `workers:23`, `forEach:31`
 - `core/src/util/paths.zig` — Qualquer número dentro de um struct, pelo caminho: `stall_speed`, `plane.fuselage.length`,
   tipos `Entry:13`
   fn `Catalog:16`
@@ -658,8 +660,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/ui/form.zig` — O formulário lateral: campos agrupados (cada grupo com o título em azul, abre e fecha no clique), número, marcador,
   tipos `Kind:15`, `Field:26`, `Group:54`, `Form:65`
 - `aerosim/gui/ui/jobs.zig` — As contas longas fora do laço da tela: uma `Job` roda uma função numa thread própria, e a tela continua
-  tipos `Job:14`
-  fn `Mailbox:73`
+  tipos `Job:15`
+  fn `Mailbox:75`
 - `aerosim/gui/ui/menus.zig` — As peças de escolha que as abas repetem: a lista de itens com um selecionado (a lista de candidatos de Perfis,
   tipos `ItemList:12`, `CheckItem:56`, `CheckMenu:65`
   fn `buttonGrid:41`, `checkedText:122`
@@ -744,7 +746,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Host:45`, `HelperStatus:261`, `Helper:265`
   fn `identity:30`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:52`
+  tipos `Screen:53`
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:13`
 - `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota

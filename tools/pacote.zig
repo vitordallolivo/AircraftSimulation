@@ -8,6 +8,7 @@
 //!     zig build pacote -- --alvo web            o site em zig-out/site (servir com `python -m http.server -d zig-out/site`)
 //!     zig build pacote -- --sem-compilar        só monta, com o que já está compilado
 //!     zig build pacote -- --sem-python          sem os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL)
+//!     zig build pacote -- --alvo web --so-compilar   só compila (sem site, zips nem instalador): o que o PR confere
 //!
 //! O instalável leva o `manifesto.sha256` (o SHA-256 de cada arquivo, `launcher/updater.zig`) e sai também como
 //! `dist/AircraftSimulation-<alvo>.zip` com o `.zip.sha256` ao lado: é o que vai para os Releases do GitHub e o que a
@@ -77,10 +78,13 @@ pub fn main(init: std.process.Init) !void {
     var target: Target = if (@import("builtin").os.tag == .windows) .windows else .linux;
     var compile = true;
     var with_python = true;
+    // --so-compilar: compila os programas para o alvo e para aí, sem montar site, zips nem instalador (o PR confere
+    // assim que nada quebra na hora de empacotar)
+    var only_compile = false;
     var index: usize = 1;
     while (index < args.len) : (index += 1) {
         const arg = args[index];
-        if (std.mem.eql(u8, arg, "--sem-compilar")) compile = false else if (std.mem.eql(u8, arg, "--sem-python")) with_python = false else if (std.mem.eql(u8, arg, "--alvo") and index + 1 < args.len) {
+        if (std.mem.eql(u8, arg, "--sem-compilar")) compile = false else if (std.mem.eql(u8, arg, "--so-compilar")) only_compile = true else if (std.mem.eql(u8, arg, "--sem-python")) with_python = false else if (std.mem.eql(u8, arg, "--alvo") and index + 1 < args.len) {
             index += 1;
             target = std.meta.stringToEnum(Target, args[index]) orelse return fail("alvo desconhecido: {s} (linux, windows ou web)", .{args[index]});
         } else return fail("opção desconhecida: {s} (veja tools/pacote.zig)", .{arg});
@@ -93,6 +97,7 @@ pub fn main(init: std.process.Init) !void {
                 std.debug.print("compilando o {s} para o navegador\n", .{folder});
                 try zigBuild(&context, folder, release, &.{"-Dtarget=wasm32-emscripten"});
             };
+            if (only_compile) return;
             const site = "zig-out/site";
             try assembleSite(&context, site);
             if (with_python) try sitePython(&context, site);
@@ -111,6 +116,7 @@ pub fn main(init: std.process.Init) !void {
                 const extra: []const []const u8 = if (version.len > 0) &.{ where, "--prefix", prefix, version } else &.{ where, "--prefix", prefix };
                 try zigBuild(&context, program.folder, &.{"--release=safe"}, extra);
             };
+            if (only_compile) return;
             const folder = try assembleInstallable(&context, target);
             if (with_python) try installablePython(&context, target, folder);
             try releaseFiles(&context, target, folder);

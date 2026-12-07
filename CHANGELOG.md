@@ -4,7 +4,8 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 ## v0.3.3 (na `0.3_dev`, em andamento)
 
-- Ainda sem mudanças.
+- Correção: o site não montava, porque o aeroopt no navegador tentava abrir threads, que o navegador de hoje não tem. Agora o mesmo código usa threads no app instalado e roda em série no navegador.
+- Correção: um pull request agora confere se o site, o Windows e o Linux compilam, sem montar os pacotes; antes o erro só aparecia na hora de publicar.
 
 ## v0.3.2 (na `0.3_dev`, fechada em 2026-12-07)
 
