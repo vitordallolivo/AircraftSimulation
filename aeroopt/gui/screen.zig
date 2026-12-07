@@ -111,6 +111,10 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
         if (std.mem.eql(u8, action, "fluxo")) screen.panel.openFlowEditor(); // o editor do fluxo da otimização
         if (std.mem.startsWith(u8, action, "fluxo_bloco=")) screen.panel.flow_editor.editor.selected = std.fmt.parseInt(u32, action[12..], 10) catch null;
+        if (std.mem.eql(u8, action, "fluxo_salvar")) { // o Salvar do fluxo (o desenho vira o problema)
+            if (screen.panel.problem) |*opened| _ = screen.panel.flow_editor.save(screen.panel.memory(), opened);
+        }
+        if (std.mem.startsWith(u8, action, "gravar=")) screen.panel.saveFile(action[7..]); // o Gravar… (.toml pelo nome)
         if (std.mem.startsWith(u8, action, "fluxo_rolar=")) { // o quadro da direita do fluxo rolado (o bloco de fluxo_bloco)
             screen.panel.flow_editor.editor.inspector_node = screen.panel.flow_editor.editor.selected;
             screen.panel.flow_editor.editor.inspector_area.offset = std.fmt.parseFloat(f32, action[12..]) catch 0;

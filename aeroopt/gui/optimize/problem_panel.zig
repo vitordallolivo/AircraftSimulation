@@ -97,7 +97,7 @@ pub const Panel = struct {
     /// o editor de blocos do fluxo da otimização (botão "Fluxo…")
     flow_editor: FlowEditor = .{},
 
-    fn memory(panel: *Panel) std.mem.Allocator {
+    pub fn memory(panel: *Panel) std.mem.Allocator {
         return panel.arena.allocator();
     }
 
@@ -145,9 +145,11 @@ pub const Panel = struct {
         if (panel.project_data) |*project| {
             if (opened.params != .object) opened.params = .{ .object = .empty };
             const copy = stages.clone(panel.memory(), project.root) catch Value.null;
-            if (copy == .object) opened.params.object.put(panel.memory(), "projeto", copy) catch {};
+            // sem avião aberto (o projeto vazio do começo), nada vai junto
+            if (copy == .object and copy.object.count() > 0) opened.params.object.put(panel.memory(), "projeto", copy) catch {};
         }
-        const bytes = problem_mod.write(panel.memory(), opened) catch {
+        const as_toml = std.mem.endsWith(u8, path, ".toml"); // o mesmo problema em TOML, se o nome pede
+        const bytes = (if (as_toml) problem_mod.writeToml(panel.memory(), opened) else problem_mod.write(panel.memory(), opened)) catch {
             panel.say("falta memória para gravar", .{});
             return;
         };
@@ -323,13 +325,13 @@ pub const Panel = struct {
         const half = (width - 8) / 2;
         if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 30 }, "Abrir…")) {
             panel.pending = .open_problem;
-            panel.picker.show("Abrir: o problema (.opt.json) ou o projeto de uma sprint", "data", &.{".json"});
+            panel.picker.show("Abrir: o problema (.opt.json ou .opt.toml) ou o projeto de uma sprint", "data", &.{ ".json", ".toml" });
         }
         if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 30 }, "Gravar…")) {
             if (panel.problem == null) panel.say("abra um problema antes de gravar", .{}) else {
                 panel.pending = .save_problem;
                 const name = if (panel.path_len > 0) panel.fileName() else "problema.opt.json";
-                panel.picker.showSave("Gravar o problema com o avião de partida (.opt.json)", "data", &.{".json"}, name);
+                panel.picker.showSave("Gravar o problema com o avião de partida (.opt.json ou .opt.toml)", "data", &.{ ".json", ".toml" }, name);
             }
         }
         y += 40;

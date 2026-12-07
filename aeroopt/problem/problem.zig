@@ -7,6 +7,7 @@
 const std = @import("std");
 
 const Value = std.json.Value;
+const toml = @import("toml.zig");
 
 /// o formato que o arquivo declara (o mesmo de `aerosim/interfaces/optim.py`, `FORMAT`)
 pub const format = "aeroopt/1";
@@ -125,7 +126,16 @@ pub const ReadError = error{ NotProblem, OutOfMemory };
 
 /// lê o problema do texto do arquivo; tudo fica na `memory` (uma arena)
 pub fn parse(memory: std.mem.Allocator, bytes: []const u8) ReadError!Problem {
-    const root = std.json.parseFromSliceLeaky(Value, memory, bytes, .{}) catch return error.NotProblem;
+    // o JSON começa por "{"; o resto é lido como TOML (o mesmo problema, gravado em `.toml`)
+    const trimmed = std.mem.trimStart(u8, bytes, " \t\r\n");
+    const json = trimmed.len > 0 and trimmed[0] == '{';
+    const root = if (json)
+        std.json.parseFromSliceLeaky(Value, memory, bytes, .{}) catch return error.NotProblem
+    else
+        toml.parse(memory, bytes) catch |failure| switch (failure) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.BadToml => return error.NotProblem,
+        };
     if (root != .object) return error.NotProblem;
     const object = root.object;
     if (object.get("formato")) |declared| {
@@ -157,6 +167,18 @@ pub fn load(memory: std.mem.Allocator, io: std.Io, path: []const u8) (ReadError 
 
 /// o problema como o texto do arquivo, na mesma ordem de campos do Python
 pub fn write(memory: std.mem.Allocator, problem: *const Problem) error{OutOfMemory}![]u8 {
+    var out: std.Io.Writer.Allocating = .init(memory);
+    std.json.Stringify.value(try valueOf(memory, problem), .{ .whitespace = .indent_2 }, &out.writer) catch return error.OutOfMemory;
+    return out.written();
+}
+
+/// o problema como texto TOML (as mesmas chaves do `.opt.json`)
+pub fn writeToml(memory: std.mem.Allocator, problem: *const Problem) error{OutOfMemory}![]u8 {
+    return toml.write(memory, try valueOf(memory, problem));
+}
+
+/// o problema como a árvore do arquivo
+fn valueOf(memory: std.mem.Allocator, problem: *const Problem) error{OutOfMemory}!Value {
     var root: std.json.ObjectMap = .empty;
     try root.put(memory, "formato", .{ .string = format });
     try root.put(memory, "name", .{ .string = problem.name });
@@ -190,9 +212,7 @@ pub fn write(memory: std.mem.Allocator, problem: *const Problem) error{OutOfMemo
     try root.put(memory, "evaluator", .{ .string = problem.evaluator });
     try root.put(memory, "solver", if (problem.solver == .null) .{ .object = .empty } else problem.solver);
     try root.put(memory, "params", if (problem.params == .null) .{ .object = .empty } else problem.params);
-    var out: std.Io.Writer.Allocating = .init(memory);
-    std.json.Stringify.value(Value{ .object = root }, .{ .whitespace = .indent_2 }, &out.writer) catch return error.OutOfMemory;
-    return out.written();
+    return .{ .object = root };
 }
 
 fn readVariable(memory: std.mem.Allocator, item: Value) error{OutOfMemory}!Variable {
@@ -313,4 +333,17 @@ test "um arquivo de outro formato não abre" {
     defer arena.deinit();
     try std.testing.expectError(error.NotProblem, parse(arena.allocator(), "{\"formato\": \"outro/2\"}"));
     try std.testing.expectError(error.NotProblem, parse(arena.allocator(), "[1, 2]"));
+}
+
+test "os problemas de exemplo em TOML abrem" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "problemas/sae_br_2026_micro.opt.toml", "problemas/sae_br_2026_regular.opt.toml" }) |path| {
+        const problem = try load(arena.allocator(), std.testing.io, path);
+        try std.testing.expect(problem.freeCount() > 0);
+        try std.testing.expect(problem.param("partes") != null);
+        // grava em TOML e lê de novo: as mesmas variáveis
+        const again = try parse(arena.allocator(), try writeToml(arena.allocator(), &problem));
+        try std.testing.expectEqual(problem.variables.len, again.variables.len);
+    }
 }

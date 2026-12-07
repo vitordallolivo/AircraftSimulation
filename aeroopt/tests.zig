@@ -2,6 +2,7 @@
 //! entradas e os resumos da esquerda.
 test {
     _ = @import("problem/problem.zig");
+    _ = @import("problem/toml.zig");
     _ = @import("problem/inputs.zig");
     _ = @import("problem/summary.zig");
     _ = @import("problem/project_link.zig");

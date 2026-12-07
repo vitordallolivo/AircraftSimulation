@@ -91,7 +91,7 @@ fn setIcon(title: [:0]const u8) void {
 }
 
 fn isFile(value: []const u8) bool {
-    for ([_][]const u8{ ".aero", ".json", ".cfg", ".ini", ".xlsx", ".dat", ".txt", ".csv", ".pol" }) |extension| if (std.ascii.endsWithIgnoreCase(value, extension)) return true;
+    for ([_][]const u8{ ".aero", ".json", ".toml", ".cfg", ".ini", ".xlsx", ".dat", ".txt", ".csv", ".pol" }) |extension| if (std.ascii.endsWithIgnoreCase(value, extension)) return true;
     return false;
 }
 

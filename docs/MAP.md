@@ -771,13 +771,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Group:8`, `Source:37`, `Input:40`
   fn `find:160`, `label:166`, `groupOf:171`
 - `aeroopt/problem/problem.zig` — O problema do aeroopt como arquivo (`.opt.json`, formato "aeroopt/1"): o que pode variar no avião e entre que
-  tipos `VariableKind:15`, `Comparison:40`, `Variable:65`, `Constraint:76`, `Problem:85`
-  fn `parse:127`, `load:153`, `write:159`
+  tipos `VariableKind:16`, `Comparison:41`, `Variable:66`, `Constraint:77`, `Problem:86`
+  fn `parse:128`, `load:163`, `write:169`, `writeToml:176`
 - `aeroopt/problem/project_link.zig` — O problema e o projeto da sprint: o valor que o avião tem em cada entrada (a coluna "valor do avião"), o que
   fn `field:26`, `valueText:34`, `valueNumber:46`, `available:57`, `configurationNames:72`, `fromProject:138`, `foldBounds:178`
 - `aeroopt/problem/summary.zig` — O que a esquerda do aeroopt mostra do problema sem desenhar nada: os nomes dos métodos de cada etapa, as
   tipos `Part:13`, `Method:38`
   fn `migrateCategories:97`, `isolate:124`, `choiceList:132`, `methodIndex:140`, `methodLabel:145`, `section_of:150`, `section_of_object:156`, `text:161`, `number:166`, `boolean:175`, `writeSummary:198`, `writeCondition:247`, `writeConstraints:262`
+- `aeroopt/problem/toml.zig` — A árvore do JSON (`std.json.Value`) como TOML e de volta: o problema do aeroopt pode ser gravado em `.toml` (o
+  fn `write:20`, `parse:143`
 - `aeroopt/problem/variables_io.zig` — As variáveis e as restrições do problema numa planilha (`.xlsx`) ou num JSON, para editar fora e trazer de volta,
   tipos `Format:31`, `Imported:58`, `Equipment:61`
   fn `exportBytes:66`, `importBytes:202`, `equipmentOf:419`, `setEquipment:434`, `equipmentTotal:447`, `applyEquipment:456`, `yearOf:517`, `applyMasses:536`
