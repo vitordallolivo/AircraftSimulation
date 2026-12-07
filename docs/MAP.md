@@ -733,8 +733,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/flow/**
 
 - `aeroopt/flow/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:490`
-  fn `fromProblem:350`, `check:667`, `toProblem:798`, `planeTags:944`, `writeSummary:988`
+  tipos `Fault:548`
+  fn `fromProblem:382`, `check:725`, `toProblem:856`, `planeTags:1000`, `writeSummary:1044`
 
 **aeroopt/gui/**
 

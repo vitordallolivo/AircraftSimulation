@@ -73,10 +73,6 @@ const kinds = [_]blocks.Kind{
         .{ .name = "ga_eta_sbx", .label = "genético: espalhamento do SBX (η; maior = mais perto dos pais)", .default = "15" },
         .{ .name = "ga_eta_mutacao", .label = "genético: espalhamento da polinomial (η; maior = passo menor)", .default = "20" },
         .{ .name = "ga_sigma", .label = "genético: passo da gaussiana (fração da faixa)", .default = "0.1" },
-        .{ .name = "por_dentro", .label = "catálogo por fora: a busca muda só as listas e as contínuas são achadas dentro de cada avião", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = "não" },
-        .{ .name = "por_dentro_metodo", .label = "por dentro: método", .kind = .choice, .choices = labelsOf(&part_methods), .default = part_methods[0].label },
-        .{ .name = "por_dentro_populacao", .label = "por dentro: aviões por geração", .default = "6" },
-        .{ .name = "por_dentro_geracoes", .label = "por dentro: gerações", .default = "4" },
         .{ .name = "ga_ilhas", .label = "genético: ilhas (populações separadas)", .default = "1" },
         .{ .name = "ga_ilhas_rede", .label = "genético: ilhas na rede (cada computador da sala soma uma ilha)", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = "não" },
         .{ .name = "ga_migracao", .label = "genético: migração entre ilhas a cada (gerações)", .default = "5" },
@@ -180,6 +176,23 @@ fn solverNumber(problem: *const Problem, key: []const u8, default: f64) f64 {
     };
 }
 
+/// a nota de um bloco "Otimizar uma parte": uma das que vêm junto ou outro arquivo
+fn setPartScoring(graph: *blocks.Graph, node: u32, scoring: []const u8) !void {
+    const bundled = for (summary.scoring_choices[0 .. summary.scoring_choices.len - 1]) |choice| {
+        if (std.ascii.eqlIgnoreCase(choice.key, scoring)) break choice.label;
+    } else null;
+    try graph.setParam(node, "pontuacao", bundled orelse summary.scoring_choices[summary.scoring_choices.len - 1].label);
+    if (bundled == null) try graph.setParam(node, "arquivo", scoring);
+}
+
+/// o "catálogo por fora" de um arquivo de antes (`etapas.contínuas_por_dentro` = "sim"), desenhado como parte
+const Inside = struct {
+    method: []const u8,
+    population: f64,
+    generations: f64,
+    variables: []const PhaseVariable,
+};
+
 /// o que um ramo da avaliação tem, para `fromProblem` montar
 const BranchSettings = struct {
     method: []const u8,
@@ -193,7 +206,7 @@ const BranchSettings = struct {
 
 /// desenha uma Busca com as suas variáveis e o ramo dela (montar → [etapas] → [restrições] → nota → [penalidade] →
 /// maior nota) a partir de `top`; devolve a Maior nota e onde o próximo ramo pode começar
-fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, own_stages: ?std.json.ObjectMap, partida: ?blocks.Link, top: f32, phase: i64) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
+fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettings, variables: anytype, own_stages: ?std.json.ObjectMap, partida: ?blocks.Link, top: f32, phase: i64, inside: ?Inside) (blocks.Error || error{NoSpaceLeft})!struct { best: u32, bottom: f32 } {
     var buffer: [64]u8 = undefined;
     const stages = summary.section_of(problem, "etapas");
     // as etapas do ramo: as dele (`fases[k].etapas`); sem elas, as da primeira Busca (os arquivos de antes)
@@ -219,10 +232,6 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     try graph.setParam(search, "ga_eta_sbx", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_sbx", 15)}));
     try graph.setParam(search, "ga_eta_mutacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_eta_mutação", 20)}));
     try graph.setParam(search, "ga_sigma", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_sigma", 0.1)}));
-    try graph.setParam(search, "por_dentro", summary.methodLabel(&summary.yes_no, summary.text(stages, "contínuas_por_dentro", "não")));
-    try graph.setParam(search, "por_dentro_metodo", summary.methodLabel(&part_methods, summary.text(stages, "por_dentro_método", "cma-es")));
-    try graph.setParam(search, "por_dentro_populacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "por_dentro_população", 6)}));
-    try graph.setParam(search, "por_dentro_geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "por_dentro_gerações", 4)}));
     try graph.setParam(search, "ga_ilhas", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_ilhas", 1)}));
     try graph.setParam(search, "ga_ilhas_rede", summary.methodLabel(&summary.yes_no, summary.text(stages, "ga_ilhas_rede", "não")));
     try graph.setParam(search, "ga_migracao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_migração", 5)}));
@@ -255,6 +264,33 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
             return node;
         }
     };
+    // um "Otimizar uma parte" cresce com as variáveis: o que vem depois começa embaixo dele
+    const PartRoom = struct {
+        fn below(chain_graph: *const blocks.Graph, part: u32, variable_count: usize, at_x: *f32, at_y: *f32) void {
+            const node = chain_graph.nodes.items[part];
+            at_x.* = 2 * column;
+            at_y.* = @max(at_y.*, node.y + 88 + 22 * @as(f32, @floatFromInt(variable_count + 2))); // a altura do bloco no editor e um respiro
+        }
+    };
+    // o "catálogo por fora" dos arquivos de antes: as contínuas da Busca num "Otimizar uma parte" com a mesma nota
+    if (inside) |part| {
+        previous = try Chain.next(graph, previous, "parte", &x, &y);
+        try graph.setParam(previous, "metodo", summary.methodLabel(&part_methods, part.method));
+        try graph.setParam(previous, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{part.population}));
+        try graph.setParam(previous, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{part.generations}));
+        try graph.setParam(previous, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{branch.seed}));
+        try graph.setParam(previous, "penalidade", try std.fmt.bufPrint(&buffer, "{d}", .{branch.penalty}));
+        try setPartScoring(graph, previous, branch.scoring);
+        for (part.variables) |variable| {
+            const node = try graph.add("variavel", 0, row);
+            try graph.setParam(node, "entrada", variable.key);
+            try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.lower}));
+            try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.upper}));
+            try graph.connect(node, 0, previous, 255);
+            row += 80;
+        }
+        PartRoom.below(graph, previous, part.variables.len, &x, &y);
+    }
     // as partes otimizadas deste ramo (`params.partes` com a mesma `fase`), com as variáveis delas embaixo das da Busca
     if (problem.param("partes")) |parts| if (parts == .array) for (parts.array.items) |item| {
         if (item != .object or summary.number(item.object, "fase", 0) != @as(f64, @floatFromInt(phase))) continue;
@@ -264,12 +300,7 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
         try graph.setParam(previous, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "gerações", 3)}));
         try graph.setParam(previous, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "semente", 1)}));
         try graph.setParam(previous, "penalidade", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "penalidade", 10)}));
-        const part_scoring = summary.text(item.object, "pontuação", "MTOW");
-        const bundled = for (summary.scoring_choices[0 .. summary.scoring_choices.len - 1]) |choice| {
-            if (std.ascii.eqlIgnoreCase(choice.key, part_scoring)) break choice.label;
-        } else null;
-        try graph.setParam(previous, "pontuacao", bundled orelse summary.scoring_choices[summary.scoring_choices.len - 1].label);
-        if (bundled == null) try graph.setParam(previous, "arquivo", part_scoring);
+        try setPartScoring(graph, previous, summary.text(item.object, "pontuação", "MTOW"));
         if (item.object.get("variáveis")) |listed| if (listed == .array) for (listed.array.items) |entry| {
             if (entry != .object) continue;
             const key = summary.text(entry.object, "chave", "");
@@ -281,6 +312,7 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
             try graph.connect(node, 0, previous, 255);
             row += 80;
         };
+        PartRoom.below(graph, previous, if (item.object.get("variáveis")) |listed| (if (listed == .array) listed.array.items.len else 0) else 0, &x, &y);
     };
     {
         const fly = summary.text(branch_stages, "voa", "buscar");
@@ -360,6 +392,32 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
         free[free_count] = .{ .key = variable.key, .lower = variable.lower, .upper = variable.upper };
         free_count += 1;
     };
+    // "catálogo por fora" (arquivos de antes): a Busca fica com as listas e as contínuas vão para uma parte
+    var inside: ?Inside = null;
+    var continuous: [128]PhaseVariable = undefined;
+    if (std.mem.eql(u8, summary.text(stages, "contínuas_por_dentro", "não"), "sim")) {
+        var lists: usize = 0;
+        var continuous_count: usize = 0;
+        for (free[0..free_count]) |variable| {
+            const input = inputs.find(variable.key) orelse continue;
+            if (input.kind == .list) {
+                free[lists] = variable;
+                lists += 1;
+            } else {
+                continuous[continuous_count] = variable;
+                continuous_count += 1;
+            }
+        }
+        if (lists > 0 and continuous_count > 0) {
+            free_count = lists;
+            inside = .{
+                .method = summary.text(stages, "por_dentro_método", "cma-es"),
+                .population = summary.number(stages, "por_dentro_população", 6),
+                .generations = summary.number(stages, "por_dentro_gerações", 4),
+                .variables = continuous[0..continuous_count],
+            };
+        }
+    }
     var placed = try addBranch(&graph, problem, .{
         .method = summary.text(stages, "configurações", "gerações"),
         .population = summary.number(stages, "população", 16),
@@ -368,7 +426,7 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
         .constraints = summary.boolean(stages, "restrições", true),
         .scoring = problem.scoring,
         .penalty = solverNumber(problem, "penalty", 10),
-    }, free[0..free_count], null, null, 0, 0);
+    }, free[0..free_count], null, null, 0, 0, inside);
     // cada busca: a Maior nota e o "Se …" dela (as de depois saem daqui)
     var bests: [max_searches]u32 = undefined;
     var ifs: [max_searches]?u32 = @splat(null);
@@ -401,7 +459,7 @@ pub fn fromProblem(gpa: std.mem.Allocator, problem: *const Problem) (blocks.Erro
             .constraints = summary.boolean(item.object, "restrições", true),
             .scoring = summary.text(item.object, "pontuação", "MTOW"),
             .penalty = summary.number(item.object, "penalidade", 10),
-        }, own[0..own_count], summary.section_of_object(item.object, "etapas"), partida, bottom + 60, phase_index);
+        }, own[0..own_count], summary.section_of_object(item.object, "etapas"), partida, bottom + 60, phase_index, null);
         bests[@intCast(phase_index)] = placed.best;
         ifs[@intCast(phase_index)] = try addCondition(&graph, problem, phase_index, placed.best);
         bottom = placed.bottom;
@@ -835,10 +893,8 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try writeGenetic(memory, graph, search, &search_settings);
     var setting_entries = search_settings.iterator();
     while (setting_entries.next()) |entry| try put(memory, problem, "etapas", entry.key_ptr.*, entry.value_ptr.*);
-    try put(memory, problem, "etapas", "contínuas_por_dentro", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "por_dentro") orelse "não") });
-    try put(memory, problem, "etapas", "por_dentro_método", .{ .string = keyOf(&part_methods, graph.getParam(search, "por_dentro_metodo") orelse part_methods[0].label) });
-    try put(memory, problem, "etapas", "por_dentro_população", .{ .float = parsed(graph.getParam(search, "por_dentro_populacao") orelse "6", 6) });
-    try put(memory, problem, "etapas", "por_dentro_gerações", .{ .float = parsed(graph.getParam(search, "por_dentro_geracoes") orelse "4", 4) });
+    // o "catálogo por fora" de antes virou um bloco "Otimizar uma parte" desenhado (fromProblem converte)
+    try put(memory, problem, "etapas", "contínuas_por_dentro", .{ .string = "não" });
 
     // as etapas da primeira Busca: sem o bloco no ramo dela, desligada
     var first_stages: std.json.ObjectMap = .empty;
@@ -1317,4 +1373,31 @@ test "Voltar para uma Busca: sai da Maior nota ou do \"Se …\", vai para params
     // para uma Busca que não existe: o fluxo avisa
     try graph.setParam(loop, "busca", "3");
     try std.testing.expect(check(&graph).? == .bad_loop);
+}
+
+test "o catálogo por fora de antes vira um Otimizar uma parte desenhado com as contínuas" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var variables = [_]problem_mod.Variable{
+        .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
+        .{ .key = "power.motor", .kind = .list, .free = true },
+    };
+    const params = try std.json.parseFromSliceLeaky(std.json.Value, memory,
+        \\{"etapas":{"contínuas_por_dentro":"sim","por_dentro_população":4,"por_dentro_gerações":2}}
+    , .{});
+    var problem: Problem = .{ .variables = &variables, .scoring = "sae_br_2026_micro", .params = params };
+    var graph = try fromProblem(std.testing.allocator, &problem);
+    defer graph.deinit();
+    try std.testing.expect(check(&graph) == null);
+    const part = find(&graph, "parte").?;
+    try std.testing.expectEqualStrings("4", graph.getParam(part, "populacao").?);
+    try std.testing.expectEqualStrings("SAE Brasil 2026 Micro", graph.getParam(part, "pontuacao").?);
+
+    try std.testing.expect((try toProblem(memory, &graph, &problem)) == null);
+    const parts = problem.param("partes").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), parts.len);
+    try std.testing.expectEqualStrings("wing.span", summary.text(parts[0].object.get("variáveis").?.array.items[0].object, "chave", ""));
+    try std.testing.expectEqual(@as(usize, 1), problem.freeCount()); // a Busca fica só com o motor
+    try std.testing.expectEqualStrings("não", summary.text(summary.section_of(&problem, "etapas"), "contínuas_por_dentro", ""));
 }
