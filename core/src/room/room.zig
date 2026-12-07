@@ -13,6 +13,7 @@ const packet = @import("packet.zig");
 const changes = @import("changes.zig");
 const border_module = @import("border.zig");
 const work_module = @import("work.zig");
+const files = @import("files.zig");
 
 const Change = changes.Change;
 pub const Border = border_module.Border;
@@ -139,6 +140,8 @@ pub const Event = union(enum) {
     bad_packet: u16,
     /// (mestre) alguém tentou entrar com outra versão e foi recusado; quem e qual versão estão em `last_refusal`
     version_mismatch,
+    /// um arquivo chegou inteiro e conferido (`receivedFile`); o número é de quem mandou
+    file_received: u16,
 };
 
 /// a última recusa, para o aviso na tela: no participante, o nome e a versão do mestre; no mestre, de quem tentou
@@ -238,9 +241,51 @@ pub const Room = struct {
 
     /// a fila de trabalho (dividir contas entre os computadores da sala; ver `work.zig`)
     work: work_module.Work = .{},
+    /// o arquivo que está chegando (ver `files.zig`) e o número da próxima remessa que sai daqui
+    incoming: files.Incoming = .{},
+    file_serial: u32 = 0,
 
     /// onde os pacotes são montados antes de sair
     out: [packet.max_frame]u8 = undefined,
+
+    /// manda um arquivo inteiro em pedaços conferidos pelo SHA-256; quem recebe ganha o aviso `file_received`. O
+    /// participante manda ao mestre, que repassa a todos; o mestre manda a todos ou, com `to`, só ao participante `to`
+    /// (o avião para quem acabou de entrar)
+    pub fn sendFile(room: *Room, name: []const u8, bytes: []const u8, to: ?u16) Error!void {
+        if (room.role == .guest and !room.joined) return error.NotInRoom;
+        if (to) |member_id| if (room.role != .host or member_id == 0 or member_id >= max_members or room.members[member_id].state != .accepted) return error.NotInRoom;
+        if (bytes.len > files.max_file or name.len > files.max_name) return error.TooLarge;
+        const digest = files.digestOf(bytes);
+        room.file_serial +%= 1;
+        var offset: usize = 0;
+        while (true) {
+            var writer = room.payloadWriter();
+            offset += try files.Chunk.write(&writer, room.file_serial, room.self_id, name, digest, bytes, offset);
+            switch (room.role) {
+                .host => if (to) |member_id| try room.sendFrame(member_id - 1, .file_chunk, writer.position) else try room.broadcast(.file_chunk, writer.position, null),
+                .guest => try room.sendFrame(0, .file_chunk, writer.position),
+            }
+            if (offset >= bytes.len) break;
+        }
+    }
+
+    /// o último arquivo que chegou inteiro e conferido (vale até começar a chegar outro)
+    pub fn receivedFile(room: *const Room) ?files.File {
+        return room.incoming.file();
+    }
+
+    fn onFileChunk(room: *Room, sender: ?u16, payload: []const u8) !void {
+        var reader: packet.Reader = .{ .bytes = payload };
+        const chunk = try files.Chunk.read(&reader);
+        if (sender) |member_id| {
+            // no mestre: o autor tem de ser quem mandou, e o pedaço segue igual para os outros
+            if (chunk.author != member_id) return error.WrongRole;
+            var writer = room.payloadWriter();
+            try writer.raw(payload);
+            try room.broadcast(.file_chunk, writer.position, member_id);
+        }
+        if (try room.incoming.add(chunk)) room.pushEvent(.{ .file_received = chunk.author });
+    }
 
     /// (mestre) manda ao participante `member_id` o contexto da fila de trabalho, em pedaços
     pub fn sendContext(room: *Room, member_id: u16, bytes: []const u8) Error!void {
@@ -498,6 +543,10 @@ pub const Room = struct {
                         if (room.members[member_id].state != .accepted) return error.WrongRole;
                         try room.work.onMessage(member_id, &reader);
                     },
+                    .file_chunk => {
+                        if (room.members[member_id].state != .accepted) return error.WrongRole;
+                        try room.onFileChunk(member_id, frame.payload);
+                    },
                     else => return error.UnknownKind,
                 }
             },
@@ -534,6 +583,10 @@ pub const Room = struct {
                 .work_job => {
                     if (!room.joined) return error.WrongRole;
                     try room.work.onMessage(0, &reader);
+                },
+                .file_chunk => {
+                    if (!room.joined) return error.WrongRole;
+                    try room.onFileChunk(null, frame.payload);
                 },
                 .snapshot_end => {
                     room.last_order = try reader.int(u32);

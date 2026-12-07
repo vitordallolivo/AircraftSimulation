@@ -21,6 +21,20 @@ pub const Error = lan_module.Error || room_module.Error || error{
 /// em que pé está a sessão
 pub const Status = enum { idle, hosting, joining, joined };
 
+/// a pasta com a página `page` do programa para o navegador: `site/` ao lado do programa (no pacote) ou `../web` (o
+/// `zig build -Dtarget=wasm32-emscripten` em desenvolvimento); nula se não há
+pub fn openSite(io: Io, page: []const u8) ?Io.Dir {
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const length = std.process.executableDirPath(io, &buffer) catch return null;
+    for ([_][]const u8{ "site", "../web" }) |folder| {
+        var path: [std.fs.max_path_bytes + 16]u8 = undefined;
+        const full = std.fmt.bufPrint(&path, "{s}/{s}", .{ buffer[0..length], folder }) catch continue;
+        const dir = Io.Dir.cwd().openDir(io, full, .{}) catch continue;
+        if (dir.statFile(io, page, .{})) |_| return dir else |_| dir.close(io);
+    }
+    return null;
+}
+
 /// uma sala na rede local para um programa (grande: as filas de cada conexão)
 pub const Session = struct {
     lan: lan_module.Lan = .{},
@@ -92,7 +106,46 @@ pub const Session = struct {
 
     fn close(session: *Session) void {
         session.lan.stop();
+        if (session.lan.site) |site| site.close(session.lan.io);
+        session.lan.site = null;
         session.status = .idle;
+    }
+
+    /// (mestre) serve a página do programa (`page`, como "aerosim.html") na porta da sala, para o navegador entrar;
+    /// falso se a página não está junto do programa (`openSite`)
+    pub fn servePage(session: *Session, io: Io, page: []const u8) bool {
+        const site = openSite(io, page) orelse return false;
+        session.lan.serveSite(site);
+        return true;
+    }
+
+    /// (mestre) o endereço que o navegador abre para entrar na sala: `http://<ip>:<porta>/<page>#sala=<nome>`. O IP
+    /// desta máquina vem do anúncio da própria sala, que a procura também ouve (`found`); nulo se a página não está
+    /// sendo servida. `encoded`: o nome da sala em %XX (o QR code), senão como se lê (a linha na janela)
+    pub fn pageAddress(session: *const Session, buffer: []u8, found: []const lan_module.FoundRoom, page: []const u8, encoded: bool) ?[:0]const u8 {
+        if (session.lan.site == null or session.status != .hosting) return null;
+        const own = &session.room;
+        // o nome vai codificado (%C3%A7...), para a câmera do celular abrir o endereço como ele é
+        var name: [3 * 32]u8 = undefined;
+        var name_length: usize = 0;
+        for (own.name.slice()) |byte| {
+            if (!encoded or std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_' or byte == '.') {
+                name[name_length] = byte;
+                name_length += 1;
+            } else {
+                _ = std.fmt.bufPrint(name[name_length..][0..3], "%{X:0>2}", .{byte}) catch return null;
+                name_length += 3;
+            }
+        }
+        for (found) |item| {
+            if (item.address.getPort() != session.lan.port or !std.mem.eql(u8, item.room_name.slice(), own.name.slice())) continue;
+            const bytes = switch (item.address) {
+                .ip4 => |ip4| ip4.bytes,
+                else => continue,
+            };
+            return std.fmt.bufPrintZ(buffer, "http://{d}.{d}.{d}.{d}:{d}/{s}#sala={s}", .{ bytes[0], bytes[1], bytes[2], bytes[3], session.lan.port, page, name[0..name_length] }) catch null;
+        }
+        return std.fmt.bufPrintZ(buffer, "http://<IP deste computador>:{d}/{s}#sala={s}", .{ session.lan.port, page, name[0..name_length] }) catch null;
     }
 
     /// fecha tudo (sala e procura)

@@ -39,19 +39,8 @@ fn acquire(lock: *std.atomic.Mutex) void {
     while (!lock.tryLock()) std.atomic.spinLoopHint();
 }
 
-/// a pasta com a página do aeroopt para o navegador: `site/` ao lado do programa (no pacote) ou `../web` (o
-/// `zig build -Dtarget=wasm32-emscripten` em desenvolvimento); nula se não há
-fn openSite(io: std.Io) ?std.Io.Dir {
-    var buffer: [std.fs.max_path_bytes]u8 = undefined;
-    const length = std.process.executableDirPath(io, &buffer) catch return null;
-    for ([_][]const u8{ "site", "../web" }) |folder| {
-        var path: [std.fs.max_path_bytes + 16]u8 = undefined;
-        const full = std.fmt.bufPrint(&path, "{s}/{s}", .{ buffer[0..length], folder }) catch continue;
-        const dir = std.Io.Dir.cwd().openDir(io, full, .{}) catch continue;
-        if (dir.statFile(io, "aeroopt.html", .{})) |_| return dir else |_| dir.close(io);
-    }
-    return null;
-}
+/// a página do aeroopt que o mestre serve ao navegador (ver `room.session.openSite`)
+const page = "aeroopt.html";
 
 // ------------------------------------------------------------------------------------------------ quem otimiza
 
@@ -93,36 +82,14 @@ pub const Host = struct {
         host.capacity = @splat(0);
         host.in_flight = @splat(0);
         try host.session.host(io, host.empty.border(), name, password, identity(own_name));
-        if (openSite(io)) |site| host.session.lan.serveSite(site);
+        _ = host.session.servePage(io, page);
     }
 
     /// o endereço que o navegador abre para ajudar: o IP desta máquina vem do anúncio da própria sala, que a
     /// procura da janela também ouve (`found`); nulo se a página do navegador não está junto do programa. `encoded`:
     /// o nome da sala em %XX (o QR code), senão como se lê (a linha na janela)
     pub fn pageAddress(host: *const Host, buffer: []u8, found: []const room.lan.FoundRoom, encoded: bool) ?[:0]const u8 {
-        if (host.session.lan.site == null) return null;
-        const own = &host.session.room;
-        // o nome vai codificado (%C3%A7...), para a câmera do celular abrir o endereço como ele é
-        var name: [3 * 32]u8 = undefined;
-        var name_length: usize = 0;
-        for (own.name.slice()) |byte| {
-            if (!encoded or std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_' or byte == '.') {
-                name[name_length] = byte;
-                name_length += 1;
-            } else {
-                _ = std.fmt.bufPrint(name[name_length..][0..3], "%{X:0>2}", .{byte}) catch return null;
-                name_length += 3;
-            }
-        }
-        for (found) |item| {
-            if (item.address.getPort() != host.session.lan.port or !std.mem.eql(u8, item.room_name.slice(), own.name.slice())) continue;
-            const bytes = switch (item.address) {
-                .ip4 => |ip4| ip4.bytes,
-                else => continue,
-            };
-            return std.fmt.bufPrintZ(buffer, "http://{d}.{d}.{d}.{d}:{d}/aeroopt.html#sala={s}", .{ bytes[0], bytes[1], bytes[2], bytes[3], host.session.lan.port, name[0..name_length] }) catch null;
-        }
-        return std.fmt.bufPrintZ(buffer, "http://<IP deste computador>:{d}/aeroopt.html#sala={s}", .{ host.session.lan.port, name[0..name_length] }) catch null;
+        return host.session.pageAddress(buffer, found, page, encoded);
     }
 
     /// fecha a sala (os ajudantes saem)

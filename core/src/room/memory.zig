@@ -392,3 +392,46 @@ test "sala: a fila de trabalho leva o contexto grande, os trabalhos e os resulta
     try std.testing.expectError(error.WrongRole, fixture.rooms[1].sendJob(0, 1, "x"));
     try std.testing.expectError(error.NotInRoom, fixture.rooms[0].sendJob(2, 1, "x"));
 }
+
+test "sala: um arquivo de um participante chega inteiro ao mestre e aos outros, conferido pelo SHA-256" {
+    const fixture = try Fixture.create();
+    defer fixture.destroy();
+    try fixture.host();
+    for ([_]u16{ 1, 2 }) |guest| {
+        try fixture.join(guest, "asa", sources_ok);
+        try fixture.rooms[0].accept(guest);
+        fixture.network.deliver();
+    }
+    for (&fixture.rooms) |*room| Fixture.drain(room);
+
+    // o .aero de 150 kB vai em pedaços: participante 1 → mestre → participante 2
+    const aircraft = try std.testing.allocator.alloc(u8, 150_000);
+    defer std.testing.allocator.free(aircraft);
+    for (aircraft, 0..) |*byte, i| byte.* = @truncate(i *% 13 +% 5);
+    try fixture.rooms[1].sendFile("Aura.aero", aircraft, null);
+    fixture.network.deliver(); // pedaços -> mestre (e o mestre já repassa)
+    fixture.network.deliver(); // repasse -> participante 2
+    for ([_]usize{ 0, 2 }) |index| {
+        try std.testing.expectEqual(room_module.Event{ .file_received = 1 }, fixture.rooms[index].nextEvent().?);
+        const received = fixture.rooms[index].receivedFile().?;
+        try std.testing.expectEqualStrings("Aura.aero", received.name);
+        try std.testing.expectEqualSlices(u8, aircraft, received.bytes);
+    }
+    // quem mandou não recebe de volta
+    try std.testing.expect(fixture.rooms[1].nextEvent() == null);
+
+    // o mestre manda a todos
+    try fixture.rooms[0].sendFile("perfil.dat", "S1223\n1.0 0.0\n", null);
+    fixture.network.deliver();
+    for ([_]usize{ 1, 2 }) |index| {
+        try std.testing.expectEqual(room_module.Event{ .file_received = 0 }, fixture.rooms[index].nextEvent().?);
+        try std.testing.expectEqualStrings("S1223\n1.0 0.0\n", fixture.rooms[index].receivedFile().?.bytes);
+    }
+
+    // ou só a um (o avião para quem acabou de entrar)
+    try fixture.rooms[0].sendFile("só.aero", "x", 2);
+    fixture.network.deliver();
+    try std.testing.expect(fixture.rooms[1].nextEvent() == null);
+    try std.testing.expectEqual(room_module.Event{ .file_received = 0 }, fixture.rooms[2].nextEvent().?);
+    try std.testing.expectError(error.NotInRoom, fixture.rooms[0].sendFile("x", "x", 5));
+}

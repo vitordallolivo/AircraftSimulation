@@ -272,19 +272,23 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `Text:26`, `writeBatch:169`, `readBatch:176`, `formatValue:295`, `formatLine:310`
 - `core/src/room/exemplo.zig` — O exemplo do README de `room/`: um mestre abre a sala, a Ana acha a sala na rede, entra, muda a envergadura e
   fn `main:20`
+- `core/src/room/files.zig` — Mandar um arquivo inteiro pela sala (o `.aero` do avião, com o projeto, os perfis e as hélices dentro). O arquivo
+  tipos `Chunk:39`, `Incoming:79`, `File:121`
+  fn `digestOf:32`
 - `core/src/room/lan.zig` — O canal da rede local (app instalado): o mestre anuncia a sala por UDP e espera conexões TCP; quem entra acha a
   tipos `Inbox:34`, `Lan:121`, `FoundRoom:456`, `Finder:466`
 - `core/src/room/memory.zig` — O canal na memória: várias salas no mesmo programa, ligadas sem rede. O nó 0 é o mestre e os outros são
   fn `Network:12`
 - `core/src/room/mod.zig` — A sala: compartilhar elementos (variantes, regras, pontuação...) entre programas na rede local. Ver o README.md
 - `core/src/room/packet.zig` — O pacote da sala: um cabeçalho fixo de 16 bytes e o conteúdo. Tudo o que anda entre os participantes passa por
-  tipos `Kind:22`, `Header:69`, `Frame:95`, `Writer:125`, `Reader:158`
-  fn `readHeader:79`, `decode:101`, `seal:111`
+  tipos `Kind:22`, `Header:71`, `Frame:97`, `Writer:127`, `Reader:160`
+  fn `readHeader:81`, `decode:103`, `seal:113`
 - `core/src/room/room.zig` — A sala: quem está nela, quem pode entrar e a ordem das mudanças. Não sabe nada de rede: recebe pacotes de um
-  tipos `Transport:29`, `PasswordGuard:65`, `Role:106`, `RefuseReason:109`, `Event:123`, `Refusal:145`, `Applied:160`, `Member:171`, `Identity:183`, `Room:204`
-  fn `passwordHash:675`, `proofHash:684`
+  tipos `Transport:30`, `PasswordGuard:66`, `Role:107`, `RefuseReason:110`, `Event:124`, `Refusal:148`, `Applied:163`, `Member:174`, `Identity:186`, `Room:207`
+  fn `passwordHash:728`, `proofHash:737`
 - `core/src/room/session.zig` — A borda pronta para os programas: uma sessão de sala na rede local, com tudo junto (achar salas, abrir, entrar,
-  tipos `Status:22`, `Session:25`
+  tipos `Status:22`, `Session:39`
+  fn `openSite:26`
 - `core/src/room/web.zig` — A página e o WebSocket da sala. O mestre (sempre o app instalado) serve, na mesma porta TCP da sala, a página do
   tipos `Request:29`, `Opcode:134`, `FrameHeader:145`
   fn `looksHttp:18`, `requestEnd:23`, `parseRequest:48`, `acceptKey:72`, `handshake:82`, `fileHeader:90`, `contentType:104`, `sitePath:122`, `frameHeaderSize:154`, `readFrameHeader:165`, `unmask:190`, `writeFrameHeader:195`
@@ -631,8 +635,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
-  tipos `Tag:27`, `Review:39`, `Action:46`, `Panel:64`
-  fn `reviewPopup:199`, `historyPopup:228`, `joinPopup:252`, `versionPopup:263`, `refusedPopup:281`
+  tipos `Tag:56`, `Review:70`, `Action:77`, `Panel:99`
+  fn `status:31`, `active:41`, `pageRoomName:47`, `reviewPopup:278`, `historyPopup:307`, `joinPopup:331`, `versionPopup:342`, `filePopup:360`, `refusedPopup:370`
 - `aerosim/gui/room_share.zig` — O avião do aerosim como elemento da sala: o texto `.json` do avião é visto como uma lista de folhas (cada número,
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
@@ -753,7 +757,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/room_window.zig` — A janela "Sala…" do aeroopt, como a do aerosim: o seu nome e a senha; sem sala, criar uma (com nome) ou entrar
   tipos `Action:17`, `Window:33`
 - `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
-  tipos `Host:59`, `HelperStatus:307`, `Helper:311`, `PageHelper:517`
+  tipos `Host:48`, `HelperStatus:274`, `Helper:278`, `PageHelper:484`
   fn `identity:30`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:53`

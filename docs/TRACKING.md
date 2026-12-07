@@ -244,7 +244,7 @@ O otimizador genérico (MDO) que monta um problema a partir de peças trocáveis
 | O44 | Sala, 3: o navegador entra pela página servida pelo próprio mestre (`http://<ip>:<porta>`, com QR code) e fala com ele por WebSocket, no mesmo protocolo; o mestre é sempre o app instalado | Fundação | — | — | Em andamento (a página entra e ajuda; falta QR, endereço e robustez) |
 | O48 | Suspeita: com o problema novo em branco (sem abrir arquivo), "Otimizar" fica rodando sem avaliar nenhum avião, com ou sem sala, e "Parar" não para. Com o Micro 2026 aberto, a mesma rodada avalia os 320. Achar onde a rodada espera | Interface | — | — | Não iniciado |
 | O45 | Sala, 4: os tipos do aeroopt na sala: pontuação, regras, restrições, variáveis e a lista de cálculos (sempre como dado) | Interface | — | — | Não iniciado |
-| O46 | Sala, 5: mandar arquivos (`.aero` e outros) pelo mesmo canal, em pedaços conferidos | Interface | — | — | Não iniciado |
+| O46 | Sala, 5: mandar arquivos (`.aero` e outros) pelo mesmo canal, em pedaços conferidos | Interface | — | — | Em andamento (o `.aero` vai e volta, conferido por SHA-256, também pelo navegador; falta o dono testar) |
 | O38 | Tandem: conferir no Kryvokhatko (2025, pp. 201–211) a faixa de recuo de 3 a 5 cordas e passar a variável de metros para cordas | Análise | O31 | — | Não iniciado |
 | T59 | Otimização de perfis (CST com o NeuralFoil ou o XFOIL), objetivo e restrições do usuário. Primeiro o plano com as fontes | Cálculo | — | — | Não iniciado |
 

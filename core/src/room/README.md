@@ -23,6 +23,11 @@ a página do programa (a pasta `site/` do pacote) e, em `/sala`, abre um WebSock
 sala, a página é um participante como outro qualquer. O endereço, com um QR code para a câmera do celular, aparece na
 janela "Sala…" do mestre, e o WebSocket só aceita a página do próprio mestre (o `Origin` tem de ser o dele).
 
+Além das mudanças campo a campo, a sala leva arquivos inteiros, como o `.aero` de um avião (com o projeto, os perfis e
+as hélices dentro). O arquivo vai em pedaços, cada um com o SHA-256 do arquivo todo; quem recebe junta os pedaços e só
+entrega o arquivo se o resumo bater. O mestre repassa o que um participante manda aos outros, e quem acaba de entrar
+recebe dele o avião aberto.
+
 ```mermaid
 flowchart TB
     P["programa (aerosim, aeroopt...)<br/>Border: ler, aplicar, listar, descrever"] --> S["Session<br/>achar, abrir, entrar, poll"]

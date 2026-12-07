@@ -435,8 +435,7 @@ pub const Screen = struct {
     /// verdadeiro com a sala aberta (ou entrada): a edição vai para a lista "a transmitir"
     fn roomActive(screen: *const Screen) bool {
         _ = screen;
-        if (comptime !room_panel.available) return false;
-        return room_panel.session.status == .hosting or room_panel.session.status == .joined;
+        return room_panel.active();
     }
 
     /// o avião aberto de número `index` (o atual está em `assembly`, os outros em `fleet`)
@@ -626,6 +625,10 @@ pub const Screen = struct {
             .member_joined => |id| if (id != session.room.self_id) roomSay("{s} entrou na sala", .{members[id].name.slice()}),
             .member_left => |id| if (id == 0 and session.room.role == .guest) roomSay("a sala foi fechada pelo mestre", .{}) else roomSay("um participante saiu da sala", .{}),
             .bad_packet => roomSay("um pacote com defeito foi recusado e a conexão foi fechada", .{}),
+            .file_received => |id| if (session.room.receivedFile()) |file| {
+                const author = if (id < members.len and members[id].state == .accepted) members[id].name.slice() else "alguém";
+                _ = ui_kit.popup.show(room_panel.filePopup(author, file.name));
+            },
         }
     }
 
@@ -636,18 +639,27 @@ pub const Screen = struct {
         const panel = &screen.room_window;
         panel.note = [_:0]u8{0} ** 160;
         switch (action) {
-            .open_room => {
+            .open_room => if (comptime !room_panel.in_page) {
                 if (screen.assembly == null) return panel.say("abra um avião (ou use Novo) antes de abrir uma sala", .{});
                 session.host(io(), screen.roomBorder(), std.mem.sliceTo(&panel.room_name, 0), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
-                    panel.say("não abriu a sala: {s}", .{@errorName(err)});
+                    return panel.say("não abriu a sala: {s}", .{@errorName(err)});
+                // a página do aerosim vai junto, para quem entra pelo navegador
+                _ = session.servePage(io(), room_panel.page);
             },
-            .join => |index| {
-                if (screen.assembly == null) return panel.say("abra um avião (ou use Novo) antes de entrar numa sala", .{});
+            // quem entra sem avião aberto recebe o do mestre logo depois de aceito
+            .join => |index| if (comptime !room_panel.in_page) {
                 const found = session.finder.list();
                 if (index >= found.len) return;
                 session.join(io(), found[index], screen.roomBorder(), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
                     panel.say("não entrou na sala: {s}", .{@errorName(err)});
             },
+            .join_page => if (comptime room_panel.in_page) {
+                var name_buffer: [96]u8 = undefined;
+                const name = room_panel.pageRoomName(&name_buffer) orelse return;
+                session.join(screen.roomBorder(), name, std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
+                    panel.say("não entrou na sala: {s}", .{@errorName(err)});
+            },
+            .send_aircraft => screen.sendAircraft(null),
             .leave => {
                 session.leave();
                 ui_kit.popup.clear();
@@ -659,14 +671,57 @@ pub const Screen = struct {
         }
     }
 
+    /// manda o avião aberto, o `.aero` inteiro como o "Salvar" grava, a todos da sala ou só a `to` (quem acabou de
+    /// entrar)
+    fn sendAircraft(screen: *Screen, to: ?u16) void {
+        const opened = &(screen.assembly orelse return roomSay("nenhum avião aberto para enviar", .{}));
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const stem = design.stages.projectFileStem() orelse std.fs.path.stem(std.fs.path.basename(opened.path));
+        const name = std.fmt.allocPrint(memory, "{s}.aero", .{if (stem.len > 0) stem else "aviao"}) catch return;
+        const variants = screen.variantParts(memory) catch &.{};
+        const bytes = aeroBytes(memory, name, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(memory), variants) catch |err|
+            return roomSay("não montou o avião para enviar: {s}", .{@errorName(err)});
+        room_panel.session.room.sendFile(name, bytes, to) catch |err| return roomSay("não enviou o avião: {s}", .{@errorName(err)});
+        if (to == null) roomSay("{s} enviado à sala", .{name});
+    }
+
+    /// abre o avião que chegou pela sala: ele é gravado na pasta "recebidos" (no navegador, na memória da página) e
+    /// aberto como qualquer `.aero`; o "Salvar" grava onde a pessoa quiser
+    fn openReceived(screen: *Screen) void {
+        const file = room_panel.session.room.receivedFile() orelse return;
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const root = design.stages.projectsRoot(memory) catch return;
+        const folder = std.fs.path.join(memory, &.{ root, "recebidos" }) catch return;
+        std.Io.Dir.cwd().createDirPath(io(), folder) catch {};
+        var safe = memory.dupe(u8, std.fs.path.basename(file.name)) catch return;
+        for (safe) |*char| if (char.* == '\'' or char.* == '\\' or char.* == '/') {
+            char.* = '_';
+        };
+        if (safe.len == 0) safe = memory.dupe(u8, "recebido.aero") catch return;
+        const path = std.fs.path.join(memory, &.{ folder, safe }) catch return;
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = file.bytes }) catch |err| return roomSay("não gravou o avião recebido: {s}", .{@errorName(err)});
+        screen.openFile(path);
+    }
+
     /// a resposta de um popup da sala
     fn roomAnswer(screen: *Screen, answer: ui_kit.popup.Answer) void {
-        _ = screen;
         if (comptime !room_panel.available) return;
         const session = &room_panel.session;
         if (answer.tag >= room_panel.Tag.join) {
             const member_id: u16 = @intCast(answer.tag - room_panel.Tag.join);
-            if (answer.button == 1) session.room.accept(member_id) catch |err| roomSay("não deu para aceitar: {s}", .{@errorName(err)}) else session.room.refuse(member_id) catch {};
+            if (answer.button == 1) {
+                session.room.accept(member_id) catch |err| return roomSay("não deu para aceitar: {s}", .{@errorName(err)});
+                // quem entra recebe o avião aberto inteiro (com o projeto, os perfis e as hélices)
+                screen.sendAircraft(member_id);
+            } else session.room.refuse(member_id) catch {};
+            return;
+        }
+        if (answer.tag == room_panel.Tag.file) {
+            if (answer.button == 1) screen.openReceived();
             return;
         }
         if (answer.tag != room_panel.Tag.review) return;
@@ -1534,17 +1589,24 @@ pub const Screen = struct {
             }
             _ = ui_kit.phone.bottomBar(ui, .{ .x = 0, .y = height - bottom, .width = width, .height = bottom }, screen.area_labels, marked, &screen.area, &screen.more_open);
         } else {
-            const header_buttons: []const [:0]const u8 = if (comptime room_panel.available) &.{ "Novo", "Abrir…", "Salvar", "Sala…" } else if (comptime ui_kit.system.in_browser) &.{ "Novo", "Abrir…", "Salvar", "Início" } else &.{ "Novo", "Abrir…", "Salvar" };
+            // no navegador, "Sala…" só aparece na página servida pelo aerosim que abriu a sala (o endereço traz o nome)
+            var page_room: [96]u8 = undefined;
+            const header_buttons: []const [:0]const u8 = if (comptime !ui_kit.system.in_browser)
+                &.{ "Novo", "Abrir…", "Salvar", "Sala…" }
+            else if (room_panel.pageRoomName(&page_room) != null)
+                &.{ "Novo", "Abrir…", "Salvar", "Sala…", "Início" }
+            else
+                &.{ "Novo", "Abrir…", "Salvar", "Início" };
             if (widgets.header(ui, width, "AeroSim", header_buttons, &screen.in_use_name, &screen.in_use)) |button| {
                 // no navegador, "Abrir" pega o arquivo do computador (o seletor do sistema), não a pasta da página
                 switch (button) {
                     0 => screen.command("novo"),
                     1 => if (!ui_kit.system.pickFromDevice()) screen.command("abrir"),
                     2 => screen.command("salvar"),
-                    else => if (comptime room_panel.available) {
+                    else => if (std.mem.eql(u8, header_buttons[button], "Início")) ui_kit.system.goHome() else {
                         screen.room_window.open = true;
-                        room_panel.session.find(io()) catch {};
-                    } else ui_kit.system.goHome(),
+                        if (comptime !room_panel.in_page) room_panel.session.find(io()) catch {};
+                    },
                 }
             }
             _ = widgets.tabBar(ui, .{ .x = 0, .y = widgets.header_height, .width = width, .height = 38 }, screen.area_labels, &screen.area, 14);
