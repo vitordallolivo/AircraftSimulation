@@ -78,6 +78,38 @@ jobs:
           path: relatorio.md
           if-no-files-found: ignore
 
+  # o que o pacotes.yml compila na tag, só compilado (sem site, zips nem instalador): um erro de empacotar aparece no PR
+  compilar:
+    name: compila para ${{ matrix.alvo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        alvo: [web, windows, linux]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Zig 0.16.0
+        run: pip install "ziglang==0.16.0"
+      # o mesmo cache do pacotes.yml (o emsdk do navegador fica no zig-pkg de cada programa)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            launcher/zig-pkg
+            aerosim/zig-pkg
+            aeroopt/zig-pkg
+            aerodrive/zig-pkg
+            ~/.cache/zig
+          key: zig-pacotes-${{ matrix.alvo }}-${{ hashFiles('*/build.zig.zon') }}
+      - name: Bibliotecas do raylib (Linux)
+        if: matrix.alvo == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
+      - name: Compilar
+        run: python -m ziglang build pacote -- --alvo ${{ matrix.alvo }} --so-compilar --sem-python
+
   # o livro (todos os .md) e a página do tracking como artefato, para ver antes do merge; são os mesmos que o site.yml publica
   tracking:
     name: livro e tracking

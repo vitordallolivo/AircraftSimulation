@@ -334,7 +334,7 @@ fn evaluateMany(takeoffs: *Takeoffs, positions: []const f64, deflection: f64, ho
         }
         shifts[k] = .{ .takeoffs = member, .first = k, .stride = count };
     }
-    for (1..count) |k| threads[k] = std.Thread.spawn(.{}, Shift.fly, .{ &shifts[k], positions, deflection, hold, results }) catch null;
+    for (1..count) |k| threads[k] = core.parallel.spawn(Shift.fly, .{ &shifts[k], positions, deflection, hold, results });
     shifts[0].fly(positions, deflection, hold, results);
     for (1..count) |k| {
         if (threads[k]) |thread| thread.join() else shifts[k].fly(positions, deflection, hold, results); // sem thread: voa aqui

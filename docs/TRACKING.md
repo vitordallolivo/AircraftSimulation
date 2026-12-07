@@ -157,7 +157,7 @@ A tela do aerosim. Regra (vitor, 2026-10-30): a GUI é genérica. Nenhum formul�
 | G21 | Menu Arquivo: "Salvar como…" (o importar catálogo já está na Biblioteca) | Interface | — | — | Não iniciado |
 | G22 | Instalável: o dono testar o `.exe` no Windows | Ferramenta | — | — | Em andamento |
 | G24 | Contas longas numa thread, sem travar a janela. Falta: o raio automático das curvas em paralelo | Interface | — | — | Em andamento |
-| G25 | Threads no navegador: pthreads do emscripten, com o `coi-serviceworker` no site (mexe no site publicado: a página recarrega uma vez na primeira visita) | Interface | G24 | — | Não iniciado |
+| G25 | Threads no navegador: o código já abre threads só pelo `core.parallel` (no navegador de hoje roda em série). Falta ligar as threads do WebAssembly no build web (`-pthread` no emcc, `atomics` e `bulk_memory`, sem `single_threaded`) e o `coi-serviceworker` no site (a página recarrega uma vez na primeira visita) | Interface | G24 | — | Não iniciado |
 | G28 | O aerosim sem Python. Feito também: a polar de arquivo nas etapas e a coluna "calculado" das restrições. Falta: a polar do NeuralFoil nas etapas e a decisão do dono sobre os métodos de fora (um VLM no núcleo ou opcionais), e então tirar o Python do instalável | Interface | — | alta | Em andamento |
 | G30 | Usabilidade (Ctrl+Z, janela vazia, avisos). Falta: refazer (Ctrl+Y) e os outros avisos (T70) | Interface | — | — | Em andamento |
 | G31 | Suspeita: a estática clássica da Empenagem não bate com o núcleo: dε/dα = 0,89 (o usual é 0,3 a 0,5), ponto neutro em 27 % da CMA contra 45 % no VLM, conferir a fórmula e o a usado (Etkin e Reid; Raymer) e usar o dε/dα do VLM quando ligado | Cálculo | — | alta | Não iniciado |

@@ -317,7 +317,7 @@ pub const Helper = struct {
             helper.stop.store(true, .release);
             for (pool[0..threads]) |thread| if (thread) |started| started.join();
         }
-        for (pool[0..threads], 0..) |*thread, slot| thread.* = std.Thread.spawn(.{}, worker, .{ helper, io, slot }) catch null;
+        for (pool[0..threads], 0..) |*thread, slot| thread.* = core.parallel.spawn(worker, .{ helper, io, slot });
         var pending_serial: ?u32 = null;
         while (!helper.stop.load(.acquire)) {
             helper.session.poll();

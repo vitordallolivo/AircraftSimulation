@@ -3,10 +3,10 @@
 //! pega o resultado no próximo quadro (`finished`). No print (`--shot`) e onde não há threads (a web), a função roda
 //! na hora, no mesmo lugar.
 const std = @import("std");
-const builtin = @import("builtin");
+const aerosim = @import("aerosim");
 
 /// sem threads neste alvo (a web): as contas rodam sempre na hora
-const no_threads = builtin.single_threaded or builtin.target.cpu.arch.isWasm();
+const no_threads = !aerosim.parallel.available;
 
 /// verdadeiro: as contas rodam na hora, sem thread (o `--shot` liga, para o print sair com o resultado)
 pub var synchronous: bool = no_threads;
@@ -33,7 +33,7 @@ pub const Job = struct {
                 owner.done.store(true, .release);
             }
         };
-        job.thread = std.Thread.spawn(.{}, Wrapper.run, .{ job, args }) catch {
+        job.thread = aerosim.parallel.spawn(Wrapper.run, .{ job, args }) orelse {
             // sem thread: roda aqui mesmo
             @call(.auto, function, args);
             job.done.store(true, .release);

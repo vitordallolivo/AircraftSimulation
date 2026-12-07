@@ -258,7 +258,7 @@ const Points = struct {
         };
         var threads: [16]?std.Thread = @splat(null);
         const extra = @min(points.run.workers, pending.len) -| 1;
-        for (threads[0..extra]) |*thread| thread.* = std.Thread.spawn(.{}, Worker.work, .{ points, io, pending, &cursor, stop }) catch null;
+        for (threads[0..extra]) |*thread| thread.* = core.parallel.spawn(Worker.work, .{ points, io, pending, &cursor, stop }); // sem threads (o navegador): esta faz tudo
         Worker.work(points, io, pending, &cursor, stop);
         for (threads[0..extra]) |thread| if (thread) |started| started.join();
     }
