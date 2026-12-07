@@ -2,7 +2,11 @@
 
 Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
-## v0.3.2 (na `0.3_dev`, em andamento)
+## v0.3.3 (na `0.3_dev`, em andamento)
+
+- Ainda sem mudanças.
+
+## v0.3.2 (na `0.3_dev`, fechada em 2026-12-07)
 
 - O aerosim ganhou a janela "Sala…": dois computadores na mesma rede compartilham as variantes do avião ao vivo. Antes de transmitir, um aviso mostra cada campo com o valor de antes e o de depois; quem entra precisa ser aceito, e versões diferentes do programa são recusadas com um aviso.
 - "Exportar…" na Aerodinâmica e na Estabilidade gera as planilhas no formato das planilhas da equipe, com prévia.
@@ -24,6 +28,15 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - O aeroopt mostra o fluxo da otimização em blocos ("Fluxo…"): as variáveis livres, a busca, as etapas, a nota e o que vem depois. Tirar um bloco desliga a etapa ou prende a variável, e "Padrão" volta ao fluxo de sempre.
 - A busca do aeroopt pode ser o algoritmo genético, o CMA-ES ou a evolução diferencial.
 - No editor de blocos, clicar numa fórmula abre uma janela que pinta cada parte do texto, sublinha onde está o erro e mostra como a conta é lida (com os parênteses de cada passo e o passo a passo) e o que está ligado em cada entrada. Os textos longos não saem mais das caixas: os títulos dos blocos terminam em "…" e os campos quebram a linha.
+- O aeroopt é um arquivo só (problema e projeto juntos, em JSON ou TOML), vem com exemplos prontos da Micro e da Regular 2026, e cada avião aparece nos gráficos assim que termina.
+- A configuração da asa (monoplano, biplano, tandem, asa voadora), a geometria, a posição do CG, o acionamento e a deflexão da decolagem, a altura do motor, a inclinação do tubo de cauda, a incidência da empenagem e a pista-alvo viram variáveis do otimizador; cada avião confere a geometria (hélice, carga, chão).
+- A decolagem do aeroopt é a simplificada, como no MDO da equipe: o MTOW é a maior massa que passa o obstáculo no fim da pista, a rotação conta a inércia da aceleração e o lastro não reprova mais o avião.
+- O fluxo da otimização ficou explícito: Buscas em sequência, cada uma com as próprias etapas, blocos "Se …" que trocam de Busca no meio da rodada, "Voltar para uma Busca" e "Otimizar uma parte" no lugar das buscas que antes ficavam escondidas dentro das etapas.
+- O algoritmo genético ganhou as opções do AeroGA (diversidade, elite única, tabu, amostragem inicial) como padrão, ilhas com imigrantes, e as opções valem por Busca.
+- A "Sala…" do aeroopt divide as avaliações entre os computadores da rede, e as ilhas do genético podem ficar uma em cada computador.
+- Um catálogo único de grandezas, por componente e com nomes em português, serve à pontuação, às restrições e às grandezas criadas pelo usuário; um avião que não fecha nunca passa à frente de um que fecha.
+- As pontuações da Micro e da Regular 2026 seguem o regulamento em blocos se/senão: a carga da Micro se divide em água (até 3 garrafas) e LAPES, e o N da Regular para em 3; as condições de voo válido aparecem ligadas na nota.
+- O editor de blocos ganhou cores por grupo (no modo claro e no escuro), "Organizar" em colunas com poucas ligações cruzadas, "Reduzir" para juntar blocos repetidos, uma paleta enxuta e blocos de lógica (e, ou, não, entre, está na lista, escolha por caso e repetir).
 
 ## v0.3.1 (na `0.3_dev`, fechada em 2026-11-20)
 
