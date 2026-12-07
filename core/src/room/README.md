@@ -12,7 +12,16 @@ programa não entra, e os dois lados ficam sabendo qual versão o outro tem.
 A sala não sabe o que é uma variante ou uma regra. O programa entrega uma borda (`Border`) com quatro funções: ler um
 campo, aplicar uma mudança, listar tudo (para quem entra) e dar o nome legível e a unidade de um campo. Tudo é memória
 fixa, e o que chega pela rede é conferido (marca, versão do protocolo, tamanho máximo antes de ler, CRC-32) e só vira
-dado, nunca código. Não há servidor de fora: o mestre anuncia a sala por UDP e as conexões são TCP direto.
+dado, nunca código. Não há servidor de fora: o mestre anuncia a sala por UDP e as conexões são TCP direto. A senha
+nunca anda pela rede: o mestre manda um número aleatório a cada pedido de entrada e quem pede devolve o HMAC dele com a
+senha resumida, então copiar o pacote de outra pessoa não adianta. Cada senha errada faz aquele computador esperar o
+dobro (1 s, 2 s, 4 s...), e depois de 10 erros ele fica bloqueado até a sala fechar. Uma conexão que não vira
+participante em 10 s cai, e cada computador abre no máximo 8 conexões, para que conexões paradas não ocupem as vagas.
+
+Quem não tem o programa instalado entra pelo navegador. Na mesma porta da sala, o mestre também responde HTTP: entrega
+a página do programa (a pasta `site/` do pacote) e, em `/sala`, abre um WebSocket que leva os mesmos pacotes. Para a
+sala, a página é um participante como outro qualquer. O endereço, com um QR code para a câmera do celular, aparece na
+janela "Sala…" do mestre, e o WebSocket só aceita a página do próprio mestre (o `Origin` tem de ser o dele).
 
 ```mermaid
 flowchart TB
@@ -21,13 +30,17 @@ flowchart TB
     R --> C["changes<br/>a transmitir (antes → depois), histórico"]
     R --> T["Transport: mandar bytes"]
     T --> M["memory<br/>testes, sem rede"]
-    T --> L["lan<br/>anúncio UDP + TCP, uma thread que só lê por conexão"]
+    T --> L["lan<br/>anúncio UDP + TCP, uma thread que só lê por conexão,<br/>prazo para entrar e limite por computador"]
+    T --> B["browser<br/>a página no navegador (WebSocket)"]
+    L --> W["web<br/>arquivos da página e WebSocket na mesma porta"]
     L --> K["packet<br/>cabeçalho conferido"]
+    W --> B
 ```
 
 | Pacote | De quem para quem |
 |---|---|
-| pedido de entrada (nome, programa, versão, impressão dos fontes, senha resumida) | participante → mestre |
+| pedido de entrada (nome, programa, versão, impressão dos fontes) | participante → mestre |
+| desafio (um número aleatório) e a prova (HMAC dele com a senha resumida) | mestre → participante → mestre |
 | aceito / recusado (motivo, nome e versão do mestre) | mestre → participante |
 | estado inteiro, em pedaços, e o fim dele | mestre → quem entrou |
 | lote proposto | participante → mestre |

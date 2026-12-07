@@ -76,7 +76,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:73`, `optim:79`
+  tipos `structures:75`, `optim:81`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -265,24 +265,29 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/room/border.zig` — A borda entre a sala e um programa: é por aqui que o aerosim, o aeroopt ou qualquer outro diz à sala o que
   tipos `Visitor:28`, `Border:34`
   fn `SimpleTable:71`
+- `core/src/room/browser.zig` — A sala vista da página no navegador: o canal é o WebSocket que a própria página abre de volta para o mestre que a
+  tipos `Status:22`, `PageSession:25`
 - `core/src/room/changes.zig` — As mudanças da sala: "no elemento E, o campo C passa de antes para depois". É o formato único que todos os
   tipos `Value:58`, `Action:107`, `Change:119`, `PendingLine:186`, `Pending:198`, `HistoryLine:257`, `History:264`, `Description:289`
   fn `Text:26`, `writeBatch:169`, `readBatch:176`, `formatValue:295`, `formatLine:310`
 - `core/src/room/exemplo.zig` — O exemplo do README de `room/`: um mestre abre a sala, a Ana acha a sala na rede, entra, muda a envergadura e
   fn `main:20`
 - `core/src/room/lan.zig` — O canal da rede local (app instalado): o mestre anuncia a sala por UDP e espera conexões TCP; quem entra acha a
-  tipos `Inbox:30`, `Lan:93`, `FoundRoom:284`, `Finder:294`
+  tipos `Inbox:34`, `Lan:121`, `FoundRoom:456`, `Finder:466`
 - `core/src/room/memory.zig` — O canal na memória: várias salas no mesmo programa, ligadas sem rede. O nó 0 é o mestre e os outros são
   fn `Network:12`
 - `core/src/room/mod.zig` — A sala: compartilhar elementos (variantes, regras, pontuação...) entre programas na rede local. Ver o README.md
 - `core/src/room/packet.zig` — O pacote da sala: um cabeçalho fixo de 16 bytes e o conteúdo. Tudo o que anda entre os participantes passa por
-  tipos `Kind:22`, `Header:65`, `Frame:91`, `Writer:121`, `Reader:154`
-  fn `readHeader:75`, `decode:97`, `seal:107`
+  tipos `Kind:22`, `Header:69`, `Frame:95`, `Writer:125`, `Reader:158`
+  fn `readHeader:79`, `decode:101`, `seal:111`
 - `core/src/room/room.zig` — A sala: quem está nela, quem pode entrar e a ordem das mudanças. Não sabe nada de rede: recebe pacotes de um
-  tipos `Transport:29`, `Role:55`, `RefuseReason:58`, `Event:70`, `Refusal:92`, `Applied:107`, `Member:118`, `Identity:127`, `Room:148`
-  fn `passwordHash:585`
+  tipos `Transport:29`, `PasswordGuard:65`, `Role:106`, `RefuseReason:109`, `Event:123`, `Refusal:145`, `Applied:160`, `Member:171`, `Identity:183`, `Room:204`
+  fn `passwordHash:675`, `proofHash:684`
 - `core/src/room/session.zig` — A borda pronta para os programas: uma sessão de sala na rede local, com tudo junto (achar salas, abrir, entrar,
   tipos `Status:22`, `Session:25`
+- `core/src/room/web.zig` — A página e o WebSocket da sala. O mestre (sempre o app instalado) serve, na mesma porta TCP da sala, a página do
+  tipos `Request:29`, `Opcode:134`, `FrameHeader:145`
+  fn `looksHttp:18`, `requestEnd:23`, `parseRequest:48`, `acceptKey:72`, `handshake:82`, `fileHeader:90`, `contentType:104`, `sitePath:122`, `frameHeaderSize:154`, `readFrameHeader:165`, `unmask:190`, `writeFrameHeader:195`
 - `core/src/room/work.zig` — A fila de trabalho da sala: dividir contas entre os computadores. O mestre manda a cada participante o contexto (o
   tipos `Message:31`, `Work:46`
 
@@ -393,6 +398,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/util/plot.zig` — Gráficos de linha em SVG, sem nenhuma dependência: os testes do núcleo desenham o que calcularam, para o dono
   tipos `Series:11`, `Style:18`, `Figure:21`
   fn `writeSvg:63`, `save:156`, `fromTest:167`
+- `core/src/util/qr.zig` — QR code (ISO/IEC 18004:2015) para um texto curto, como o endereço da sala: modo byte, correção M e versões 1 a 10
+  tipos `Qr:43`
+  fn `encode:63`, `formatBits:242`
 - `core/src/util/xflr5.zig` — A polar de avião exportada pelo XFLR5 (análise de avião por LLT, VLM1, VLM2 ou painéis; Polars → Export), lida
   tipos `Method:14`, `Polar:30`
   fn `parse:67`
@@ -706,8 +714,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:238`, `shaded:262`, `triangle:270`, `gradientTriangle:280`, `litTriangle:292`, `quad:298`, `segment:315`, `arrow:320`, `floor:332`, `bodyAxes:344`
 - `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:64`, `Splitter:342`, `HeightGrip:375`, `Status:725`
-  fn `paragraph:239`, `paragraphHeight:244`, `fitted:317`, `caretToEnd:330`, `replaceOnType:422`, `helpMark:447`, `checkBox:456`, `disclosure:472`, `glow:516`, `rounded:526`, `roundedLines:531`, `header:537`, `programName:560`, `clock:577`, `shimmer:583`, `switchMark:617`, `modeButton:625`, `tabBar:637`, `primaryButton:679`, `progressBar:690`, `card:701`, `labeledCard:709`, `statusColor:715`, `tableRow:728`, `format:735`
+  tipos `Ui:65`, `Splitter:343`, `HeightGrip:376`, `Status:726`
+  fn `paragraph:240`, `paragraphHeight:245`, `fitted:318`, `caretToEnd:331`, `replaceOnType:423`, `helpMark:448`, `checkBox:457`, `disclosure:473`, `glow:517`, `rounded:527`, `roundedLines:532`, `header:538`, `programName:561`, `clock:578`, `shimmer:584`, `switchMark:618`, `modeButton:626`, `tabBar:638`, `primaryButton:680`, `progressBar:691`, `card:702`, `labeledCard:710`, `statusColor:716`, `tableRow:729`, `format:736`, `qrCode:745`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)
@@ -741,9 +749,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/gui/**
 
 - `aeroopt/gui/room_window.zig` — A janela "Sala…" do aeroopt, como a do aerosim: o seu nome e a senha; sem sala, criar uma (com nome) ou entrar
-  tipos `Action:17`, `Window:31`
+  tipos `Action:17`, `Window:33`
 - `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
-  tipos `Host:45`, `HelperStatus:261`, `Helper:265`
+  tipos `Host:59`, `HelperStatus:307`, `Helper:311`, `PageHelper:517`
   fn `identity:30`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:53`
