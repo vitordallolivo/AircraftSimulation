@@ -181,7 +181,7 @@ pub const Host = struct {
 
     /// o que a rodada usa para repartir as contas
     pub fn remote(host: *Host) run_mod.Remote {
-        return .{ .context = host, .vtable = &.{ .helping = helping, .send = send, .receive = receive, .lost = lostJob } };
+        return .{ .context = host, .vtable = &.{ .helping = helping, .send = send, .receive = receive, .lost = lostJob, .machines = machines } };
     }
 
     fn helping(context: *anyopaque) bool {
@@ -191,6 +191,14 @@ pub const Host = struct {
         defer host.lock.unlock();
         host.pump();
         return host.helpers().count > 0;
+    }
+
+    fn machines(context: *anyopaque) usize {
+        const host: *Host = @ptrCast(@alignCast(context));
+        if (!host.open()) return 0;
+        acquire(&host.lock);
+        defer host.lock.unlock();
+        return host.helpers().count;
     }
 
     fn send(context: *anyopaque, job: u32, bytes: []const u8) bool {

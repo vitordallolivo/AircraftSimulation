@@ -23,7 +23,7 @@ const cmaes = core.optim.cmaes;
 const differential = core.optim.de;
 const Value = std.json.Value;
 
-pub const max_evaluations = 4096;
+pub const max_evaluations = 16384;
 pub const max_genes = genetic.max_genes;
 pub const max_generations = 256;
 pub const why_length = 240;
@@ -55,6 +55,16 @@ pub const Phase = struct {
     fly: ?Stage = null,
     surfaces: ?Stage = null,
     checks: evaluate.Checks = .{},
+    genetic: ?GeneticSettings = null, // as opções do genético desta busca (nula: as da primeira)
+};
+
+/// as opções do algoritmo genético de uma busca
+pub const GeneticSettings = struct {
+    options: genetic.Options,
+    network: bool,
+    p_mut: f64,
+    sigma: f64,
+    elite: usize,
 };
 
 /// uma volta do fluxo (o bloco "Voltar para uma Busca"): quando a busca `from` termina pela saída `branch`, a rodada
@@ -221,6 +231,7 @@ pub const Run = struct {
     ga_p_mut: f64 = genetic.specialized_p_mut,
     ga_sigma: f64 = 0.1,
     ga_elite: usize = 2,
+    ga_network: bool = false, // ilhas na rede: cada computador da sala soma uma ilha do tamanho da população
     workers: usize = 4,
     remote: ?Remote = null, // os computadores de uma sala que ajudam nas contas (a tela liga)
     scoring: scoring_mod.Scoring = .{},
@@ -579,7 +590,15 @@ fn phaseStages(run: *Run, problem: *const problem_mod.Problem, stages: Value, it
     const first_fly = run.fly;
     const first_surfaces = run.surfaces;
     const first_checks = run.checks;
-    readStages(run, problem, stages, item.object.get("etapas") orelse Value.null);
+    const own = item.object.get("etapas") orelse Value.null;
+    readStages(run, problem, stages, own);
+    // as opções do genético: as da própria Busca, se o fluxo escreveu (senão, as da primeira)
+    if (own == .object and own.object.get("ga_seleção") != null) {
+        const first_genetic = geneticOf(run);
+        readGeneticOptions(run, own);
+        phase.genetic = geneticOf(run);
+        useGenetic(run, first_genetic);
+    }
     phase.fly = run.fly;
     phase.surfaces = run.surfaces;
     phase.checks = run.checks;
@@ -750,6 +769,20 @@ fn number(object: Value, name: []const u8, default: f64) f64 {
 
 /// a configuração do algoritmo genético para os genes da rodada
 /// as opções do algoritmo genético (`etapas.ga_*`); sem elas, a configuração especializada do núcleo
+/// as opções do genético que a rodada usa agora
+fn geneticOf(run: *const Run) GeneticSettings {
+    return .{ .options = run.ga_options, .network = run.ga_network, .p_mut = run.ga_p_mut, .sigma = run.ga_sigma, .elite = run.ga_elite };
+}
+
+/// passa a usar as opções do genético de uma busca
+fn useGenetic(run: *Run, settings: GeneticSettings) void {
+    run.ga_options = settings.options;
+    run.ga_network = settings.network;
+    run.ga_p_mut = settings.p_mut;
+    run.ga_sigma = settings.sigma;
+    run.ga_elite = settings.elite;
+}
+
 fn readGeneticOptions(run: *Run, stages: Value) void {
     var options = genetic.specialized;
     const selection = textOf(stages, "ga_seleção", "torneio");
@@ -773,6 +806,7 @@ fn readGeneticOptions(run: *Run, stages: Value) void {
     options.immigrants = std.math.clamp(number(stages, "ga_imigrantes", 0) / 100, 0, 0.9);
     options.restart_after = std.math.clamp(integer(stages, "ga_recomeço", 0), 0, 1000);
     run.ga_options = options;
+    run.ga_network = std.mem.eql(u8, textOf(stages, "ga_ilhas_rede", "não"), "sim");
     run.ga_p_mut = std.math.clamp(number(stages, "ga_p_mut", 100 * genetic.specialized_p_mut) / 100, 0, 1);
     run.ga_sigma = number(stages, "ga_sigma", 0.1);
     run.ga_elite = std.math.clamp(integer(stages, "ga_elite", 2), 0, 16);
@@ -801,6 +835,7 @@ pub fn usePhase(run: *Run, k: usize) void {
     run.surfaces = phase.surfaces;
     run.checks = phase.checks;
     run.checks.limits = if (phase.constraints) run.path_limits else &.{};
+    if (phase.genetic orelse run.phases[0].genetic) |settings| useGenetic(run, settings);
     run.active_count = 0;
     for (0..run.gene_count) |j| if (phase.active[j]) {
         run.active[run.active_count] = j;
@@ -819,6 +854,7 @@ pub fn execute(run: *Run, io: std.Io) void {
     run.phases[0].seed = run.seed;
     run.phases[0].scoring = run.scoring;
     run.phases[0].penalty = run.penalty;
+    run.phases[0].genetic = geneticOf(run);
     run.generation_offset = 0;
     run.fixed = @splat(std.math.nan(f64)); // a primeira busca: os genes que ela não muda ficam no valor do avião
     run.phase_trace_count = 0;
@@ -1016,13 +1052,24 @@ fn executeDifferential(run: *Run, io: std.Io) void {
 
 /// o algoritmo genético do núcleo, gene a gene (as listas como índices)
 fn executeGenetic(run: *Run, io: std.Io) void {
-    var genes: [genetic.max_pop * max_genes]f64 = undefined;
-    var children: [genetic.max_pop * max_genes]f64 = undefined;
-    var fitness: [genetic.max_pop]f64 = undefined;
+    // na memória de fora da pilha: com as ilhas na rede, uma geração pode ter mil aviões
+    const Buffers = struct { genes: [genetic.max_pop * max_genes]f64, children: [genetic.max_pop * max_genes]f64, fitness: [genetic.max_pop]f64 };
+    const buffers = std.heap.page_allocator.create(Buffers) catch return;
+    defer std.heap.page_allocator.destroy(buffers);
+    const genes = &buffers.genes;
+    const children = &buffers.children;
+    const fitness = &buffers.fitness;
     const gene_count = run.active_count;
+    // ilhas na rede: cada computador da sala (este e os que ajudam) ganha uma ilha com a população da Busca
+    const own_population = run.population;
+    defer run.population = own_population;
+    const islands = networkIslands(run);
+    run.population = @min(own_population * islands, genetic.max_pop);
     const population = run.population;
+    var base_options = run.ga_options;
+    if (islands > 1) base_options.islands = islands;
     var config = geneticConfig(run, 0);
-    genetic.initWith(&config, run.ga_options, genes[0 .. population * gene_count]);
+    genetic.initWith(&config, base_options, genes[0 .. population * gene_count]);
     // numa volta, o melhor avião de antes entra na primeira geração (a busca não perde o que já achou)
     if (run.revisit) for (run.active[0..run.active_count], 0..) |gene_index, j| {
         const value = run.fixed[gene_index];
@@ -1042,7 +1089,7 @@ fn executeGenetic(run: *Run, io: std.Io) void {
         evaluateBatch(run, io, first, population);
         const done = run.evaluated.load(.acquire);
         if (done < first + population) break; // parou no meio da geração
-        recordGeneration(run, generation, first, population, &fitness, &best_so_far);
+        recordGeneration(run, generation, first, population, fitness, &best_so_far);
         run.generation_diversity[run.generation_offset + generation] = genetic.diversity(&config, genes[0 .. population * gene_count]);
         if (phaseShouldEnd(run)) break;
         for (0..population) |k| if (!run.ok[first + k] and (failed_rows + 1) * gene_count <= failed.len) {
@@ -1050,7 +1097,7 @@ fn executeGenetic(run: *Run, io: std.Io) void {
             failed_rows += 1;
         };
         config = geneticConfig(run, generation + 1);
-        var options = run.ga_options;
+        var options = base_options;
         options.total_generations = run.generations;
         if (options.tabu_on) options.tabu = failed[0 .. failed_rows * gene_count];
         stalled = if (best_so_far > before or (std.math.isNan(before) and !std.math.isNan(best_so_far))) 0 else stalled + 1;
@@ -1059,6 +1106,14 @@ fn executeGenetic(run: *Run, io: std.Io) void {
         genetic.nextWith(&config, options, genes[0 .. population * gene_count], fitness[0..population], children[0 .. population * gene_count]);
         @memcpy(genes[0 .. population * gene_count], children[0 .. population * gene_count]);
     }
+}
+
+/// quantas ilhas a busca genética roda com as ilhas na rede ligadas: um por computador da sala (1 sem sala)
+fn networkIslands(run: *const Run) usize {
+    if (!run.ga_network) return 1;
+    const remote = run.remote orelse return 1;
+    const most = @max(genetic.max_pop / @max(run.population, 1), 1);
+    return std.math.clamp(1 + remote.machines(), 1, most);
 }
 
 /// avalia as avaliações `first .. first + count` em paralelo; `evaluated` sobe na ordem, a cada uma que acaba
@@ -1100,11 +1155,18 @@ pub const Remote = struct {
         receive: *const fn (context: *anyopaque, job: *u32, bytes: []u8, length: *usize) bool,
         /// os trabalhos de quem saiu da sala e não vão mais voltar: devolve um por vez
         lost: *const fn (context: *anyopaque, job: *u32) bool,
+        /// quantos computadores ajudam agora (sem contar este)
+        machines: *const fn (context: *anyopaque) usize,
     };
 
     /// há alguém ajudando agora
     pub fn helping(remote: Remote) bool {
         return remote.vtable.helping(remote.context);
+    }
+
+    /// quantos computadores ajudam agora (sem contar este)
+    pub fn machines(remote: Remote) usize {
+        return remote.vtable.machines(remote.context);
     }
 };
 
@@ -2065,4 +2127,62 @@ test "catálogo por fora: a busca fica com as listas e as contínuas vão para d
     try std.testing.expectEqual(@as(usize, 2), run.parts[0].gene_count);
     try std.testing.expectEqual(@as(usize, 2), run.parts[0].settings.generations);
     for (0..run.gene_count) |j| try std.testing.expectEqual(run.genes[j].kind == .list, run.phases[0].active[j]);
+}
+
+test "cada busca com as opções do genético dela; ilhas na rede: uma por computador da sala" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
+    const params = try std.json.parseFromSliceLeaky(Value, arena.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"},"fases":[{"método":"gerações","população":8,"gerações":2,
+        \\  "etapas":{"ga_seleção":"torneio","ga_ilhas":3,"ga_ilhas_rede":"sim","ga_recomeço":4},"variáveis":[{"chave":"wing.taper"}]}]}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = params };
+    const NoLists = struct {
+        fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    const run = try std.testing.allocator.create(Run);
+    defer std.testing.allocator.destroy(run);
+    run.* = .{};
+    defer run.arena.deinit();
+    try prepare(run, io, &problem, project.root, NoLists{});
+    run.phases[0].genetic = geneticOf(run);
+    // a primeira, sem ilhas; a segunda, com as dela
+    usePhase(run, 0);
+    try std.testing.expectEqual(@as(usize, 1), run.ga_options.islands);
+    try std.testing.expect(!run.ga_network);
+    usePhase(run, 1);
+    try std.testing.expectEqual(@as(usize, 3), run.ga_options.islands);
+    try std.testing.expectEqual(@as(usize, 4), run.ga_options.restart_after);
+    try std.testing.expect(run.ga_network);
+    // sem sala, uma ilha só; com 2 ajudantes, 3 (este e os dois)
+    run.population = 8;
+    try std.testing.expectEqual(@as(usize, 1), networkIslands(run));
+    const TwoHelpers = struct {
+        fn helping(_: *anyopaque) bool {
+            return true;
+        }
+        fn send(_: *anyopaque, _: u32, _: []const u8) bool {
+            return false;
+        }
+        fn receive(_: *anyopaque, _: *u32, _: []u8, _: *usize) bool {
+            return false;
+        }
+        fn lost(_: *anyopaque, _: *u32) bool {
+            return false;
+        }
+        fn machines(_: *anyopaque) usize {
+            return 2;
+        }
+    };
+    var unused: u8 = 0;
+    run.remote = .{ .context = &unused, .vtable = &.{ .helping = TwoHelpers.helping, .send = TwoHelpers.send, .receive = TwoHelpers.receive, .lost = TwoHelpers.lost, .machines = TwoHelpers.machines } };
+    try std.testing.expectEqual(@as(usize, 3), networkIslands(run));
+    usePhase(run, 0);
+    try std.testing.expectEqual(@as(usize, 1), networkIslands(run));
 }

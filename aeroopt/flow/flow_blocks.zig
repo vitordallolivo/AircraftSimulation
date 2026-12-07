@@ -78,6 +78,7 @@ const kinds = [_]blocks.Kind{
         .{ .name = "por_dentro_populacao", .label = "por dentro: aviões por geração", .default = "6" },
         .{ .name = "por_dentro_geracoes", .label = "por dentro: gerações", .default = "4" },
         .{ .name = "ga_ilhas", .label = "genético: ilhas (populações separadas)", .default = "1" },
+        .{ .name = "ga_ilhas_rede", .label = "genético: ilhas na rede (cada computador da sala soma uma ilha)", .kind = .choice, .choices = labelsOf(&summary.yes_no), .default = "não" },
         .{ .name = "ga_migracao", .label = "genético: migração entre ilhas a cada (gerações)", .default = "5" },
         .{ .name = "ga_imigrantes", .label = "genético: imigrantes sorteados por geração (%)", .default = "0" },
         .{ .name = "ga_recomeco", .label = "genético: recomeça depois de tantas gerações sem melhorar (0 = não)", .default = "0" },
@@ -223,6 +224,7 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
     try graph.setParam(search, "por_dentro_populacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "por_dentro_população", 6)}));
     try graph.setParam(search, "por_dentro_geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "por_dentro_gerações", 4)}));
     try graph.setParam(search, "ga_ilhas", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_ilhas", 1)}));
+    try graph.setParam(search, "ga_ilhas_rede", summary.methodLabel(&summary.yes_no, summary.text(stages, "ga_ilhas_rede", "não")));
     try graph.setParam(search, "ga_migracao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_migração", 5)}));
     try graph.setParam(search, "ga_imigrantes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_imigrantes", 0)}));
     try graph.setParam(search, "ga_recomeco", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(stages, "ga_recomeço", 0)}));
@@ -767,6 +769,30 @@ fn writeStages(memory: std.mem.Allocator, graph: *const blocks.Graph, branch: Br
     } else try out.put(memory, "decolagem", .{ .string = "desligada" });
 }
 
+/// as opções do genético do bloco Busca (as chaves `ga_*` das etapas)
+fn writeGenetic(memory: std.mem.Allocator, graph: *const blocks.Graph, search: u32, out: *std.json.ObjectMap) !void {
+    try out.put(memory, "ga_seleção", .{ .string = keyOf(&summary.ga_selections, graph.getParam(search, "ga_selecao") orelse summary.ga_selections[0].label) });
+    try out.put(memory, "ga_cruzamento", .{ .string = keyOf(&summary.ga_crossovers, graph.getParam(search, "ga_cruzamento") orelse summary.ga_crossovers[0].label) });
+    try out.put(memory, "ga_mutação", .{ .string = keyOf(&summary.ga_mutations, graph.getParam(search, "ga_mutacao") orelse summary.ga_mutations[0].label) });
+    try out.put(memory, "ga_diversidade", .{ .string = keyOf(&summary.ga_curves, graph.getParam(search, "ga_diversidade") orelse summary.ga_curves[0].label) });
+    try out.put(memory, "ga_tabu", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_tabu") orelse summary.yes_no[0].label) });
+    try out.put(memory, "ga_elite_única", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_elite_unica") orelse summary.yes_no[0].label) });
+    try out.put(memory, "ga_latino", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_latino") orelse summary.yes_no[0].label) });
+    try out.put(memory, "ga_p_mut", .{ .float = parsed(graph.getParam(search, "ga_p_mut") orelse "25", 25) });
+    try out.put(memory, "ga_p_mut_fim", .{ .float = parsed(graph.getParam(search, "ga_p_mut_fim") orelse "5", 5) });
+    try out.put(memory, "ga_borda", .{ .float = parsed(graph.getParam(search, "ga_borda") orelse "10", 10) });
+    try out.put(memory, "ga_elite", .{ .float = parsed(graph.getParam(search, "ga_elite") orelse "2", 2) });
+    try out.put(memory, "ga_torneio", .{ .float = parsed(graph.getParam(search, "ga_torneio") orelse "3", 3) });
+    try out.put(memory, "ga_eta_sbx", .{ .float = parsed(graph.getParam(search, "ga_eta_sbx") orelse "15", 15) });
+    try out.put(memory, "ga_eta_mutação", .{ .float = parsed(graph.getParam(search, "ga_eta_mutacao") orelse "20", 20) });
+    try out.put(memory, "ga_sigma", .{ .float = parsed(graph.getParam(search, "ga_sigma") orelse "0.1", 0.1) });
+    try out.put(memory, "ga_ilhas", .{ .float = parsed(graph.getParam(search, "ga_ilhas") orelse "1", 1) });
+    try out.put(memory, "ga_ilhas_rede", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_ilhas_rede") orelse "não") });
+    try out.put(memory, "ga_migração", .{ .float = parsed(graph.getParam(search, "ga_migracao") orelse "5", 5) });
+    try out.put(memory, "ga_imigrantes", .{ .float = parsed(graph.getParam(search, "ga_imigrantes") orelse "0", 0) });
+    try out.put(memory, "ga_recomeço", .{ .float = parsed(graph.getParam(search, "ga_recomeco") orelse "0", 0) });
+}
+
 /// escreve o fluxo no problema (as variáveis livres e os limites, a busca, as etapas, a nota, as outras Buscas do
 /// pipeline em `params.fases` e o desenho); devolve o que está errado sem mexer em nada
 pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem: *Problem) !?Fault {
@@ -805,29 +831,14 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
     try put(memory, problem, "etapas", "gerações", whole(graph.getParam(search, "geracoes").?, 8));
     try putSolver(memory, problem, "seed", whole(graph.getParam(search, "semente").?, 1));
     try put(memory, problem, "etapas", "processos", whole(graph.getParam(search, "processos").?, 0));
-    try put(memory, problem, "etapas", "ga_seleção", .{ .string = keyOf(&summary.ga_selections, graph.getParam(search, "ga_selecao") orelse summary.ga_selections[0].label) });
-    try put(memory, problem, "etapas", "ga_cruzamento", .{ .string = keyOf(&summary.ga_crossovers, graph.getParam(search, "ga_cruzamento") orelse summary.ga_crossovers[0].label) });
-    try put(memory, problem, "etapas", "ga_mutação", .{ .string = keyOf(&summary.ga_mutations, graph.getParam(search, "ga_mutacao") orelse summary.ga_mutations[0].label) });
-    try put(memory, problem, "etapas", "ga_diversidade", .{ .string = keyOf(&summary.ga_curves, graph.getParam(search, "ga_diversidade") orelse summary.ga_curves[0].label) });
-    try put(memory, problem, "etapas", "ga_tabu", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_tabu") orelse summary.yes_no[0].label) });
-    try put(memory, problem, "etapas", "ga_elite_única", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_elite_unica") orelse summary.yes_no[0].label) });
-    try put(memory, problem, "etapas", "ga_latino", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "ga_latino") orelse summary.yes_no[0].label) });
-    try put(memory, problem, "etapas", "ga_p_mut", .{ .float = parsed(graph.getParam(search, "ga_p_mut") orelse "25", 25) });
-    try put(memory, problem, "etapas", "ga_p_mut_fim", .{ .float = parsed(graph.getParam(search, "ga_p_mut_fim") orelse "5", 5) });
-    try put(memory, problem, "etapas", "ga_borda", .{ .float = parsed(graph.getParam(search, "ga_borda") orelse "10", 10) });
-    try put(memory, problem, "etapas", "ga_elite", .{ .float = parsed(graph.getParam(search, "ga_elite") orelse "2", 2) });
-    try put(memory, problem, "etapas", "ga_torneio", .{ .float = parsed(graph.getParam(search, "ga_torneio") orelse "3", 3) });
-    try put(memory, problem, "etapas", "ga_eta_sbx", .{ .float = parsed(graph.getParam(search, "ga_eta_sbx") orelse "15", 15) });
-    try put(memory, problem, "etapas", "ga_eta_mutação", .{ .float = parsed(graph.getParam(search, "ga_eta_mutacao") orelse "20", 20) });
-    try put(memory, problem, "etapas", "ga_sigma", .{ .float = parsed(graph.getParam(search, "ga_sigma") orelse "0.1", 0.1) });
+    var search_settings: std.json.ObjectMap = .empty;
+    try writeGenetic(memory, graph, search, &search_settings);
+    var setting_entries = search_settings.iterator();
+    while (setting_entries.next()) |entry| try put(memory, problem, "etapas", entry.key_ptr.*, entry.value_ptr.*);
     try put(memory, problem, "etapas", "contínuas_por_dentro", .{ .string = keyOf(&summary.yes_no, graph.getParam(search, "por_dentro") orelse "não") });
     try put(memory, problem, "etapas", "por_dentro_método", .{ .string = keyOf(&part_methods, graph.getParam(search, "por_dentro_metodo") orelse part_methods[0].label) });
     try put(memory, problem, "etapas", "por_dentro_população", .{ .float = parsed(graph.getParam(search, "por_dentro_populacao") orelse "6", 6) });
     try put(memory, problem, "etapas", "por_dentro_gerações", .{ .float = parsed(graph.getParam(search, "por_dentro_geracoes") orelse "4", 4) });
-    try put(memory, problem, "etapas", "ga_ilhas", .{ .float = parsed(graph.getParam(search, "ga_ilhas") orelse "1", 1) });
-    try put(memory, problem, "etapas", "ga_migração", .{ .float = parsed(graph.getParam(search, "ga_migracao") orelse "5", 5) });
-    try put(memory, problem, "etapas", "ga_imigrantes", .{ .float = parsed(graph.getParam(search, "ga_imigrantes") orelse "0", 0) });
-    try put(memory, problem, "etapas", "ga_recomeço", .{ .float = parsed(graph.getParam(search, "ga_recomeco") orelse "0", 0) });
 
     // as etapas da primeira Busca: sem o bloco no ramo dela, desligada
     var first_stages: std.json.ObjectMap = .empty;
@@ -854,6 +865,7 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
         try item.put(memory, "variáveis", try variablesOf(memory, graph, branch.search));
         var own_stages: std.json.ObjectMap = .empty;
         try writeStages(memory, graph, branch, &own_stages);
+        try writeGenetic(memory, graph, branch.search, &own_stages);
         try item.put(memory, "etapas", .{ .object = own_stages });
         try item.put(memory, "depois", .{ .integer = branch.parent orelse 0 });
         try item.put(memory, "ramo", .{ .string = branch.ramo });

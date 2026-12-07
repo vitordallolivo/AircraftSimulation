@@ -39,7 +39,7 @@ const std = @import("std");
 const sampling = @import("sampling.zig");
 
 pub const max_genes = 32;
-pub const max_pop = 256;
+pub const max_pop = 1024; // aviões por geração (somando as ilhas; numa sala, várias ilhas de 100+)
 
 pub const GaCfg = extern struct {
     n_genes: i32 = 0,
