@@ -293,6 +293,19 @@ pub const Editor = struct {
         return theme.colors.accent;
     }
 
+    /// "Reduzir": os blocos repetidos viram um só (a conta não muda; cada pedaço é calculado uma vez no desenho)
+    pub fn reduce(editor: *Editor) void {
+        const graph = &(editor.graph orelse return);
+        const removed = graph.reduce();
+        if (removed == 0) {
+            editor.say("Nenhum bloco repetido.", .{});
+            return;
+        }
+        editor.selected = null;
+        editor.organize();
+        editor.say("{d} blocos repetidos juntados.", .{removed});
+    }
+
     fn changed(editor: *Editor) void {
         editor.dirty = true;
         editor.message[0] = 0;
@@ -402,6 +415,7 @@ pub const Editor = struct {
         theme.text(ui.fonts.bold, widgets.format(&buffer, "{s}{s}", .{ title, if (editor.dirty) " •" else "" }), bar.x + 18, bar.y + 14, 19, theme.colors.accent);
         if (dialogs.button(ui, .{ .x = bar.x + bar.width - 16 - 4 * 112 - 112, .y = bar.y + 9, .width = 104, .height = 32 }, "Ver tudo")) editor.fit_pending = true;
         if (dialogs.button(ui, .{ .x = bar.x + bar.width - 16 - 4 * 112 - 2 * 112, .y = bar.y + 9, .width = 104, .height = 32 }, "Organizar")) editor.organize();
+        if (editor.graph != null and editor.graph.?.library.pure and dialogs.button(ui, .{ .x = bar.x + bar.width - 16 - 4 * 112 - 3 * 112, .y = bar.y + 9, .width = 104, .height = 32 }, "Reduzir")) editor.reduce();
         const captions = [_][:0]const u8{ editor.open_caption, "Salvar", "Cancelar", "Fechar" };
         const actions = [_]Action{ .open, .save, .cancel, .close };
         var x = bar.x + bar.width - 16;

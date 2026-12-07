@@ -40,7 +40,7 @@ const reserved_names = blk: {
     break :blk frozen;
 };
 
-pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = "texto", .kinds = &.{
+pub const library = blocks.Library{ .formula_kind = "formula", .formula_param = "texto", .pure = true, .kinds = &.{
     .{ .id = "grandeza", .label = "Grandeza", .group = "Avião", .hidden = true, .params = &.{.{ .name = "nome", .label = "grandeza do avaliador", .kind = .choice, .default = "mtow", .choices = &quantity_names }}, .formulas = &.{"{p:nome}"}, .precedence = 255 },
     .{ .id = "valor", .label = "Grandeza do avião", .group = "Avião", .help = "Um número do avião: escolha na lista, separada por componente (Asa, EH, EV, Fuselagem, Motor, Hélice, Bateria, Trem, Massas, Desempenho, Decolagem, Estabilidade). Digite para buscar pelo nome ou pelo caminho.", .params = &.{.{ .name = "caminho", .label = "grandeza", .kind = .path, .default = "mtow" }}, .formulas = &.{"{p:caminho}"}, .precedence = 255 },
     .{ .id = "constante", .label = "Constante", .group = "Números", .params = &.{.{ .name = "valor", .label = "valor", .default = "1" }}, .formulas = &.{"{p:valor}"} },

@@ -72,6 +72,9 @@ pub const Library = struct {
     /// o bloco de fórmula livre (o que `Graph.collapse` cria) e o parâmetro do texto dele; vazio: a biblioteca não tem
     formula_kind: []const u8 = "",
     formula_param: []const u8 = "",
+    /// os blocos são contas puras (a saída só depende das entradas e dos parâmetros): dois iguais podem virar um
+    /// (`Graph.reduce`). Falso numa biblioteca de etapas, em que dois blocos iguais rodam duas vezes de propósito
+    pure: bool = false,
 
     /// o tipo com esse id
     pub fn find(library: *const Library, id: []const u8) ?usize {
@@ -222,6 +225,44 @@ pub const Graph = struct {
         }
         _ = graph.nodes.orderedRemove(node);
         for (0..graph.nodes.items.len) |index| if (graph.kindOf(@intCast(index)).variadic.len > 0) graph.renumber(@intCast(index)) catch {};
+    }
+
+    /// "Reduzir": junta os blocos repetidos (o mesmo tipo, os mesmos parâmetros e as mesmas ligações de entrada) num
+    /// só, e quem usava a cópia passa a usar o que fica. Repete até não sobrar repetido (juntar dois pode deixar
+    /// iguais os blocos de depois). Só numa biblioteca `pure`; devolve quantos blocos saíram
+    pub fn reduce(graph: *Graph) u32 {
+        if (!graph.library.pure) return 0;
+        var removed: u32 = 0;
+        search: while (true) {
+            for (0..graph.nodes.items.len) |first| for (first + 1..graph.nodes.items.len) |second| {
+                if (!graph.same(@intCast(first), @intCast(second))) continue;
+                for (graph.links.items) |*link| if (link.from == second) {
+                    link.from = @intCast(first);
+                };
+                graph.remove(@intCast(second));
+                removed += 1;
+                continue :search;
+            };
+            return removed;
+        }
+    }
+
+    /// os dois blocos dão a mesma conta: o mesmo tipo (com saída), os mesmos parâmetros, as mesmas entradas
+    fn same(graph: *const Graph, first: u32, second: u32) bool {
+        const left = graph.nodes.items[first];
+        const right = graph.nodes.items[second];
+        if (left.kind != right.kind or graph.kindOf(first).outputs.len == 0) return false;
+        for (left.params, right.params) |a, b| if (!std.mem.eql(u8, a, b)) return false;
+        const ports = graph.inputsOf(first);
+        if (ports.len != graph.inputsOf(second).len) return false;
+        for (ports, graph.inputsOf(second), 0..) |a, b, port| {
+            if (!std.mem.eql(u8, a, b)) return false;
+            const from_left = graph.source(first, @intCast(port));
+            const from_right = graph.source(second, @intCast(port));
+            if ((from_left == null) != (from_right == null)) return false;
+            if (from_left) |link| if (link.from != from_right.?.from or link.from_port != from_right.?.from_port) return false;
+        }
+        return true;
     }
 
     /// o que está ligado na entrada `port` do bloco `node`
@@ -1027,6 +1068,36 @@ test "entradas fixas antes das que crescem, e a fixa opcional pode ficar solta" 
     graph.disconnect(refine, 1);
     try std.testing.expectEqual(@as(usize, 2), graph.inputsOf(refine).len);
     try std.testing.expectEqual(b, graph.source(refine, 0).?.from); // a fixa não se mexe
+}
+
+test "reduzir junta os blocos repetidos e quem usava a cópia passa a usar o que fica" {
+    const pure_library = Library{ .kinds = test_library.kinds, .pure = true };
+    var graph = Graph.init(std.testing.allocator, &pure_library);
+    defer graph.deinit();
+    const a = try graph.add("nome", 0, 0);
+    const half_one = try graph.add("livre", 200, 0);
+    try graph.setParam(half_one, "texto", "a / 2");
+    const half_two = try graph.add("livre", 200, 100);
+    try graph.setParam(half_two, "texto", "a / 2");
+    const a_again = try graph.add("nome", 0, 200); // outro "a" igual: some, e as duas metades ficam iguais
+    try graph.connect(a, 0, half_one, 0);
+    try graph.connect(a_again, 0, half_two, 0);
+    const sum = try graph.add("livre", 400, 0);
+    try graph.setParam(sum, "texto", "x + y");
+    try graph.connect(half_one, 0, sum, 0);
+    try graph.connect(half_two, 0, sum, 1);
+    try std.testing.expectEqual(@as(u32, 2), graph.reduce());
+    try std.testing.expectEqual(@as(usize, 3), graph.nodes.items.len);
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try graph.formula(&text.writer, @intCast(graph.nodes.items.len - 1), 0);
+    try std.testing.expectEqualStrings("(a / 2) + (a / 2)", text.written());
+    // numa biblioteca de etapas (não pura), nada junta
+    var steps = Graph.init(std.testing.allocator, &test_library);
+    defer steps.deinit();
+    _ = try steps.add("nome", 0, 0);
+    _ = try steps.add("nome", 0, 100);
+    try std.testing.expectEqual(@as(u32, 0), steps.reduce());
 }
 
 test "arrumar: entradas à esquerda, resultado à direita, sem blocos encostados" {
