@@ -660,8 +660,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/ui/form.zig` — O formulário lateral: campos agrupados (cada grupo com o título em azul, abre e fecha no clique), número, marcador,
   tipos `Kind:15`, `Field:26`, `Group:54`, `Form:65`
 - `aerosim/gui/ui/jobs.zig` — As contas longas fora do laço da tela: uma `Job` roda uma função numa thread própria, e a tela continua
-  tipos `Job:14`
-  fn `Mailbox:73`
+  tipos `Job:15`
+  fn `Mailbox:75`
 - `aerosim/gui/ui/menus.zig` — As peças de escolha que as abas repetem: a lista de itens com um selecionado (a lista de candidatos de Perfis,
   tipos `ItemList:12`, `CheckItem:56`, `CheckMenu:65`
   fn `buttonGrid:41`, `checkedText:122`
