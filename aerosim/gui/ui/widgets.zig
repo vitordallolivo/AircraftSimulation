@@ -8,6 +8,7 @@ const theme = @import("theme.zig");
 const tex = @import("tex.zig");
 const system = @import("system.zig");
 const pointer_mod = @import("pointer.zig");
+const qr = @import("aerosim").qr;
 
 /// Os cliques rápidos: o toque de um touchpad ou de uma tela (e o xdotool) desce e sobe o botão entre dois quadros.
 /// O raylib só compara o estado de um quadro com o do anterior, então esse clique sumia (às vezes o botão funcionava,
@@ -734,4 +735,30 @@ pub fn tableRow(ui: *Ui, y: f32, columns: []const f32, cells: []const [:0]const 
 /// texto formatado num buffer (para números nas telas)
 pub fn format(buffer: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     return std.fmt.bufPrintZ(buffer, fmt, args) catch "…";
+}
+
+/// o último QR code desenhado (refeito só quando o texto muda)
+var qr_cache: struct { text: [256]u8 = undefined, length: usize = 0, code: ?qr.Qr = null } = .{};
+
+/// desenha o QR code de `text` com o canto de cima à esquerda em (`left`, `top`), `module` pixels por módulo e a
+/// margem clara de 4 módulos que a norma pede; devolve o lado em pixels (0 se o texto não cabe num QR)
+pub fn qrCode(text: []const u8, left: f32, top: f32, module: f32) f32 {
+    if (text.len > qr_cache.text.len) return 0;
+    if (qr_cache.length != text.len or !std.mem.eql(u8, qr_cache.text[0..qr_cache.length], text)) {
+        @memcpy(qr_cache.text[0..text.len], text);
+        qr_cache.length = text.len;
+        qr_cache.code = qr.encode(text) catch null;
+    }
+    const code = &(qr_cache.code orelse return 0);
+    const side = (@as(f32, @floatFromInt(code.size)) + 8) * module;
+    rl.drawRectangleRec(.{ .x = left, .y = top, .width = side, .height = side }, rl.Color.white);
+    for (0..code.size) |row| for (0..code.size) |column| if (code.dark(column, row)) {
+        rl.drawRectangleRec(.{
+            .x = left + (@as(f32, @floatFromInt(column)) + 4) * module,
+            .y = top + (@as(f32, @floatFromInt(row)) + 4) * module,
+            .width = module,
+            .height = module,
+        }, rl.Color.black);
+    };
+    return side;
 }

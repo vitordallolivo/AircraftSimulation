@@ -97,19 +97,32 @@ pub const Host = struct {
     }
 
     /// o endereço que o navegador abre para ajudar: o IP desta máquina vem do anúncio da própria sala, que a
-    /// procura da janela também ouve (`found`); nulo se a página do navegador não está junto do programa
-    pub fn pageAddress(host: *const Host, buffer: []u8, found: []const room.lan.FoundRoom) ?[:0]const u8 {
+    /// procura da janela também ouve (`found`); nulo se a página do navegador não está junto do programa. `encoded`:
+    /// o nome da sala em %XX (o QR code), senão como se lê (a linha na janela)
+    pub fn pageAddress(host: *const Host, buffer: []u8, found: []const room.lan.FoundRoom, encoded: bool) ?[:0]const u8 {
         if (host.session.lan.site == null) return null;
         const own = &host.session.room;
+        // o nome vai codificado (%C3%A7...), para a câmera do celular abrir o endereço como ele é
+        var name: [3 * 32]u8 = undefined;
+        var name_length: usize = 0;
+        for (own.name.slice()) |byte| {
+            if (!encoded or std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_' or byte == '.') {
+                name[name_length] = byte;
+                name_length += 1;
+            } else {
+                _ = std.fmt.bufPrint(name[name_length..][0..3], "%{X:0>2}", .{byte}) catch return null;
+                name_length += 3;
+            }
+        }
         for (found) |item| {
             if (item.address.getPort() != host.session.lan.port or !std.mem.eql(u8, item.room_name.slice(), own.name.slice())) continue;
             const bytes = switch (item.address) {
                 .ip4 => |ip4| ip4.bytes,
                 else => continue,
             };
-            return std.fmt.bufPrintZ(buffer, "http://{d}.{d}.{d}.{d}:{d}/aeroopt.html#sala={s}", .{ bytes[0], bytes[1], bytes[2], bytes[3], host.session.lan.port, own.name.slice() }) catch null;
+            return std.fmt.bufPrintZ(buffer, "http://{d}.{d}.{d}.{d}:{d}/aeroopt.html#sala={s}", .{ bytes[0], bytes[1], bytes[2], bytes[3], host.session.lan.port, name[0..name_length] }) catch null;
         }
-        return std.fmt.bufPrintZ(buffer, "http://<IP deste computador>:{d}/aeroopt.html#sala={s}", .{ host.session.lan.port, own.name.slice() }) catch null;
+        return std.fmt.bufPrintZ(buffer, "http://<IP deste computador>:{d}/aeroopt.html#sala={s}", .{ host.session.lan.port, name[0..name_length] }) catch null;
     }
 
     /// fecha a sala (os ajudantes saem)

@@ -123,6 +123,11 @@ pub const Window = struct {
             var line: [200]u8 = undefined;
             theme.text(ui.fonts.bold, widgets.format(&line, "Sala «{s}»: você é o mestre", .{r.name.slice()}), inner.x + 10, y, 15, theme.colors.accent);
             y += 30;
+            // o QR code do endereço da página, à direita, para o celular abrir pela câmera
+            var qr_address: [200]u8 = undefined;
+            if (host.pageAddress(&qr_address, window.finder.list(), true)) |link| if (!std.mem.startsWith(u8, link, "http://<")) {
+                _ = widgets.qrCode(link, inner.x + inner.width - 4 * 45 - 10, y, 4);
+            };
             theme.text(ui.fonts.bold, "Quem está", inner.x + 10, y, 14, theme.colors.label);
             y += 24;
             var shown: usize = 0;
@@ -141,7 +146,7 @@ pub const Window = struct {
             }
             y += 10;
             var address: [200]u8 = undefined;
-            if (host.pageAddress(&address, window.finder.list())) |link| {
+            if (host.pageAddress(&address, window.finder.list(), false)) |link| {
                 theme.text(ui.fonts.bold, "Pelo navegador", inner.x + 10, y, 14, theme.colors.label);
                 y += 22;
                 theme.text(ui.fonts.regular, link, inner.x + 20, y, 14, theme.colors.ink);
