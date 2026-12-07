@@ -139,6 +139,7 @@ pub const Screen = struct {
             const folder = if (screen.assembly) |*opened| std.fs.path.dirname(opened.path) orelse "." else exampleFolder(fixed.allocator());
             screen.files.show("Abrir avião (.aero, .json, .cfg ou .xlsx)", folder, &data_sources.aircraft_extensions);
         } else if (std.mem.eql(u8, name, "salvar")) {
+            if (ui_kit.system.in_browser) return screen.saveToDevice();
             const opened = &(screen.assembly orelse {
                 _ = std.fmt.bufPrintZ(&screen.assembly_note, "nenhum avião aberto para salvar", .{}) catch {};
                 return;
@@ -973,6 +974,30 @@ pub const Screen = struct {
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo em {s}", .{path}) catch {};
     }
 
+    /// "Salvar" no navegador: o arquivo vai para o computador (a página pergunta onde gravar, ou baixa), sem passar
+    /// pela pasta da memória da página. Sem avião aberto, vai o projeto das etapas com o avião que elas já montam
+    fn saveToDevice(screen: *Screen) void {
+        const folder = "/salvos";
+        std.Io.Dir.cwd().createDirPath(io(), folder) catch {};
+        var path_buffer: [512]u8 = undefined;
+        // o nome é o do projeto (o arquivo de onde ele veio); um avião aberto sem projeto fica com o nome dele
+        const project_stem = design.stages.projectFileStem();
+        if (screen.assembly) |*opened| {
+            const stem = project_stem orelse std.fs.path.stem(std.fs.path.basename(opened.path));
+            const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}.aero", .{ folder, if (stem.len > 0) stem else "aviao" }) catch return;
+            return screen.save(path);
+        }
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const bytes = (design.stages.projectDocument(arena.allocator()) catch null) orelse return ui_kit.toast.show("nada para salvar");
+        const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}.aero", .{ folder, project_stem orelse "projeto" }) catch return;
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = bytes }) catch |err| {
+            var text: [160]u8 = undefined;
+            return ui_kit.toast.show(std.fmt.bufPrint(&text, "não salvou: {s}", .{@errorName(err)}) catch "não salvou");
+        };
+        ui_kit.system.offerDownload(path);
+    }
+
     /// os bytes a gravar em `path`: o `.aero` com a data de agora e a de criação do arquivo que já estava lá (ou do
     /// aberto, `source_path`); outra extensão grava o texto JSON como está
     fn aeroBytes(memory: std.mem.Allocator, path: []const u8, source_path: []const u8, json: []const u8, project: ?aircraft_model.aero_file.Part, variants: []const aircraft_model.aero_file.Part) ![]const u8 {
@@ -1509,7 +1534,7 @@ pub const Screen = struct {
             }
             _ = ui_kit.phone.bottomBar(ui, .{ .x = 0, .y = height - bottom, .width = width, .height = bottom }, screen.area_labels, marked, &screen.area, &screen.more_open);
         } else {
-            const header_buttons: []const [:0]const u8 = if (comptime room_panel.available) &.{ "Novo", "Abrir…", "Salvar", "Sala…" } else &.{ "Novo", "Abrir…", "Salvar" };
+            const header_buttons: []const [:0]const u8 = if (comptime room_panel.available) &.{ "Novo", "Abrir…", "Salvar", "Sala…" } else if (comptime ui_kit.system.in_browser) &.{ "Novo", "Abrir…", "Salvar", "Início" } else &.{ "Novo", "Abrir…", "Salvar" };
             if (widgets.header(ui, width, "AeroSim", header_buttons, &screen.in_use_name, &screen.in_use)) |button| {
                 // no navegador, "Abrir" pega o arquivo do computador (o seletor do sistema), não a pasta da página
                 switch (button) {
@@ -1519,7 +1544,7 @@ pub const Screen = struct {
                     else => if (comptime room_panel.available) {
                         screen.room_window.open = true;
                         room_panel.session.find(io()) catch {};
-                    },
+                    } else ui_kit.system.goHome(),
                 }
             }
             _ = widgets.tabBar(ui, .{ .x = 0, .y = widgets.header_height, .width = width, .height = 38 }, screen.area_labels, &screen.area, 14);

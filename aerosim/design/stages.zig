@@ -141,6 +141,32 @@ pub fn projectPart(memory: std.mem.Allocator) ?aero_file.Part {
     return .{ .name = aero_file.project_part, .data = zon_json.toZon(memory, current.project.root) catch return null };
 }
 
+/// o `.aero` do projeto quando nenhum avião está aberto ("Salvar" no navegador): o avião montado com o que as etapas
+/// têm (ou o modelo padrão, se ainda não há configuração) e o projeto junto, mesmo antes de ter pasta
+pub fn projectDocument(memory: std.mem.Allocator) !?[]const u8 {
+    while (!lock.tryLock()) std.atomic.spinLoopHint();
+    defer lock.unlock();
+    const current = if (shared) |*existing| existing else return null;
+    const part: aero_file.Part = .{ .name = aero_file.project_part, .data = try zon_json.toZon(memory, current.project.root) };
+    const json = if (project_aircraft.build(current, memory) catch null) |plane| blk: {
+        var out: std.Io.Writer.Allocating = .init(memory);
+        try std.json.Stringify.value(plane, .{ .emit_null_optional_fields = false }, &out.writer);
+        break :blk out.written();
+    } else project_aircraft.template_json;
+    return try aero_file.writeDocument(memory, json, .{ .program = "aerosim", .now = try aero_file.isoNow(memory, current.io) }, &.{part});
+}
+
+/// o nome do projeto aberto (o arquivo ou a pasta, sem a extensão), para o nome do arquivo salvo; nulo: sem projeto
+pub fn projectFileStem() ?[]const u8 {
+    while (!lock.tryLock()) std.atomic.spinLoopHint();
+    defer lock.unlock();
+    const current = if (shared) |*existing| existing else return null;
+    if (!current.has_project) return null;
+    const source = if (current.project.document.len > 0) current.project.document else current.project.folder;
+    const name = std.fs.path.stem(source);
+    return if (name.len > 0) name else "projeto";
+}
+
 /// o projeto montado a partir do `.aero` em `path`: a parte `projeto.zon` dele, ou vazio (e `has_project` falso)
 fn documentContext(io: std.Io, path: []const u8) !Context {
     const gpa = std.heap.page_allocator;
@@ -271,7 +297,7 @@ fn opened(io: std.Io) !*Context {
     const gpa = std.heap.page_allocator;
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
-    // volta ao último projeto, de onde parou; senão, um vazio sem pasta
+    // volta ao último projeto, de onde parou; senão, um vazio sem pasta (no navegador, com pasta na memória)
     if (try lastProject(scratch.allocator(), io)) |path| {
         if (std.mem.endsWith(u8, path, aero_file.extension)) {
             if (documentContext(io, path)) |context| {
@@ -283,7 +309,10 @@ fn opened(io: std.Io) !*Context {
             return &shared.?;
         } else |_| {}
     }
-    shared = .{ .project = try store.empty(gpa, try newFolder(scratch.allocator(), io)), .io = io, .named = false, .has_project = false };
+    // no navegador o projeto mora na memória da página desde o começo (sem pedir pasta) e vai para o computador
+    // pelo "Salvar"
+    const in_browser = builtin.os.tag == .emscripten;
+    shared = .{ .project = try store.empty(gpa, try newFolder(scratch.allocator(), io)), .io = io, .named = in_browser, .has_project = in_browser };
     return &shared.?;
 }
 

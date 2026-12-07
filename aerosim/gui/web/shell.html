@@ -9,8 +9,10 @@
   serve aos dois). O que ela faz, além de mostrar o canvas no tamanho da janela:
     - "abrir do computador" e arrastar um arquivo para a página: o arquivo vai para /entrada na memória do programa
       e a tela abre pelo `app_open_file` (ui/app.zig), como o arquivo da linha de comando no PC
-    - downloadFile(caminho): o programa grava na memória e chama isto para a página baixar o arquivo (ui/system.zig)
-    - o link de volta à tela inicial (index.html); no celular em pé a barra some e o "Abrir" da tela chama pickFile
+    - downloadFile(caminho): o programa grava na memória e chama isto; a página pergunta onde gravar no computador ou
+      baixa o arquivo (ui/system.zig)
+    - o link de volta à tela inicial (index.html); no celular em pé a barra some e o "Abrir" da tela chama pickFile;
+      no aerosim a barra não aparece (o cabeçalho dele tem "Abrir…" e "Início")
     - no aerosim, os métodos de fora do núcleo (aerosim-python.html, num iframe), baixados só quando um deles é pedido
 -->
 <style>
@@ -60,6 +62,9 @@
   const loading = document.getElementById('loading');
   const dropHint = document.getElementById('drop');
   loading.textContent = program + '\ncarregando...';
+  // o aerosim tem "Abrir…" (o seletor do computador) e "Início" no próprio cabeçalho: a barra da página cobriria os
+  // botões da direita dele
+  if (program === 'aerosim') document.getElementById('bar').style.display = 'none';
 
   // o arquivo vai para /entrada (na memória do programa) e a tela abre no próximo quadro
   async function sendFile(file) {
@@ -94,12 +99,26 @@
     canvas: canvas,
     print: (text) => console.log(text),
     printErr: (text) => console.warn(text),
-    // o programa gravou `path` na memória: a página baixa o arquivo
-    downloadFile: (path) => {
+    // o programa gravou `path` na memória: a página pergunta onde gravar no computador (Chrome e Edge); nos outros
+    // navegadores, ou se a janela não abrir, baixa o arquivo
+    downloadFile: async (path) => {
       const bytes = FS.readFile(path);
+      const name = path.split('/').pop();
+      if (window.showSaveFilePicker) {
+        const extension = name.includes('.') ? name.slice(name.lastIndexOf('.')) : '';
+        try {
+          const handle = await window.showSaveFilePicker({ suggestedName: name, types: extension ? [{ description: extension, accept: { 'application/octet-stream': [extension] } }] : [] });
+          const writable = await handle.createWritable();
+          await writable.write(bytes);
+          await writable.close();
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return; // cancelou a janela
+        }
+      }
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([bytes]));
-      link.download = path.split('/').pop();
+      link.download = name;
       document.body.appendChild(link);
       link.click();
       setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 60000);

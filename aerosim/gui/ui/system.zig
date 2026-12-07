@@ -18,7 +18,8 @@ pub fn io() std.Io {
     return if (in_browser) browser_io.io else std.Io.Threaded.global_single_threaded.io();
 }
 
-/// depois de gravar `path`: no navegador a página baixa o arquivo (`downloadFile` da página, em `web/shell.html`);
+/// depois de gravar `path`: no navegador a página pergunta onde gravar no computador (ou baixa o arquivo, no navegador
+/// que não pergunta; `downloadFile` da página, em `web/shell.html`);
 /// no PC não faz nada, o arquivo já está na pasta
 pub fn offerDownload(path: []const u8) void {
     if (!in_browser) return;
@@ -27,6 +28,12 @@ pub fn offerDownload(path: []const u8) void {
     for (path) |char| if (char == '\'' or char == '\\') return;
     const text = std.fmt.bufPrintZ(&script, "Module.downloadFile && Module.downloadFile('{s}')", .{path}) catch return;
     std.os.emscripten.emscripten_run_script(text.ptr);
+}
+
+/// no navegador, volta à tela inicial do site (`index.html`, ao lado da página)
+pub fn goHome() void {
+    if (!in_browser) return;
+    std.os.emscripten.emscripten_run_script("location.href='index.html'");
 }
 
 /// pergunta um texto pela janela do navegador (`prompt`, que abre o teclado do celular), começando com `current`;

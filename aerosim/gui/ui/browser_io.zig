@@ -3,9 +3,9 @@
 //! "não dá", sem travar) com as partes que as telas usam feitas pela libc do emscripten, que guarda os arquivos na
 //! memória (o MEMFS: os exemplos empacotados no .data, o que se arrasta para a página e o que se salva):
 //!
-//!   pastas      abrir, listar e fechar (o seletor de arquivos e a biblioteca de perfis)
+//!   pastas      abrir, listar, criar e fechar (o seletor de arquivos, a biblioteca de perfis, o projeto)
 //!   arquivos    abrir, criar, ler, escrever, tamanho e fechar (abrir e salvar avião, exportar gráfico)
-//!   caminhos    existe? (`access`) e o caminho absoluto (`realPathFile`)
+//!   caminhos    existe? (`access`), o caminho absoluto (`realPathFile`) e renomear (o projeto grava pelo `.tmp`)
 //!   saída       stdout e stderr vão para o console do navegador
 //!   relógio     `Clock.real` pela data do navegador; os outros pelo `performance.now`
 //!
@@ -34,6 +34,9 @@ const vtable: Io.VTable = blk: {
     table.dirAccess = dirAccess;
     table.dirOpenFile = dirOpenFile;
     table.dirCreateFile = dirCreateFile;
+    table.dirCreateDir = dirCreateDir;
+    table.dirCreateDirPath = dirCreateDirPath;
+    table.dirRename = dirRename;
     table.dirRealPathFile = dirRealPathFile;
     table.fileClose = fileClose;
     table.fileLength = fileLength;
@@ -55,6 +58,8 @@ extern "c" fn closedir(stream: *DirStream) c_int;
 extern "c" fn realpath(path: [*:0]const u8, resolved: [*]u8) ?[*:0]u8;
 extern "c" fn lseek(handle: c_int, offset: i64, whence: c_int) i64;
 extern "c" fn emscripten_date_now() f64;
+extern "c" fn mkdirat(dir: c_int, path: [*:0]const u8, mode: c_uint) c_int;
+extern "c" fn renameat(old_dir: c_int, old_path: [*:0]const u8, new_dir: c_int, new_path: [*:0]const u8) c_int;
 
 const seek_set = 0;
 const seek_current = 1;
@@ -189,6 +194,44 @@ fn dirRealPathFile(_: ?*anyopaque, dir: Dir, sub_path: []const u8, out: []u8) Di
     if (text.len > out.len) return error.NameTooLong;
     @memcpy(out[0..text.len], text);
     return text.len;
+}
+
+fn dirCreateDir(_: ?*anyopaque, dir: Dir, sub_path: []const u8, _: Dir.Permissions) Dir.CreateDirError!void {
+    var buffer: [std.fs.max_path_bytes:0]u8 = undefined;
+    const path = terminated(&buffer, sub_path) orelse return error.NameTooLong;
+    if (mkdirat(dir.handle, path, 0o777) == 0) return;
+    return switch (std.c._errno().*) {
+        @intFromEnum(std.c.E.EXIST) => error.PathAlreadyExists,
+        @intFromEnum(std.c.E.NOENT) => error.FileNotFound,
+        @intFromEnum(std.c.E.NOTDIR) => error.NotDir,
+        @intFromEnum(std.c.E.ACCES) => error.AccessDenied,
+        else => error.Unexpected,
+    };
+}
+
+/// cria cada pasta do caminho que ainda não existe (como o `mkdir -p`)
+fn dirCreateDirPath(userdata: ?*anyopaque, dir: Dir, sub_path: []const u8, permissions: Dir.Permissions) Dir.CreateDirPathError!Dir.CreatePathStatus {
+    var status: Dir.CreatePathStatus = .existed;
+    var end: usize = 0;
+    while (end < sub_path.len) {
+        end = if (std.mem.indexOfScalarPos(u8, sub_path, end + 1, '/')) |slash| slash else sub_path.len;
+        const prefix = sub_path[0..end];
+        if (prefix.len == 0 or std.mem.eql(u8, prefix, "/")) continue;
+        dirCreateDir(userdata, dir, prefix, permissions) catch |err| switch (err) {
+            error.PathAlreadyExists => continue,
+            else => |other| return other,
+        };
+        status = .created;
+    }
+    return status;
+}
+
+fn dirRename(_: ?*anyopaque, old_dir: Dir, old_sub_path: []const u8, new_dir: Dir, new_sub_path: []const u8) Dir.RenameError!void {
+    var old_buffer: [std.fs.max_path_bytes:0]u8 = undefined;
+    var new_buffer: [std.fs.max_path_bytes:0]u8 = undefined;
+    const old_path = terminated(&old_buffer, old_sub_path) orelse return error.NameTooLong;
+    const new_path = terminated(&new_buffer, new_sub_path) orelse return error.NameTooLong;
+    if (renameat(old_dir.handle, old_path, new_dir.handle, new_path) != 0) return error.FileNotFound;
 }
 
 // ---- arquivos

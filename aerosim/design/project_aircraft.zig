@@ -22,6 +22,9 @@ const zon_json = @import("aerosim").zon_json;
 /// o nome do arquivo do avião dentro da pasta do projeto
 pub const file_name = "aviao" ++ aero_file.extension;
 
+/// o modelo padrão do avião (o do "Novo"), para um projeto que ainda não tem configuração
+pub const template_json = templates.all[0].json;
+
 /// o avião montado com o que as etapas já têm; nulo: o projeto ainda não tem nem uma configuração guardada
 pub fn build(context: *stages.Context, memory: std.mem.Allocator) !?model.Aircraft {
     const project = &context.project;

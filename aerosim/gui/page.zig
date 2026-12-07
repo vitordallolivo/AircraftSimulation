@@ -1690,6 +1690,11 @@ pub const Page = struct {
     fn drawProject(page: *Page, ui: *widgets.Ui, x: f32, top: f32, width: f32) f32 {
         var y = top;
         var line: [600]u8 = undefined;
+        // no navegador o projeto é o do arquivo aberto ("Abrir…") e vai para o computador pelo "Salvar": só o nome
+        if (ui_kit.system.in_browser) {
+            const name = if (page.project_named and page.project.len > 0) widgets.format(&line, "Projeto: {s}", .{std.fs.path.stem(page.project)}) else "Projeto novo";
+            return y + widgets.paragraph(ui.fonts.regular, name, x, y, width, 12, theme.colors.label) + 8;
+        }
         const caption = if (page.project_named and page.project.len == 0) "Sem projeto" else if (page.project_named) widgets.format(&line, "Projeto: {s}", .{std.fs.path.basename(page.project)}) else "Projeto novo, ainda sem pasta: nada é gravado até escolher uma (o primeiro Guardar pede)";
         y += widgets.paragraph(ui.fonts.regular, caption, x, y, width, 12, if (page.project_named) theme.colors.label else theme.colors.failure) + 4;
         const half = (width - 8) / 2;
@@ -1817,7 +1822,12 @@ pub const Page = struct {
         if (page.keep_label.len > 0) {
             if (widgets.primaryButton(ui, .{ .x = x, .y = y, .width = width, .height = 32 }, page.keep_label, !busy)) {
                 // projeto sem pasta: primeiro a pasta, depois guarda
-                if (page.project_named) page.stageRequest("keep", "") else page.askProject(.create_then_keep);
+                // (no navegador a pasta é a da memória da página, sem perguntar: o projeto vai para o computador pelo "Salvar")
+                if (page.project_named) page.stageRequest("keep", "") else if (ui_kit.system.in_browser) {
+                    var buffer: [512]u8 = undefined;
+                    var path: [600]u8 = undefined;
+                    page.projectChosen(.create_then_keep, std.fmt.bufPrint(&path, "{s}/projeto", .{projectsFolder(&buffer)}) catch "projeto");
+                } else page.askProject(.create_then_keep);
             }
             y += 42;
         }
