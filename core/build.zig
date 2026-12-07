@@ -2,7 +2,7 @@
 //!
 //!   zig build --release=fast       -> zig-out/lib/libaerosim.so (C ABI, usada pelo Python)
 //!   zig build test                 -> todos os testes (src/tests.zig)
-//!   zig build test -Dgrupo=math    -> só um grupo: math, physics, control, sim, sizing, optim, geometry, structures
+//!   zig build test -Dgrupo=math    -> só um grupo: math, physics, control, sim, sizing, optim, geometry, structures, room
 //!   zig build test -Dfiltro=trim   -> só os testes cujo nome contém o texto (junta com -Dgrupo)
 //!   zig build test -Darquivo=loads/vn.zig      -> só os testes desse arquivo (compila só ele e o que ele importa)
 //!   zig build test -Dgraficos=graficos         -> os testes que desenham gravam os SVG nessa pasta
@@ -35,8 +35,8 @@ fn optBits(text: []const u8) u8 {
 }
 
 /// os grupos de `-Dgrupo` (cada um é um bloco `test` em src/tests.zig)
-const test_groups = .{ "tudo", "math", "physics", "control", "sim", "sizing", "optim", "geometry", "structures" };
-const test_group_list = "tudo, math, physics, control, sim, sizing, optim, geometry, structures";
+const test_groups = .{ "tudo", "math", "physics", "control", "sim", "sizing", "optim", "geometry", "structures", "room" };
+const test_group_list = "tudo, math, physics, control, sim, sizing, optim, geometry, structures, room";
 
 /// verdadeiro se `name` é um dos `test_groups`
 fn isTestGroup(name: []const u8) bool {
@@ -117,6 +117,7 @@ pub fn build(b: *std.Build) void {
         }) });
         const example_run = b.addRunArtifact(example);
         example_run.setCwd(b.path("."));
+        if (b.args) |args| example_run.addArgs(args); // `-- mestre`, por exemplo
         b.step("exemplo", "Roda o exemplo do README de uma pasta (-Dexemplo=sim)").dependOn(&example_run.step);
     } else b.step("exemplo", "Roda o exemplo do README de uma pasta (-Dexemplo=sim)").dependOn(&b.addFail("falta -Dexemplo=<pasta> (math, physics, sim, loads...)").step);
 

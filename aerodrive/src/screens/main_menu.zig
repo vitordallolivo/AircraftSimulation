@@ -60,12 +60,14 @@ pub const MainMenu = struct {
         var y: f32 = 26;
         const x: f32 = 32;
         if (app.logo) |t| {
-            const lw = @min(left - 2 * x, 320);
+            const lw = @min(left - 2 * x, 96);
             const lh = lw * @as(f32, @floatFromInt(t.height)) / @as(f32, @floatFromInt(t.width));
             rl.drawTexturePro(t, .{ .x = 0, .y = 0, .width = @floatFromInt(t.width), .height = @floatFromInt(t.height) }, .{ .x = x, .y = y, .width = lw, .height = lh }, .{ .x = 0, .y = 0 }, 0, .white);
             y += lh + 10;
         }
-        app.fonts.draw("AeroDrive", x, y, 46, theme.title);
+        // o nome como na logo: "Aero" no azul dos títulos, "Drive" na cor do texto
+        app.fonts.draw("Aero", x, y, 46, theme.title);
+        app.fonts.draw("Drive", x + app.fonts.width("Aero", 46), y, 46, theme.text);
         y += 54;
         if (app.plane) |p| {
             var size: f32 = 20;

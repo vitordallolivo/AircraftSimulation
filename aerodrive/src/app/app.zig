@@ -43,7 +43,9 @@ const dev_overlay = @import("../ui/dev_overlay.zig");
 const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
 
-const logo_png = @embedFile("../assets/albatroz.png");
+const logo_png = @embedFile("../assets/aerodrive_claro.png");
+/// o ícone da janela (barra de tarefas): a logo na versão escura, que se destaca em qualquer fundo
+pub const icon_png = @embedFile("../assets/aerodrive_escuro.png");
 /// o maior .json de avião que se lê (disco, navegador ou arquivo arrastado)
 pub const max_plane_bytes = 64 << 20;
 const video_fps = 30;
@@ -157,7 +159,12 @@ pub const App = struct {
         if (rl.loadImageFromMemory(".png", logo_png)) |img| {
             defer rl.unloadImage(img);
             app.logo = rl.loadTextureFromImage(img) catch null;
-            if (app.logo) |t| rl.setTextureFilter(t, .bilinear);
+            if (app.logo) |t| {
+                var texture = t;
+                rl.genTextureMipmaps(&texture);
+                rl.setTextureFilter(texture, .trilinear);
+                app.logo = texture;
+            }
         } else |_| {}
         return app;
     }
@@ -383,7 +390,8 @@ pub const App = struct {
         const w: u32 = if (platform.in_browser) 0 else @intCast(@max(rl.getRenderWidth(), 0));
         const h: u32 = if (platform.in_browser) 0 else @intCast(@max(rl.getRenderHeight(), 0));
         app.video_acc = 0;
-        app.rec = recorder.Recorder.start(app.io, app.gpa, app.paths.recordings, secs, w, h, video_fps) catch |e| {
+        const plane_name = if (app.plane) |p| p.loaded.ac.name else "";
+        app.rec = recorder.Recorder.start(app.io, app.gpa, app.paths.recordings, secs, plane_name, w, h, video_fps) catch |e| {
             app.note("não consegui gravar: {s}", .{@errorName(e)});
             return;
         };
@@ -405,8 +413,7 @@ pub const App = struct {
         const had_video = app.browser_video;
         if (platform.in_browser and had_video) browser.videoStop();
         app.browser_video = false;
-        const name = if (app.plane) |p| p.loaded.ac.name else "";
-        r.finish(app.io, app.files, name) catch |e| {
+        r.finish(app.io, app.files) catch |e| {
             app.note("erro ao salvar: {s}", .{@errorName(e)});
             return;
         };

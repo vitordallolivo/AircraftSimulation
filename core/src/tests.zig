@@ -78,6 +78,7 @@ comptime {
         _ = @import("optim/expr.zig");
         _ = @import("optim/ga.zig");
         _ = @import("optim/cmaes.zig");
+        _ = @import("optim/maximize.zig");
         _ = @import("optim/de.zig");
         _ = @import("optim/localfit.zig");
         _ = @import("optim/rbf.zig");
@@ -97,7 +98,13 @@ comptime {
         _ = @import("structures/section.zig");
         _ = @import("util/plot.zig");
         _ = @import("util/xlsx.zig");
+        _ = @import("util/xlsx_writer.zig");
+        _ = @import("util/zip.zig");
+        _ = @import("util/zon_json.zig");
         _ = @import("util/xflr5.zig");
+        _ = @import("util/paths.zig");
+        _ = @import("util/blocks.zig");
+        _ = @import("util/formula_reading.zig");
         _ = @import("structures/buckling.zig");
         _ = @import("structures/gear.zig");
         _ = @import("loads/vn.zig");
@@ -112,5 +119,18 @@ comptime {
 comptime {
     if (wanted("geometry")) {
         _ = @import("geometry/geometry.zig");
+    }
+}
+
+// room: a sala (pacote, mudanças, borda, sala com participantes na memória, rede local de verdade na máquina)
+comptime {
+    if (wanted("room")) {
+        _ = @import("room/packet.zig");
+        _ = @import("room/changes.zig");
+        _ = @import("room/border.zig");
+        _ = @import("room/memory.zig");
+        _ = @import("room/lan.zig");
+        _ = @import("room/session.zig");
+        _ = @import("room/work.zig");
     }
 }

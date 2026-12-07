@@ -17,12 +17,14 @@ pub const Kind = enum {
     motors,
     propellers,
     airfoils,
+    batteries,
 
     fn folderName(kind: Kind) []const u8 {
         return switch (kind) {
             .motors => "motores",
             .propellers => "helices",
             .airfoils => "perfis",
+            .batteries => "baterias",
         };
     }
 };
@@ -78,6 +80,16 @@ fn read(memory: std.mem.Allocator, io: std.Io) !void {
     var propellers: std.ArrayList(catalog.Propeller) = .empty;
     var propeller_files: std.ArrayList([]const u8) = .empty;
     var problems: std.ArrayList([]const u8) = .empty;
+    var batteries: std.ArrayList(catalog.Battery) = .empty;
+    for (try datFiles(memory, io, try folder(memory, .batteries))) |path| {
+        const text = std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20)) catch continue;
+        const battery = catalog.parseBattery(memory, text, std.fs.path.stem(path)) catch |err| {
+            try problems.append(memory, try std.fmt.allocPrint(memory, "{s}: {s}", .{ std.fs.path.basename(path), problemText(err) }));
+            continue;
+        };
+        if (catalog.find(catalog.Battery, &catalog.batteries, battery.name) != null) continue;
+        try batteries.append(memory, battery);
+    }
     for (try datFiles(memory, io, try folder(memory, .motors))) |path| {
         const text = std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 20)) catch continue;
         const motor = catalog.parseMotor(memory, text, std.fs.path.stem(path)) catch |err| {
@@ -99,7 +111,7 @@ fn read(memory: std.mem.Allocator, io: std.Io) !void {
         try propeller_files.append(memory, path);
     }
     const items = try memory.create(catalog.UserItems);
-    items.* = .{ .motors = motors.items, .propellers = propellers.items };
+    items.* = .{ .motors = motors.items, .propellers = propellers.items, .batteries = batteries.items };
     catalog.setUserItems(items);
     loaded = .{ .motor_files = motor_files.items, .propeller_files = propeller_files.items, .problems = problems.items };
 }
@@ -108,6 +120,7 @@ fn read(memory: std.mem.Allocator, io: std.Io) !void {
 fn problemText(err: anyerror) []const u8 {
     return switch (err) {
         error.IncompleteMotor => "faltam Kv, Rm, Imax ou massa",
+        error.IncompleteBattery => "faltam células, capacidade ou massa",
         error.MissingDiameter => "falta o diâmetro (\"# diametro: 0.30\" em m, ou \"12x6\" no nome)",
         error.ShortTable => "a tabela J, C_T, C_P precisa de duas linhas ou mais",
         error.UnsortedTable => "o J da tabela tem que crescer",
@@ -123,8 +136,33 @@ fn writeText(io: std.Io, memory: std.mem.Allocator, kind: Kind, name: []const u8
     return file;
 }
 
+/// grava uma bateria na pasta da biblioteca (e relê a biblioteca)
+pub fn storeBattery(io: std.Io, memory: std.mem.Allocator, battery: catalog.Battery) !void {
+    var written: std.Io.Writer.Allocating = .init(memory);
+    try catalog.writeBattery(&written.writer, battery);
+    _ = try writeText(io, memory, .batteries, battery.name, written.written());
+    reload(io);
+}
+
+/// põe uma cópia de um arquivo na biblioteca (um perfil .dat, um motor, uma hélice ou uma bateria no formato
+/// dela), depois de conferir que ele se lê; devolve o nome do item
+pub fn addFile(io: std.Io, memory: std.mem.Allocator, kind: Kind, path: []const u8) ![]const u8 {
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 22));
+    const stem = std.fs.path.stem(path);
+    const name: []const u8 = switch (kind) {
+        .motors => (try catalog.parseMotor(memory, text, stem)).name,
+        .propellers => (try catalog.parsePropeller(memory, text, stem)).name,
+        .batteries => (try catalog.parseBattery(memory, text, stem)).name,
+        .airfoils => std.mem.trim(u8, text[0 .. std.mem.indexOfAny(u8, text, "\r\n") orelse text.len], " \t"),
+    };
+    if (name.len == 0) return error.EmptyName;
+    _ = try writeText(io, memory, kind, if (kind == .airfoils) name else stem, text);
+    reload(io);
+    return name;
+}
+
 /// grava um motor na pasta da biblioteca
-fn storeMotor(io: std.Io, memory: std.mem.Allocator, motor: catalog.Motor) !void {
+pub fn storeMotor(io: std.Io, memory: std.mem.Allocator, motor: catalog.Motor) !void {
     var written: std.Io.Writer.Allocating = .init(memory);
     try catalog.writeMotor(&written.writer, motor);
     _ = try writeText(io, memory, .motors, motor.name, written.written());

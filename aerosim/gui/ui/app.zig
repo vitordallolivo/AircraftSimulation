@@ -2,9 +2,9 @@
 //! print sem interação do `--shot`.
 //!
 //!   <programa> [LxA]
-//!   <programa> --shot <saída.png> [arquivo] [LxA] [aba=N] [rolar=PIXELS] [acao=NOME] [clique=X,Y] [apos=SEGUNDOS]
+//!   <programa> --shot <saída.png> [arquivo] [LxA] [aba=N] [rolar=PIXELS] [acao=NOME] [clique=X,Y] [apos=SEGUNDOS] [tema=escuro] [tempo=SEGUNDOS]
 //!
-//! `arquivo` vai para o `openFile` da tela (.json, .dat ou uma polar); `acao=NOME` (ou `acao=A,B`) chama `command` da tela para cada nome,
+//! `arquivo` vai para o `openFile` da tela (.aero, .json, .dat ou uma polar); `acao=NOME` (ou `acao=A,B`) chama `command` da tela para cada nome,
 //! se ela tiver (abre um diálogo para o print, por exemplo). `clique=X,Y` clica no pixel (X, Y) quando a tela para de
 //! mudar e tira o print depois (a leitura de um gráfico, a escolha de um ponto).
 const std = @import("std");
@@ -12,6 +12,7 @@ const rl = @import("raylib");
 const widgets = @import("widgets.zig");
 const plot = @import("plot.zig");
 const toast = @import("toast.zig");
+const theme = @import("theme.zig");
 
 pub const Args = struct {
     shot: ?[:0]const u8 = null,
@@ -24,6 +25,8 @@ pub const Args = struct {
     clicks: [max_clicks]Click = undefined, // clique=X,Y (ou dX,Y: o botão direito; vários com ";"): um por vez, cada um
     click_count: usize = 0, // depois que a tela para de mudar
     after: ?f64 = null, // apos=SEGUNDOS: o print sai nesse tempo mesmo com a rodada no meio (o progresso, os parciais)
+    time: ?f64 = null, // tempo=SEGUNDOS: o relógio das animações preso nesse instante (o brilho do nome do avião)
+    dark: bool = false, // tema=escuro: o print no modo escuro (sem ele, o claro; o print não lê o modo gravado)
 };
 
 /// um clique do print: onde e se é o botão direito
@@ -59,6 +62,10 @@ pub fn parseArgs(argv: []const [:0]const u8) !Args {
                 args.clicks[args.click_count] = .{ .right = right, .at = .{ .x = std.fmt.parseFloat(f32, point[0..cut]) catch return error.BadArgs, .y = std.fmt.parseFloat(f32, point[cut + 1 ..]) catch return error.BadArgs } };
                 args.click_count += 1;
             }
+        } else if (std.mem.startsWith(u8, value, "tema=")) {
+            args.dark = std.mem.eql(u8, value[5..], "escuro");
+        } else if (std.mem.startsWith(u8, value, "tempo=")) {
+            args.time = std.fmt.parseFloat(f64, value[6..]) catch return error.BadArgs;
         } else if (std.mem.startsWith(u8, value, "apos=")) {
             args.after = std.fmt.parseFloat(f64, value[5..]) catch return error.BadArgs;
         } else if (std.mem.startsWith(u8, value, "rolar=")) {
@@ -71,8 +78,20 @@ pub fn parseArgs(argv: []const [:0]const u8) !Args {
     return args;
 }
 
+/// a logo de cada programa, pelo título da janela (a tela inicial do pacote usa a do aerosim)
+fn program(title: [:0]const u8) theme.Program {
+    return std.meta.stringToEnum(theme.Program, title) orelse .aerosim;
+}
+
+/// o ícone da janela (na barra de tarefas e no alt-tab): a logo do programa, a do modo escuro
+fn setIcon(title: [:0]const u8) void {
+    const image = rl.loadImageFromMemory(".png", theme.Logo.png(program(title), .dark)) catch return;
+    defer rl.unloadImage(image);
+    rl.setWindowIcon(image);
+}
+
 fn isFile(value: []const u8) bool {
-    for ([_][]const u8{ ".json", ".cfg", ".ini", ".xlsx", ".dat", ".txt", ".csv", ".pol" }) |extension| if (std.ascii.endsWithIgnoreCase(value, extension)) return true;
+    for ([_][]const u8{ ".aero", ".json", ".toml", ".cfg", ".ini", ".xlsx", ".dat", ".txt", ".csv", ".pol" }) |extension| if (std.ascii.endsWithIgnoreCase(value, extension)) return true;
     return false;
 }
 
@@ -94,8 +113,13 @@ pub fn run(init: std.process.Init, title: [:0]const u8, screen: anytype) !void {
     defer rl.closeWindow();
     rl.setTargetFPS(60);
 
-    var ui = try widgets.Ui.init();
+    setIcon(title);
+    var ui = try widgets.Ui.init(program(title));
     defer ui.deinit();
+    widgets.frozen_time = args.time;
+    if (shot) {
+        if (args.dark) ui.setMode(.dark, false);
+    } else ui.restoreMode();
     // uma tela que abre outros programas (a tela inicial do pacote) recebe o Io do processo
     if (@hasField(@TypeOf(screen.*), "io")) screen.io = init.io;
     if (!shot) @import("system.zig").process_io = init.io; // a janela de arquivo do sistema (o print fica com a de dentro)
@@ -153,6 +177,8 @@ fn drawFrame(ui: *widgets.Ui, screen: anytype, shot: bool) void {
         if (click.right) ui.right_clicked = true else {
             ui.clicked = true;
             ui.held = true;
+            ui.pressed = true;
+            ui.press_point = click.at;
         }
         injected_click = null;
     }
@@ -200,7 +226,8 @@ pub fn runBrowser(title: [:0]const u8, screen: anytype) !void {
     rl.setConfigFlags(.{ .msaa_4x_hint = true, .window_resizable = true });
     rl.initWindow(1500, 950, title);
     rl.setExitKey(.null);
-    Loop.ui = try widgets.Ui.init();
+    Loop.ui = try widgets.Ui.init(program(title));
+    Loop.ui.restoreMode();
     Loop.current = screen;
     screen.start();
     std.os.emscripten.emscripten_set_main_loop(Loop.frame, 0, 1);

@@ -114,6 +114,8 @@ const group_study = "Estudo";
 const MassSource = enum { plane, saved, hand };
 const mass_labels = [_][]const u8{ "a do avião", "MTOW salvo desta pista", "na mão" };
 const trigger_labels = [_][]const u8{ "otimizado", "na mão" };
+/// o que limita o MTOW: a decolagem até o obstáculo (o regulamento) ou, além dela, a missão inteira (pousar e parar)
+const mtow_labels = [_][]const u8{ "a decolagem até o obstáculo", "a decolagem e a missão inteira" };
 const end_label = "fim da missão (parada na pista)";
 const leg_kinds = [_][]const u8{ "decolagem", "reta", "curva", "pouso" };
 const group_mass = "Massa e acionamento";
@@ -679,8 +681,11 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
             try hand.append(memory, .{ .key = "mass_hand", .label = "Massa total", .default = .{ .number = total }, .minimum = 0.1, .maximum = 500, .unit = "kg", .group = group_mass, .help = "o que passa da massa do avião entra como massa no CG" });
         }
     }
-    if (mode == .mission) {
-        try hand.append(memory, .{ .key = "trigger", .label = "Acionamento do profundor", .kind = .choice, .default = .{ .text = trigger_labels[0] }, .choices = &trigger_labels, .rebuild = true, .group = group_mass, .help = "otimizado para a pista ou o que se digita (sem procurar)" });
+    if (mode == .takeoff or mode == .study) {
+        try hand.append(memory, .{ .key = "mtow_por", .label = "O MTOW é limitado por", .kind = .choice, .default = .{ .text = mtow_labels[0] }, .choices = &mtow_labels, .group = group_mass, .help = "a decolagem: a maior massa cuja corrida até passar a altura do obstáculo (z_warning) cabe no x_warning; com a missão, essa massa ainda tem de voar a missão inteira e pousar" });
+    }
+    if (mode == .mission or mode == .takeoff or mode == .study) {
+        try hand.append(memory, .{ .key = "trigger", .label = "Acionamento do profundor", .kind = .choice, .default = .{ .text = trigger_labels[0] }, .choices = &trigger_labels, .rebuild = true, .group = group_mass, .help = "otimizado para a pista ou o que se digita: na mão é a decolagem simplificada, uma simulação por massa, sem procurar o acionamento" });
         if (std.mem.eql(u8, values.text("trigger", ""), trigger_labels[1])) {
             const takeoff = if (aircraft) |plane| plane.takeoff else model.Takeoff{};
             try hand.append(memory, .{ .key = "s_hand", .label = "Acionamento em", .default = .{ .number = if (takeoff.sR < 1e6) takeoff.sR else 10 }, .minimum = 0, .maximum = 2000, .unit = "m", .group = group_mass, .help = "distância da corrida em que o profundor é acionado" });
@@ -948,6 +953,7 @@ const RunState = struct {
     // a busca do MTOW em duas fases: só a decolagem até achar a massa; depois a missão inteira nela. Se a missão
     // não completa, a bisseção volta com "decola e completa a missão" como critério
     with_mission: bool = false,
+    mtow_by_mission: bool = false, // a missão inteira também limita o MTOW (senão só a decolagem até o obstáculo)
     simulations: usize = 0, // decolagens e missões voadas na busca do xCG de agora (o limite é `simulation_limit`)
     // estudo: os valores da variável e o MTOW de cada um (NaN: não decola nem com a menor massa)
     study: struct {
@@ -977,6 +983,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .angle_tolerance = values.number("angulo_tolerancia", 0.25),
     };
     state.mass_steps = @intFromFloat(@round(values.number("massa_passos", 9)));
+    state.mtow_by_mission = std.mem.eql(u8, values.text("mtow_por", mtow_labels[0]), mtow_labels[1]);
     state.refinement = .of(values);
     applyTakeoffLists(&state.takeoff_settings, values);
     state.vlm_grid = .{ .chordwise = @intFromFloat(@round(values.number("vlm_corda", 4))), .spanwise = @intFromFloat(@round(values.number("vlm_envergadura", 2))) };
@@ -2021,7 +2028,7 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
             const quick = state.cases.items[k];
             if (refined.best.ok) state.cases.items[k] = refined;
             if (!state.with_mission) {
-                bisection.stage = .mission;
+                bisection.stage = if (state.mtow_by_mission) .mission else .done;
                 return false;
             }
             // o refinado decola de outro jeito: se ele não completa a missão, fica o da bisseção, que completou
@@ -2365,7 +2372,7 @@ const testing = std.testing;
 
 test "Missão: a decolagem otimizada e a missão inteira no Convencional_original" {
     const gpa = testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);
@@ -2421,7 +2428,7 @@ fn summaryNumber(parsed: std.json.Parsed(std.json.Value), key: []const u8) !f64 
 
 test "Missão: raio mínimo de curva igual ao do Python" {
     const gpa = testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);
@@ -2438,7 +2445,7 @@ test "Missão: raio mínimo de curva igual ao do Python" {
 test "Missão: Decolagem no xCG do avião, o MTOW no limite da pista (lento: -Dlento -Dfiltro=MTOW)" {
     if (!@import("test_options").slow) return error.SkipZigTest;
     const gpa = testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);
@@ -2455,7 +2462,7 @@ test "Missão: Decolagem no xCG do avião, o MTOW no limite da pista (lento: -Dl
 test "Missão: o estudo no valor de agora dá o MTOW do modo MTOW (lento: -Dlento -Dfiltro=estudo)" {
     if (!@import("test_options").slow) return error.SkipZigTest;
     const gpa = testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);

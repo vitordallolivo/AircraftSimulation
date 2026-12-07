@@ -186,6 +186,79 @@ pub fn solve(run: *simulation.Run, plane: simulation.Aircraft, solver: Solver, c
     return polar;
 }
 
+/// a polar de cada superfície do avião num α: C_L, C_D e a parte induzida na área de referência, o α médio (rad) e a
+/// área (m²) de cada uma, na ordem da lista do avião (a desligada fica com área zero), mais a polar por grupo (para
+/// a fuselagem e o avião inteiro)
+pub const SurfacePolar = struct {
+    group: core.aero.GroupCoeffs,
+    lift: []f64,
+    drag: []f64,
+    induced: []f64,
+    alpha: []f64,
+    area: []f64,
+};
+
+/// a polar separada por superfície em cada α (°) de `alphas`, pelas faixas do núcleo, com os momentos no quarto da
+/// CMA (`core.aero.surfaceCoeffs`)
+pub fn surfacePolar(run: *simulation.Run, plane: simulation.Aircraft, airspeed: f64, alphas: []const f64) ![]SurfacePolar {
+    const memory = run.memory();
+    const instance = try memory.create(core.runner.Instance);
+    instance.* = .{};
+    try wings.configure(run, instance, &plane, .faixas);
+    const geometry = reference(&plane);
+    const point: core.vec.V3 = .{ geometry.mac_le - 0.25 * geometry.chord, 0, 0 };
+    const far_from_ground = 50.0;
+    const count = plane.surfaces.len;
+    const out = try memory.alloc(SurfacePolar, alphas.len);
+    for (out, alphas) |*found, alpha| {
+        found.* = .{
+            .group = core.aero.groupCoeffs(&instance.p, airspeed, alpha * rad, point, far_from_ground),
+            .lift = try memory.alloc(f64, count),
+            .drag = try memory.alloc(f64, count),
+            .induced = try memory.alloc(f64, count),
+            .alpha = try memory.alloc(f64, count),
+            .area = try memory.alloc(f64, count),
+        };
+        core.aero.surfaceCoeffs(&instance.p, airspeed, alpha * rad, point, far_from_ground, found.lift, found.drag, found.induced, found.alpha, found.area);
+    }
+    return out;
+}
+
+/// o avião inteiro no CG, para a planilha de estabilidade: a massa, o CG, a polar das faixas com as derivadas (no α
+/// `alpha_derivatives`), as métricas (ponto neutro e margem) e o α de equilíbrio (C_m = 0 com o profundor em zero)
+pub const StabilitySheet = struct {
+    mass: f64,
+    cg: [3]f64,
+    airspeed: f64,
+    geometry: Reference,
+    polar: Polar,
+    metrics: Metrics,
+    alpha_trim: ?f64,
+};
+
+pub fn stabilitySheet(run: *simulation.Run, airspeed: f64, alphas: []const f64, alpha_derivatives: f64) !StabilitySheet {
+    const memory = run.memory();
+    const aircraft = run.aircraft;
+    const probe = try memory.create(core.runner.Instance);
+    probe.* = .{};
+    try wings.configure(run, probe, aircraft, .faixas);
+    const balance = core.trim.Ctx.init(&probe.p, &probe.r.f);
+    const geometry = reference(aircraft);
+    const cg: [3]f64 = .{ balance.rcg[0], 0, balance.rcg[2] };
+    const polar = try solve(run, aircraft.*, .zig, .{ .airspeed = airspeed, .alphas = alphas, .alpha_derivatives = alpha_derivatives, .reference = cg });
+    // o α de equilíbrio: onde o C_m troca de sinal, por interpolação linear
+    var alpha_trim: ?f64 = null;
+    for (1..alphas.len) |k| {
+        const before = polar.moment[k - 1];
+        const after = polar.moment[k];
+        if (before * after <= 0 and before != after) {
+            alpha_trim = alphas[k - 1] + (alphas[k] - alphas[k - 1]) * before / (before - after);
+            break;
+        }
+    }
+    return .{ .mass = balance.m, .cg = cg, .airspeed = airspeed, .geometry = geometry, .polar = polar, .metrics = try metrics(memory, polar, geometry, cg[0]), .alpha_trim = alpha_trim };
+}
+
 /// a reta dos mínimos quadrados y = a x + b (`np.polyfit(x, y, 1)`); null com menos de dois pontos
 fn line(xs: []const f64, ys: []const f64) ?[2]f64 {
     var sx: f64 = 0;
@@ -706,7 +779,7 @@ const testing = std.testing;
 
 test "Avião completo: as métricas do modelo interno e o C_nβ batem com o Python" {
     const gpa = testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);

@@ -6,6 +6,59 @@ const rl = @import("raylib");
 const rg = @import("raygui");
 const theme = @import("theme.zig");
 const tex = @import("tex.zig");
+const system = @import("system.zig");
+const pointer_mod = @import("pointer.zig");
+
+/// Os cliques rápidos: o toque de um touchpad ou de uma tela (e o xdotool) desce e sobe o botão entre dois quadros.
+/// O raylib só compara o estado de um quadro com o do anterior, então esse clique sumia (às vezes o botão funcionava,
+/// às vezes não). Aqui o aviso do GLFW passa por nós antes do raylib: a subida que chega no mesmo quadro da descida é
+/// entregue só no quadro seguinte, e o raylib (e o raygui) veem o clique inteiro: desceu num quadro, subiu no outro.
+const quick_clicks = struct {
+    const Callback = *const fn (window: ?*anyopaque, button: c_int, action: c_int, mods: c_int) callconv(.c) void;
+    extern fn glfwGetCurrentContext() ?*anyopaque;
+    extern fn glfwSetMouseButtonCallback(window: ?*anyopaque, callback: ?Callback) ?Callback;
+
+    var hooked = false;
+    var previous: ?Callback = null;
+    var window: ?*anyopaque = null;
+    var pressed_now = [_]bool{false} ** 3; // desceu desde o começo deste quadro
+    var held_release = [_]?c_int{null} ** 3; // a subida guardada (os mods), para o próximo quadro
+    var due_release = [_]?c_int{null} ** 3; // a subida que sai no começo deste quadro
+
+    fn forward(button: c_int, action: c_int, mods: c_int) void {
+        if (previous) |chained| chained(window, button, action, mods);
+    }
+
+    fn callback(from: ?*anyopaque, button: c_int, action: c_int, mods: c_int) callconv(.c) void {
+        window = from;
+        if (button >= 0 and button < 3) {
+            const index: usize = @intCast(button);
+            if (action == 1) pressed_now[index] = true;
+            if (action == 0 and pressed_now[index]) {
+                held_release[index] = mods;
+                return;
+            }
+        }
+        forward(button, action, mods);
+    }
+
+    /// no começo do quadro, antes de ler o mouse
+    fn update() void {
+        if (system.in_browser) return;
+        if (!hooked) {
+            hooked = true;
+            window = glfwGetCurrentContext() orelse return;
+            previous = glfwSetMouseButtonCallback(window, callback);
+            return;
+        }
+        for (0..3) |index| {
+            if (due_release[index]) |mods| forward(@intCast(index), 0, mods);
+            due_release[index] = held_release[index];
+            held_release[index] = null;
+            pressed_now[index] = false;
+        }
+    }
+};
 
 /// o que todo widget precisa: fontes, logo e o estado do mouse neste quadro
 pub const Ui = struct {
@@ -29,12 +82,36 @@ pub const Ui = struct {
     tip: [:0]const u8 = "",
     tip_key: usize = 0, // o retângulo da dica, para saber há quanto tempo o mouse está nele
     tip_since: f64 = 0,
+    // o mouse ou o dedo, do mesmo jeito (`pointer.zig`): no celular o toque vale ao soltar e o arraste rola
+    pointer: pointer_mod.Pointer = .{},
+    touch: bool = false, // o último gesto veio do dedo: os campos pedem o texto ao teclado do celular
+    pressed: bool = false, // o botão (ou o dedo) desceu neste quadro
+    press_point: rl.Vector2 = .{ .x = 0, .y = 0 }, // onde desceu
+    drag_delta: rl.Vector2 = .{ .x = 0, .y = 0 }, // quanto o dedo andou neste quadro
+    dragging: bool = false, // desde que desceu, o dedo andou mais que a folga do toque
+    drag_used: bool = false, // uma área já usou o arraste deste quadro (a de dentro primeiro)
+    swipe: f32 = 0, // ao soltar um arraste mais de lado que de pé: quanto andou na horizontal
 
     /// abre fontes e logo e ajusta o estilo do raygui às cores do tema; precisa da janela aberta
-    pub fn init() !Ui {
-        const ui: Ui = .{ .fonts = theme.Fonts.load(), .logo = try theme.Logo.load() };
+    pub fn init(program: theme.Program) !Ui {
+        const ui: Ui = .{ .fonts = theme.Fonts.load(), .logo = try theme.Logo.load(program) };
         styleRaygui(ui.fonts.mono);
         return ui;
+    }
+
+    /// troca o modo das cores (claro ou escuro) e refaz o estilo do raygui; `remember` grava a escolha para a próxima
+    /// vez (`system.saveSetting`)
+    pub fn setMode(ui: *Ui, chosen: theme.Mode, remember: bool) void {
+        theme.setMode(chosen);
+        styleRaygui(ui.fonts.mono);
+        if (remember) system.saveSetting("tema", @tagName(chosen));
+    }
+
+    /// o modo gravado da última vez (o claro, se não houver)
+    pub fn restoreMode(ui: *Ui) void {
+        var buffer: [16]u8 = undefined;
+        const saved = system.loadSetting("tema", &buffer) orelse return;
+        ui.setMode(std.meta.stringToEnum(theme.Mode, saved) orelse return, false);
     }
 
     /// libera fontes e logo
@@ -43,15 +120,34 @@ pub const Ui = struct {
         ui.fonts.deinit();
     }
 
-    /// lê o mouse no começo do quadro
+    /// lê o mouse (ou o dedo) no começo do quadro
     pub fn beginFrame(ui: *Ui) void {
-        ui.mouse = rl.getMousePosition();
-        ui.clicked = rl.isMouseButtonPressed(.left);
-        ui.held = rl.isMouseButtonDown(.left);
+        quick_clicks.update();
+        const mouse = rl.getMousePosition();
+        const finger: ?pointer_mod.Point = if (system.in_browser and rl.getTouchPointCount() > 0) point: {
+            const touched = rl.getTouchPosition(0);
+            break :point .{ .x = touched.x, .y = touched.y };
+        } else null;
+        const now = ui.pointer.update(.{ .mouse = .{ .x = mouse.x, .y = mouse.y }, .mouse_pressed = rl.isMouseButtonPressed(.left), .mouse_down = rl.isMouseButtonDown(.left), .finger = finger });
+        ui.mouse = .{ .x = now.at.x, .y = now.at.y };
+        ui.clicked = now.clicked;
+        ui.held = now.held;
+        ui.pressed = now.pressed;
+        ui.press_point = .{ .x = now.press_point.x, .y = now.press_point.y };
+        ui.drag_delta = .{ .x = now.delta.x, .y = now.delta.y };
+        ui.dragging = now.dragging;
+        ui.swipe = now.swipe;
+        ui.touch = now.touch;
+        ui.drag_used = false;
         ui.right_clicked = rl.isMouseButtonPressed(.right);
         ui.wheel = rl.getMouseWheelMove();
         ui.click_taken = false;
         ui.tip = "";
+    }
+
+    /// verdadeiro enquanto o dedo arrasta e desceu dentro de `rect` (e nenhuma área de dentro usou o arraste)
+    pub fn dragIn(ui: *const Ui, rect: rl.Rectangle) bool {
+        return ui.touch and ui.held and ui.dragging and !ui.drag_used and rl.checkCollisionPointRec(ui.press_point, rect);
     }
 
     /// a dica `text` aparece se o mouse fica um instante em `rect` (desenhada por `drawTip`, no fim do quadro)
@@ -74,7 +170,7 @@ pub const Ui = struct {
         const x = @min(ui.mouse.x + 14, screen_width - width - 8);
         const y = if (ui.mouse.y + 22 + height > screen_height) ui.mouse.y - height - 8 else ui.mouse.y + 22;
         const box: rl.Rectangle = .{ .x = x, .y = y, .width = width, .height = height };
-        rounded(box, 5, theme.hex(0xfffbe6));
+        rounded(box, 5, theme.colors.note);
         roundedLines(box, 5, theme.colors.line);
         _ = paragraph(ui.fonts.regular, ui.tip, x + 8, y + 6, width - 16, 13, theme.colors.ink);
     }
@@ -158,27 +254,39 @@ fn wrapText(font: rl.Font, content: []const u8, x: f32, y: f32, width: f32, size
     while (paragraphs.next()) |part| {
         var words = std.mem.tokenizeScalar(u8, part, ' ');
         line_len = 0;
-        while (words.next()) |word| {
-            const extra = word.len + @intFromBool(line_len > 0);
-            if (line_len + extra >= line.len) break;
-            var trial = line;
-            var trial_len = line_len;
-            if (trial_len > 0) {
-                trial[trial_len] = ' ';
-                trial_len += 1;
-            }
-            @memcpy(trial[trial_len..][0..word.len], word);
-            trial_len += word.len;
-            trial[trial_len] = 0;
-            if (line_len > 0 and theme.textWidth(font, trial[0..trial_len :0], size) > width) {
-                line[line_len] = 0;
-                if (draw_it) theme.text(font, line[0..line_len :0], x, y + lines * line_height, size, color);
+        while (words.next()) |whole_word| {
+            var word = whole_word;
+            while (word.len > 0) {
+                const extra = word.len + @intFromBool(line_len > 0);
+                if (line_len + extra >= line.len) break;
+                var trial = line;
+                var trial_len = line_len;
+                if (trial_len > 0) {
+                    trial[trial_len] = ' ';
+                    trial_len += 1;
+                }
+                @memcpy(trial[trial_len..][0..word.len], word);
+                trial_len += word.len;
+                trial[trial_len] = 0;
+                if (theme.textWidth(font, trial[0..trial_len :0], size) <= width) {
+                    line = trial;
+                    line_len = trial_len;
+                    break;
+                }
+                if (line_len > 0) { // a palavra vai para a linha de baixo
+                    line[line_len] = 0;
+                    if (draw_it) theme.text(font, line[0..line_len :0], x, y + lines * line_height, size, color);
+                    lines += 1;
+                    line_len = 0;
+                    continue;
+                }
+                // a palavra sozinha não cabe (uma fórmula sem espaços): quebra no último caractere que cabe
+                const cut = fitPrefix(font, word, size, width);
+                @memcpy(line[0..cut], word[0..cut]);
+                line[cut] = 0;
+                if (draw_it) theme.text(font, line[0..cut :0], x, y + lines * line_height, size, color);
                 lines += 1;
-                @memcpy(line[0..word.len], word);
-                line_len = word.len;
-            } else {
-                line = trial;
-                line_len = trial_len;
+                word = word[cut..];
             }
         }
         line[line_len] = 0;
@@ -186,6 +294,34 @@ fn wrapText(font: rl.Font, content: []const u8, x: f32, y: f32, width: f32, size
         lines += 1;
     }
     return lines * line_height;
+}
+
+/// quantos bytes do começo de `content` cabem em `width` (pelo menos um caractere inteiro, sem cortar o UTF-8)
+fn fitPrefix(font: rl.Font, content: []const u8, size: f32, width: f32) usize {
+    var buffer: [512:0]u8 = undefined;
+    var best: usize = 0;
+    var index: usize = 0;
+    while (index < content.len and index < buffer.len - 4) {
+        const step = std.unicode.utf8ByteSequenceLength(content[index]) catch 1;
+        const next = @min(index + step, content.len);
+        @memcpy(buffer[0..next], content[0..next]);
+        buffer[next] = 0;
+        if (best > 0 and theme.textWidth(font, buffer[0..next :0], size) > width) break;
+        best = next;
+        index = next;
+    }
+    return @max(best, 1);
+}
+
+/// `content` cortado com "…" para caber em `width` (inteiro se couber)
+pub fn fitted(font: rl.Font, content: []const u8, size: f32, width: f32, buffer: []u8) [:0]const u8 {
+    const whole = format(buffer, "{s}", .{content});
+    if (theme.textWidth(font, whole, size) <= width) return whole;
+    const dots = "…";
+    var room = width - theme.textWidth(font, dots, size);
+    if (room < 0) room = 0;
+    const cut = if (room > 0) fitPrefix(font, content, size, room) else 0;
+    return format(buffer, "{s}{s}", .{ content[0..@min(cut, buffer.len -| dots.len + 1)], dots });
 }
 
 /// põe o cursor do texto do raygui no fim de `buffer` (ao começar a editar um campo, digitar acrescenta no fim):
@@ -318,6 +454,7 @@ pub fn helpMark(ui: *Ui, x: f32, y: f32, text: [:0]const u8) void {
 
 /// a caixa de marcar: azul com o visto desenhado (duas linhas, sem depender de a fonte ter o "✓") ou branca
 pub fn checkBox(box: rl.Rectangle, checked: bool) void {
+    if (checked) glow(box, 4);
     rounded(box, 4, if (checked) theme.colors.accent else theme.colors.field);
     if (!checked) {
         roundedLines(box, 4, theme.colors.line);
@@ -375,6 +512,16 @@ fn roundness(rect: rl.Rectangle, radius: f32) f32 {
     return std.math.clamp(2 * radius / @max(@min(rect.width, rect.height), 1), 0, 1);
 }
 
+/// o brilho em volta de `rect` (o que está escolhido): umas camadas da cor `glow` do tema, cada uma mais larga
+pub fn glow(rect: rl.Rectangle, radius: f32) void {
+    const color = theme.colors.glow;
+    const layers = [_]f32{ 7, 5, 3, 1.5 };
+    for (layers) |spread| {
+        const halo: rl.Rectangle = .{ .x = rect.x - spread, .y = rect.y - spread, .width = rect.width + 2 * spread, .height = rect.height + 2 * spread };
+        rounded(halo, radius + spread, .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a / 3 });
+    }
+}
+
 /// retângulo de cantos arredondados
 pub fn rounded(rect: rl.Rectangle, radius: f32, color: rl.Color) void {
     rl.drawRectangleRounded(rect, roundness(rect, radius), 6, color);
@@ -385,12 +532,12 @@ pub fn roundedLines(rect: rl.Rectangle, radius: f32, color: rl.Color) void {
     rl.drawRectangleRoundedLinesEx(rect, roundness(rect, radius), 6, 1, color);
 }
 
-/// cabeçalho: a logo, o nome do programa em azul, os botões e o nome do avião; devolve o índice do botão clicado
-pub fn header(ui: *Ui, width: f32, program_name: [:0]const u8, buttons: []const [:0]const u8, subtitle: [:0]const u8) ?usize {
+/// cabeçalho: a logo, o nome do programa em azul, os botões, o nome em destaque (o avião aberto, com um brilho que
+/// passa por ele) e o texto ao lado; devolve o índice do botão clicado
+pub fn header(ui: *Ui, width: f32, program_name: [:0]const u8, buttons: []const [:0]const u8, highlight: [:0]const u8, subtitle: [:0]const u8) ?usize {
     rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = header_height }, theme.colors.panel);
     const logo_width = ui.logo.draw(14, 8, header_height - 16);
-    theme.text(ui.fonts.regular, program_name, 24 + logo_width, 13, 24, theme.colors.accent);
-    var x: f32 = 24 + logo_width + theme.textWidth(ui.fonts.regular, program_name, 24) + 28;
+    var x: f32 = programName(ui.fonts.bold, program_name, 24 + logo_width, 13, 24) + 28;
     var pressed: ?usize = null;
     for (buttons, 0..) |caption, i| {
         const w = theme.textWidth(ui.fonts.regular, caption, 15) + 28;
@@ -400,31 +547,129 @@ pub fn header(ui: *Ui, width: f32, program_name: [:0]const u8, buttons: []const 
         if (ui.clickedIn(rect)) pressed = i;
         x += w + 6;
     }
-    theme.text(ui.fonts.regular, subtitle, x + 16, 18, 14, theme.colors.muted);
+    var after = x + 16;
+    if (highlight.len > 0) after = shimmer(ui.fonts.bold, highlight, after, 16, 17) + 14;
+    theme.text(ui.fonts.regular, subtitle, after, 18, 14, theme.colors.muted);
+    modeButton(ui, width - 14, 11, header_height - 22);
     rl.drawRectangleRec(.{ .x = 0, .y = header_height - 1, .width = width, .height = 1 }, theme.colors.line);
     return pressed;
+}
+
+/// o nome do programa como na logo: "Aero" na cor de destaque e o resto ("Sim", "Opt") na cor do texto; devolve
+/// onde o nome acaba
+pub fn programName(font: rl.Font, name: [:0]const u8, x: f32, y: f32, size: f32) f32 {
+    const prefix = "Aero";
+    if (!std.mem.startsWith(u8, name, prefix)) {
+        theme.text(font, name, x, y, size, theme.colors.accent);
+        return x + theme.textWidth(font, name, size);
+    }
+    theme.text(font, prefix, x, y, size, theme.colors.accent);
+    const rest_x = x + theme.textWidth(font, prefix, size);
+    const rest: [:0]const u8 = name[prefix.len..];
+    theme.text(font, rest, rest_x, y, size, theme.colors.ink);
+    return rest_x + theme.textWidth(font, rest, size);
+}
+
+/// o relógio das animações (o brilho do nome do avião); o print pode prendê-lo num instante (`tempo=SEGUNDOS`)
+pub var frozen_time: ?f64 = null;
+
+/// os segundos desde que a janela abriu, ou o instante preso do print
+pub fn clock() f64 {
+    return frozen_time orelse rl.getTime();
+}
+
+/// escreve `content` na cor do destaque com um brilho claro que passa por ele, da esquerda para a direita, a cada
+/// poucos segundos (o nome do avião aberto, que está "vivo"); devolve onde o texto acaba
+pub fn shimmer(font: rl.Font, content: [:0]const u8, x: f32, y: f32, size: f32) f32 {
+    const total = theme.textWidth(font, content, size);
+    const period: f64 = 3.2; // segundos entre uma passada e a outra
+    const phase: f32 = @floatCast(@mod(clock(), period) / period);
+    const band = 26.0; // largura do brilho (px)
+    const center = x - 2 * band + phase * (total + 4 * band);
+    glow(.{ .x = x - 6, .y = y - 3, .width = total + 12, .height = size + 6 }, 6);
+    var cursor = x;
+    var buffer: [8:0]u8 = undefined;
+    var letters = (std.unicode.Utf8View.init(content) catch return x + total).iterator();
+    while (letters.nextCodepointSlice()) |letter| {
+        @memcpy(buffer[0..letter.len], letter);
+        buffer[letter.len] = 0;
+        const glyph: [:0]const u8 = buffer[0..letter.len :0];
+        const advance = theme.textWidth(font, glyph, size) + theme.spacing(size);
+        const distance = (cursor + advance / 2 - center) / band;
+        const light: f32 = @exp(-distance * distance);
+        theme.text(font, glyph, cursor, y, size, mixColor(theme.colors.accent, theme.hex(0xffffff), light * (if (theme.mode == .dark) @as(f32, 0.85) else 0.6)));
+        cursor += advance;
+    }
+    return x + total;
+}
+
+fn mixColor(from: rl.Color, to: rl.Color, amount: f32) rl.Color {
+    const part = std.math.clamp(amount, 0, 1);
+    const channel = struct {
+        fn of(a: u8, b: u8, t: f32) u8 {
+            return @intFromFloat(@round(@as(f32, @floatFromInt(a)) * (1 - t) + @as(f32, @floatFromInt(b)) * t));
+        }
+    }.of;
+    return .{ .r = channel(from.r, to.r, part), .g = channel(from.g, to.g, part), .b = channel(from.b, to.b, part), .a = from.a };
+}
+
+/// o interruptor (ligado: o destaque com brilho e a bolinha à direita)
+pub fn switchMark(rect: rl.Rectangle, on: bool) void {
+    if (on) glow(rect, rect.height / 2);
+    rounded(rect, rect.height / 2, if (on) theme.colors.accent else theme.colors.line);
+    const knob = rect.height / 2 - 3;
+    rl.drawCircleV(.{ .x = if (on) rect.x + rect.width - knob - 3 else rect.x + knob + 3, .y = rect.y + rect.height / 2 }, knob, theme.hex(0xffffff));
+}
+
+/// o botão do modo das cores, encostado à direita de `right`: troca entre o claro e o escuro e grava a escolha
+pub fn modeButton(ui: *Ui, right: f32, y: f32, height: f32) void {
+    const caption: [:0]const u8 = if (theme.mode == .dark) "Modo claro" else "Modo escuro";
+    const width = theme.textWidth(ui.fonts.regular, caption, 14) + 24;
+    const rect: rl.Rectangle = .{ .x = right - width, .y = y, .width = width, .height = height };
+    rounded(rect, 7, if (ui.hovering(rect)) theme.colors.hover else theme.colors.field);
+    roundedLines(rect, 7, theme.colors.line);
+    theme.text(ui.fonts.regular, caption, rect.x + 12, rect.y + (height - 14) / 2, 14, theme.colors.ink);
+    if (ui.clickedIn(rect)) ui.setMode(if (theme.mode == .dark) .light else .dark, true);
 }
 
 /// barra de abas: a ativa fica no fundo azul claro, com o texto e um traço embaixo em azul; devolve verdadeiro se
 /// mudou
 pub fn tabBar(ui: *Ui, rect: rl.Rectangle, labels: []const [:0]const u8, active: *usize, size: f32) bool {
     rl.drawRectangleRec(rect, theme.colors.panel);
+    // as abas cabem na largura: primeiro com folga, depois com menos folga, e por fim todas da mesma largura com o
+    // texto cortado com "…"
+    const space: f32 = 4;
+    const usable = rect.width - 24;
+    var padding: f32 = 32;
+    var total: f32 = 0;
+    for (labels) |caption| total += theme.textWidth(ui.fonts.regular, caption, size) + padding + space;
+    if (total > usable) {
+        padding = 14;
+        total = 0;
+        for (labels) |caption| total += theme.textWidth(ui.fonts.regular, caption, size) + padding + space;
+    }
+    const even: ?f32 = if (total > usable and labels.len > 0) (usable - space * @as(f32, @floatFromInt(labels.len - 1))) / @as(f32, @floatFromInt(labels.len)) else null;
     var x = rect.x + 12;
     var changed = false;
+    var buffer: [128]u8 = undefined;
     for (labels, 0..) |caption, i| {
-        const w = theme.textWidth(ui.fonts.regular, caption, size) + 32;
+        const w = even orelse theme.textWidth(ui.fonts.regular, caption, size) + padding;
+        const shown = if (even != null) fitted(ui.fonts.regular, caption, size, w - 10, &buffer) else caption;
         const tab: rl.Rectangle = .{ .x = x, .y = rect.y + 4, .width = w, .height = rect.height - 8 };
         const is_active = i == active.*;
         if (is_active) {
             rounded(tab, 7, theme.colors.selected);
-            rl.drawRectangleRec(.{ .x = tab.x + 10, .y = tab.y + tab.height - 3, .width = tab.width - 20, .height = 3 }, theme.colors.accent);
+            const underline: rl.Rectangle = .{ .x = tab.x + 10, .y = tab.y + tab.height - 3, .width = tab.width - 20, .height = 3 };
+            glow(underline, 1.5);
+            rl.drawRectangleRec(underline, theme.colors.accent);
         } else if (ui.hovering(tab)) rounded(tab, 7, theme.colors.hover);
-        theme.text(ui.fonts.regular, caption, tab.x + 16, tab.y + (tab.height - size) / 2, size, if (is_active) theme.colors.accent else theme.colors.ink);
+        const text_width = theme.textWidth(ui.fonts.regular, shown, size);
+        theme.text(ui.fonts.regular, shown, tab.x + (w - text_width) / 2, tab.y + (tab.height - size) / 2, size, if (is_active) theme.colors.accent else theme.colors.ink);
         if (ui.clickedIn(tab) and !is_active) {
             active.* = i;
             changed = true;
         }
-        x += w + 4;
+        x += w + space;
     }
     rl.drawRectangleRec(.{ .x = rect.x, .y = rect.y + rect.height - 1, .width = rect.width, .height = 1 }, theme.colors.line);
     return changed;
@@ -433,6 +678,7 @@ pub fn tabBar(ui: *Ui, rect: rl.Rectangle, labels: []const [:0]const u8, active:
 /// botão principal (azul, texto branco); devolve verdadeiro no clique
 pub fn primaryButton(ui: *Ui, rect: rl.Rectangle, caption: [:0]const u8, enabled: bool) bool {
     const hover = enabled and ui.hovering(rect);
+    if (enabled) glow(rect, 8);
     rounded(rect, 8, if (!enabled) theme.colors.line else if (hover) theme.colors.accent_hover else theme.colors.accent);
     const size: f32 = 17;
     const w = theme.textWidth(ui.fonts.regular, caption, size);
@@ -444,7 +690,11 @@ pub fn primaryButton(ui: *Ui, rect: rl.Rectangle, caption: [:0]const u8, enabled
 pub fn progressBar(rect: rl.Rectangle, fill: f32) void {
     rounded(rect, rect.height / 2, theme.colors.line);
     const width = rect.width * std.math.clamp(fill, 0, 1);
-    if (width > 0) rounded(.{ .x = rect.x, .y = rect.y, .width = width, .height = rect.height }, rect.height / 2, theme.colors.accent);
+    if (width > 0) {
+        const filled: rl.Rectangle = .{ .x = rect.x, .y = rect.y, .width = width, .height = rect.height };
+        glow(filled, rect.height / 2);
+        rounded(filled, rect.height / 2, theme.colors.accent);
+    }
 }
 
 /// cartão: fundo branco de cantos arredondados, borda fina e o título em azul; devolve a área de dentro

@@ -49,7 +49,7 @@ pub const Series = struct {
 
     /// a cor desta curva, sendo a `index`-ésima do gráfico
     pub fn colorAt(s: Series, index: usize) rl.Color {
-        return s.color orelse theme.plotColor(s.color_index orelse index);
+        return theme.readable(s.color orelse theme.plotColor(s.color_index orelse index));
     }
 };
 
@@ -83,6 +83,112 @@ pub const Cloud = struct {
     value_name: [:0]const u8,
     highlight: ?usize = null, // um ponto marcado (o melhor)
 };
+
+/// um gráfico 2D do resultado de uma análise (o JSON `{"kind": "2d", "title", "xlabel", "ylabel", "curves": [...]}`
+/// que as análises escrevem): os textos, as curvas e a escala pedida
+pub const Chart = struct {
+    title: [:0]const u8,
+    x_label: [:0]const u8,
+    y_label: [:0]const u8,
+    series: []Series,
+    x_limits: ?numbers.Range = null, // a escala que o resultado pediu (`_xlim`, `_ylim`)
+    y_limits: ?numbers.Range = null,
+};
+
+/// lê um gráfico 2D do JSON de um resultado; nulo quando o item não é 2D ou não tem curvas
+pub fn readChart(memory: std.mem.Allocator, item: std.json.Value) error{ OutOfMemory, BadReply }!?Chart {
+    if (item != .object or !std.mem.eql(u8, jsonText(item, "kind"), "2d")) return null;
+    const curves_value = item.object.get("curves") orelse return null;
+    if (curves_value != .array or curves_value.array.items.len == 0) return null;
+    const curves = curves_value.array.items;
+    const series = try memory.alloc(Series, curves.len);
+    for (curves, 0..) |curve, k| {
+        if (curve != .object) return error.BadReply;
+        const xs_value = curve.object.get("x") orelse return error.BadReply;
+        const ys_value = curve.object.get("y") orelse return error.BadReply;
+        if (xs_value != .array or ys_value != .array) return error.BadReply;
+        const xs_json = xs_value.array.items;
+        const ys_json = ys_value.array.items;
+        // um valor que não é número fica NaN: corta a linha ali, como na GUI PyQt, e mantém os índices alinhados com
+        // a outra borda da sombra
+        const count = @min(xs_json.len, ys_json.len);
+        const xs = try memory.alloc(f64, count);
+        const ys = try memory.alloc(f64, count);
+        for (0..count) |i| {
+            xs[i] = jsonNumber(xs_json[i]) orelse std.math.nan(f64);
+            ys[i] = jsonNumber(ys_json[i]) orelse std.math.nan(f64);
+        }
+        series[k] = .{
+            .name = try memory.dupeZ(u8, jsonText(curve, "name")),
+            .xs = xs,
+            .ys = ys,
+            .dashed = jsonFlag(curve, "dashed"),
+            .in_legend = curve.object.get("legend") == null or jsonFlag(curve, "legend"),
+            .color = hexColor(jsonText(curve, "color")),
+            .width = if (curve.object.get("width")) |w| @floatCast(jsonNumber(w) orelse 2.2) else 2.2,
+            .fill_ys = try jsonNumbers(memory, curve.object.get("fill"), count),
+            .fill_xs = try jsonNumbers(memory, curve.object.get("fill_x"), count),
+            .strong = jsonFlag(curve, "strong"),
+            .marker = Marker.named(jsonText(curve, "marker")),
+            .marker_size = if (curve.object.get("size")) |size| @floatCast(jsonNumber(size) orelse 0) else 0,
+            .marker_line = jsonFlag(curve, "line"),
+            .span = jsonFlag(curve, "vspan"),
+            .pick = pickGroup(jsonText(curve, "pick")),
+            .ids = try jsonNumbers(memory, curve.object.get("ids"), count),
+            .shows = if (curve.object.get("shows")) |id| jsonNumber(id) else null,
+        };
+    }
+    return .{ .title = try memory.dupeZ(u8, jsonText(item, "title")), .x_label = try memory.dupeZ(u8, jsonText(item, "xlabel")), .y_label = try memory.dupeZ(u8, jsonText(item, "ylabel")), .series = series, .x_limits = jsonLimits(item.object.get("xlim")), .y_limits = jsonLimits(item.object.get("ylim")) };
+}
+
+/// o gráfico lido, desenhado no cartão `rect`
+pub fn drawChart(ui: *widgets.Ui, rect: rl.Rectangle, read: Chart) void {
+    lines(ui, rect, .{ .title = read.title, .x_label = read.x_label, .y_label = read.y_label, .x_limits = read.x_limits, .y_limits = read.y_limits }, read.series);
+}
+
+fn jsonText(value: std.json.Value, key: []const u8) []const u8 {
+    if (value != .object) return "";
+    const found = value.object.get(key) orelse return "";
+    return if (found == .string) found.string else "";
+}
+
+fn jsonFlag(value: std.json.Value, key: []const u8) bool {
+    if (value != .object) return false;
+    const found = value.object.get(key) orelse return false;
+    return found == .bool and found.bool;
+}
+
+fn jsonNumber(value: std.json.Value) ?f64 {
+    return switch (value) {
+        .float => |f| f,
+        .integer => |i| @floatFromInt(i),
+        else => null,
+    };
+}
+
+/// uma lista de números do JSON com `count` itens (o que não é número vira NaN); vazia se não veio
+fn jsonNumbers(memory: std.mem.Allocator, value: ?std.json.Value, count: usize) ![]const f64 {
+    const list = value orelse return &.{};
+    if (list != .array) return &.{};
+    const out = try memory.alloc(f64, count);
+    for (out, 0..) |*v, i| v.* = if (i < list.array.items.len) jsonNumber(list.array.items[i]) orelse std.math.nan(f64) else std.math.nan(f64);
+    return out;
+}
+
+/// [mín, máx] do JSON → faixa do eixo
+fn jsonLimits(value: ?std.json.Value) ?numbers.Range {
+    const list = value orelse return null;
+    if (list != .array or list.array.items.len < 2) return null;
+    const low = jsonNumber(list.array.items[0]) orelse return null;
+    const high = jsonNumber(list.array.items[1]) orelse return null;
+    return if (high > low) .{ .low = low, .high = high } else null;
+}
+
+fn hexColor(text: []const u8) ?rl.Color {
+    if (text.len != 7 or text[0] != '#') return null;
+    const value = std.fmt.parseInt(u32, text[1..], 16) catch return null;
+    return .{ .r = @intCast(value >> 16), .g = @intCast((value >> 8) & 0xff), .b = @intCast(value & 0xff), .a = 255 };
+}
 
 pub const Axes = struct {
     title: [:0]const u8,
@@ -221,9 +327,11 @@ pub const Cell = struct {
 /// última fica com o resto). O botão direito exporta a tabela em CSV, com os números inteiros
 pub fn table(ui: *widgets.Ui, rect: rl.Rectangle, title: [:0]const u8, headers: []const [:0]const u8, rows: []const []const Cell, widths: []const f32) void {
     const state = stateFor(title);
-    if (state.pending) |_| {
+    if (state.pending) |kind| {
         state.pending = null;
-        exportTable(state, headers, rows);
+        if (kind == .xlsx) {
+            if (data_export) |hand_over| hand_over(.{ .title = title, .headers = headers, .rows = rows });
+        } else exportTable(state, headers, rows);
     }
     const inner = widgets.labeledCard(ui, rect, title);
     var columns: [24]f32 = undefined;
@@ -237,7 +345,13 @@ pub fn table(ui: *widgets.Ui, rect: rl.Rectangle, title: [:0]const u8, headers: 
     for (headers[0..count], 0..) |header, k| theme.text(ui.fonts.regular, header, columns[k], inner.y, 13, theme.colors.accent);
     var y = inner.y + 24;
     for (rows) |row| {
-        for (row[0..@min(row.len, count)], 0..) |cell, k| theme.text(ui.fonts.regular, cell.text, columns[k], y, 14, cell.color orelse (if (k == 0) theme.colors.label else theme.colors.ink));
+        for (row[0..@min(row.len, count)], 0..) |cell, k| {
+            // o texto fica dentro da coluna (e do cartão): o que não cabe acaba em "…"
+            const right = if (k + 1 < count) columns[k + 1] else inner.x + inner.width;
+            var buffer: [256]u8 = undefined;
+            const shown = widgets.fitted(ui.fonts.regular, cell.text, 14, right - columns[k] - 6, &buffer);
+            theme.text(ui.fonts.regular, shown, columns[k], y, 14, cell.color orelse (if (k == 0) theme.colors.label else theme.colors.ink));
+        }
         y += 24;
         rl.drawRectangleRec(.{ .x = inner.x, .y = y - 5, .width = inner.width, .height = 1 }, theme.colors.grid);
     }
@@ -288,7 +402,27 @@ fn writeTable(writer: *std.Io.Writer, headers: []const [:0]const u8, rows: []con
 
 // ------------------------------------------------------------------ o estado de cada gráfico
 
-pub const ExportKind = enum { png, pdf, csv };
+pub const ExportKind = enum { png, pdf, csv, xlsx };
+
+/// pede a exportação do gráfico (ou tabela) de título `title`: sai no próximo quadro em que ele for desenhado (prints)
+pub fn requestExport(title: []const u8, kind: ExportKind) void {
+    stateFor(title).pending = kind;
+}
+
+/// os dados de um gráfico (as curvas à vista) ou de uma tabela, para "Exportar → Dados em Excel"
+pub const DataExport = struct {
+    title: []const u8,
+    /// tabela: o cabeçalho e as linhas
+    headers: []const [:0]const u8 = &.{},
+    rows: []const []const Cell = &.{},
+    /// gráfico: as curvas e os eixos (as colunas vão em pares x, y)
+    curves: []const Series = &.{},
+    axes: ?Axes = null,
+};
+
+/// quem monta a planilha dos dados e mostra a prévia antes de gravar (o programa liga; sem ninguém, sai em CSV).
+/// Os dados valem só durante a chamada: quem recebe copia o que precisa.
+pub var data_export: ?*const fn (data: DataExport) void = null;
 
 const max_hidden = 16;
 
@@ -427,6 +561,7 @@ const Action = enum { export_menu, all_curves, select, select_all, save_selected
 /// os tipos do submenu "Exportar"
 const export_kinds = [_]ExportKind{ .png, .pdf, .csv };
 const export_captions = [_][:0]const u8{ "Imagem PNG...", "PDF...", "Dados em CSV (curvas marcadas)..." };
+const excel_caption: [:0]const u8 = "Dados em Excel (curvas marcadas)...";
 const submenu_width: f32 = 250;
 const action_count = std.meta.fields(Action).len;
 var action_text: [action_count][80:0]u8 = undefined;
@@ -441,9 +576,15 @@ const menu_row: f32 = 28;
 const menu_width: f32 = 340;
 
 const table_actions = [_][:0]const u8{"Exportar a tabela em CSV..."};
+const table_excel_actions = [_][:0]const u8{"Exportar a tabela em Excel (.xlsx)..."};
+
+/// os dados saem em Excel (com prévia) quando o programa sabe montar a planilha; senão, em CSV
+fn dataKind() ExportKind {
+    return if (data_export != null) .xlsx else .csv;
+}
 
 fn menuActions() []const [:0]const u8 {
-    if (menu.is_table) return &table_actions;
+    if (menu.is_table) return if (data_export != null) &table_excel_actions else &table_actions;
     const selected = selectedCount();
     const this = findState(menu.key);
     for (std.enums.values(Action)) |action| {
@@ -538,7 +679,7 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
         if (over or (is_export and menu.export_open)) widgets.rounded(row, 4, theme.colors.hover);
         theme.text(ui.fonts.regular, caption, row.x + 10, row.y + 6, 14, theme.colors.accent);
         if (ui.clicked and over) {
-            if (menu.is_table) chooseExport(.csv) else if (is_export) menu.export_open = true else chooseAction(@enumFromInt(k));
+            if (menu.is_table) chooseExport(dataKind()) else if (is_export) menu.export_open = true else chooseAction(@enumFromInt(k));
         }
         y += menu_row;
     }
@@ -546,7 +687,7 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
         ui.click_taken = true;
         return;
     }
-    theme.text(ui.fonts.regular, "curvas (marcadas = no gráfico e no CSV):", area.x + 12, y + 6, 12, theme.colors.muted);
+    theme.text(ui.fonts.regular, "curvas (marcadas = no gráfico e nos dados):", area.x + 12, y + 6, 12, theme.colors.muted);
     y += 26;
     for (0..menu.count) |k| {
         const row: rl.Rectangle = .{ .x = area.x + 4, .y = y, .width = area.width - 8, .height = menu_row };
@@ -564,7 +705,9 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
         widgets.rounded(submenu, 6, theme.colors.field);
         widgets.roundedLines(submenu, 6, theme.colors.line);
         var row_y = submenu.y + 6;
-        for (export_kinds, export_captions) |kind, caption| {
+        for (export_kinds, export_captions) |listed, listed_caption| {
+            const kind = if (listed == .csv) dataKind() else listed;
+            const caption = if (kind == .xlsx) excel_caption else listed_caption;
             const row: rl.Rectangle = .{ .x = submenu.x + 4, .y = row_y, .width = submenu.width - 8, .height = menu_row };
             const over = rl.checkCollisionPointRec(ui.mouse, row);
             if (over) widgets.rounded(row, 4, theme.colors.hover);
@@ -616,10 +759,15 @@ fn chooseExport(kind: ExportKind) void {
     menu.open = false;
     menu.export_open = false;
     saving_batch = false;
+    // Excel: a prévia vem antes, e é nela que se escolhe onde gravar
+    if (kind == .xlsx) {
+        if (findState(menu.key)) |state| state.pending = .xlsx;
+        return;
+    }
     const index: usize = switch (kind) {
         .png => 0,
         .pdf => 1,
-        .csv => 2,
+        .csv, .xlsx => 2,
     };
     const kinds = export_kinds;
     const extensions = [_][]const []const u8{ &.{".png"}, &.{".pdf"}, &.{".csv"} };
@@ -679,6 +827,17 @@ fn fileIo() std.Io {
 fn exportPlot(ui: *widgets.Ui, rect: rl.Rectangle, axes: Axes, series: []const Series, state: *State, kind: ExportKind) void {
     const path = state.path[0..state.path_len];
     const gpa = std.heap.page_allocator;
+    if (kind == .xlsx) {
+        var visible: [32]Series = undefined;
+        var count: usize = 0;
+        for (series) |s| {
+            if (state.isHidden(s.name) or count == visible.len) continue;
+            visible[count] = s;
+            count += 1;
+        }
+        if (data_export) |hand_over| hand_over(.{ .title = axes.title, .curves = visible[0..count], .axes = axes });
+        return;
+    }
     if (kind == .csv) {
         var columns: [2 * 32]export_file.Column = undefined;
         var headers: [2 * 32][160]u8 = undefined;
@@ -1093,7 +1252,7 @@ fn drawProbe(ui: *widgets.Ui, frame: Frame, series: []const Series, probe: Probe
     if (box_x + width > frame.area.x + frame.area.width) box_x = at.x - width - 12;
     if (box_y < frame.area.y) box_y = at.y + 10;
     const box: rl.Rectangle = .{ .x = box_x, .y = box_y, .width = width, .height = height };
-    widgets.rounded(box, 4, theme.hex(0xfffbe6));
+    widgets.rounded(box, 4, theme.colors.note);
     widgets.roundedLines(box, 4, theme.colors.line);
     var y = box_y + 5;
     if (name.len > 0) {

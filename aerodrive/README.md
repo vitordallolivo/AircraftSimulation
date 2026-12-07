@@ -73,7 +73,7 @@ compilação e como atualizar o raylib: [docs/raylib.md](docs/raylib.md).
 
 ```sh
 zig build run                                                   # abre o último avião escolhido
-zig build run -- ../data/aircraft/Asa_voadora.json              # ou um avião salvo pela GUI
+zig build run -- ../data/aircraft/Asa_voadora.aero              # ou um avião salvo pela GUI
 ```
 
 No **menu inicial**: Voar, Aeronave (arquivo, sloshing, LAPES, vento) e **Opções** (Controle, Câmera,
@@ -138,14 +138,14 @@ tocador do sistema, ver os dados, apagar só o vídeo ou a gravação inteira (a
 Som: a hélice fica mais aguda e mais alta com o motor, e o vento cresce com a velocidade (menu Som
 tem os dois testes).
 
-As gravações vão para `~/aerodrive_voos/voo_<data>/` (`video.mp4`, `dados.csv`, `info.json`); a pasta
+As gravações vão para `~/aerodrive_voos/voo_<data>_<avião>/` (`video.mp4` e `dados.csv`); a pasta
 muda com a variável `AERODRIVE_VOOS`. "Meus aviões" vem de `~/aerosim_aeronaves` (ou
 `AEROSIM_PROJETOS`), a mesma pasta da GUI.
 
 ### Foto sem abrir janela
 
 ```sh
-xvfb-run -a zig build shot -- voo.png ../data/aircraft/Convencional_original.json tela=voo voo=40
+xvfb-run -a zig build shot -- voo.png ../data/aircraft/Convencional_original.aero tela=voo voo=40
 xvfb-run -a zig build shot -- menu.png tela=controle
 ```
 

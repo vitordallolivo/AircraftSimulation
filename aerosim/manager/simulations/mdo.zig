@@ -297,7 +297,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
 
     // conjuntos de tração: cada motor × cada hélice das listas do projeto, com a bateria do rascunho
     const battery_name = if (simulation.sprint) |sprint| try sprint.field_text(memory, "power_draft.battery") else "";
-    const battery = if (catalog.find(catalog.Battery, &catalog.batteries, battery_name)) |found| found.* else catalog.batteries[0];
+    const battery = catalog.findBattery(battery_name) orelse catalog.batteries[0];
     var motors: std.ArrayList(catalog.Motor) = .empty;
     for (try listOf(memory, variables, "power.motor", try catalog.motorNames(memory))) |motor_name| {
         if (catalog.findMotor(motor_name)) |motor| try motors.append(memory, motor) else try skipped.print(memory, "motor {s} (fora do catálogo); ", .{motor_name});
@@ -587,7 +587,7 @@ const testing = std.testing;
 
 test "Mini-MDO: roda o otimizador e sai um indivíduo viável" {
     const gpa = testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: aircraft_model.aircraft.Diag = .{};
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);

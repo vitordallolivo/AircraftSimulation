@@ -3,67 +3,88 @@
 # limites nas seções 9.4 a 9.7 e 10.2.1.
 #
 # Grandezas de entrada, em SI (o avaliador entrega assim):
-#   c_lapes, c_liq  carga paga de cada missão (kg); o mesmo avião faz as duas (R[9.3.0.1])
+#   cp              carga paga total que o avião leva (kg): MTOW − PV
 #   pv              peso vazio (kg), com bateria e ESC (seção 9.2.1)
 #   m_bat           massa da bateria do motor (kg)
 #   s_to            corrida de decolagem (m)
 #   b               envergadura na decolagem (m)
 #
+# A divisão da carga é conta da nota, em blocos se/senão (Regulamento 2026 Rev01 PT, 9.3 e 9.8.1): o mesmo voo leva
+# as duas cargas e CP_M = 2·min(C_LAPES, C_Liq), então o melhor é metade de cada. A água vai em até 3 garrafas PET de
+# 500 mL, 1 L ou 2 L, cada uma entre 150 e 300 g, 400 e 750 g, 900 e 1500 g (Tabela 9.1, R[9.3.1.3]): juntando as
+# garrafas, qualquer massa de 0,15 a 4,5 kg dá. Abaixo de 0,15 kg de metade, a água é uma garrafa de 500 mL no
+# mínimo e o LAPES fica com o resto; acima de 4,5 kg, a água para em 4,5 e o resto vai no LAPES. Quantas garrafas
+# não muda a nota (só a massa de água conta): o limite de 3 garrafas é o teto de 4,5 kg.
+#
 # Fica de fora da nota otimizada (não depende do projeto, ou é ponto somado de operação):
 #   F_PV (9.3): acerto da previsão do PV, entre 0,95 e 1,05 -> constante f_pv
 #   F_PQ: abertura do paraquedas do LAPES, 1 / 0,5 / 0,2 -> constante f_pq
 #   P_AC (9.5), B_CF (9.6), B_RC (9.7): bônus de previsão da carga, de repetibilidade e de tempo de retirada
-
 nome = "SAE BRASIL AeroDesign 2026, classe Micro"
-fonte = "Regulamento SAE BRASIL AeroDesign 2026 Rev03, seção 9.8, p. 86-87"
-entradas = ["c_lapes", "c_liq", "pv", "m_bat", "s_to", "b"]
+fonte = "Regulamento SAE BRASIL AeroDesign 2026 Rev03, seção 9.8, p. 86-87; Rev01 PT, 9.3 e 9.8"
+entradas = ["cp", "pv", "m_bat", "s_to", "b"]
 
-[constantes]
-f_pv = 1.05        # (9.3) com o PV previsto igual ao medido
-f_pq = 1.0         # paraquedas abriu (9.8.2)
-
-# F_Dec (9.8.2): 250 até 1 m, 170 até 4 m, 110 até 8 m; além de 8 m o voo não vale (R[9.4.0.1])
-[faixas.f_dec]
-grandeza = "s_to"
-limites = [1.0, 4.0, 8.0]
-valores = [250.0, 170.0, 110.0]
-fora = 0.0
-
-# Os termos em ordem: cada um pode usar as entradas, as constantes, as faixas e os termos acima dele.
 [termos]
-cp_m = "2 * min(c_lapes, c_liq)"                                                   # (9.2)
-ee = "cp_m / pv"                                                                   # EE = CP_M / PV (9.8.2)
-f_bat = "max(0.2, 0.85 / (0.85 + exp((1000 * m_bat - 298) / 37.7 - 4.8)))"         # (9.4), P_Bat em gramas
-p_m = "f_pv * f_bat * f_pq * f_dec * cp_m ^ 0.08 * (0.095 / (0.1 + exp(-ee)) + 0.4)"   # (9.1)
-pd = "0.4 * max(1000 * b - 1800, 0)"                                               # NC[9.6.0.1], ΔB em mm
+f_pv = "1.05"    # (9.3) com o PV previsto igual ao medido
+f_pq = "1"    # paraquedas abriu (9.8.2)
+f_dec = "se(s_to <= 1, 250, se(s_to <= 4, 170, se(s_to <= 8, 110, 0)))"    # F_Dec (9.8.2): 250 até 1 m, 170 até 4 m, 110 até 8 m; além de 8 m o voo não vale (R[9.4.0.1]). A Rev01 PT diz 230 até 1 m (a conferir qual revisão vale)
+liq = "se(cp / 2 < 0.15, 0.15, se(cp / 2 > 4.5, 4.5, cp / 2))"    # C_Liq: metade da carga, entre uma garrafa de 500 mL (0,15 kg) e três de 2 L (4,5 kg)
+lapes = "cp - liq"    # C_LAPES: o resto da carga
+cp_m = "2 * min(lapes, liq)"    # (9.2)
+ee = "cp_m / pv"    # EE = CP_M / PV (9.8.2)
+f_bat = "max(0.2, 0.85 / (0.85 + exp((1000 * m_bat - 298) / 37.7 - 4.8)))"    # (9.4), P_Bat em gramas
+p_m = "f_pv * f_bat * f_pq * f_dec * cp_m ^ 0.08 * (0.095 / (0.1 + exp(-ee)) + 0.4)"    # (9.1)
+pd = "0.4 * max(1000 * b - 1800, 0)"    # NC[9.6.0.1], ΔB em mm
 
 [nota]
 expressao = "p_m - pd"
 
-# Condições de voo válido: entram no problema como restrições
 [[validade]]
 expressao = "s_to"
-op = "≤"
-valor = 8.0
+op = "<="
+valor = 8
 fonte = "R[9.4.0.1]"
 
 [[validade]]
 expressao = "1000 * b - 1800"
-op = "≤"
-valor = 50.0
+op = "<="
+valor = 50
 fonte = "NC[9.6.0.1]: acima de 50 mm o voo não vale"
 
 [[validade]]
 expressao = "1000 * m_bat"
-op = "≤"
-valor = 550.0
+op = "<="
+valor = 550
 fonte = "R[9.7.1.3]"
 
 [[validade]]
+expressao = "lapes"
+op = ">="
+valor = 0
+fonte = "9.3: para pontuar, o mesmo voo leva as duas cargas (a água, no mínimo uma garrafa de 500 mL)"
+
+[[validade]]
 expressao = "cp_m / 2 - 0.3 * pv"
-op = "≥"
-valor = 0.0
+op = ">="
+valor = 0
 fonte = "R[10.2.1.1]: carga mínima 0,3 PV em cada missão"
 
-# Fora daqui por enquanto: pouso numa zona de 16 m (R[9.5.0.1]) e as regras de construção do capítulo 9
-# (garrafas, saco do LAPES, compartimento), que não são grandezas do avaliador.
+# ---- o que o regulamento muda nas etapas (o aeroopt põe no avião antes de avaliar)
+[[modulo]]
+grandeza = "s_to"
+op = "<="
+valor = 8
+fonte = "R[9.4.0.1]: a corrida que vale dá o MTOW na pista e a distância da decolagem no 6GDL"
+
+[[modulo]]
+grandeza = "b"
+op = "<="
+valor = 1.85
+fonte = "NC[9.6.0.1]: acima de 1800 mm + 50 mm o voo não vale; a busca não passa disso"
+
+[[modulo]]
+campo = "requirements.obstacle_h"
+valor = 0.05
+fonte = "R[9.4.0.1]: na Micro a decolagem vale se o avião sai do chão dentro da pista (a conferir no PDF); 5 cm de folga no fim dela, não o obstáculo de 1 m do padrão"
+
+# ---- o desenho do editor de blocos (onde cada bloco fica); a conta acima não depende dele

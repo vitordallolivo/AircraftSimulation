@@ -63,6 +63,7 @@ const tail_fields = [_]registry.Field{
     .{ .key = "vlm_cg_span", .label = "VLM da lista de xCG: faixa", .help = "divisões por faixa do VLM da lista de xCG", .default = .{ .number = 2 }, .minimum = 1, .maximum = 12 },
     .{ .key = "vlm_max_panels", .label = "VLM: máximo de painéis", .help = "malhas maiores ficam de fora (a conta cresce com o quadrado dos painéis)", .default = .{ .number = 1200 }, .minimum = 50, .maximum = 5000 },
     .{ .key = "boom_pitch", .label = "inclinação do tubo", .unit = "°", .help = "+ ponta de trás para cima: a cauda sobe (sai da esteira da asa); o braço continua medido na horizontal", .default = .{ .number = 0 }, .minimum = -10, .maximum = 20 },
+    .{ .key = "incidence_extra", .label = "incidência da EH a mais", .unit = "°", .help = "somada à incidência que trima a EH no cruzeiro (0 = a de trimagem); + bordo de ataque para cima", .default = .{ .number = 0 }, .minimum = -10, .maximum = 10 },
 };
 
 const plots = [_]simulation.Plot{
@@ -508,7 +509,7 @@ pub fn build(context: *stages.Context, memory: std.mem.Allocator, params: *const
         const root = result.root_chord_h;
         const tip = root * field(params, "taper_h");
         const name = if (layout == .v_tail) "cauda em V" else "EH";
-        try surfaces.append(memory, .{ .name = name, .role = "htail", .x = -(result.tail_center - root / 4), .dihedral = result.gamma, .incidence = result.incidence_h * @cos(std.math.degreesToRadians(result.gamma)), .airfoil = tail_model, .eta = input.eta, .downwash = true, .mount = "tubo:0", .sections = try memory.dupe(model.Section, &.{ .{ .y = 0, .chord = root }, .{ .y = semispan, .chord = tip, .x_offset = (root - tip) / 4 } }) });
+        try surfaces.append(memory, .{ .name = name, .role = "htail", .x = -(result.tail_center - root / 4), .dihedral = result.gamma, .incidence = (result.incidence_h + field(params, "incidence_extra")) * @cos(std.math.degreesToRadians(result.gamma)), .airfoil = tail_model, .eta = input.eta, .downwash = true, .mount = "tubo:0", .sections = try memory.dupe(model.Section, &.{ .{ .y = 0, .chord = root }, .{ .y = semispan, .chord = tip, .x_offset = (root - tip) / 4 } }) });
         const tail_index = surfaces.items.len - 1;
         if (layout == .conventional) {
             var fin = try verticalSurface(memory, "EV", result.height_v, result.root_chord_v, field(params, "taper_v"), fin_model);
@@ -885,7 +886,7 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     // o diagnóstico (`set_stage` de results.py)
     var checks: std.ArrayList(simulation.Check) = .empty;
     const group = "empenagem e comandos";
-    if (built.wings.len > 1) try checks.append(memory, .{ .status = .info, .item = "asas ligadas", .value = try text(memory, "{d} asas da configuração", .{built.wings.len}), .criterion = "—", .why = if (layout == .tailless) "tandem: o ponto neutro é a média dos CA ponderada pela sustentação de cada asa" else "a estática desta etapa é a da asa 1 com a cauda; com mais asas, a margem é a do avião inteiro no núcleo", .fix = "veja Aerodinâmica → Analisar depois de mandar para a Montagem", .group = group });
+    if (built.wings.len > 1) try checks.append(memory, .{ .status = .info, .item = "asas ligadas", .value = try text(memory, "{d} asas da configuração", .{built.wings.len}), .criterion = "—", .why = if (layout == .tailless) "tandem: o ponto neutro é a média dos CA ponderada pela sustentação de cada asa" else "a estática desta etapa é a da asa 1 com a cauda; com mais asas, a margem é a do avião inteiro no núcleo", .fix = "veja Aerodinâmica → Analisar (o avião do projeto)", .group = group });
     if (layout != .tailless) {
         const width = 100 * (result.h_aft - result.h_fwd);
         const wide = width >= 15;

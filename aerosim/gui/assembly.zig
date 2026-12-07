@@ -199,6 +199,8 @@ pub const Assembly = struct {
     document: std.json.Value,
     original: []const u8, // o texto do arquivo como foi aberto ("Restaurar" volta a ele)
     history: undo.History = .{}, // os textos de antes de cada mudança (o Ctrl+Z da Montagem)
+    variant: bool = false, // uma variante (as mudanças ficam nela); falso: o avião montado, que a primeira mudança não toca
+    shared_dirty: bool = false, // a sala gravou folhas na árvore: falta ler o avião de novo (`Screen.refreshShared`)
 
     /// libera tudo
     pub fn deinit(assembly: *Assembly) void {
@@ -258,23 +260,34 @@ pub const Diagnosis = model.Diag;
 pub fn loadAircraft(gpa: std.mem.Allocator, io: std.Io, path: []const u8, diagnosis: *Diagnosis) !model.Loaded {
     const bytes = try readAircraftText(gpa, io, path, diagnosis);
     defer gpa.free(bytes);
+    return loadAircraftText(gpa, io, path, bytes, diagnosis);
+}
+
+/// lê o avião do texto `bytes` (o da Montagem, com as edições), com os perfis que ele só aponta achados a partir de
+/// `path`, o arquivo de onde ele veio
+pub fn loadAircraftText(gpa: std.mem.Allocator, io: std.Io, path: []const u8, bytes: []const u8, diagnosis: *Diagnosis) !model.Loaded {
     var loaded = try model.parse(gpa, bytes, diagnosis);
     errdefer loaded.deinit();
     try fillAirfoilFiles(loaded.arena.allocator(), io, path, bytes, &loaded.ac);
     return loaded;
 }
 
-/// o texto `.json` do avião em `path` (memória de `gpa`): o `.json` como está; o `.cfg`, o `.ini` e a planilha
-/// `.xlsx` antigos convertidos para o `.json` (`data/sources.zig`)
+/// o texto `.json` do avião em `path` (memória de `gpa`): o `.json` como está; o `.aero` aberto (o avião de dentro,
+/// em JSON); o `.cfg`, o `.ini` e a planilha `.xlsx` antigos convertidos para o `.json` (`data/sources.zig`)
 pub fn readAircraftText(gpa: std.mem.Allocator, io: std.Io, path: []const u8, diagnosis: *Diagnosis) ![]u8 {
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_file_bytes)) catch |err| {
         diagnosis.set("não consegui abrir '{s}' ({s})", .{ path, @errorName(err) });
         return err;
     };
-    if (data_sources.Format.fromPath(path) == .json) return bytes;
+    const format = data_sources.Format.fromPath(path);
+    if (format == .json) return bytes;
     defer gpa.free(bytes);
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
+    if (format == .aero or aircraft_model.aero_file.looksLike(bytes) and format != .xlsx) {
+        const document = try aircraft_model.aero_file.readDocument(arena.allocator(), bytes, diagnosis);
+        return gpa.dupe(u8, document.json);
+    }
     const text = data_sources.aircraftJson(arena.allocator(), path, bytes) catch |err| {
         diagnosis.set("não consegui ler '{s}' como avião ({s})", .{ std.fs.path.basename(path), @errorName(err) });
         return err;
@@ -373,7 +386,7 @@ pub fn parseDat(allocator: std.mem.Allocator, text: []const u8) ![]const [2]f64 
 }
 
 /// o avião de exemplo que a Montagem abre sozinha, procurado a partir da pasta atual e das de cima
-pub const example_file = "data/aircraft/S1223_monomotor_EH_convencional_Joinville.json";
+pub const example_file = "data/aircraft/Convencional_original.aero";
 
 /// o caminho do avião de exemplo, se ele existir perto da pasta atual
 pub fn findExample(allocator: std.mem.Allocator, io: std.Io) ?[]const u8 {
@@ -402,7 +415,7 @@ test "perfil .dat: Selig e Lednicer" {
 
 test "a massa e o CG da Montagem são os do Python: seca, líquido e carga" {
     var diagnosis: Diagnosis = .{};
-    var loaded = try loadAircraft(std.testing.allocator, std.testing.io, "../data/aircraft/Convencional_original.json", &diagnosis);
+    var loaded = try loadAircraft(std.testing.allocator, std.testing.io, "../data/aircraft/Convencional_original.aero", &diagnosis);
     defer loaded.deinit();
     const weights = balance(&loaded.ac);
     // a Montagem em Python: massa total 12,390 kg (8,390 seca, 2,000 de líquido, 2,000 de LAPES), CG (0,008; 0; 0,021) m
@@ -411,6 +424,26 @@ test "a massa e o CG da Montagem são os do Python: seca, líquido e carga" {
     try std.testing.expectApproxEqAbs(@as(f64, 0.008), weights.cg[0], 5e-4);
     try std.testing.expectApproxEqAbs(@as(f64, 0.0), weights.cg[1], 5e-4);
     try std.testing.expectApproxEqAbs(@as(f64, 0.021), weights.cg[2], 5e-4);
+}
+
+test "a análise lê o avião editado na Montagem, sem salvar: o texto da tela vale, não o arquivo" {
+    const gpa = std.testing.allocator;
+    const path = "../data/aircraft/Convencional_original.aero";
+    var diagnosis: Diagnosis = .{};
+    var saved = try loadAircraft(gpa, std.testing.io, path, &diagnosis);
+    defer saved.deinit();
+    // a edição da Montagem: 1 kg a mais na massa base, só no texto da tela
+    var edited = saved.ac;
+    edited.mass.base_mass += 1;
+    const text = try std.json.Stringify.valueAlloc(gpa, edited, .{ .emit_null_optional_fields = false });
+    defer gpa.free(text);
+    var on_screen = try loadAircraftText(gpa, std.testing.io, path, text, &diagnosis);
+    defer on_screen.deinit();
+    try std.testing.expectApproxEqAbs(balance(&saved.ac).empty_mass + 1, balance(&on_screen.ac).empty_mass, 1e-9);
+    // o arquivo continua o de antes
+    var again = try loadAircraft(gpa, std.testing.io, path, &diagnosis);
+    defer again.deinit();
+    try std.testing.expectApproxEqAbs(balance(&saved.ac).empty_mass, balance(&again.ac).empty_mass, 1e-12);
 }
 
 test "o raio cruza o triângulo na distância certa e passa ao lado dele" {

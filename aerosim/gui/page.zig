@@ -24,6 +24,7 @@ const dialogs = ui_kit.dialogs;
 const view3d = ui_kit.view3d;
 const table_mod = ui_kit.table;
 const numbers_mod = ui_kit.numbers;
+const phone_kit = ui_kit.phone;
 const python_bridge = @import("python_bridge.zig");
 const assembly = @import("assembly.zig");
 const manager = @import("manager");
@@ -144,14 +145,8 @@ const Action = struct {
 };
 
 /// um gráfico pronto para desenhar
-const Chart = struct {
-    title: [:0]const u8,
-    x_label: [:0]const u8,
-    y_label: [:0]const u8,
-    series: []plot.Series,
-    x_limits: ?numbers_mod.Range = null, // a escala que o resultado pediu (`_xlim`, `_ylim`)
-    y_limits: ?numbers_mod.Range = null,
-};
+/// um gráfico do resultado (lido pela peça comum dos gráficos, `plot.readChart`)
+const Chart = plot.Chart;
 
 /// uma tabela de texto (massas, dimensões)
 const Table = struct {
@@ -425,6 +420,9 @@ pub const Page = struct {
     reply: ?Json = null,
     aircraft_path: [1024]u8 = undefined,
     aircraft_len: usize = 0,
+    // o texto do avião como está na Montagem (com as edições ainda não salvas e a variante escolhida); nulo: o
+    // arquivo em `aircraft_path` como está no disco
+    aircraft_source: ?[]u8 = null,
     // o formulário
     spec_arena: ?*Arena = null,
     groups: []form_mod.Group = &.{},
@@ -454,7 +452,9 @@ pub const Page = struct {
     pending_keep: bool = false, // guardar assim que a pasta do projeto foi criada
     edit_due: ?i96 = null, // quando mandar o que se editou
     edited_while_busy: bool = false, // editou enquanto a conta corria: o formulário da resposta não vale
-    opened: [1024]u8 = undefined, // "Mandar para a Montagem": o arquivo que a tela abre
+    opened: [1024]u8 = undefined, // "Ver na Montagem": o arquivo que a tela abre (e troca de aba)
+    reloaded: [1024]u8 = undefined, // o avião do projeto que a etapa acabou de gravar: a tela abre sem sair daqui
+    reloaded_len: usize = 0,
     opened_len: usize = 0,
     go_to: [64]u8 = undefined, // "Usar em Desempenho": a análise que a tela mostra depois de abrir o arquivo
     go_to_len: usize = 0,
@@ -496,6 +496,10 @@ pub const Page = struct {
     last_form_edit: i96 = 0, // quando foi a última edição (a digitação seguida é um passo só)
     scroll_to: f32 = 0, // rolagem pedida na linha de comando (prints)
     scroll_frames: u8 = 0,
+    // o jeito celular (a tela diz a cada quadro): o resultado em cima, um gráfico por vez, e as entradas na folha
+    phone: bool = false,
+    sheet: phone_kit.Sheet = .{},
+    chart_shown: usize = 0, // o gráfico à mostra no celular
 
     /// o avião aberto na Montagem (o Python abre o mesmo arquivo antes do próximo pedido); a análise pede os
     /// campos de novo, porque eles dependem do avião
@@ -504,7 +508,23 @@ pub const Page = struct {
         const length = @min(text.len, page.aircraft_path.len);
         @memcpy(page.aircraft_path[0..length], text[0..length]);
         page.aircraft_len = length;
+        page.dropSource();
         if (page.kind == .simulation) page.stale = true;
+    }
+
+    /// o avião atual da Montagem: o caminho (de onde se acham os perfis) e o texto dele como está na tela, com as
+    /// edições não salvas e a variante escolhida. A análise roda este texto, não o arquivo do disco
+    pub fn setAircraft(page: *Page, path: []const u8, source: []const u8) void {
+        const same_path = std.mem.eql(u8, page.aircraft_path[0..page.aircraft_len], path);
+        const same_source = if (page.aircraft_source) |kept| std.mem.eql(u8, kept, source) else false;
+        if (same_path and same_source) return;
+        page.setAircraftPath(path);
+        page.aircraft_source = std.heap.page_allocator.dupe(u8, source) catch null;
+    }
+
+    fn dropSource(page: *Page) void {
+        if (page.aircraft_source) |kept| std.heap.page_allocator.free(kept);
+        page.aircraft_source = null;
     }
 
     /// uma conta está andando (na thread do Python ou em fatias, em Zig)
@@ -522,12 +542,36 @@ pub const Page = struct {
         page.stale = true;
     }
 
-    /// o arquivo que a etapa mandou abrir ("Mandar para a Montagem"), uma vez
+    /// apaga o resultado da última rodada (abriu outro avião ou projeto: o de antes não vale mais); uma conta
+    /// andando fica como está
+    pub fn clearResult(page: *Page) void {
+        if (page.kind != .simulation or page.working()) return;
+        page.summary = &.{};
+        page.checks = &.{};
+        page.tables = &.{};
+        page.charts = &.{};
+        page.loads = &.{};
+        page.tracks = &.{};
+        page.skipped_charts = 0;
+        dropArena(&page.result_arena);
+        setText(&page.message, "", .{});
+        page.stale = true;
+    }
+
+    /// o arquivo que a etapa mandou abrir ("Ver na Montagem"), uma vez
     pub fn takeOpened(page: *Page) ?[]const u8 {
         if (page.opened_len == 0) return null;
         const length = page.opened_len;
         page.opened_len = 0;
         return page.opened[0..length];
+    }
+
+    /// o avião do projeto que a etapa regravou (o avião único), uma vez: a tela abre sem trocar de aba
+    pub fn takeReloaded(page: *Page) ?[]const u8 {
+        if (page.reloaded_len == 0) return null;
+        const length = page.reloaded_len;
+        page.reloaded_len = 0;
+        return page.reloaded[0..length];
     }
 
     /// a análise para onde a tela vai depois de abrir o arquivo de `takeOpened` (vazio: a Montagem)
@@ -685,7 +729,7 @@ pub const Page = struct {
             page.pending_keep = false;
             page.stageRequest("keep", "");
         }
-        if (page.run_when_ready and page.kind == .stage and page.loaded and !page.working() and page.fields.len > 0 and page.pending_act_len > 0) {
+        if (page.run_when_ready and page.kind == .stage and page.loaded and !page.working() and (page.fields.len > 0 or page.actions.len > 0) and page.pending_act_len > 0) {
             page.run_when_ready = false;
             const key = page.pending_act[0..page.pending_act_len];
             page.pending_act_len = 0;
@@ -712,11 +756,24 @@ pub const Page = struct {
                 page.scroll_to = 0;
             }
         }
+        if (page.phone) return page.drawPhone(ui, rect);
         sidebar.update(ui, rect.x, rect.y, rect.height, 280, rect.width - 360);
         const sidebar_width = sidebar.width;
         page.drawSidebar(ui, .{ .x = rect.x, .y = rect.y, .width = sidebar_width, .height = rect.height });
         page.drawResult(ui, .{ .x = rect.x + sidebar_width, .y = rect.y, .width = rect.width - sidebar_width, .height = rect.height });
         sidebar.draw(rect.x, rect.y, rect.height);
+    }
+
+    /// o jeito celular: o resultado em cima e a folha das entradas por cima dele, puxada de baixo
+    fn drawPhone(page: *Page, ui: *widgets.Ui, rect: rl.Rectangle) void {
+        const sheet = page.sheet.place(ui, rect, page.sheetHead());
+        page.drawResult(ui, .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = @max(0, sheet.y - rect.y) });
+        page.drawSidebar(ui, phone_kit.Sheet.drawBack(sheet));
+    }
+
+    /// a altura da linha de cima da folha: "Entradas", o Rodar e a situação (fica à mostra com a folha recolhida)
+    fn sheetHead(page: *const Page) f32 {
+        return if (page.kind == .simulation) 66 else 44;
     }
 
     /// as janelas da página por cima da tela inteira
@@ -890,11 +947,17 @@ pub const Page = struct {
         }
     }
 
-    /// o avião aberto na Montagem, lido em Zig (nulo: nenhum aberto ou não abriu)
+    /// o avião aberto na Montagem, lido em Zig: o texto da tela (com as edições e a variante) ou, sem ele, o
+    /// arquivo; nulo: nenhum aberto ou não abriu
     fn loadNativeAircraft(page: *Page) ?aircraft_model.aircraft.Loaded {
         if (page.aircraft_len == 0) return null;
         var diagnosis: assembly.Diagnosis = .{};
-        return assembly.loadAircraft(std.heap.page_allocator, clockIo(), page.aircraft_path[0..page.aircraft_len], &diagnosis) catch {
+        const path = page.aircraft_path[0..page.aircraft_len];
+        const loaded = if (page.aircraft_source) |source|
+            assembly.loadAircraftText(std.heap.page_allocator, clockIo(), path, source, &diagnosis)
+        else
+            assembly.loadAircraft(std.heap.page_allocator, clockIo(), path, &diagnosis);
+        return loaded catch {
             setText(&page.message, "{s}", .{diagnosis.text()});
             return null;
         };
@@ -1209,6 +1272,11 @@ pub const Page = struct {
         page.grids = try readGrids(memory, reply);
         page.scene = try readScene(memory, reply);
         try page.readOutcome(memory, reply);
+        const reloaded = stringField(reply, "reload");
+        if (reloaded.len > 0) {
+            page.reloaded_len = @min(reloaded.len, page.reloaded.len);
+            @memcpy(page.reloaded[0..page.reloaded_len], reloaded[0..page.reloaded_len]);
+        }
         const opened = stringField(reply, "open");
         if (opened.len > 0) {
             const length = @min(opened.len, page.opened.len);
@@ -1432,42 +1500,7 @@ pub const Page = struct {
                 page.skipped_charts += 1;
                 continue;
             }
-            const curves = (item.object.get("curves") orelse continue).array.items;
-            if (curves.len == 0) continue;
-            const series = try memory.alloc(plot.Series, curves.len);
-            for (curves, 0..) |curve, k| {
-                const xs_json = (curve.object.get("x") orelse return error.BadReply).array.items;
-                const ys_json = (curve.object.get("y") orelse return error.BadReply).array.items;
-                // um valor que não é número fica NaN: corta a linha ali, como na GUI PyQt, e mantém os índices
-                // alinhados com a outra borda da sombra
-                const count = @min(xs_json.len, ys_json.len);
-                const xs = try memory.alloc(f64, count);
-                const ys = try memory.alloc(f64, count);
-                for (0..count) |i| {
-                    xs[i] = number(xs_json[i]) orelse std.math.nan(f64);
-                    ys[i] = number(ys_json[i]) orelse std.math.nan(f64);
-                }
-                series[k] = .{
-                    .name = try memory.dupeZ(u8, stringField(curve, "name")),
-                    .xs = xs,
-                    .ys = ys,
-                    .dashed = flag(curve, "dashed"),
-                    .in_legend = curve.object.get("legend") == null or flag(curve, "legend"),
-                    .color = hexColor(stringField(curve, "color")),
-                    .width = if (curve.object.get("width")) |w| @floatCast(number(w) orelse 2.2) else 2.2,
-                    .fill_ys = try numberList(memory, curve.object.get("fill"), count),
-                    .fill_xs = try numberList(memory, curve.object.get("fill_x"), count),
-                    .strong = flag(curve, "strong"),
-                    .marker = plot.Marker.named(stringField(curve, "marker")),
-                    .marker_size = if (curve.object.get("size")) |size| @floatCast(number(size) orelse 0) else 0,
-                    .marker_line = flag(curve, "line"),
-                    .span = flag(curve, "vspan"),
-                    .pick = plot.pickGroup(stringField(curve, "pick")),
-                    .ids = try numberList(memory, curve.object.get("ids"), count),
-                    .shows = if (curve.object.get("shows")) |id| number(id) else null,
-                };
-            }
-            try charts.append(memory, .{ .title = try memory.dupeZ(u8, stringField(item, "title")), .x_label = try memory.dupeZ(u8, stringField(item, "xlabel")), .y_label = try memory.dupeZ(u8, stringField(item, "ylabel")), .series = series, .x_limits = limits(item.object.get("xlim")), .y_limits = limits(item.object.get("ylim")) });
+            if (try plot.readChart(memory, item)) |chart| try charts.append(memory, chart);
         };
         page.summary = rows.items;
         page.checks = found.items;
@@ -1492,10 +1525,17 @@ pub const Page = struct {
 
     fn drawSidebar(page: *Page, ui: *widgets.Ui, rect: rl.Rectangle) void {
         rl.drawRectangleRec(rect, theme.colors.panel);
-        rl.drawRectangleRec(.{ .x = rect.x + rect.width - 1, .y = rect.y, .width = 1, .height = rect.height }, theme.colors.line);
-        const footer_height: f32 = if (page.kind == .simulation) 112 else 64;
-        const body: rl.Rectangle = .{ .x = rect.x, .y = rect.y + 4, .width = rect.width - 1, .height = rect.height - footer_height - 4 };
-        const footer: rl.Rectangle = .{ .x = rect.x, .y = rect.y + rect.height - footer_height, .width = rect.width - 1, .height = footer_height };
+        if (!page.phone) rl.drawRectangleRec(.{ .x = rect.x + rect.width - 1, .y = rect.y, .width = 1, .height = rect.height }, theme.colors.line);
+        // no celular, o rodapé (Rodar e a situação) vai em cima, na linha que fica à mostra com a folha recolhida
+        const footer_height: f32 = if (page.phone) page.sheetHead() else if (page.kind == .simulation) 112 else 64;
+        const body: rl.Rectangle = if (page.phone)
+            .{ .x = rect.x, .y = rect.y + footer_height, .width = rect.width, .height = @max(0, rect.height - footer_height) }
+        else
+            .{ .x = rect.x, .y = rect.y + 4, .width = rect.width - 1, .height = rect.height - footer_height - 4 };
+        const footer: rl.Rectangle = if (page.phone)
+            .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = footer_height }
+        else
+            .{ .x = rect.x, .y = rect.y + rect.height - footer_height, .width = rect.width - 1, .height = footer_height };
         const busy = page.working();
         // a parte que rola: (etapa) requisitos, título e botões; o formulário; (etapa) guardar e os guardados
         const top = page.side.begin(ui, body);
@@ -1560,6 +1600,7 @@ pub const Page = struct {
             }
         }
         // o rodapé: Rodar e o progresso (análise) ou a mensagem (etapa)
+        if (page.phone) return page.drawSheetHead(ui, footer, busy);
         rl.drawRectangleRec(.{ .x = footer.x, .y = footer.y, .width = footer.width, .height = 1 }, theme.colors.line);
         if (page.kind == .simulation) {
             const button: rl.Rectangle = .{ .x = footer.x + 12, .y = footer.y + 14, .width = footer.width - 24, .height = 34 };
@@ -1588,13 +1629,44 @@ pub const Page = struct {
         }
     }
 
+    /// a linha de cima da folha no celular: "Entradas", o Rodar (ou Parar) à direita, a barra e a situação numa linha
+    fn drawSheetHead(page: *Page, ui: *widgets.Ui, head: rl.Rectangle, busy: bool) void {
+        const x = head.x + 14;
+        theme.text(ui.fonts.bold, "Entradas", x, head.y + 6, 18, theme.colors.accent);
+        const running = busy and page.operation == .run;
+        var status_buffer: [260]u8 = undefined;
+        var status: []const u8 = if (busy) "calculando..." else std.mem.sliceTo(&page.message, 0);
+        if (page.kind == .simulation) {
+            const button: rl.Rectangle = .{ .x = head.x + head.width - 124, .y = head.y, .width = 110, .height = 34 };
+            if (running) {
+                if (widgets.primaryButton(ui, button, "Parar", true)) {
+                    if (page.analysis_run != null) page.stopAnalysis("parado") else {
+                        page.user_stopped = true;
+                        page.bridge.kill();
+                    }
+                }
+                const elapsed: f64 = @as(f64, @floatFromInt(std.Io.Clock.awake.now(clockIo()).nanoseconds - page.started_at)) / 1e9;
+                const said = std.mem.sliceTo(&page.waiter.progress_text, 0);
+                status = std.fmt.bufPrint(&status_buffer, "{d:.0} % · {d:.0} s{s}{s}", .{ 100 * page.waiter.fraction(), elapsed, if (said.len > 0) " · " else "", said }) catch said;
+            } else if (widgets.primaryButton(ui, button, "Rodar", page.fields.len > 0 and !busy)) page.run();
+            widgets.progressBar(.{ .x = x, .y = head.y + 40, .width = head.width - 28, .height = 4 }, if (running) page.waiter.fraction() else 0);
+        }
+        // a situação numa linha só (a folha recolhida tem pouco lugar); a mensagem inteira fica na dica
+        const line: rl.Rectangle = .{ .x = x, .y = head.y + head.height - 20, .width = head.width - 28, .height = 18 };
+        var line_buffer: [260]u8 = undefined;
+        ui.pushClip(line);
+        theme.text(ui.fonts.regular, widgets.format(&line_buffer, "{s}", .{status}), line.x, line.y + 1, 13, theme.colors.muted);
+        ui.popClip();
+        rl.drawRectangleRec(.{ .x = head.x, .y = head.y + head.height - 1, .width = head.width, .height = 1 }, theme.colors.line);
+    }
+
     /// o topo da etapa: a linha dos requisitos com o botão, o título com a ajuda e os botões da etapa
     fn drawStageTop(page: *Page, ui: *widgets.Ui, x: f32, top: f32, width: f32) f32 {
         var y = top;
         // a janela "Condições e restrições…" é ela mesma: sem a linha dos requisitos nem o botão
         if (std.mem.eql(u8, page.name, "requisitos")) return y + 4;
         // as etapas da biblioteca são do programa, não do projeto: sem a linha do projeto e dos requisitos
-        if (page.project.len > 0) {
+        if (page.project.len > 0 or page.requirements.len > 0) {
             y = page.drawProject(ui, x, y, width);
             const bar_height = widgets.paragraphHeight(ui.fonts.regular, page.requirements, width - 12, 12) + 10;
             widgets.rounded(.{ .x = x, .y = y, .width = width, .height = bar_height }, 4, theme.colors.hover);
@@ -1618,7 +1690,7 @@ pub const Page = struct {
     fn drawProject(page: *Page, ui: *widgets.Ui, x: f32, top: f32, width: f32) f32 {
         var y = top;
         var line: [600]u8 = undefined;
-        const caption = if (page.project_named) widgets.format(&line, "Projeto: {s}", .{std.fs.path.basename(page.project)}) else "Projeto novo, ainda sem pasta: nada é gravado até escolher uma (o primeiro Guardar pede)";
+        const caption = if (page.project_named and page.project.len == 0) "Sem projeto" else if (page.project_named) widgets.format(&line, "Projeto: {s}", .{std.fs.path.basename(page.project)}) else "Projeto novo, ainda sem pasta: nada é gravado até escolher uma (o primeiro Guardar pede)";
         y += widgets.paragraph(ui.fonts.regular, caption, x, y, width, 12, if (page.project_named) theme.colors.label else theme.colors.failure) + 4;
         const half = (width - 8) / 2;
         if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 28 }, "Novo projeto…")) page.askProject(.create);
@@ -1774,15 +1846,18 @@ pub const Page = struct {
     fn drawResult(page: *Page, ui: *widgets.Ui, rect: rl.Rectangle) void {
         // a peça em 3D primeiro, como na `StagePage`; a imagem sai numa textura, feita antes do recorte da coluna
         const width = rect.width - 2 * gap - 10;
-        const view_card: rl.Rectangle = .{ .x = rect.x + gap, .y = rect.y + gap - page.page.offset, .width = width, .height = view_size.height };
+        // no celular o gráfico vem primeiro (é o que se olha ao mexer nas entradas) e o 3D logo abaixo dele
+        const phone_charts: f32 = if (page.phone and page.charts.len > 0) page.phoneChartHeight(rect) + gap else 0;
+        const view_card: rl.Rectangle = .{ .x = rect.x + gap, .y = rect.y + gap - page.page.offset + phone_charts, .width = width, .height = view_size.height };
         const view_area: rl.Rectangle = .{ .x = view_card.x + 1, .y = view_card.y + 28, .width = view_card.width - 2, .height = view_card.height - 29 };
         if (page.scene) |*scene| page.renderScene(ui, scene, view_area);
         for (page.loads[0..@min(page.loads.len, max_loads)], 0..) |*scene, k| renderLoads(ui, scene, &page.loads_states[k]);
         for (page.tracks[0..@min(page.tracks.len, max_tracks)], 0..) |*scene, k| renderTrack(ui, scene, &page.track_states[k]);
         const top = page.page.begin(ui, rect);
         var y = top + gap;
+        if (phone_charts > 0) y = page.drawPhoneChart(ui, rect, y, width) + gap;
         if (page.scene != null) {
-            _ = widgets.card(ui, view_card, if (page.kind == .simulation) "O avião em 3D (arraste para girar, roda para aproximar)" else "A peça em 3D (arraste para girar, roda para aproximar)");
+            _ = widgets.card(ui, view_card, if (page.phone) (if (page.kind == .simulation) "O avião em 3D" else "A peça em 3D") else if (page.kind == .simulation) "O avião em 3D (arraste para girar, roda para aproximar)" else "A peça em 3D (arraste para girar, roda para aproximar)");
             page.view.blit(ui, view_area);
             // com uma peça em foco (o dispositivo que se está criando): trocar entre ela e o avião inteiro
             if (page.scene.?.focus != null) {
@@ -1835,33 +1910,19 @@ pub const Page = struct {
         var row_height: f32 = 0;
         for (page.loads[0..@min(page.loads.len, max_loads)], 0..) |*scene, k| {
             // uma vista só ocupa a largura toda, como a `LoadView` da GUI PyQt
-            const alone = page.loads.len == 1;
-            const x = rect.x + gap + @as(f32, @floatFromInt(k % 2)) * (column_width + gap);
+            // (no celular, uma por linha)
+            const alone = page.loads.len == 1 or page.phone;
+            const x = if (page.phone) rect.x + gap else rect.x + gap + @as(f32, @floatFromInt(k % 2)) * (column_width + gap);
             row_height = @max(row_height, drawLoads(ui, scene, &page.loads_states[k], x, y, if (alone) width else column_width));
-            if (k % 2 == 1 or k + 1 == page.loads.len) {
+            if (page.phone or k % 2 == 1 or k + 1 == page.loads.len) {
                 y += row_height + gap;
                 row_height = 0;
                 const active = loads_size.update(ui, rect.x + gap, width, y - gap / 2, 0, 200, 1400);
                 widgets.HeightGrip.draw(rect.x + gap, width, y - gap / 2, active);
             }
         }
-        // a borda de baixo de cada fileira de gráficos muda a altura de todos
-        const chart_rows = (page.charts.len + 1) / 2;
-        var chart_grip: ?usize = null;
-        for (0..chart_rows) |row| {
-            const edge = y + @as(f32, @floatFromInt(row + 1)) * (chart_size.height + gap) - gap / 2;
-            if (chart_size.update(ui, rect.x + gap, width, edge, row, 200, 1400)) chart_grip = row;
-        }
-        for (page.charts, 0..) |chart, k| {
-            const x = rect.x + gap + @as(f32, @floatFromInt(k % 2)) * (column_width + gap);
-            const chart_y = y + @as(f32, @floatFromInt(k / 2)) * (chart_size.height + gap);
-            plot.lines(ui, .{ .x = x, .y = chart_y, .width = column_width, .height = chart_size.height }, .{ .title = chart.title, .x_label = chart.x_label, .y_label = chart.y_label, .x_limits = chart.x_limits, .y_limits = chart.y_limits }, chart.series);
-        }
-        for (0..chart_rows) |row| {
-            const edge = y + @as(f32, @floatFromInt(row + 1)) * (chart_size.height + gap) - gap / 2;
-            widgets.HeightGrip.draw(rect.x + gap, width, edge, chart_grip == row);
-        }
-        y += @as(f32, @floatFromInt(chart_rows)) * (chart_size.height + gap);
+        // no PC, os gráficos em duas colunas (no celular eles já foram, no alto)
+        if (!page.phone) y = page.drawChartGrid(ui, rect, y, width);
         if (page.skipped_charts > 0) {
             var note: [96]u8 = undefined;
             theme.text(ui.fonts.regular, widgets.format(&note, "{d} vistas 3D sem desenho nesta tela", .{page.skipped_charts}), rect.x + gap + 4, y, 13, theme.colors.muted);
@@ -1881,6 +1942,67 @@ pub const Page = struct {
             y += height + gap;
         }
         page.page.end(ui, rect, y);
+    }
+
+    /// os gráficos em duas colunas a partir de `top`; a borda de baixo de cada fileira muda a altura de todos.
+    /// Devolve o y de baixo
+    fn drawChartGrid(page: *Page, ui: *widgets.Ui, rect: rl.Rectangle, top: f32, width: f32) f32 {
+        const y = top;
+        const column_width = (width - gap) / 2;
+        const chart_rows = (page.charts.len + 1) / 2;
+        var chart_grip: ?usize = null;
+        for (0..chart_rows) |row| {
+            const edge = y + @as(f32, @floatFromInt(row + 1)) * (chart_size.height + gap) - gap / 2;
+            if (chart_size.update(ui, rect.x + gap, width, edge, row, 200, 1400)) chart_grip = row;
+        }
+        for (page.charts, 0..) |chart, k| {
+            const x = rect.x + gap + @as(f32, @floatFromInt(k % 2)) * (column_width + gap);
+            const chart_y = y + @as(f32, @floatFromInt(k / 2)) * (chart_size.height + gap);
+            plot.lines(ui, .{ .x = x, .y = chart_y, .width = column_width, .height = chart_size.height }, .{ .title = chart.title, .x_label = chart.x_label, .y_label = chart.y_label, .x_limits = chart.x_limits, .y_limits = chart.y_limits }, chart.series);
+        }
+        for (0..chart_rows) |row| {
+            const edge = y + @as(f32, @floatFromInt(row + 1)) * (chart_size.height + gap) - gap / 2;
+            widgets.HeightGrip.draw(rect.x + gap, width, edge, chart_grip == row);
+        }
+        return y + @as(f32, @floatFromInt(chart_rows)) * (chart_size.height + gap);
+    }
+
+    /// a altura do gráfico no celular: a que cabe acima da folha, sem ficar menor que um gráfico legível
+    fn phoneChartBox(rect: rl.Rectangle) f32 {
+        return std.math.clamp(rect.height - 2 * gap - 40, 220, 460);
+    }
+
+    /// a altura do bloco do gráfico no celular (as setas e o gráfico)
+    fn phoneChartHeight(page: *const Page, rect: rl.Rectangle) f32 {
+        return phoneChartBox(rect) + if (page.charts.len > 1) @as(f32, 40) else 0;
+    }
+
+    /// no celular: um gráfico na largura toda, com "‹ k / n ›" em cima; a passada de lado no gráfico também troca.
+    /// Devolve o y de baixo
+    fn drawPhoneChart(page: *Page, ui: *widgets.Ui, rect: rl.Rectangle, top: f32, width: f32) f32 {
+        const count = page.charts.len;
+        if (page.chart_shown >= count) page.chart_shown = 0;
+        const x = rect.x + gap;
+        const shown_height = phoneChartBox(rect);
+        const chart: rl.Rectangle = .{ .x = x, .y = top + 40, .width = width, .height = shown_height };
+        if (count > 1) {
+            const back: rl.Rectangle = .{ .x = x, .y = top, .width = 52, .height = 32 };
+            const forward: rl.Rectangle = .{ .x = x + width - 52, .y = top, .width = 52, .height = 32 };
+            if (dialogs.button(ui, back, "<")) page.chart_shown = (page.chart_shown + count - 1) % count;
+            if (dialogs.button(ui, forward, ">")) page.chart_shown = (page.chart_shown + 1) % count;
+            if (ui.swipe != 0 and rl.checkCollisionPointRec(ui.press_point, chart)) {
+                page.chart_shown = if (ui.swipe < 0) (page.chart_shown + 1) % count else (page.chart_shown + count - 1) % count;
+                ui.swipe = 0;
+            }
+            var label: [48]u8 = undefined;
+            const caption = widgets.format(&label, "gráfico {d} de {d}", .{ page.chart_shown + 1, count });
+            const caption_width = theme.textWidth(ui.fonts.regular, caption, 14);
+            theme.text(ui.fonts.regular, caption, x + (width - caption_width) / 2, top + 9, 14, theme.colors.muted);
+        }
+        const shown = page.charts[page.chart_shown];
+        const chart_box: rl.Rectangle = if (count > 1) chart else .{ .x = x, .y = top, .width = width, .height = shown_height };
+        plot.lines(ui, chart_box, .{ .title = shown.title, .x_label = shown.x_label, .y_label = shown.y_label, .x_limits = shown.x_limits, .y_limits = shown.y_limits }, shown.series);
+        return chart_box.y + chart_box.height;
     }
 
     /// desenha as malhas na textura da vista, com o chão, os eixos e os marcadores (PN em verde, como a GUI PyQt;

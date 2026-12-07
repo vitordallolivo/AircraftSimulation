@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const fz = @import("../util/fuzz.zig");
+const aero_file = @import("aero_file.zig");
 
 // ------------------------------------------------------------------ esquema (nomes iguais aos do JSON)
 /// seção da superfície; `airfoil` null: o perfil da superfície (entre seções as propriedades são interpoladas)
@@ -469,6 +470,11 @@ pub const limits = struct {
 
 pub const Error = error{
     NotJson,
+    // o `.aero` (`aero_file.zig`)
+    NotAero,
+    NewerFormat,
+    BadManifest,
+    BadAircraft,
     NoAircraft,
     BadField,
     TooMany,
@@ -508,7 +514,9 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, diag: *Diag) (Error || s
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
-    const root = std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{}) catch |e| {
+    // o `.aero` (zip com o avião em ZON) chega aqui como o mesmo texto JSON
+    const text = if (aero_file.looksLike(bytes)) (try aero_file.readDocument(a, bytes, diag)).json else bytes;
+    const root = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
         diag.set("o arquivo não é JSON válido ({s})", .{@errorName(e)});
         return error.NotJson;

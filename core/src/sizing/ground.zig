@@ -45,6 +45,11 @@ pub const GroundRun = extern struct {
     // sai do chão sem rodar, quando a sustentação da corrida (C_Lg, já nesse ângulo) mais a parte vertical da
     // tração vence o peso. 0: só pela rotação, como sempre
     lift_off: i32 = 0,
+    // altura do CG acima do ponto de apoio do trem principal (m). Com ela, a rotação soma o momento da inércia da
+    // aceleração: a força de d'Alembert −m a no CG, acima do apoio, cabra o avião com m a · rot_h e compensa quase
+    // todo o momento picador da tração acima do apoio (Sadraey, "Aircraft Design: A Systems Engineering Approach",
+    // 2012, cap. 12, requisito de rotação na decolagem; a conferir no PDF). 0: sem esse termo, como antes
+    rot_h: f64 = 0,
 };
 
 /// `numpy.interp(x, xp, fp)` para um x só (xp crescente): fora da faixa, o valor da ponta
@@ -84,11 +89,20 @@ pub fn rotSpeed(ground_run: *const GroundRun, mass: f64) f64 {
     return std.math.inf(f64);
 }
 
+/// o momento em torno do apoio do trem principal (+ cabra) na velocidade `speed` com a aceleração `accel`: o do
+/// profundor todo cabrando e o da tração (`rot_a`), menos o do peso, mais o da inércia da aceleração no CG
+pub fn rotationMoment(ground_run: *const GroundRun, speed: f64, mass: f64, accel: f64) f64 {
+    const count: usize = @intCast(std.math.clamp(ground_run.n_rot, 0, max_grid));
+    if (count == 0) return -std.math.inf(f64);
+    return interp(speed, ground_run.rot_V[0..count], ground_run.rot_a[0..count]) - mass * g0 * ground_run.rot_arm + mass * accel * ground_run.rot_h;
+}
+
 /// a corrida (m) com massa `mass`; inf se não decola
 pub fn run(ground_run: *const GroundRun, mass: f64) f64 {
     const inf = std.math.inf(f64);
     const v_rot = rotSpeed(ground_run, mass);
-    if (!std.math.isFinite(v_rot) and ground_run.lift_off == 0) return inf;
+    if (ground_run.rot_h == 0 and !std.math.isFinite(v_rot) and ground_run.lift_off == 0) return inf;
+    var rotated = ground_run.rot_on == 0;
     const vg, const tg = curve(ground_run);
     var distance: f64 = 0;
     var speed: f64 = 0;
@@ -102,7 +116,8 @@ pub fn run(ground_run: *const GroundRun, mass: f64) f64 {
         if (accel <= 0) return inf;
         speed += accel * time_step;
         distance += speed * time_step;
-        if (speed >= v_rot and 0.5 * ground_run.rho * speed * speed * ground_run.S * ground_run.CLmax >= 1.21 * (mass * g0 - interp(speed, vg, tg) * ground_run.sin_tl))
+        if (ground_run.rot_h != 0 and !rotated) rotated = rotationMoment(ground_run, speed, mass, accel) > 0;
+        if ((if (ground_run.rot_h != 0) rotated else speed >= v_rot) and 0.5 * ground_run.rho * speed * speed * ground_run.S * ground_run.CLmax >= 1.21 * (mass * g0 - interp(speed, vg, tg) * ground_run.sin_tl))
             return distance;
         if (ground_run.lift_off != 0 and 0.5 * ground_run.rho * speed * speed * ground_run.S * ground_run.CLg + interp(speed, vg, tg) * ground_run.sin_tl >= mass * g0)
             return distance; // sai do chão na atitude da corrida, sem rodar
@@ -184,4 +199,22 @@ test "corrida: sem tração não sai; a rotação espera o profundor" {
     ground_run = sample();
     ground_run.T = @splat(0);
     try std.testing.expect(std.math.isInf(run(&ground_run, 3.0)));
+}
+
+test "rotação: a inércia da aceleração no CG compensa a tração acima do trem" {
+    // tração de 40 N a 0,3 m acima do apoio (−12 N·m, picando) e profundor fraco (+2 N·m): sem a inércia nunca roda;
+    // com o CG também a 0,3 m do chão, m a · 0,3 cabra quase o mesmo tanto e o avião roda e decola
+    var ground_run = sample();
+    ground_run.T[0..3].* = .{ 40, 40, 40 };
+    ground_run.rot_on = 1;
+    ground_run.n_rot = 2;
+    ground_run.rot_V[0..2].* = .{ 0, 40 };
+    ground_run.rot_a[0..2].* = .{ 2 - 12, 2 - 12 };
+    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0)));
+    ground_run.rot_h = 0.3;
+    const distance = run(&ground_run, 3.0);
+    try std.testing.expect(std.math.isFinite(distance));
+    // o momento no começo da corrida: −10 N·m + m a · 0,3 com a = (40 − μ m g0)/m
+    const accel = (40.0 - 0.04 * 3.0 * g0) / 3.0;
+    try std.testing.expectApproxEqRel(@as(f64, -10.0 + 3.0 * accel * 0.3), rotationMoment(&ground_run, 0, 3.0, accel), 1e-12);
 }

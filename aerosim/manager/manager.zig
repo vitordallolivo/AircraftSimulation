@@ -9,6 +9,8 @@ pub const stability = @import("simulations/stability.zig");
 pub const form_meta = @import("form_meta.zig");
 /// os avisos que a tela mostra na hora de rodar (a linha sustentadora numa asa curta)
 pub const alerts = @import("alerts.zig");
+/// a decolagem otimizada para a pista (a busca do acionamento do profundor), para quem confere a decolagem no 6GDL
+pub const takeoff_opt = @import("takeoff_opt.zig");
 const thrust = @import("simulations/thrust.zig");
 const envelope = @import("simulations/envelope.zig");
 const performance = @import("simulations/performance.zig");
@@ -18,6 +20,10 @@ const mdo = @import("simulations/mdo.zig");
 const wings = @import("simulations/wings.zig");
 const loads = @import("simulations/loads.zig");
 const combined = @import("combined.zig");
+/// a planilha de desempenho gerada depois de simular ("Exportar…" do Desempenho), no formato das planilhas das equipes
+pub const performance_sheet = @import("performance_sheet.zig");
+pub const aero_sheet = @import("aero_sheet.zig");
+pub const stability_sheet = @import("stability_sheet.zig");
 
 /// "Voo nivelado e envelopes" com o desempenho da planilha (subida, planeio, curvas, V-n, bateria), que antes era a
 /// subaba "Avião montado" e repetia o envelope, a potência e a subida
@@ -123,6 +129,9 @@ comptime {
         _ = loads;
         _ = form_meta;
         _ = @import("takeoff_opt.zig");
+        _ = performance_sheet;
+        _ = aero_sheet;
+        _ = stability_sheet;
         _ = @import("analysis.zig");
         _ = @import("flightplots.zig");
         _ = @import("simulations/aerodynamics.zig");
@@ -132,7 +141,7 @@ comptime {
 test "Voo nivelado e envelopes junta o desempenho da planilha sem os gráficos repetidos" {
     const gpa = std.testing.allocator;
     const aircraft_model = @import("aircraft_model");
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../data/aircraft/Convencional_original.json", gpa, .limited(1 << 24));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: aircraft_model.aircraft.Diag = .{};
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);

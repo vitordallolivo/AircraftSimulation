@@ -175,7 +175,7 @@ pub fn feasibility(context: *stages.Context, memory: std.mem.Allocator, assemble
     if (!assembled.hold_ok) try Add.add(&why, memory, "trim de decolagem passa do curso de picar");
     const result = assembled.built.result;
     if (result.statics != null and !(result.tail_lift_low <= result.tail_lift_needed and result.tail_lift_needed <= result.tail_lift_high)) try Add.add(&why, memory, "EH estola no C_L,max");
-    if (!assembled.battery_fits) try Add.add(&why, memory, try std.fmt.allocPrint(memory, "precisa de {d:.2} kg de lastro de equilíbrio", .{assembled.ballast}));
+    // o lastro de equilíbrio não reprova: ele já soma no peso vazio (e a etapa Motores avisa dele)
     const margin_min = store.number(set_params, "sm_min", 5);
     if (assembled.payload_moved and assembled.margin_empty < margin_min) try Add.add(&why, memory, try std.fmt.allocPrint(memory, "sem a carga paga a margem estática cai para {d:.1} %", .{assembled.margin_empty}));
     const values = [_]struct { key: []const u8, value: f64 }{

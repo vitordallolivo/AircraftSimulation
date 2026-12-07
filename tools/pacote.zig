@@ -9,6 +9,11 @@
 //!     zig build pacote -- --sem-compilar        só monta, com o que já está compilado
 //!     zig build pacote -- --sem-python          sem os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL)
 //!
+//! O instalável leva o `manifesto.sha256` (o SHA-256 de cada arquivo, `launcher/updater.zig`) e sai também como
+//! `dist/AircraftSimulation-<alvo>.zip` com o `.zip.sha256` ao lado: é o que vai para os Releases do GitHub e o que a
+//! tela "Versões" baixa (o zip sai pelo comando `zip`). Numa tag (no GitHub Actions), a tela inicial é compilada com
+//! `-Dversao=<tag>`, para mostrar a versão publicada.
+//!
 //! Tudo o que o aerosim calcula roda no próprio programa. Só os métodos de fora do núcleo são bibliotecas em Python,
 //! chamadas pelo adaptador `aerosim/bridge.py`, e por isso vão junto, quando não é `--sem-python`:
 //!   - no instalável, na pasta `app/`: um Python portátil (`app/python`, python-build-standalone,
@@ -25,6 +30,7 @@
 //! roda este programa sem chave nenhuma: `.github/workflows/pacotes.yml` (instaláveis) e `site.yml` (site).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const updater = @import("updater");
 
 const Target = enum { linux, windows, web };
 
@@ -98,10 +104,16 @@ pub fn main(init: std.process.Init) !void {
                 // no Linux, o alvo nativo (com -Dtarget o Zig não procura as bibliotecas do sistema, como a do OpenGL),
                 // mas com a CPU de base, para o programa rodar em qualquer x86_64
                 const where = if (target == .linux) "-Dcpu=baseline" else "-Dtarget=x86_64-windows-gnu";
-                try zigBuild(&context, program.folder, &.{"--release=safe"}, &.{ where, "--prefix", try std.fmt.allocPrint(memory, "zig-out/{s}", .{@tagName(target)}) });
+                const prefix = try std.fmt.allocPrint(memory, "zig-out/{s}", .{@tagName(target)});
+                // numa tag do GitHub Actions, a tela inicial leva o nome da versão publicada (sem tag, o git describe)
+                const tag = if (std.mem.eql(u8, context.environ.get("GITHUB_REF_TYPE") orelse "", "tag")) context.environ.get("GITHUB_REF_NAME") else null;
+                const version: []const u8 = if (tag != null and std.mem.eql(u8, program.folder, "launcher")) try std.fmt.allocPrint(memory, "-Dversao={s}", .{tag.?}) else "";
+                const extra: []const []const u8 = if (version.len > 0) &.{ where, "--prefix", prefix, version } else &.{ where, "--prefix", prefix };
+                try zigBuild(&context, program.folder, &.{"--release=safe"}, extra);
             };
             const folder = try assembleInstallable(&context, target);
             if (with_python) try installablePython(&context, target, folder);
+            try releaseFiles(&context, target, folder);
             if (target == .linux) try appImage(&context, folder) else try installer(&context, folder);
         },
     }
@@ -355,6 +367,30 @@ fn installablePython(context: *Context, target: Target, folder: []const u8) !voi
     std.debug.print("Python dos métodos de fora: {s}/python\n", .{app});
 }
 
+/// o que a tela "Versões" baixa: grava o `manifesto.sha256` na pasta e faz `dist/AircraftSimulation-<alvo>.zip` com o
+/// `.zip.sha256` ao lado (no formato do `sha256sum`). Sem o comando `zip`, fica só o manifesto
+fn releaseFiles(context: *Context, target: Target, folder: []const u8) !void {
+    const memory = context.memory;
+    {
+        var dir = try std.Io.Dir.cwd().openDir(context.io, folder, .{ .iterate = true });
+        defer dir.close(context.io);
+        try updater.writeManifest(memory, context.io, dir);
+    }
+    std.debug.print("manifesto: {s}/{s}\n", .{ folder, updater.manifest_name });
+    if (which(context, "zip") == null) {
+        std.debug.print("sem o comando zip: o .zip para os Releases ficou de fora\n", .{});
+        return;
+    }
+    const name = try std.fmt.allocPrint(memory, "AircraftSimulation-{s}.zip", .{@tagName(target)});
+    const zip_path = try std.fmt.allocPrint(memory, "dist/{s}", .{name});
+    std.Io.Dir.cwd().deleteFile(context.io, zip_path) catch {};
+    try shell(context, folder, &.{ "zip", "-qr", try std.fmt.allocPrint(memory, "../{s}", .{name}), "." }, null);
+    const digest = try updater.fileChecksum(context.io, std.Io.Dir.cwd(), zip_path);
+    const line = try std.fmt.allocPrint(memory, "{x}  {s}\n", .{ &digest, name });
+    try std.Io.Dir.cwd().writeFile(context.io, .{ .sub_path = try std.fmt.allocPrint(memory, "{s}.sha256", .{zip_path}), .data = line });
+    std.debug.print("para os Releases: {s} e {s}.sha256\n", .{ zip_path, zip_path });
+}
+
 /// o AppImage: a pasta vai em usr/lib/aircraftsimulation e o AppRun abre a tela inicial
 fn appImage(context: *Context, folder: []const u8) !void {
     const memory = context.memory;
@@ -365,7 +401,7 @@ fn appImage(context: *Context, folder: []const u8) !void {
     try std.Io.Dir.cwd().setFilePermissions(context.io, app_dir ++ "/AppRun", .executable_file, .{});
     try std.Io.Dir.cwd().writeFile(context.io, .{ .sub_path = app_dir ++ "/aircraftsimulation.desktop", .data = "[Desktop Entry]\nType=Application\nName=AircraftSimulation\n" ++
         "Comment=Dimensionar uma aeronave e voar o resultado\nExec=aircraftsimulation\nIcon=aircraftsimulation\nCategories=Science;Education;\nTerminal=false\n" });
-    try copy(context, "aerosim/gui/ui/albatroz.png", app_dir ++ "/aircraftsimulation.png");
+    try copy(context, "aerosim/gui/ui/logos/aerosim_escuro.png", app_dir ++ "/aircraftsimulation.png");
     // os executáveis copiados (os programas e o Python portátil) mantêm o modo de origem pelo copyFile
     const tool = context.environ.get("APPIMAGETOOL") orelse which(context, "appimagetool") orelse {
         std.debug.print("sem o appimagetool: ficou só a pasta {s}\n", .{app_dir});
@@ -383,8 +419,8 @@ const nsis_script =
     \\Unicode true
     \\Name "AircraftSimulation"
     \\OutFile "{s}"
-    \\InstallDir "$PROGRAMFILES64\AircraftSimulation"
-    \\RequestExecutionLevel admin
+    \\InstallDir "$LOCALAPPDATA\Programs\AircraftSimulation"
+    \\RequestExecutionLevel user
     \\SetCompressor /SOLID lzma
     \\Page directory
     \\Page instfiles
@@ -392,14 +428,14 @@ const nsis_script =
     \\UninstPage instfiles
     \\
     \\Section "AircraftSimulation"
-    \\  SetShellVarContext all
+    \\  SetShellVarContext current
     \\  SetOutPath "$INSTDIR"
     \\  File /r "{s}/*"
     \\  WriteUninstaller "$INSTDIR\desinstalar.exe"
     \\  ; aparece em "Adicionar ou remover programas"
-    \\  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayName" "AircraftSimulation"
-    \\  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "UninstallString" "$INSTDIR\desinstalar.exe"
-    \\  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayIcon" "$INSTDIR\aircraftsimulation.exe"
+    \\  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayName" "AircraftSimulation"
+    \\  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "UninstallString" "$INSTDIR\desinstalar.exe"
+    \\  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation" "DisplayIcon" "$INSTDIR\aircraftsimulation.exe"
     \\  CreateDirectory "$SMPROGRAMS\AircraftSimulation"
     \\  CreateShortcut "$SMPROGRAMS\AircraftSimulation\AircraftSimulation.lnk" "$INSTDIR\aircraftsimulation.exe" "" "" 0 SW_SHOWNORMAL "" "Dimensionar uma aeronave e voar o resultado"
     \\  CreateShortcut "$SMPROGRAMS\AircraftSimulation\Desinstalar.lnk" "$INSTDIR\desinstalar.exe"
@@ -407,16 +443,17 @@ const nsis_script =
     \\SectionEnd
     \\
     \\Section "Uninstall"
-    \\  SetShellVarContext all
-    \\  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation"
+    \\  SetShellVarContext current
+    \\  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AircraftSimulation"
     \\  RMDir /r "$SMPROGRAMS\AircraftSimulation"
     \\  Delete "$DESKTOP\AircraftSimulation.lnk"
     \\  RMDir /r "$INSTDIR"
+    \\  RMDir /r "$LOCALAPPDATA\AircraftSimulation"
     \\SectionEnd
     \\
 ;
 
-/// o instalador .exe (NSIS), em Arquivos de Programas, com atalhos e desinstalador (sem assinatura: o Windows avisa
+/// o instalador .exe (NSIS), na pasta do usuário (sem pedir administrador), com atalhos e desinstalador (sem assinatura: o Windows avisa
 /// na primeira vez); sem o makensis, fica só a pasta
 fn installer(context: *Context, folder: []const u8) !void {
     const memory = context.memory;

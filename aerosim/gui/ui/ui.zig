@@ -19,9 +19,21 @@ pub const system = @import("system.zig");
 pub const tex = @import("tex.zig");
 pub const undo = @import("undo.zig");
 pub const toast = @import("toast.zig");
+/// a regra dos popups: título, gravidade, linhas (texto ou antes → depois), botões e uma fila de um por vez
+pub const popup = @import("popup.zig");
+pub const phone = @import("phone.zig");
+pub const pointer = @import("pointer.zig");
+/// o editor de blocos (qualquer biblioteca do `core.blocks`), quase em tela cheia; precisa do núcleo no módulo
+pub const blocks_editor = @import("blocks_editor.zig");
+/// o raygui do mesmo build (para os programas que só importam a interface comum)
+pub const raygui = @import("raygui");
 
 test {
     _ = numbers;
     _ = tex;
     _ = undo;
+    _ = popup;
+    _ = export_file;
+    _ = phone;
+    _ = pointer;
 }

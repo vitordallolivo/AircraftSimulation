@@ -20,6 +20,8 @@ pub const constraints = @import("sizing/constraints.zig");
 /// o dimensionamento inicial (mini-MDO): avaliar um vetor de projeto e otimizar
 pub const sizing = @import("sizing/sizing.zig");
 pub const modifiers = @import("modifiers/mod.zig");
+/// a sala: compartilhar elementos (variantes, regras...) entre programas na rede local
+pub const room = @import("room/mod.zig");
 pub const collision = @import("collision/collision.zig");
 pub const geometry = @import("geometry/geometry.zig");
 pub const llt = @import("loads/llt.zig");
@@ -43,8 +45,20 @@ pub const quadrature = @import("math/quadrature.zig");
 pub const interpolation = @import("math/interpolation.zig");
 /// leitura de planilhas .xlsx (zip + XML), sem dependência de fora
 pub const xlsx = @import("util/xlsx.zig");
+/// gravação de planilhas .xlsx com cores, mesclas e gráficos
+pub const xlsx_writer = @import("util/xlsx_writer.zig");
+/// o zip (ler e gravar), a caixa do .xlsx e do .aero
+pub const zip = @import("util/zip.zig");
+/// a ponte entre a árvore JSON e o texto ZON (os textos dentro do .aero)
+pub const zon_json = @import("util/zon_json.zig");
 /// a polar de avião exportada pelo XFLR5
 pub const xflr5 = @import("util/xflr5.zig");
+/// qualquer número dentro de um struct pelo caminho (`plane.surfaces.wing.span`), achado na compilação
+pub const paths = @import("util/paths.zig");
+/// diagrama de blocos ligados (qualquer biblioteca de blocos): ligar, ordem de cálculo, fórmula, gravar e abrir
+pub const blocks = @import("util/blocks.zig");
+/// como uma fórmula escrita é lida (as partes para pintar e a árvore da conta), sem calcular
+pub const formula_reading = @import("util/formula_reading.zig");
 pub const autotune = @import("control/autotune.zig");
 pub const linear = @import("sim/linear.zig");
 pub const static_stability = @import("sim/static.zig");
@@ -67,4 +81,9 @@ pub const optim = struct {
     pub const de = @import("optim/de.zig");
     pub const ga = @import("optim/ga.zig");
     pub const cmaes = @import("optim/cmaes.zig");
+    pub const maximize = @import("optim/maximize.zig");
+    pub const expr = @import("optim/expr.zig");
+    pub const types = @import("optim/types.zig");
+    pub const localfit = @import("optim/localfit.zig");
+    pub const sensmethods = @import("optim/sensmethods.zig");
 };

@@ -9,6 +9,8 @@ pub const methods = @import("methods.zig");
 pub const interface = @import("interface.zig");
 pub const abi = @import("abi.zig");
 pub const opt = @import("opt.zig");
+/// a sala: compartilhar elementos entre programas na rede local (pacote, mudanças, borda, transportes, sessão)
+pub const room = @import("room/mod.zig");
 
 /// vetores, matrizes, polinômios e funções rápidas (LUT)
 pub const math = struct {
@@ -125,5 +127,6 @@ pub const geometry = struct {
 pub const util = struct {
     pub const fuzz = @import("util/fuzz.zig");
     pub const xlsx = @import("util/xlsx.zig");
+    pub const zip = @import("util/zip.zig");
     pub const xflr5 = @import("util/xflr5.zig");
 };

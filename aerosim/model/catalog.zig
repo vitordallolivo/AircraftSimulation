@@ -130,11 +130,65 @@ fn genericPropeller(comptime name: []const u8, comptime diameter_in: f64, compti
     };
 }
 
+/// a hélice de um ensaio de tração estática: a forma da curva é a genérica (APC 15x8E escalada pelo passo) e as
+/// colunas C_T e C_P são multiplicadas para passar pelo ponto medido em J = 0. C_T sai da tração, C_P do torque que o
+/// motor dá na corrente medida (Q = I/K_v − atritos, o mesmo modelo de `core/src/sizing/motorprop.zig`), com ar de
+/// 1,225 kg/m³ (o relatório não dá o ar do ensaio)
+fn testedTables(comptime diameter_in: f64, comptime pitch_in: f64, comptime motor: Motor, comptime thrust_kgf: f64, comptime current: f64, comptime rpm: f64) [3][generic_points]f64 {
+    @setEvalBranchQuota(100_000);
+    var tables = genericTables(diameter_in, pitch_in);
+    const air_density = 1.225;
+    const diameter = diameter_in * 0.0254;
+    const revolutions = rpm / 60.0;
+    const omega = 2.0 * std.math.pi * revolutions;
+    const kv_rad = motor.Kv * 2.0 * std.math.pi / 60.0;
+    const torque = current / kv_rad - motor.tauc - motor.B * omega;
+    const dynamic = air_density * revolutions * revolutions;
+    const thrust_coefficient = thrust_kgf * 9.80665 / (dynamic * std.math.pow(f64, diameter, 4));
+    const power_coefficient = 2.0 * std.math.pi * torque / (dynamic * std.math.pow(f64, diameter, 5));
+    const thrust_scale = thrust_coefficient / tables[1][0];
+    const power_scale = power_coefficient / tables[2][0];
+    for (0..generic_points) |i| {
+        tables[1][i] *= thrust_scale;
+        tables[2][i] *= power_scale;
+    }
+    return tables;
+}
+
+/// hélice de ensaio (a curva genérica que passa pelo ponto estático medido); `blades` só muda massa e inércia
+fn testedPropeller(comptime name: []const u8, comptime diameter_in: f64, comptime pitch_in: f64, comptime blades: f64, comptime tables: *const [3][generic_points]f64, comptime source: []const u8) Propeller {
+    var propeller = genericPropeller(name, diameter_in, pitch_in, tables);
+    propeller.Ip *= blades / 2.0;
+    propeller.mass *= blades / 2.0;
+    propeller.source = source;
+    return propeller;
+}
+
+const albatroz_test = "ensaio de tração estática da equipe Albatroz, Micro 2026 (C_T e C_P em J = 0; o resto da curva é genérico)";
+
+/// Scorpion A-4020-500Kv: K_v e corrente máxima do relatório de Desempenho da equipe Albatroz (Micro 2026); a
+/// resistência é a do SII-4020-540Kv do site da Scorpion (0,020 Ω) escalada por (540/500)², e a massa é a da carcaça
+/// 4020 da Scorpion (~0,30 kg): estimativas até alguém medir
+const scorpion_4020_500: Motor = .{ .name = "Scorpion A-4020-500Kv", .Kv = 500.0, .Rm = 0.0233, .B = 2.0e-5, .tauc = 0.02, .Imax = 75.0, .Jm = 6e-5, .mass = 0.30, .source = "relatório Albatroz Micro 2026 (K_v, I_max); R_m e massa estimados da linha 4020 da Scorpion" };
+/// Scorpion SII-4020-630Kv: K_v do relatório Albatroz; R_m do SII-4020-540Kv (0,020 Ω) escalada por (540/630)²
+const scorpion_4020_630: Motor = .{ .name = "Scorpion SII-4020-630Kv", .Kv = 630.0, .Rm = 0.0147, .B = 2.0e-5, .tauc = 0.018, .Imax = 70.0, .Jm = 6e-5, .mass = 0.30, .source = "relatório Albatroz Micro 2026 (K_v); R_m e massa estimados da linha 4020 da Scorpion" };
+/// Scorpion A-4220-540Kv: K_v do relatório Albatroz; R_m e massa tomados do SII-4020-540Kv (estimativa)
+const scorpion_4220_540: Motor = .{ .name = "Scorpion A-4220-540Kv", .Kv = 540.0, .Rm = 0.020, .B = 2.0e-5, .tauc = 0.02, .Imax = 70.0, .Jm = 7e-5, .mass = 0.32, .source = "relatório Albatroz Micro 2026 (K_v); R_m e massa estimados da linha 40 da Scorpion" };
+
+const tested_19x10 = testedTables(19, 10, scorpion_4020_500, 6.75, 70.4, 7877);
+const tested_17x9x3 = testedTables(17, 9, scorpion_4020_500, 6.71, 70.6, 4937);
+const tested_16x10x3 = testedTables(16, 10, scorpion_4020_500, 6.25, 70.5, 5248);
+const tested_16x4 = testedTables(16, 4, scorpion_4020_630, 5.55, 63.8, 7910);
+const tested_15x10 = testedTables(15, 10, scorpion_4220_540, 4.93, 61.6, 8350);
+
 /// os motores que vêm com o programa
 pub const motors = [_]Motor{
     .{ .name = "Scorpion A-5025-310Kv", .Kv = 310.0, .Rm = 0.0174 + 0.003, .B = 32.4e-6, .tauc = 0.0155, .Imax = 80.0, .Jm = 1.0e-4, .mass = 0.53, .source = "dados do código original" },
     .{ .name = "Genérico 500Kv", .Kv = 500.0, .Rm = 0.045, .B = 2.0e-5, .tauc = 0.01, .Imax = 50.0, .Jm = 6e-5, .mass = 0.30, .source = "genérico (estimado)" },
     .{ .name = "Genérico 900Kv", .Kv = 900.0, .Rm = 0.08, .B = 1.0e-5, .tauc = 0.006, .Imax = 30.0, .Jm = 3e-5, .mass = 0.15, .source = "genérico (estimado)" },
+    scorpion_4020_500,
+    scorpion_4020_630,
+    scorpion_4220_540,
 };
 
 /// as hélices que vêm com o programa
@@ -143,6 +197,11 @@ pub const propellers = [_]Propeller{
     genericPropeller("Genérica 13x6.5", 13, 6.5, &generic_13x6_5),
     genericPropeller("Genérica 11x7", 11, 7, &generic_11x7),
     genericPropeller("Genérica 16x10", 16, 10, &generic_16x10),
+    testedPropeller("APC 19x10E (ensaio)", 19, 10, 2, &tested_19x10, albatroz_test),
+    testedPropeller("17x9 tripá (ensaio)", 17, 9, 3, &tested_17x9x3, albatroz_test),
+    testedPropeller("16x10 tripá (ensaio)", 16, 10, 3, &tested_16x10x3, albatroz_test),
+    testedPropeller("APC 16x4E (ensaio)", 16, 4, 2, &tested_16x4, albatroz_test),
+    testedPropeller("APC 15x10E (ensaio)", 15, 10, 2, &tested_15x10, albatroz_test),
 };
 
 /// as baterias que vêm com o programa
@@ -150,6 +209,7 @@ pub const batteries = [_]Battery{
     .{ .name = "LiPo 6S 5000", .cells = 6, .V_cell = 3.7, .Rint = 0.035, .capacity_mAh = 5000, .mass = 0.80, .source = "dados do código original" },
     .{ .name = "LiPo 4S 4000", .cells = 4, .V_cell = 3.7, .Rint = 0.030, .capacity_mAh = 4000, .mass = 0.45, .source = "genérica" },
     .{ .name = "LiPo 3S 2200", .cells = 3, .V_cell = 3.7, .Rint = 0.025, .capacity_mAh = 2200, .mass = 0.19, .source = "genérica" },
+    .{ .name = "Tattu R-Line 5S 1550", .cells = 5, .V_cell = 3.7, .Rint = 0.020, .capacity_mAh = 1550, .mass = 0.214, .source = "massa do relatório Elétrico Albatroz Micro 2026; resistência estimada" },
 };
 
 /// o item com este nome numa das listas
@@ -162,7 +222,7 @@ pub fn find(comptime Item: type, items: []const Item, name: []const u8) ?*const 
 /// os motores e as hélices que o usuário pôs na biblioteca do programa (lidos dos arquivos dela). A lista inteira é
 /// trocada de uma vez quando a biblioteca muda; uma lista velha nunca é liberada, porque uma análise rodando numa
 /// thread pode estar lendo ela
-pub const UserItems = struct { motors: []const Motor = &.{}, propellers: []const Propeller = &.{} };
+pub const UserItems = struct { motors: []const Motor = &.{}, propellers: []const Propeller = &.{}, batteries: []const Battery = &.{} };
 
 const no_user_items: UserItems = .{};
 var user_items: std.atomic.Value(*const UserItems) = .init(&no_user_items);
@@ -189,6 +249,21 @@ pub fn findPropeller(name: []const u8) ?Propeller {
     if (find(Propeller, &propellers, name)) |propeller| return propeller.*;
     if (find(Propeller, userItems().propellers, name)) |propeller| return propeller.*;
     return null;
+}
+
+/// a bateria com este nome: a que vem com o programa, senão a da biblioteca
+pub fn findBattery(name: []const u8) ?Battery {
+    if (find(Battery, &batteries, name)) |battery| return battery.*;
+    if (find(Battery, userItems().batteries, name)) |battery| return battery.*;
+    return null;
+}
+
+/// os nomes das baterias: as que vêm com o programa e as da biblioteca
+pub fn batteryNames(memory: std.mem.Allocator) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (batteries) |battery| try out.append(memory, battery.name);
+    for (userItems().batteries) |battery| try out.append(memory, battery.name);
+    return out.items;
 }
 
 /// os nomes dos motores: os que vêm com o programa e os da biblioteca
@@ -261,6 +336,38 @@ pub fn parseMotor(memory: std.mem.Allocator, text: []const u8, fallback_name: []
 /// escreve um motor no formato da biblioteca (o que `parseMotor` lê)
 pub fn writeMotor(out: *std.Io.Writer, motor: Motor) !void {
     try out.print("# motor da biblioteca do AeroSim\nnome: {s}\nKv: {d}\nRm: {d}\nImax: {d}\nmassa: {d}\nB: {d}\ntauc: {d}\nJm: {d}\nfonte: {s}\n", .{ motor.name, motor.Kv, motor.Rm, motor.Imax, motor.mass, motor.B, motor.tauc, motor.Jm, motor.source });
+}
+
+/// lê uma bateria no formato da biblioteca: linhas "chave: valor" com nome, células, capacidade (mAh) e massa (kg);
+/// a tensão por célula (V, 3,7 sem ela) e a resistência do pacote (Ω, 0,03 sem ela) são opcionais
+pub fn parseBattery(memory: std.mem.Allocator, text: []const u8, fallback_name: []const u8) !Battery {
+    var battery: Battery = .{ .name = "", .cells = 0, .V_cell = 3.7, .Rint = 0.03, .capacity_mAh = 0, .mass = 0, .source = "biblioteca do usuário" };
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |line| {
+        const pair = keyValue(line) orelse continue;
+        if (sameKey(pair[0], &.{"nome"})) {
+            battery.name = try memory.dupe(u8, pair[1]);
+            continue;
+        }
+        if (sameKey(pair[0], &.{"fonte"})) {
+            battery.source = try memory.dupe(u8, pair[1]);
+            continue;
+        }
+        const value = number(pair[1]) orelse continue;
+        if (sameKey(pair[0], &.{ "células", "celulas", "cells" })) battery.cells = value;
+        if (sameKey(pair[0], &.{ "tensão por célula", "tensao por celula", "V_cell" })) battery.V_cell = value;
+        if (sameKey(pair[0], &.{ "resistência", "resistencia", "Rint" })) battery.Rint = value;
+        if (sameKey(pair[0], &.{ "capacidade", "capacity_mAh" })) battery.capacity_mAh = value;
+        if (sameKey(pair[0], &.{ "massa", "mass" })) battery.mass = value;
+    }
+    if (battery.name.len == 0) battery.name = try memory.dupe(u8, fallback_name);
+    if (battery.cells <= 0 or battery.capacity_mAh <= 0 or battery.mass <= 0 or battery.V_cell <= 0) return error.IncompleteBattery;
+    return battery;
+}
+
+/// escreve uma bateria no formato da biblioteca (o que `parseBattery` lê)
+pub fn writeBattery(out: *std.Io.Writer, battery: Battery) !void {
+    try out.print("# bateria da biblioteca do AeroSim\nnome: {s}\ncélulas: {d}\ntensão por célula: {d}\nresistência: {d}\ncapacidade: {d}\nmassa: {d}\nfonte: {s}\n", .{ battery.name, battery.cells, battery.V_cell, battery.Rint, battery.capacity_mAh, battery.mass, battery.source });
 }
 
 /// o diâmetro e o passo (polegadas) de um nome como "APC 12x6E" ou "apc_10x4.7"; nulo se não tem
@@ -346,6 +453,16 @@ test "catálogo: a hélice genérica tem a forma da APC" {
     try std.testing.expect(find(Battery, &batteries, "LiPo 4S 4000") != null);
 }
 
+test "catálogo: a hélice de ensaio dá a tração estática medida na rotação medida" {
+    const propeller = find(Propeller, &propellers, "APC 19x10E (ensaio)").?;
+    const revolutions = 7877.0 / 60.0;
+    const thrust = propeller.CT[0] * 1.225 * revolutions * revolutions * std.math.pow(f64, propeller.D, 4);
+    try std.testing.expectApproxEqRel(@as(f64, 6.75 * 9.80665), thrust, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.0), propeller.CT[propeller.CT.len - 1], 1e-12);
+    try std.testing.expect(find(Motor, &motors, "Scorpion A-4020-500Kv") != null);
+    try std.testing.expect(find(Battery, &batteries, "Tattu R-Line 5S 1550") != null);
+}
+
 test "biblioteca: lê um motor e uma hélice nos arquivos do usuário" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -374,4 +491,15 @@ test "biblioteca: lê um motor e uma hélice nos arquivos do usuário" {
     defer setUserItems(&no_user_items);
     try std.testing.expect(findPropeller("APC 12x6E") != null);
     try std.testing.expectEqual(propellers.len + 1, (try propellerNames(memory)).len);
+}
+
+test "bateria da biblioteca: grava e lê de volta" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var written: std.Io.Writer.Allocating = .init(arena.allocator());
+    try writeBattery(&written.writer, .{ .name = "LiPo 2S 1300", .cells = 2, .V_cell = 3.7, .Rint = 0.02, .capacity_mAh = 1300, .mass = 0.08 });
+    const battery = try parseBattery(arena.allocator(), written.written(), "x");
+    try std.testing.expectEqualStrings("LiPo 2S 1300", battery.name);
+    try std.testing.expect(battery.cells == 2 and battery.capacity_mAh == 1300 and battery.mass == 0.08 and battery.Rint == 0.02);
+    try std.testing.expectError(error.IncompleteBattery, parseBattery(arena.allocator(), "nome: sem massa\ncélulas: 3\ncapacidade: 2200", "x"));
 }

@@ -1,0 +1,939 @@
+# Problema de exemplo do aeroopt: SAE BRASIL AeroDesign 2026 Regular. Abra o avião de partida e depois este arquivo.
+# A Busca escolhe a categoria, motor, hélice, perfil e bateria; o Voa confere; o "Otimizar uma parte" acha a asa e a cauda de cada conjunto.
+
+formato = "aeroopt/1"
+name = "SAE BRASIL AeroDesign 2026 Regular"
+scoring = "sae_br_2026_regular"
+evaluator = "etapas"
+
+[[variables]]
+key = "wing.category"
+kind = "lista"
+lo = 0.0
+hi = 3.0
+options = ["monoplano", "biplano", "tandem", "asa voadora"]
+group = "asa"
+free = true
+
+[[variables]]
+key = "wing.span"
+kind = "contínua"
+lo = 2.5
+hi = 4.0
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.area"
+kind = "contínua"
+lo = 0.8
+hi = 1.6
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.taper"
+kind = "contínua"
+lo = 0.6
+hi = 1.0
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.rect_frac"
+kind = "contínua"
+lo = 0.3
+hi = 0.7
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.alpha_cruise"
+kind = "contínua"
+lo = 0.0
+hi = 5.0
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.airfoil"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["S1223HiRes", "MH 113  14.62%", "NACA 4412"]
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.airfoil_tip"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["S1223HiRes", "NACA 4412"]
+group = "asa"
+free = false
+
+[[variables]]
+key = "power.motor"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["Scorpion A-4020-500Kv", "Scorpion SII-4020-630Kv", "Scorpion A-4220-540Kv", "Genérico 500Kv", "Genérico 900Kv"]
+group = "propulsão"
+free = true
+
+[[variables]]
+key = "power.propeller"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["APC 19x10E (ensaio)", "17x9 tripá (ensaio)", "16x10 tripá (ensaio)", "APC 16x4E (ensaio)", "APC 15x10E (ensaio)", "Genérica 16x10", "APC 15x8E", "Genérica 13x6.5"]
+group = "propulsão"
+free = true
+
+[[variables]]
+key = "power.layout"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["tratora no nariz"]
+group = "propulsão"
+free = false
+
+[[variables]]
+key = "power.tilt"
+kind = "contínua"
+lo = 0.0
+hi = 6.0
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "power.motors"
+kind = "inteira"
+lo = 1.0
+hi = 8.0
+options = []
+group = "propulsão"
+free = false
+
+[[variables]]
+key = "req.V_cruise"
+kind = "contínua"
+lo = 10.0
+hi = 25.0
+options = []
+group = "requisitos"
+free = false
+
+[[variables]]
+key = "wing.twist"
+kind = "contínua"
+lo = -4.0
+hi = 0.0
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.dihedral"
+kind = "contínua"
+lo = -2.0
+hi = 8.0
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "wing.sweep"
+kind = "contínua"
+lo = 0.0
+hi = 15.0
+options = []
+group = "asa"
+free = false
+
+[[variables]]
+key = "tail.arm"
+kind = "contínua"
+lo = 0.6
+hi = 0.95
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "tail.VH"
+kind = "contínua"
+lo = 0.25
+hi = 0.5
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "tail.VV"
+kind = "contínua"
+lo = 0.02
+hi = 0.06
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "tail.airfoil"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["NACA 0012", "NACA 0010", "SD8020-010-88"]
+group = "empenagem"
+free = true
+
+[[variables]]
+key = "tail.vairfoil"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["NACA 0010"]
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "power.battery"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["Tattu R-Line 5S 1550", "LiPo 4S 4000", "LiPo 3S 2200"]
+group = "motores, carga e trem"
+free = true
+
+[[variables]]
+key = "power.gear"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["triciclo"]
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "power.lapes"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["sim"]
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "power.liquid"
+kind = "lista"
+lo = 0.0
+hi = 1.0
+options = ["sim"]
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "tail.sm_target"
+kind = "contínua"
+lo = 5.0
+hi = 20.0
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "power.x_tdp"
+kind = "contínua"
+lo = 0.02
+hi = 0.12
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "tail.AR_h"
+kind = "contínua"
+lo = 3.0
+hi = 6.0
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "power.x_cg"
+kind = "contínua"
+lo = 20.0
+hi = 35.0
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "power.trigger"
+kind = "contínua"
+lo = 0.05
+hi = 0.5
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "power.takeoff_deflection"
+kind = "contínua"
+lo = 5.0
+hi = 20.0
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "power.motor_z"
+kind = "contínua"
+lo = 0.0
+hi = 0.2
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "tail.boom_pitch"
+kind = "contínua"
+lo = 0.0
+hi = 15.0
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "rules.wing_z"
+kind = "contínua"
+lo = -0.2
+hi = 0.05
+options = []
+group = "regras e massas"
+free = false
+
+[[variables]]
+key = "tail.incidence_extra"
+kind = "contínua"
+lo = -3.0
+hi = 3.0
+options = []
+group = "empenagem"
+free = false
+
+[[constraints]]
+key = "V_S"
+op = "≤"
+value = 13.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "c_root"
+op = "≤"
+value = 0.5
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "s_to"
+op = "≤"
+value = 8.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "length"
+op = "≤"
+value = 1.6
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "P_motor"
+op = "≤"
+value = 700.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "n_surf"
+op = "≤"
+value = 3.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "ee"
+op = "≥"
+value = 1.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "m_liquid"
+op = "≥"
+value = 1.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "m_lapes"
+op = "≥"
+value = 1.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "RC"
+op = "≥"
+value = 1.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "n_turn"
+op = "≥"
+value = 2.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "grad"
+op = "≥"
+value = 5.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "ceiling"
+op = "≥"
+value = 1500.0
+active = false
+tol = 0.02
+
+[[constraints]]
+key = "s_land"
+op = "≤"
+value = 60.0
+active = false
+tol = 0.02
+
+[solver]
+method = "PSO (enxame de partículas)"
+particles = 24
+iterations = 40
+seed = 1
+penalty = 10.0
+
+[params]
+kind = "monoplano"
+m_max = 30.0
+tail_area_frac = 0.25
+fuselage_CDS = 0.012
+airfoil_dir = "data/airfoils"
+equipamentos = []
+fases = []
+"condições" = []
+voltas = []
+
+[params.geometria]
+ligada = true
+"rotação" = 12.0
+folga = 0.0
+"folga_hélice" = 0.02
+"uma_peça" = false
+
+[params.estabilidade]
+ligada = true
+"nível" = 2
+
+[params.etapas]
+"configurações" = "gerações"
+"superfícies" = "desligada"
+decolagem = "6gdl_simples"
+"população" = 16
+"gerações" = 20
+"avaliações" = 24
+processos = 0
+"iterações_massa" = 20
+"deflexão_decolagem" = 10.0
+"contínuas_por_dentro" = "não"
+"por_dentro_método" = "cma-es"
+"por_dentro_população" = 4
+"por_dentro_gerações" = 2
+"ga_seleção" = "torneio"
+ga_cruzamento = "sbx"
+"ga_mutação" = "polinomial"
+ga_diversidade = "reta"
+ga_tabu = "sim"
+"ga_elite_única" = "sim"
+ga_latino = "sim"
+ga_p_mut = 25.0
+ga_p_mut_fim = 5.0
+ga_borda = 10.0
+ga_elite = 2.0
+ga_torneio = 3.0
+ga_eta_sbx = 15.0
+"ga_eta_mutação" = 20.0
+ga_sigma = 0.1
+ga_ilhas = 1.0
+ga_ilhas_rede = "não"
+"ga_migração" = 5.0
+ga_imigrantes = 0.0
+"ga_recomeço" = 0.0
+voa = "conferir"
+"avaliações_voa" = 24
+acionamento = 0.0
+"restrições" = true
+
+[[params.partes]]
+fase = 0
+antes_do_voa = false
+"método" = "cma-es"
+"população" = 4
+"gerações" = 2
+semente = 1
+"pontuação" = "sae_br_2026_regular"
+penalidade = 10.0
+
+[[params.partes."variáveis"]]
+chave = "wing.span"
+"mínimo" = 2.5
+"máximo" = 4.0
+
+[[params.partes."variáveis"]]
+chave = "wing.area"
+"mínimo" = 0.8
+"máximo" = 1.6
+
+[[params.partes."variáveis"]]
+chave = "wing.taper"
+"mínimo" = 0.6
+"máximo" = 1.0
+
+[[params.partes."variáveis"]]
+chave = "wing.rect_frac"
+"mínimo" = 0.3
+"máximo" = 0.7
+
+[[params.partes."variáveis"]]
+chave = "wing.alpha_cruise"
+"mínimo" = 0.0
+"máximo" = 5.0
+
+[[params.partes."variáveis"]]
+chave = "tail.arm"
+"mínimo" = 0.6
+"máximo" = 0.95
+
+[[params.partes."variáveis"]]
+chave = "tail.VH"
+"mínimo" = 0.25
+"máximo" = 0.5
+
+[[params.partes."variáveis"]]
+chave = "power.x_tdp"
+"mínimo" = 0.02
+"máximo" = 0.12
+
+[[params.partes."variáveis"]]
+chave = "tail.AR_h"
+"mínimo" = 3.0
+"máximo" = 6.0
+
+[[params.partes."variáveis"]]
+chave = "power.x_cg"
+"mínimo" = 20.0
+"máximo" = 35.0
+
+[[params.partes."variáveis"]]
+chave = "power.trigger"
+"mínimo" = 0.05
+"máximo" = 0.5
+
+[[params.partes."variáveis"]]
+chave = "power.motor_z"
+"mínimo" = 0.0
+"máximo" = 0.2
+
+[[params.partes."variáveis"]]
+chave = "tail.boom_pitch"
+"mínimo" = 0.0
+"máximo" = 15.0
+
+[[params.partes."variáveis"]]
+chave = "rules.wing_z"
+"mínimo" = -0.2
+"máximo" = 0.05
+
+[[params.partes."variáveis"]]
+chave = "tail.incidence_extra"
+"mínimo" = -3.0
+"máximo" = 3.0
+
+[params.sensibilidade]
+ligada = true
+"método" = "local"
+passo = 0.1
+"tolerância" = 0.01
+"trajetórias" = 6
+"níveis" = 4
+semente = 1
+
+[params.fluxo]
+ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [5, 0, 0, 5], [0, 0, 6, 0], [6, 0, 7, 0], [7, 0, 8, 0], [9, 0, 8, 1], [10, 0, 8, 2], [11, 0, 8, 3], [12, 0, 8, 4], [13, 0, 8, 5], [14, 0, 8, 6], [15, 0, 8, 7], [16, 0, 8, 8], [17, 0, 8, 9], [18, 0, 8, 10], [19, 0, 8, 11], [20, 0, 8, 12], [21, 0, 8, 13], [22, 0, 8, 14], [23, 0, 8, 15], [8, 0, 24, 0], [24, 0, 25, 0], [25, 0, 26, 0], [26, 0, 27, 0], [27, 0, 28, 0], [28, 0, 29, 0]]
+
+[[params.fluxo.blocos]]
+tipo = "busca"
+x = 240
+y = 0
+fase = 0
+
+[params.fluxo.blocos.parametros]
+metodo = "algoritmo genético"
+populacao = "16"
+geracoes = "20"
+semente = "1"
+processos = "0"
+ga_selecao = "torneio (o melhor de k sorteados)"
+ga_cruzamento = "SBX (filho perto de um dos pais)"
+ga_mutacao = "polinomial (passo de Deb)"
+ga_diversidade = "reta (da sorteada a 0 no fim)"
+ga_tabu = "sim"
+ga_elite_unica = "sim"
+ga_latino = "sim"
+ga_p_mut = "25"
+ga_p_mut_fim = "5"
+ga_borda = "10"
+ga_elite = "2"
+ga_torneio = "3"
+ga_eta_sbx = "15"
+ga_eta_mutacao = "20"
+ga_sigma = "0.1"
+ga_ilhas = "1"
+ga_ilhas_rede = "não"
+ga_migracao = "5"
+ga_imigrantes = "0"
+ga_recomeco = "0"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 0
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "wing.category"
+minimo = "0"
+maximo = "3"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 80
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.motor"
+minimo = "0"
+maximo = "1"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 160
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.propeller"
+minimo = "0"
+maximo = "1"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 240
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.airfoil"
+minimo = "0"
+maximo = "1"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 320
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.battery"
+minimo = "0"
+maximo = "1"
+
+[[params.fluxo.blocos]]
+tipo = "montar"
+x = 480
+y = 0
+fase = 0
+
+[params.fluxo.blocos.parametros]
+
+[[params.fluxo.blocos]]
+tipo = "voa"
+x = 720
+y = 0
+fase = 0
+
+[params.fluxo.blocos.parametros]
+
+[[params.fluxo.blocos]]
+tipo = "parte"
+x = 480
+y = 150
+fase = 0
+
+[params.fluxo.blocos.parametros]
+metodo = "CMA-ES"
+populacao = "4"
+geracoes = "2"
+pontuacao = "SAE Brasil 2026 Regular"
+arquivo = ""
+penalidade = "10"
+semente = "1"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 400
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "wing.span"
+minimo = "2.5"
+maximo = "4"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 480
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "wing.area"
+minimo = "0.8"
+maximo = "1.6"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 560
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "wing.taper"
+minimo = "0.6"
+maximo = "1"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 640
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "wing.rect_frac"
+minimo = "0.3"
+maximo = "0.7"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 720
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "wing.alpha_cruise"
+minimo = "0"
+maximo = "5"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 800
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.arm"
+minimo = "0.6"
+maximo = "0.95"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 880
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.VH"
+minimo = "0.25"
+maximo = "0.5"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 960
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.x_tdp"
+minimo = "0.02"
+maximo = "0.12"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1040
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.AR_h"
+minimo = "3"
+maximo = "6"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1120
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.x_cg"
+minimo = "20"
+maximo = "35"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1200
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.trigger"
+minimo = "0.05"
+maximo = "0.5"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1280
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.motor_z"
+minimo = "0"
+maximo = "0.2"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1360
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.boom_pitch"
+minimo = "0"
+maximo = "15"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1440
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "rules.wing_z"
+minimo = "-0.2"
+maximo = "0.05"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1520
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.incidence_extra"
+minimo = "-3"
+maximo = "3"
+
+[[params.fluxo.blocos]]
+tipo = "decolagem"
+x = 480
+y = 612
+fase = 0
+
+[params.fluxo.blocos.parametros]
+metodo = "6GDL simplificada"
+acionamento = "0"
+iteracoes = "20"
+deflexao = "10"
+
+[[params.fluxo.blocos]]
+tipo = "restricoes"
+x = 720
+y = 612
+fase = 0
+
+[params.fluxo.blocos.parametros]
+
+[[params.fluxo.blocos]]
+tipo = "nota"
+x = 480
+y = 762
+fase = 0
+
+[params.fluxo.blocos.parametros]
+pontuacao = "SAE Brasil 2026 Regular"
+arquivo = ""
+
+[[params.fluxo.blocos]]
+tipo = "penalidade"
+x = 720
+y = 762
+fase = 0
+
+[params.fluxo.blocos.parametros]
+por_motivo = "10"
+
+[[params.fluxo.blocos]]
+tipo = "objetivo"
+x = 480
+y = 912
+fase = 0
+
+[params.fluxo.blocos.parametros]
+
+[[params.fluxo.blocos]]
+tipo = "sensibilidade"
+x = 720
+y = 912
+fase = 0
+
+[params.fluxo.blocos.parametros]
+metodo = "modelo local"
+passo = "10"
+tolerancia = "1"
+trajetorias = "6"
+niveis = "4"
+semente = "1"

@@ -264,6 +264,7 @@ pub const requirement_fields = [_]Field{
     .{ .key = "V_turn", .label = "V da curva", .unit = "m/s", .help = "a velocidade da curva sustentada (restrição de fator de carga); 0 = a de cruzeiro", .default = .{ .number = 0.0 }, .minimum = 0, .maximum = 60 },
     .{ .key = "mu_brake", .label = "atrito na frenagem", .help = "pouso: rodas freando na pista", .default = .{ .number = 0.3 }, .minimum = 0.05, .maximum = 1.0 },
     .{ .key = "obstacle_h", .label = "altura do obstáculo", .unit = "m", .help = "a decolagem 6GDL só vale se passar desta altura no fim da corrida (z_warning); a Regular 2026 pede 0,90 m a 55 m, R[7.8.0.1]", .default = .{ .number = 1.0 }, .minimum = 0.0, .maximum = 5.0 },
+    .{ .key = "takeoff_run", .label = "pista da decolagem (alvo)", .unit = "m", .help = "a corrida em que o MTOW da decolagem 6GDL tem de caber, mais curta que a restrição de s_to (na Micro 2026, 1, 4 ou 8 m mudam o F_Dec); 0 = a da restrição", .default = .{ .number = 0 }, .minimum = 0.0, .maximum = 100.0 },
 };
 
 /// as regras de projeto (`DesignRules`)
@@ -297,6 +298,12 @@ pub const rule_fields = [_]Field{
     .{ .key = "ref_massa_voltas", .label = "refino: voltas da massa de projeto", .help = "voltas da média e, depois, da secante (método que segue a inclinação entre os dois últimos pontos)", .default = .{ .number = 10 }, .minimum = 1, .maximum = 100 },
     .{ .key = "da_down", .label = "aileron: curso para baixo", .unit = "°", .help = "aileron diferencial: desce menos do que sobe (menos guinada adversa)", .default = .{ .number = 12.0 }, .minimum = 2, .maximum = 40 },
 };
+
+/// o texto de um campo da seção, ou o padrão do campo quando a seção ainda não tem (a etapa nunca foi aberta)
+pub fn fieldText(section: *const ObjectMap, comptime fields: []const Field, key: []const u8) []const u8 {
+    inline for (fields) |field| if (field.default == .text and std.mem.eql(u8, field.key, key)) return store.text(section, key, field.default.text);
+    return store.text(section, key, "");
+}
 
 /// o valor do campo na seção (ou o padrão do campo)
 pub fn fieldNumber(section: *const ObjectMap, comptime fields: []const Field, key: []const u8) f64 {
