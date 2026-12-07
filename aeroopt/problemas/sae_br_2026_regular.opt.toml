@@ -1,5 +1,5 @@
 # Problema de exemplo do aeroopt: SAE BRASIL AeroDesign 2026 Regular. Abra o avião de partida e depois este arquivo.
-# A Busca escolhe motor, hélice, perfil e bateria; o Voa confere; o "Otimizar uma parte" acha a asa e a cauda de cada conjunto.
+# A Busca escolhe a categoria, motor, hélice, perfil e bateria; o Voa confere; o "Otimizar uma parte" acha a asa e a cauda de cada conjunto.
 
 formato = "aeroopt/1"
 name = "SAE BRASIL AeroDesign 2026 Regular"
@@ -10,10 +10,10 @@ evaluator = "etapas"
 key = "wing.category"
 kind = "lista"
 lo = 0.0
-hi = 1.0
-options = ["monoplano"]
+hi = 3.0
+options = ["monoplano", "biplano", "tandem", "asa voadora"]
 group = "asa"
-free = false
+free = true
 
 [[variables]]
 key = "wing.span"
@@ -294,6 +294,33 @@ options = []
 group = "motores, carga e trem"
 free = false
 
+[[variables]]
+key = "power.motor_z"
+kind = "contínua"
+lo = 0.0
+hi = 0.2
+options = []
+group = "motores, carga e trem"
+free = false
+
+[[variables]]
+key = "tail.boom_pitch"
+kind = "contínua"
+lo = 0.0
+hi = 15.0
+options = []
+group = "empenagem"
+free = false
+
+[[variables]]
+key = "rules.wing_z"
+kind = "contínua"
+lo = -0.2
+hi = 0.05
+options = []
+group = "regras e massas"
+free = false
+
 [[constraints]]
 key = "V_S"
 op = "≤"
@@ -525,6 +552,21 @@ chave = "power.trigger"
 "mínimo" = 0.05
 "máximo" = 0.5
 
+[[params.partes."variáveis"]]
+chave = "power.motor_z"
+"mínimo" = 0.0
+"máximo" = 0.2
+
+[[params.partes."variáveis"]]
+chave = "tail.boom_pitch"
+"mínimo" = 0.0
+"máximo" = 15.0
+
+[[params.partes."variáveis"]]
+chave = "rules.wing_z"
+"mínimo" = -0.2
+"máximo" = 0.05
+
 [params.sensibilidade]
 ligada = true
 "método" = "local"
@@ -535,7 +577,7 @@ passo = 0.1
 semente = 1
 
 [params.fluxo]
-ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [0, 0, 5, 0], [5, 0, 6, 0], [6, 0, 7, 0], [8, 0, 7, 1], [9, 0, 7, 2], [10, 0, 7, 3], [11, 0, 7, 4], [12, 0, 7, 5], [13, 0, 7, 6], [14, 0, 7, 7], [15, 0, 7, 8], [16, 0, 7, 9], [17, 0, 7, 10], [18, 0, 7, 11], [7, 0, 19, 0], [19, 0, 20, 0], [20, 0, 21, 0], [21, 0, 22, 0], [22, 0, 23, 0], [23, 0, 24, 0]]
+ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [5, 0, 0, 5], [0, 0, 6, 0], [6, 0, 7, 0], [7, 0, 8, 0], [9, 0, 8, 1], [10, 0, 8, 2], [11, 0, 8, 3], [12, 0, 8, 4], [13, 0, 8, 5], [14, 0, 8, 6], [15, 0, 8, 7], [16, 0, 8, 8], [17, 0, 8, 9], [18, 0, 8, 10], [19, 0, 8, 11], [20, 0, 8, 12], [21, 0, 8, 13], [22, 0, 8, 14], [8, 0, 23, 0], [23, 0, 24, 0], [24, 0, 25, 0], [25, 0, 26, 0], [26, 0, 27, 0], [27, 0, 28, 0]]
 
 [[params.fluxo.blocos]]
 tipo = "busca"
@@ -577,9 +619,9 @@ y = 0
 fase = 0
 
 [params.fluxo.blocos.parametros]
-entrada = "power.motor"
+entrada = "wing.category"
 minimo = "0"
-maximo = "1"
+maximo = "3"
 
 [[params.fluxo.blocos]]
 tipo = "variavel"
@@ -588,7 +630,7 @@ y = 80
 fase = 0
 
 [params.fluxo.blocos.parametros]
-entrada = "power.propeller"
+entrada = "power.motor"
 minimo = "0"
 maximo = "1"
 
@@ -599,7 +641,7 @@ y = 160
 fase = 0
 
 [params.fluxo.blocos.parametros]
-entrada = "tail.airfoil"
+entrada = "power.propeller"
 minimo = "0"
 maximo = "1"
 
@@ -607,6 +649,17 @@ maximo = "1"
 tipo = "variavel"
 x = 0
 y = 240
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.airfoil"
+minimo = "0"
+maximo = "1"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 320
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -648,7 +701,7 @@ semente = "1"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 320
+y = 400
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -659,7 +712,7 @@ maximo = "4"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 400
+y = 480
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -670,7 +723,7 @@ maximo = "1.6"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 480
+y = 560
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -681,7 +734,7 @@ maximo = "1"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 560
+y = 640
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -692,7 +745,7 @@ maximo = "0.7"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 640
+y = 720
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -703,7 +756,7 @@ maximo = "5"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 720
+y = 800
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -714,7 +767,7 @@ maximo = "0.95"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 800
+y = 880
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -725,7 +778,7 @@ maximo = "0.5"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 880
+y = 960
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -736,7 +789,7 @@ maximo = "0.12"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 960
+y = 1040
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -747,7 +800,7 @@ maximo = "6"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1040
+y = 1120
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -758,7 +811,7 @@ maximo = "35"
 [[params.fluxo.blocos]]
 tipo = "variavel"
 x = 0
-y = 1120
+y = 1200
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -767,9 +820,42 @@ minimo = "0.05"
 maximo = "0.5"
 
 [[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1280
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "power.motor_z"
+minimo = "0"
+maximo = "0.2"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1360
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "tail.boom_pitch"
+minimo = "0"
+maximo = "15"
+
+[[params.fluxo.blocos]]
+tipo = "variavel"
+x = 0
+y = 1440
+fase = 0
+
+[params.fluxo.blocos.parametros]
+entrada = "rules.wing_z"
+minimo = "-0.2"
+maximo = "0.05"
+
+[[params.fluxo.blocos]]
 tipo = "decolagem"
 x = 480
-y = 524
+y = 590
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -781,7 +867,7 @@ deflexao = "10"
 [[params.fluxo.blocos]]
 tipo = "restricoes"
 x = 720
-y = 524
+y = 590
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -789,7 +875,7 @@ fase = 0
 [[params.fluxo.blocos]]
 tipo = "nota"
 x = 480
-y = 674
+y = 740
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -799,7 +885,7 @@ arquivo = ""
 [[params.fluxo.blocos]]
 tipo = "penalidade"
 x = 720
-y = 674
+y = 740
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -808,7 +894,7 @@ por_motivo = "10"
 [[params.fluxo.blocos]]
 tipo = "objetivo"
 x = 480
-y = 824
+y = 890
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -816,7 +902,7 @@ fase = 0
 [[params.fluxo.blocos]]
 tipo = "sensibilidade"
 x = 720
-y = 824
+y = 890
 fase = 0
 
 [params.fluxo.blocos.parametros]

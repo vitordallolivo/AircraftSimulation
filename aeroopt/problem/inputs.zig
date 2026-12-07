@@ -113,6 +113,7 @@ pub const all = [_]Input{
     .{ .key = "power.tilt", .path = "power_draft.tilt", .label = "inclinação do motor", .unit = "°", .lower = 0.0, .upper = 12.0, .step = 0.5, .group = .power },
     .{ .key = "power.motors", .path = "power_draft.wing_motors", .label = "nº de motores (o arranjo manda: nariz/propulsora 1, asa aos pares)", .kind = .integer, .lower = 1.0, .upper = 8.0, .step = 2.0, .group = .power },
     .{ .key = "power.battery", .path = "power_draft.battery", .label = "bateria", .kind = .list, .group = .power, .source = .batteries },
+    .{ .key = "power.motor_z", .path = "power_draft.motor_z", .label = "altura do motor (pescoço)", .unit = "m", .lower = 0.0, .upper = 0.3, .step = 0.01, .group = .power },
     .{ .key = "power.motor_y", .path = "power_draft.motor_y", .label = "afastamento dos motores", .unit = "m", .lower = 0.0, .upper = 1.5, .step = 0.01, .group = .power },
     .{ .key = "power.nose_motors", .path = "power_draft.nose_motors", .label = "motores no nariz", .kind = .integer, .lower = 0.0, .upper = 1.0, .step = 1.0, .group = .power },
     .{ .key = "power.rear_motors", .path = "power_draft.rear_motors", .label = "motores atrás", .kind = .integer, .lower = 0.0, .upper = 1.0, .step = 1.0, .group = .power },

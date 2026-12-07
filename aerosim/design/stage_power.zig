@@ -34,6 +34,7 @@ const power_fields = [_]registry.Field{
     .{ .key = "propeller", .label = "hélice", .default = .{ .text = "APC 15x8E" } },
     .{ .key = "battery", .label = "bateria", .help = "uma por motor", .default = .{ .text = "LiPo 6S 5000" } },
     .{ .key = "tilt", .label = "inclinação do motor", .unit = "°", .help = "+ eixo apontando para cima: parte da tração sustenta na corrida", .default = .{ .number = 0 }, .minimum = -10, .maximum = 15 },
+    .{ .key = "motor_z", .label = "altura do motor (pescoço)", .unit = "m", .help = "motores no nariz e atrás: o eixo acima do eixo da fuselagem; o trem baixa junto (a hélice mantém a folga ao chão)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 0.5 },
     .{ .key = "motor_y", .label = "afastamento dos motores", .unit = "m", .help = "motores na asa: do centro ao eixo do primeiro par; 0 = o mínimo para a hélice livrar a fuselagem", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1.5 },
     .{ .key = "wing_motors", .label = "motores na asa", .help = "arranjo na asa e livre: aos pares, espalhados na envergadura. No arranjo na asa, no mínimo 2", .default = .{ .number = 2 }, .minimum = 0, .maximum = 8, .integer = true },
     .{ .key = "nose_motors", .label = "motores no nariz", .help = "arranjo livre: tratora no nariz (0 ou 1)", .default = .{ .number = 1 }, .minimum = 0, .maximum = 1, .integer = true },
@@ -260,7 +261,8 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     var length = x_nose + root_chord + 0.05;
     if (tandem) length = @max(length, (x_nose + result.x_cg) / 0.5);
     var units: std.ArrayList(model.Propulsion) = .empty;
-    if (counts[0] > 0) try units.append(memory, unitOf(params, "motor 1", x_nose, 0, 0, 1));
+    const neck = field(params, "motor_z"); // z cresce para baixo: o motor sobe `neck` acima do eixo
+    if (counts[0] > 0) try units.append(memory, unitOf(params, "motor 1", x_nose, 0, -neck, 1));
     if (counts[1] > 0) {
         const diameter = unitOf(params, "m", 0, 0, 0, 1).propeller.D;
         var offset = if (field(params, "motor_y") > 0) field(params, "motor_y") else @max(diameter / 2 + width / 2 + 0.05, 0.15);
@@ -279,7 +281,7 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     };
     if (counts[2] > 0) {
         const x_rear, const z_rear = if (second) |rear| .{ rear.x - rear.sections[0].chord - 0.06, rear.z } else .{ -root_chord - 0.06, 0.0 };
-        try units.append(memory, unitOf(params, if (units.items.len > 0) "motor atrás" else "motor 1", x_rear, 0, z_rear, if (counts[0] > 0) -1 else 1));
+        try units.append(memory, unitOf(params, if (units.items.len > 0) "motor atrás" else "motor 1", x_rear, 0, z_rear - (if (second == null) neck else 0), if (counts[0] > 0) -1 else 1));
     }
     plane.propulsion = units.items;
     var diameter: f64 = 0;
@@ -391,8 +393,10 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
 
     // o trem
     const clearance = rule(project, "prop_clearance");
-    var gear_z = if (counts[1] == 0) diameter / 2 + clearance else @max(diameter / 2 + clearance + wing_z, 0.12);
-    if (counts[1] > 0 and (counts[0] > 0 or counts[2] > 0)) gear_z = @max(gear_z, diameter / 2 + clearance);
+    var gear_z = if (counts[1] == 0) diameter / 2 + clearance - neck else @max(diameter / 2 + clearance + wing_z, 0.12);
+    if (counts[1] > 0 and (counts[0] > 0 or counts[2] > 0)) gear_z = @max(gear_z, diameter / 2 + clearance - neck);
+    // com pescoço, o trem baixa até a fuselagem quase encostar no chão (2 cm de folga)
+    if (neck > 0) gear_z = @max(gear_z, height / 2 + 0.02);
     const lift_gear = @max(field(params, "gear_h") - gear_z, 0);
     gear_z += lift_gear;
     const x_main_offset = if (field(params, "x_tdp") > 0) field(params, "x_tdp") else rule(project, "main_gear_aft");

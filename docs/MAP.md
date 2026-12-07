@@ -769,7 +769,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `aeroopt/problem/inputs.zig` — O catálogo das entradas do aeroopt: tudo o que se escolhe nas etapas do projeto (a chave do `.opt.json`, o
   tipos `Group:8`, `Source:37`, `Input:40`
-  fn `find:160`, `label:166`, `groupOf:171`
+  fn `find:161`, `label:167`, `groupOf:172`
 - `aeroopt/problem/problem.zig` — O problema do aeroopt como arquivo (`.opt.json`, formato "aeroopt/1"): o que pode variar no avião e entre que
   tipos `VariableKind:16`, `Comparison:41`, `Variable:66`, `Constraint:77`, `Problem:86`
   fn `parse:128`, `load:163`, `write:169`, `writeToml:176`
