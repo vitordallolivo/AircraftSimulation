@@ -1,5 +1,5 @@
 # Problema de exemplo do aeroopt: SAE BRASIL AeroDesign 2026 Micro. Abra o avião de partida e depois este arquivo.
-# A Busca escolhe motor, hélice, perfil e bateria; o "Otimizar uma parte" acha a asa e a cauda de cada conjunto.
+# A Busca escolhe motor, hélice, perfil e bateria; o Voa confere; o "Otimizar uma parte" acha a asa e a cauda de cada conjunto.
 
 formato = "aeroopt/1"
 name = "SAE BRASIL AeroDesign 2026 Micro"
@@ -423,7 +423,7 @@ ligada = true
 
 [params.etapas]
 "configurações" = "gerações"
-"superfícies" = "gerações"
+"superfícies" = "desligada"
 decolagem = "6gdl_simples"
 "população" = 16
 "gerações" = 20
@@ -455,13 +455,14 @@ ga_ilhas_rede = "não"
 "ga_migração" = 5.0
 ga_imigrantes = 0.0
 "ga_recomeço" = 0.0
-voa = "buscar"
+voa = "conferir"
 "avaliações_voa" = 24
 acionamento = 0.0
 "restrições" = true
 
 [[params.partes]]
 fase = 0
+antes_do_voa = false
 "método" = "cma-es"
 "população" = 4
 "gerações" = 2
@@ -534,7 +535,7 @@ passo = 0.1
 semente = 1
 
 [params.fluxo]
-ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [0, 0, 5, 0], [5, 0, 6, 0], [7, 0, 6, 1], [8, 0, 6, 2], [9, 0, 6, 3], [10, 0, 6, 4], [11, 0, 6, 5], [12, 0, 6, 6], [13, 0, 6, 7], [14, 0, 6, 8], [15, 0, 6, 9], [16, 0, 6, 10], [17, 0, 6, 11], [6, 0, 18, 0], [18, 0, 19, 0], [19, 0, 20, 0], [20, 0, 21, 0], [21, 0, 22, 0], [22, 0, 23, 0], [23, 0, 24, 0], [24, 0, 25, 0]]
+ligacoes = [[1, 0, 0, 1], [2, 0, 0, 2], [3, 0, 0, 3], [4, 0, 0, 4], [0, 0, 5, 0], [5, 0, 6, 0], [6, 0, 7, 0], [8, 0, 7, 1], [9, 0, 7, 2], [10, 0, 7, 3], [11, 0, 7, 4], [12, 0, 7, 5], [13, 0, 7, 6], [14, 0, 7, 7], [15, 0, 7, 8], [16, 0, 7, 9], [17, 0, 7, 10], [18, 0, 7, 11], [7, 0, 19, 0], [19, 0, 20, 0], [20, 0, 21, 0], [21, 0, 22, 0], [22, 0, 23, 0], [23, 0, 24, 0]]
 
 [[params.fluxo.blocos]]
 tipo = "busca"
@@ -622,9 +623,17 @@ fase = 0
 [params.fluxo.blocos.parametros]
 
 [[params.fluxo.blocos]]
-tipo = "parte"
+tipo = "voa"
 x = 720
 y = 0
+fase = 0
+
+[params.fluxo.blocos.parametros]
+
+[[params.fluxo.blocos]]
+tipo = "parte"
+x = 480
+y = 150
 fase = 0
 
 [params.fluxo.blocos.parametros]
@@ -756,26 +765,6 @@ fase = 0
 entrada = "power.trigger"
 minimo = "0.05"
 maximo = "0.5"
-
-[[params.fluxo.blocos]]
-tipo = "voa"
-x = 480
-y = 374
-fase = 0
-
-[params.fluxo.blocos.parametros]
-metodo = "gerações"
-avaliacoes = "24"
-
-[[params.fluxo.blocos]]
-tipo = "superficies"
-x = 720
-y = 374
-fase = 0
-
-[params.fluxo.blocos.parametros]
-metodo = "gerações"
-avaliacoes = "24"
 
 [[params.fluxo.blocos]]
 tipo = "decolagem"

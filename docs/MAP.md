@@ -733,8 +733,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/flow/**
 
 - `aeroopt/flow/flow_blocks.zig` — O fluxo da otimização em blocos: o mesmo editor da pontuação, com uma biblioteca que mostra o que a rodada faz,
-  tipos `Fault:548`
-  fn `fromProblem:382`, `check:725`, `toProblem:856`, `planeTags:1000`, `writeSummary:1044`
+  tipos `Fault:607`
+  fn `fromProblem:441`, `check:784`, `toProblem:910`, `planeTags:1056`, `writeSummary:1100`
 
 **aeroopt/gui/**
 
@@ -793,8 +793,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `RunFolder:48`
   fn `writeCsv:16`, `saveRunCsv:102`, `writeSensitivityCsv:112`, `saveSensitivityCsv:135`, `saveProject:165`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:40`, `GeneticSettings:62`, `Loop:72`, `Outcome:86`, `Condition:99`, `Part:163`, `Stage:175`, `Gene:192`, `Method:203`, `Run:219`, `Remote:1145`, `Graded:1377`, `Reasons:1704`
-  fn `prepare:340`, `additionsOf:704`, `usePhase:828`, `execute:849`, `phaseMeasures:915`, `encodeJob:1247`, `evaluateJob:1257`, `phaseOfJob:1269`, `quantitiesOf:1387`, `grade:1408`, `gradeWith:1413`, `evaluateFresh:1481`, `sameValues:1672`, `assignments:1681`, `assignmentsOf:1686`, `reasonName:1719`, `reasons:1750`
+  tipos `Phase:40`, `GeneticSettings:62`, `Loop:72`, `Outcome:86`, `Condition:99`, `Part:163`, `Stage:180`, `Gene:197`, `Method:208`, `Run:224`, `Remote:1155`, `Graded:1387`, `Reasons:1725`
+  fn `prepare:345`, `additionsOf:714`, `usePhase:838`, `execute:859`, `phaseMeasures:925`, `encodeJob:1257`, `evaluateJob:1267`, `phaseOfJob:1279`, `quantitiesOf:1397`, `grade:1418`, `gradeWith:1423`, `evaluateFresh:1491`, `sameValues:1693`, `assignments:1702`, `assignmentsOf:1707`, `reasonName:1740`, `reasons:1771`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

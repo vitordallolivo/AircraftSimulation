@@ -169,6 +169,11 @@ pub const Part = struct {
     upper: [max_genes]f64 = undefined,
     scoring: scoring_mod.Scoring = .{},
     penalty: f64 = 10,
+    goal: Goal = .score,
+    before_fly: bool = false, // roda antes da conferência do Voa (no fluxo, a parte vem antes do bloco Voa)
+
+    /// o que a parte procura: a maior nota dela ou um ponto que voa (a conferência do Voa)
+    pub const Goal = enum { score, fly };
 };
 
 /// uma etapa de busca dentro de cada candidato (Voa, Superfícies): o método e o orçamento
@@ -498,8 +503,13 @@ fn preparePart(run: *Run, memory: std.mem.Allocator, io: std.Io, item: Value, li
             .seed = @intCast(std.math.clamp(integer(item, "semente", 1), 0, std.math.maxInt(i32))),
         },
         .penalty = number(item, "penalidade", 10),
+        .before_fly = if (item.object.get("antes_do_voa")) |flag| flag == .bool and flag.bool else false,
     };
-    part.scoring = scoring_mod.loadWith(memory, io, textOf(item, "pontuação", "MTOW"), run.additions) catch |failure| switch (failure) {
+    // "voar": procura um ponto que passa na conferência do Voa e para no primeiro que acha
+    if (std.mem.eql(u8, textOf(item, "pontuação", "MTOW"), "voar")) {
+        part.goal = .fly;
+        part.settings.good_enough = 0;
+    } else part.scoring = scoring_mod.loadWith(memory, io, textOf(item, "pontuação", "MTOW"), run.additions) catch |failure| switch (failure) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.NoScoring,
     };
@@ -1479,11 +1489,16 @@ fn fromCache(run: *Run, i: usize, batch_first: usize) bool {
 
 /// avalia o candidato `i` do zero: as etapas, as partes e a nota (sem olhar os de antes)
 pub fn evaluateFresh(run: *Run, io: std.Io, i: usize) void {
-    // Voa: um ponto que voa nas contínuas da busca, partindo do proposto; se nenhum voa, o candidato morre aqui
-    if (run.fly) |fly| if (!flyStage(run, io, fly, i)) return;
-    // as partes otimizadas, na ordem do ramo: cada uma muda os genes dela e o candidato fica com o melhor
+    // as partes otimizadas, na ordem do ramo: cada uma muda os genes dela e o candidato fica com o melhor; as que
+    // vêm antes do Voa rodam antes da conferência
     for (run.parts[0..run.part_count]) |*part| {
-        if (part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
+        if (!part.before_fly or part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
+        optimizePart(run, io, part, &run.values[i]);
+    }
+    // Voa: confere se voa (os arquivos de antes ainda podem pedir que procure); se não voa, o candidato morre aqui
+    if (run.fly) |fly| if (!flyStage(run, io, fly, i)) return;
+    for (run.parts[0..run.part_count]) |*part| {
+        if (part.before_fly or part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
         optimizePart(run, io, part, &run.values[i]);
     }
     // Superfícies: o ponto de maior nota nas contínuas da busca, partindo do que voou
@@ -1529,6 +1544,12 @@ const PartObjective = struct {
         objective.place(point);
         var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer scratch.deinit();
+        if (objective.part.goal == .fly) {
+            var listed: [max_genes]evaluate.Assignment = undefined;
+            const run = objective.run;
+            const found = evaluate.flight(std.heap.page_allocator, objective.io, run.base, assignmentsOf(run, objective.values[0..run.gene_count], &listed), scratch.allocator(), run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+            return -found.violation;
+        }
         return gradeWith(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator(), &objective.part.scoring, objective.part.penalty).score;
     }
 };

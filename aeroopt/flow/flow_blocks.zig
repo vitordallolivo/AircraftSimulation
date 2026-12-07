@@ -30,21 +30,11 @@ fn labelsOf(comptime methods: []const summary.Method) []const []const u8 {
     }
 }
 
-/// o voa sem a opção "desligada" (desligar é tirar o bloco)
-const fly_choices = blk: {
-    var count = 0;
-    for (summary.fly_methods) |method| count += @intFromBool(!std.mem.eql(u8, method.key, "desligada"));
-    var kept: [count]summary.Method = undefined;
-    var k = 0;
-    for (summary.fly_methods) |method| if (!std.mem.eql(u8, method.key, "desligada")) {
-        kept[k] = method;
-        k += 1;
-    };
-    break :blk kept;
-};
-
 /// os métodos de "Otimizar uma parte" (os do núcleo que rodam dentro de cada candidato)
 const part_methods = [_]summary.Method{ .{ .key = "cma-es", .label = "CMA-ES" }, .{ .key = "de", .label = "evolução diferencial" } };
+
+/// as notas de um "Otimizar uma parte": fazer voar (a estabilidade e o controle do Voa) ou uma das pontuações
+const part_scorings = [_]summary.Method{.{ .key = "voar", .label = "fazer voar (estabilidade e controle)" }} ++ summary.scoring_choices;
 
 const kinds = [_]blocks.Kind{
     .{ .id = "variavel", .label = "Variável livre", .group = "Variáveis", .outputs = &.{"valor"}, .help = "Uma entrada do avião que a busca muda entre o mínimo e o máximo. Ligue na Busca. Numa lista (motor, perfil...) a busca escolhe entre as opções, e os limites não contam.", .params = &.{
@@ -97,19 +87,12 @@ const kinds = [_]blocks.Kind{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&part_methods), .default = part_methods[0].label },
         .{ .name = "populacao", .label = "aviões por geração", .default = "6" },
         .{ .name = "geracoes", .label = "gerações", .default = "3" },
-        .{ .name = "pontuacao", .label = "nota da parte", .kind = .choice, .choices = labelsOf(&summary.scoring_choices), .default = summary.scoring_choices[0].label },
+        .{ .name = "pontuacao", .label = "nota da parte", .kind = .choice, .choices = labelsOf(&part_scorings), .default = summary.scoring_choices[0].label },
         .{ .name = "arquivo", .label = "arquivo (só com \"outro arquivo\")", .kind = .text, .default = "" },
         .{ .name = "penalidade", .label = "penalidade por motivo", .default = "10" },
         .{ .name = "semente", .label = "semente", .default = "1" },
     } },
-    .{ .id = "voa", .label = "Voa (estabilidade e controle)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"voa"}, .help = "Antes da nota: o avião na massa de projeto trima, o profundor roda na pista, equilibra sem lastro e tem a margem estática (e a estabilidade dinâmica, se ligada na aba Restrições das Variáveis). Se não voa, procura nas variáveis contínuas da Busca um ponto que voa, com as avaliações deste bloco; se nenhum voa, o avião fica sem nota.", .params = &.{
-        .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&fly_choices), .default = fly_choices[0].label },
-        .{ .name = "avaliacoes", .label = "avaliações para achar um que voa", .default = "24" },
-    } },
-    .{ .id = "superficies", .label = "Superfícies", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "cauda" }, .provides = &.{"cauda dimensionada"}, .help = "Dentro de cada avião, procura nas variáveis contínuas da Busca o ponto de maior nota, partindo do que voou (uma busca local, com as avaliações deste bloco).", .params = &.{
-        .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.surface_methods), .default = summary.surface_methods[0].label },
-        .{ .name = "avaliacoes", .label = "avaliações", .default = "12" },
-    } },
+    .{ .id = "voa", .label = "Voa (estabilidade e controle)", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa" }, .provides = &.{"voa"}, .help = "Confere se o avião voa: na massa de projeto trima, o profundor roda na pista, equilibra sem lastro e tem a margem estática (e a estabilidade dinâmica, se ligada na aba Restrições das Variáveis). Não procura nada: quem não voa fica sem nota. Para procurar um ponto que voa, ponha antes um \"Otimizar uma parte\" com a nota \"fazer voar\"." },
     .{ .id = "decolagem", .label = "Decolagem", .group = "Avaliação", .inputs = &.{"avião"}, .outputs = &.{"avião"}, .requires = &.{ "avião montado", "asa", "controle", "motor" }, .provides = &.{"decolagem"}, .help = "O MTOW é a maior massa cuja corrida até passar a altura do obstáculo cabe na pista. Na 6GDL simplificada, o profundor é acionado sempre no mesmo ponto da pista (0 = a 10 % do x_warning) e a massa é achada por bisseção, uma simulação por massa. Na completa, cada massa procura o acionamento como a aba Missão (bem mais lenta). Com \"pista\", vale só a corrida calculada. Sem o bloco, também só a corrida.", .params = &.{
         .{ .name = "metodo", .label = "método", .kind = .choice, .choices = labelsOf(&summary.takeoff_methods), .default = summary.takeoff_methods[0].label },
         .{ .name = "acionamento", .label = "acionamento do profundor (m; 0 = 10 % do x_warning)", .default = "0" },
@@ -176,8 +159,39 @@ fn solverNumber(problem: *const Problem, key: []const u8, default: f64) f64 {
     };
 }
 
+/// quantas contínuas uma busca escondida de antes desenha num "Otimizar uma parte"
+const max_genes_drawn = 32;
+
+/// um "Otimizar uma parte" no lugar de uma busca escondida de antes (Voa que procurava, Superfícies): o método
+/// dela (CMA-ES, ou evolução diferencial) e as avaliações dela repartidas em gerações de 6 aviões
+fn hiddenPart(graph: *blocks.Graph, node: u32, method: []const u8, evaluations: f64, seed: f64, penalty: f64, scoring: []const u8) !void {
+    var buffer: [64]u8 = undefined;
+    try graph.setParam(node, "metodo", if (std.mem.eql(u8, method, "de")) part_methods[1].label else part_methods[0].label);
+    try graph.setParam(node, "populacao", "6");
+    try graph.setParam(node, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{@max(@floor((evaluations - 1) / 6), 1)}));
+    try graph.setParam(node, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{seed}));
+    try graph.setParam(node, "penalidade", try std.fmt.bufPrint(&buffer, "{d}", .{penalty}));
+    try setPartScoring(graph, node, scoring);
+}
+
+/// as variáveis de um "Otimizar uma parte" desenhado, embaixo das outras; devolve a linha seguinte
+fn hiddenVariables(graph: *blocks.Graph, part: u32, variables: []const PhaseVariable, first_row: f32) !f32 {
+    var buffer: [64]u8 = undefined;
+    var row = first_row;
+    for (variables) |variable| {
+        const node = try graph.add("variavel", 0, row);
+        try graph.setParam(node, "entrada", variable.key);
+        try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.lower}));
+        try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.upper}));
+        try graph.connect(node, 0, part, 255);
+        row += 80;
+    }
+    return row;
+}
+
 /// a nota de um bloco "Otimizar uma parte": uma das que vêm junto ou outro arquivo
 fn setPartScoring(graph: *blocks.Graph, node: u32, scoring: []const u8) !void {
+    if (std.mem.eql(u8, scoring, part_scorings[0].key)) return graph.setParam(node, "pontuacao", part_scorings[0].label);
     const bundled = for (summary.scoring_choices[0 .. summary.scoring_choices.len - 1]) |choice| {
         if (std.ascii.eqlIgnoreCase(choice.key, scoring)) break choice.label;
     } else null;
@@ -272,28 +286,10 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
             at_y.* = @max(at_y.*, node.y + 88 + 22 * @as(f32, @floatFromInt(variable_count + 2))); // a altura do bloco no editor e um respiro
         }
     };
-    // o "catálogo por fora" dos arquivos de antes: as contínuas da Busca num "Otimizar uma parte" com a mesma nota
-    if (inside) |part| {
-        previous = try Chain.next(graph, previous, "parte", &x, &y);
-        try graph.setParam(previous, "metodo", summary.methodLabel(&part_methods, part.method));
-        try graph.setParam(previous, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{part.population}));
-        try graph.setParam(previous, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{part.generations}));
-        try graph.setParam(previous, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{branch.seed}));
-        try graph.setParam(previous, "penalidade", try std.fmt.bufPrint(&buffer, "{d}", .{branch.penalty}));
-        try setPartScoring(graph, previous, branch.scoring);
-        for (part.variables) |variable| {
-            const node = try graph.add("variavel", 0, row);
-            try graph.setParam(node, "entrada", variable.key);
-            try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.lower}));
-            try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.upper}));
-            try graph.connect(node, 0, previous, 255);
-            row += 80;
-        }
-        PartRoom.below(graph, previous, part.variables.len, &x, &y);
-    }
-    // as partes otimizadas deste ramo (`params.partes` com a mesma `fase`), com as variáveis delas embaixo das da Busca
+    // as partes deste ramo que vêm antes do Voa (`params.partes` com a mesma `fase` e `antes_do_voa`)
     if (problem.param("partes")) |parts| if (parts == .array) for (parts.array.items) |item| {
         if (item != .object or summary.number(item.object, "fase", 0) != @as(f64, @floatFromInt(phase))) continue;
+        if (!summary.boolean(item.object, "antes_do_voa", false)) continue;
         previous = try Chain.next(graph, previous, "parte", &x, &y);
         try graph.setParam(previous, "metodo", summary.methodLabel(&part_methods, summary.text(item.object, "método", "cma-es")));
         try graph.setParam(previous, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "população", 6)}));
@@ -314,19 +310,82 @@ fn addBranch(graph: *blocks.Graph, problem: *const Problem, branch: BranchSettin
         };
         PartRoom.below(graph, previous, if (item.object.get("variáveis")) |listed| (if (listed == .array) listed.array.items.len else 0) else 0, &x, &y);
     };
+    // as contínuas da Busca (e as do catálogo por fora): o que as buscas escondidas de antes mexiam
+    var hidden: [max_genes_drawn]PhaseVariable = undefined;
+    var hidden_count: usize = 0;
+    for (variables) |variable| {
+        const input = inputs.find(variable.key) orelse continue;
+        if (input.kind == .list or hidden_count == hidden.len) continue;
+        hidden[hidden_count] = .{ .key = variable.key, .lower = variable.lower, .upper = variable.upper };
+        hidden_count += 1;
+    }
+    if (inside) |part| for (part.variables) |variable| if (hidden_count < hidden.len) {
+        hidden[hidden_count] = variable;
+        hidden_count += 1;
+    };
+    const fly = summary.text(branch_stages, "voa", "buscar");
+    if (!std.mem.eql(u8, fly, "desligada")) {
+        // o Voa que procurava (arquivos de antes): a busca vira um "Otimizar uma parte" com a nota "fazer voar"
+        if (!std.mem.eql(u8, fly, "conferir") and hidden_count > 0) {
+            previous = try Chain.next(graph, previous, "parte", &x, &y);
+            try hiddenPart(graph, previous, fly, summary.number(branch_stages, "avaliações_voa", summary.number(branch_stages, "avaliações", 24)), branch.seed, branch.penalty, part_scorings[0].key);
+            row = try hiddenVariables(graph, previous, hidden[0..hidden_count], row);
+            PartRoom.below(graph, previous, hidden_count, &x, &y);
+        }
+        previous = try Chain.next(graph, previous, "voa", &x, &y);
+    }
+    if (inside) |part| {
+        previous = try Chain.next(graph, previous, "parte", &x, &y);
+        try graph.setParam(previous, "metodo", summary.methodLabel(&part_methods, part.method));
+        try graph.setParam(previous, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{part.population}));
+        try graph.setParam(previous, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{part.generations}));
+        try graph.setParam(previous, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{branch.seed}));
+        try graph.setParam(previous, "penalidade", try std.fmt.bufPrint(&buffer, "{d}", .{branch.penalty}));
+        try setPartScoring(graph, previous, branch.scoring);
+        for (part.variables) |variable| {
+            const node = try graph.add("variavel", 0, row);
+            try graph.setParam(node, "entrada", variable.key);
+            try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.lower}));
+            try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{variable.upper}));
+            try graph.connect(node, 0, previous, 255);
+            row += 80;
+        }
+        PartRoom.below(graph, previous, part.variables.len, &x, &y);
+    }
+    // as partes deste ramo depois do Voa, com as variáveis delas embaixo das da Busca
+    if (problem.param("partes")) |parts| if (parts == .array) for (parts.array.items) |item| {
+        if (item != .object or summary.number(item.object, "fase", 0) != @as(f64, @floatFromInt(phase))) continue;
+        if (summary.boolean(item.object, "antes_do_voa", false)) continue;
+        previous = try Chain.next(graph, previous, "parte", &x, &y);
+        try graph.setParam(previous, "metodo", summary.methodLabel(&part_methods, summary.text(item.object, "método", "cma-es")));
+        try graph.setParam(previous, "populacao", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "população", 6)}));
+        try graph.setParam(previous, "geracoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "gerações", 3)}));
+        try graph.setParam(previous, "semente", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "semente", 1)}));
+        try graph.setParam(previous, "penalidade", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(item.object, "penalidade", 10)}));
+        try setPartScoring(graph, previous, summary.text(item.object, "pontuação", "MTOW"));
+        if (item.object.get("variáveis")) |listed| if (listed == .array) for (listed.array.items) |entry| {
+            if (entry != .object) continue;
+            const key = summary.text(entry.object, "chave", "");
+            const input = inputs.find(key) orelse continue;
+            const node = try graph.add("variavel", 0, row);
+            try graph.setParam(node, "entrada", key);
+            try graph.setParam(node, "minimo", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(entry.object, "mínimo", input.lower)}));
+            try graph.setParam(node, "maximo", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(entry.object, "máximo", input.upper)}));
+            try graph.connect(node, 0, previous, 255);
+            row += 80;
+        };
+        PartRoom.below(graph, previous, if (item.object.get("variáveis")) |listed| (if (listed == .array) listed.array.items.len else 0) else 0, &x, &y);
+    };
+    // as Superfícies de antes (uma busca da maior nota nas contínuas): viram um "Otimizar uma parte" com a nota do
+    // ramo; com o catálogo por fora, a parte dele já faz isso
+    const surfaces = summary.text(branch_stages, "superfícies", "coordenadas");
+    if (!std.mem.eql(u8, surfaces, "desligada") and inside == null and hidden_count > 0) {
+        previous = try Chain.next(graph, previous, "parte", &x, &y);
+        try hiddenPart(graph, previous, surfaces, summary.number(branch_stages, "avaliações", 12), branch.seed, branch.penalty, branch.scoring);
+        row = try hiddenVariables(graph, previous, hidden[0..hidden_count], row);
+        PartRoom.below(graph, previous, hidden_count, &x, &y);
+    }
     {
-        const fly = summary.text(branch_stages, "voa", "buscar");
-        if (!std.mem.eql(u8, fly, "desligada")) {
-            previous = try Chain.next(graph, previous, "voa", &x, &y);
-            try graph.setParam(previous, "metodo", summary.methodLabel(&fly_choices, fly));
-            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "avaliações_voa", summary.number(branch_stages, "avaliações", 24))}));
-        }
-        const surfaces = summary.text(branch_stages, "superfícies", "coordenadas");
-        if (!std.mem.eql(u8, surfaces, "desligada")) {
-            previous = try Chain.next(graph, previous, "superficies", &x, &y);
-            try graph.setParam(previous, "metodo", summary.methodLabel(&summary.surface_methods, surfaces));
-            try graph.setParam(previous, "avaliacoes", try std.fmt.bufPrint(&buffer, "{d}", .{summary.number(branch_stages, "avaliações", 12)}));
-        }
         const takeoff = summary.text(branch_stages, "decolagem", summary.takeoff_default);
         if (!std.mem.eql(u8, takeoff, "desligada")) {
             previous = try Chain.next(graph, previous, "decolagem", &x, &y);
@@ -587,9 +646,9 @@ const Branch = struct {
     penalty: ?u32 = null,
     constraints: ?u32 = null,
     fly: ?u32 = null, // as etapas deste ramo (cada Busca tem as dela; sem o bloco, desligada)
-    surfaces: ?u32 = null,
     takeoff: ?u32 = null,
     parts: [max_parts]u32 = undefined, // os blocos "Otimizar uma parte", na ordem do ramo
+    part_before_fly: [max_parts]bool = undefined, // a parte vem antes do Voa (roda antes da conferência)
     part_count: u8 = 0,
     members: [16]u32 = undefined, // os blocos do ramo (sem as variáveis)
     member_count: u8 = 0,
@@ -617,11 +676,11 @@ fn walk(graph: *const blocks.Graph, search: u32) union(enum) { branch: Branch, f
         if (std.mem.eql(u8, id, "penalidade")) branch.penalty = node;
         if (std.mem.eql(u8, id, "restricoes")) branch.constraints = node;
         if (std.mem.eql(u8, id, "voa")) branch.fly = node;
-        if (std.mem.eql(u8, id, "superficies")) branch.surfaces = node;
         if (std.mem.eql(u8, id, "decolagem")) branch.takeoff = node;
         if (std.mem.eql(u8, id, "parte")) {
             if (branch.part_count == max_parts) return .{ .fault = .too_many_parts };
             branch.parts[branch.part_count] = node;
+            branch.part_before_fly[branch.part_count] = branch.fly == null;
             branch.part_count += 1;
         }
         if (std.mem.eql(u8, id, "objetivo")) {
@@ -811,14 +870,9 @@ fn variablesOf(memory: std.mem.Allocator, graph: *const blocks.Graph, node: u32)
 /// as etapas Voa, Superfícies e Decolagem do ramo `branch` como o problema guarda (`etapas` da primeira Busca,
 /// `fases[k].etapas` das outras); sem o bloco no ramo, a etapa fica desligada
 fn writeStages(memory: std.mem.Allocator, graph: *const blocks.Graph, branch: Branch, out: *std.json.ObjectMap) !void {
-    if (branch.fly) |node| {
-        try out.put(memory, "voa", .{ .string = keyOf(&fly_choices, graph.getParam(node, "metodo").?) });
-        try out.put(memory, "avaliações_voa", whole(graph.getParam(node, "avaliacoes").?, 24));
-    } else try out.put(memory, "voa", .{ .string = "desligada" });
-    if (branch.surfaces) |node| {
-        try out.put(memory, "superfícies", .{ .string = keyOf(&summary.surface_methods, graph.getParam(node, "metodo").?) });
-        try out.put(memory, "avaliações", whole(graph.getParam(node, "avaliacoes").?, 12));
-    } else try out.put(memory, "superfícies", .{ .string = "desligada" });
+    // o Voa só confere; as buscas são blocos "Otimizar uma parte" (as Superfícies de antes viraram uma)
+    try out.put(memory, "voa", .{ .string = if (branch.fly != null) "conferir" else "desligada" });
+    try out.put(memory, "superfícies", .{ .string = "desligada" });
     if (branch.takeoff) |node| {
         try out.put(memory, "decolagem", .{ .string = keyOf(&summary.takeoff_methods, graph.getParam(node, "metodo").?) });
         try out.put(memory, "acionamento", .{ .float = @max(parsed(graph.getParam(node, "acionamento") orelse "0", 0), 0) });
@@ -959,14 +1013,16 @@ pub fn toProblem(memory: std.mem.Allocator, graph: *const blocks.Graph, problem:
 
     // as partes otimizadas dentro de cada candidato, na ordem dos ramos
     var parts: std.json.Array = .init(memory);
-    for (branches, 0..) |branch, k| for (branch.parts[0..branch.part_count]) |part| {
+    for (branches, 0..) |branch, k| for (branch.parts[0..branch.part_count], 0..) |part, index| {
         var item: std.json.ObjectMap = .empty;
         try item.put(memory, "fase", .{ .integer = @intCast(k) });
+        try item.put(memory, "antes_do_voa", .{ .bool = branch.part_before_fly[index] });
         try item.put(memory, "método", .{ .string = keyOf(&part_methods, graph.getParam(part, "metodo").?) });
         try item.put(memory, "população", whole(graph.getParam(part, "populacao").?, 6));
         try item.put(memory, "gerações", whole(graph.getParam(part, "geracoes").?, 3));
         try item.put(memory, "semente", whole(graph.getParam(part, "semente").?, 1));
-        try item.put(memory, "pontuação", .{ .string = try scoringOf(memory, graph, part, problem.scoring) });
+        const goal_fly = std.mem.eql(u8, graph.getParam(part, "pontuacao").?, part_scorings[0].label);
+        try item.put(memory, "pontuação", .{ .string = if (goal_fly) part_scorings[0].key else try scoringOf(memory, graph, part, problem.scoring) });
         try item.put(memory, "penalidade", .{ .float = @max(parsed(graph.getParam(part, "penalidade").?, 10), 0) });
         try item.put(memory, "variáveis", try variablesOf(memory, graph, part));
         try parts.append(.{ .object = item });
@@ -1223,7 +1279,9 @@ test "Otimizar uma parte vai para params.partes e volta no mesmo ramo" {
     defer arena.deinit();
     const memory = arena.allocator();
     var variables = [_]problem_mod.Variable{.{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true }};
-    var problem: Problem = .{ .variables = &variables, .scoring = "MTOW" };
+    // o Voa só confere e sem Superfícies (senão as buscas delas viram partes também)
+    const stages = try std.json.parseFromSliceLeaky(std.json.Value, memory, "{\"etapas\":{\"voa\":\"conferir\",\"superfícies\":\"desligada\"}}", .{});
+    var problem: Problem = .{ .variables = &variables, .scoring = "MTOW", .params = stages };
     var graph = try fromProblem(std.testing.allocator, &problem);
     defer graph.deinit();
 
@@ -1384,7 +1442,7 @@ test "o catálogo por fora de antes vira um Otimizar uma parte desenhado com as 
         .{ .key = "power.motor", .kind = .list, .free = true },
     };
     const params = try std.json.parseFromSliceLeaky(std.json.Value, memory,
-        \\{"etapas":{"contínuas_por_dentro":"sim","por_dentro_população":4,"por_dentro_gerações":2}}
+        \\{"etapas":{"voa":"conferir","contínuas_por_dentro":"sim","por_dentro_população":4,"por_dentro_gerações":2}}
     , .{});
     var problem: Problem = .{ .variables = &variables, .scoring = "sae_br_2026_micro", .params = params };
     var graph = try fromProblem(std.testing.allocator, &problem);
@@ -1400,4 +1458,40 @@ test "o catálogo por fora de antes vira um Otimizar uma parte desenhado com as 
     try std.testing.expectEqualStrings("wing.span", summary.text(parts[0].object.get("variáveis").?.array.items[0].object, "chave", ""));
     try std.testing.expectEqual(@as(usize, 1), problem.freeCount()); // a Busca fica só com o motor
     try std.testing.expectEqualStrings("não", summary.text(summary.section_of(&problem, "etapas"), "contínuas_por_dentro", ""));
+}
+
+test "as buscas escondidas de antes (Voa que procurava, Superfícies) viram partes desenhadas" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var variables = [_]problem_mod.Variable{
+        .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
+        .{ .key = "power.motor", .kind = .list, .free = true },
+    };
+    const params = try std.json.parseFromSliceLeaky(std.json.Value, memory,
+        \\{"etapas":{"voa":"cma-es","avaliações_voa":25,"superfícies":"de","avaliações":13}}
+    , .{});
+    var problem: Problem = .{ .variables = &variables, .scoring = "MTOW", .params = params };
+    var graph = try fromProblem(std.testing.allocator, &problem);
+    defer graph.deinit();
+    try std.testing.expect(check(&graph) == null);
+    try std.testing.expect((try toProblem(memory, &graph, &problem)) == null);
+    const parts = problem.param("partes").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), parts.len);
+    // antes do Voa, a que faz voar; depois, a da nota (no lugar das Superfícies)
+    try std.testing.expectEqualStrings("voar", summary.text(parts[0].object, "pontuação", ""));
+    try std.testing.expect(summary.boolean(parts[0].object, "antes_do_voa", false));
+    try std.testing.expectEqual(@as(f64, 4), summary.number(parts[0].object, "gerações", 0));
+    try std.testing.expectEqualStrings("MTOW", summary.text(parts[1].object, "pontuação", ""));
+    try std.testing.expectEqualStrings("de", summary.text(parts[1].object, "método", ""));
+    try std.testing.expect(!summary.boolean(parts[1].object, "antes_do_voa", true));
+    const stages = summary.section_of(&problem, "etapas");
+    try std.testing.expectEqualStrings("conferir", summary.text(stages, "voa", ""));
+    try std.testing.expectEqualStrings("desligada", summary.text(stages, "superfícies", ""));
+    // abre de novo igual: as mesmas duas partes, na mesma ordem
+    var again = try fromProblem(std.testing.allocator, &problem);
+    defer again.deinit();
+    try std.testing.expect(check(&again) == null);
+    try std.testing.expect((try toProblem(memory, &again, &problem)) == null);
+    try std.testing.expectEqual(@as(usize, 2), problem.param("partes").?.array.items.len);
 }
