@@ -441,7 +441,7 @@ pub fn prepare(run: *Run, io: std.Io, problem: *const problem_mod.Problem, proje
     };
     insideSearch(run, stages);
     const processes = integer(stages, "processos", 0); // 0: um por núcleo
-    run.workers = if (processes > 0) @min(processes, 16) else std.math.clamp(std.Thread.getCpuCount() catch 1, 1, 16);
+    run.workers = if (processes > 0) @min(processes, 16) else core.parallel.workers(16); // no navegador: 1
     run.evaluated.store(0, .release);
     run.generations_done.store(0, .release);
     run.stop.store(false, .release);
