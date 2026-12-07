@@ -109,10 +109,10 @@ Os caminhos desta seção são de `aeroopt/`.
 | Submódulo | Estado | Onde | Tarefa |
 |---|---|---|---|
 | Problema e projeto num arquivo só (JSON ou TOML), variáveis, restrições, biblioteca | ✅ | `problem/`, `gui/optimize/problem_panel.zig` | — |
-| Avaliar um avião: categoria, geometria, voa, decolagem simplificada e 6GDL | ✅ | `evaluate/` | O50 |
+| Avaliar um avião: categoria, geometria, voa, decolagem simplificada e 6GDL | ✅ | `evaluate/` | — |
 | Rodada: Buscas em sequência, "Se …", voltas, "Otimizar uma parte" | ✅ | `run/run.zig`, `flow/flow_blocks.zig` | — |
 | Buscas (genético, CMA-ES, evolução diferencial, ilhas) | ✅ | `core/src/optim` | O36 |
-| Pontuação em blocos (catálogo de grandezas, lógica, laço, caso) | ✅ | `scoring/`, `gui/editors/score_editor.zig` | O48, O49 |
+| Pontuação em blocos (catálogo de grandezas, lógica, laço, caso) | ✅ | `scoring/`, `gui/editors/score_editor.zig` | — |
 | Editor de blocos (comum a todos os programas: Organizar, Reduzir, cores) | ✅ | `core/src/util/blocks.zig`, `../aerosim/gui/ui/blocks_editor.zig` | — |
 | Sala de cálculo na rede | ✅ | `gui/room_work.zig`, `core/src/room/work.zig` | O45 |
 | Gráficos do melhor avião e sensibilidade | ✅ | `gui/viewer/`, `gui/sensitivity/` | — |

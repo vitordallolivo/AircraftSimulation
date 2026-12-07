@@ -25,7 +25,7 @@ que ela mexe e o progresso.
    casa de −10¹⁰ ° (print do vitor, 2026-11-20: achar a divisão por quase zero; sem EH a curva não devia sair, ou usa o
    elevon); depois **T98 (VLM em alongamento baixo, prioridade do vitor em 2026-11-25)**, G31, G34, G35, T90 e T96.
 2. **Planilhas da equipe:** G45, G46 e G47.
-3. **Terminar o que está em andamento:** G28, G20, G30, G36, G06, G08, T55 e T66; no aeroopt, as suspeitas O48 a O50.
+3. **Terminar o que está em andamento:** G28, G20, G30, G36, G06, G08, T55 e T66.
 4. **Desempenho:** T43 a T46 (a subida simulada está errada), depois T37.
 5. **Aerodinâmica:** a T54 (flape) primeiro; depois T10, T11, T08, T61, T62, T66, T73 e T74.
 6. **Cargas e estruturas:** T16 a T18, T20 a T22, T24, T27 e T39.
@@ -222,10 +222,6 @@ O otimizador genérico (MDO) que monta um problema a partir de peças trocáveis
 | ID | Tarefa | Nível | Depende de | Prioridade | Estado |
 |---|---|---|---|---|---|
 | O06 | As duas cargas da Micro no avião: hoje a pontuação divide a carga em água e LAPES, mas o avião voa com uma carga só; falta cada uma com a própria posição de CG | Análise | — | — | Não iniciado |
-| O48 | Suspeita: o FDec da Micro 2026 está em 250/170/110 (veio do Rev03 em inglês), mas o Rev01 em português dá 230/170/110. Conferir qual regulamento vale e corrigir a pontuação | Cálculo | — | alta | Não iniciado |
-| O49 | Escondido: a rodada ainda divide a carga em c_lapes e c_liq meio a meio por dentro (a pontuação da Micro já não usa). Tirar a divisão da rodada ou virar um bloco | Análise | — | alta | Não iniciado |
-| O50 | Escondido: o lastro de equilíbrio automático acerta o CG de cada avião sem aparecer no fluxo. Virar um bloco ou uma variável | Análise | — | alta | Não iniciado |
-| O51 | Regular 2026: os limites do exemplo (envergadura 2,5 a 4 m, área 0,8 a 1,6 m²) são chute; acertar com o regulamento e o MDO da equipe | Análise | — | média | Não iniciado |
 | O07 | Orquestração das avaliações (vagas fixas no núcleo, cascata, filtro por fidelidade) e reparo antes de avaliar | Cálculo | O06, T28 | — | Não iniciado |
 | O08 | Caixa, montagem e desmontagem como sub-problema | Cálculo | O07 | — | Não iniciado |
 | O09 | Efeitos desligados na busca e o melhor reavaliado com todos ligados | Análise | O07 | — | Não iniciado |

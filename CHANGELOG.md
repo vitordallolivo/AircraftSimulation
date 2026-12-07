@@ -37,6 +37,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Um catálogo único de grandezas, por componente e com nomes em português, serve à pontuação, às restrições e às grandezas criadas pelo usuário; um avião que não fecha nunca passa à frente de um que fecha.
 - As pontuações da Micro e da Regular 2026 seguem o regulamento em blocos se/senão: a carga da Micro se divide em água (até 3 garrafas) e LAPES, e o N da Regular para em 3; as condições de voo válido aparecem ligadas na nota.
 - O editor de blocos ganhou cores por grupo (no modo claro e no escuro), "Organizar" em colunas com poucas ligações cruzadas, "Reduzir" para juntar blocos repetidos, uma paleta enxuta e blocos de lógica (e, ou, não, entre, está na lista, escolha por caso e repetir).
+- Na página do site, o aerosim e o aeroopt saem de "em teste" e ficam ao lado do AeroDrive, e "Carregar avião" aceita o `.aero`.
 
 ## v0.3.1 (na `0.3_dev`, fechada em 2026-11-20)
 

@@ -63,11 +63,10 @@
     <h1>AircraftSimulation</h1>
     <p class="sub">dimensionar uma aeronave e voar o resultado</p>
     <ul id="lista" role="listbox" aria-label="Programas">
+      <li><button data-acao="aerosim" data-ajuda="Onde se projeta o avião: perfis, asa, empenagem, motores, montagem e as análises (aerodinâmica, desempenho, estabilidade, missão e cargas). Salvar baixa o .aero; as contas longas param a página até acabar.">aerosim — projetar o avião</button></li>
+      <li><button data-acao="aeroopt" data-ajuda="Procura o avião de maior nota num regulamento (Micro e Regular 2026 vêm prontos): variáveis, pontuação e fluxo em blocos e a rodada com os gráficos do melhor avião.">aeroopt — otimizar para a competição</button></li>
       <li><button data-acao="aerodrive" data-ajuda="Simulação em tempo real: escolha um avião de exemplo (ou o seu) e pilote com teclado, controle ou toque.">AeroDrive — pilotar o avião</button></li>
-      <li><button data-acao="carregar" data-ajuda="Escolha o .json de um avião feito no aerosim. Ele fica guardado neste navegador e o AeroDrive abre já com ele.">Carregar avião (.json)</button></li>
-      <li class="separador" aria-hidden="true">em teste</li>
-      <li><button data-acao="aerosim" data-ajuda="Onde se projeta o avião: perfis, asa, montagem e análise. Versão de teste: as contas longas param a página até acabar, e salvar baixa o arquivo.">aerosim — projetar (teste)</button></li>
-      <li><button data-acao="aeroopt" data-ajuda="Otimização do projeto para a competição. Versão de teste: as contas longas param a página até acabar.">aeroopt — otimizar (teste)</button></li>
+      <li><button data-acao="carregar" data-ajuda="Escolha um avião feito no aerosim (.aero ou .json). Ele fica guardado neste navegador e o AeroDrive abre já com ele.">Carregar avião (.aero)</button></li>
       <li class="separador" aria-hidden="true">projeto</li>
       <li><button data-acao="livro" data-ajuda="Todos os .md do projeto.">Documentação</button></li>
       <li><button data-acao="mapa" data-ajuda="O código inteiro: quem chama quem.">Mapa</button></li>
@@ -78,7 +77,7 @@
   <div class="borda" aria-hidden="true"><span>╚</span><span class="linha">════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════</span><span>╝</span></div>
   <div class="rodape"><b>↑↓</b> escolher  <b>Enter</b> abrir  <b>Esc</b> voltar</div>
 </div>
-<input id="arquivo" type="file" accept=".json,application/json" hidden>
+<input id="arquivo" type="file" accept=".aero,.json,application/json" hidden>
 <script>
   'use strict';
   const botoes = Array.from(document.querySelectorAll('#lista button'));
