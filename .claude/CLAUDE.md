@@ -122,6 +122,9 @@ as configurações.
 - **Versão:**
   - A `main` está em `v0.3.0` (PR de 2026-11-19).
   - Cada tarefa mesclada sobe o último número (`0.3.1`, `0.3.2`…).
+  - Lançar é só dar merge na `main`: o `pacotes.yml` lê no `CHANGELOG.md` a última versão "fechada" e, se a tag
+    ainda não existe, monta os pacotes e cria a tag e o Release (zips, `.sha256`, instalador e AppImage). Não criar tag
+    nem Release à mão.
   - A lista inteira do tracking feita vira `0.4.0`.
   - A `1.0` é a meta "tudo no navegador, sem instalar nada" (`docs/TRACKING.md` → "Meta da 1.0"), sem data:
     nada vira release sem o dono testar cada componente.

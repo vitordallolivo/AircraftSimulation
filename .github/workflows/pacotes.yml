@@ -1,14 +1,20 @@
 # Monta o programa instalável (tela inicial, aerosim, aeroopt e AeroDrive): o AppImage do Linux e o instalador .exe
 # do Windows, os dois compilados no Ubuntu (o Zig compila para o Windows daqui), e o zip de cada um com o SHA-256 ao
-# lado. Roda só quando alguém pede (botão "Run workflow" na aba Actions) ou numa tag de versão (v*); os arquivos ficam
-# nos "Artifacts" da execução. Numa tag, o job "publicar" cria o Release com eles, que é de onde a tela "Versões" do
-# programa baixa: vX.Y.Z sai como oficial e vX.Y.Z-beta.N como beta (pre-release). Sem chave nem segredo nosso: o
-# Release usa o token que o próprio GitHub dá a cada execução. No PC: python -m ziglang build pacote [-- --alvo windows].
+# lado, que é o que a tela "Versões" do programa baixa.
+#
+# Lançar uma versão é só dar merge do PR na main: o job "versao" lê no CHANGELOG.md a última versão fechada
+# ("## vX.Y.Z (... fechada ...)") e, se a tag vX.Y.Z ainda não existe, os outros jobs montam os pacotes e criam a tag
+# e o Release com tudo anexado e o texto do CHANGELOG daquela versão. Ninguém cria tag à mão. Se a tag já existe, não
+# monta nada. Uma tag empurrada à mão (vX.Y.Z-beta.N, por exemplo) também publica (beta sai como pre-release), e se o
+# Release já existir os arquivos entram nele no lugar de dar erro. O botão "Run workflow" só monta (Artifacts).
+# Sem chave nem segredo nosso: tag e Release usam o token que o próprio GitHub dá a cada execução (e o que ele cria
+# não dispara outra execução). No PC: python -m ziglang build pacote [-- --alvo windows].
 name: pacotes
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
@@ -20,7 +26,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # qual versão sai e se ela já saiu
+  versao:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ler.outputs.tag }}
+      montar: ${{ steps.ler.outputs.montar }}
+      publicar: ${{ steps.ler.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: ler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "montar=true" >> "$GITHUB_OUTPUT"; echo "publicar=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            # a primeira versão fechada do CHANGELOG (a de cima é a "em andamento")
+            tag=$(grep -m1 -oP '^## \Kv[0-9]+\.[0-9]+\.[0-9]+(?= .*fechada)' CHANGELOG.md || true)
+            if [ -z "$tag" ]; then echo "nenhuma versão fechada no CHANGELOG"; echo "montar=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" > /dev/null 2>&1; then
+              echo "$tag já foi lançada: nada a fazer"; echo "montar=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          fi
+          echo "lançando $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "montar=true" >> "$GITHUB_OUTPUT"; echo "publicar=true" >> "$GITHUB_OUTPUT"
+
   empacotar:
+    needs: versao
+    if: needs.versao.outputs.montar == 'true'
     runs-on: ubuntu-latest
     strategy:
       max-parallel: 1
@@ -79,14 +117,17 @@ jobs:
             dist/AircraftSimulation-*.zip
             dist/AircraftSimulation-*.zip.sha256
 
-  # numa tag: o Release com os dois zips (o que a tela "Versões" baixa), os .sha256 e os instaladores
+  # o Release com os dois zips (o que a tela "Versões" baixa), os .sha256 e os instaladores; cria a tag no commit desta
+  # execução quando ela ainda não existe
   publicar:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: empacotar
+    needs: [versao, empacotar]
+    if: needs.versao.outputs.publicar == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -95,8 +136,18 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.versao.outputs.tag }}
         run: |
+          # o texto: a seção da versão no CHANGELOG (até a próxima "## ")
+          version="${TAG#v}"; version="${version%%-*}"
+          awk -v v="v$version" '$0 ~ "^## " v " " {on=1; next} on && /^## / {exit} on' CHANGELOG.md > notas.md
+          [ -s notas.md ] || echo "Versão $TAG." > notas.md
+          printf '\nPara trocar de versão: tela inicial → Versões.\n' >> notas.md
           beta=""
           case "$TAG" in *-beta*) beta="--prerelease" ;; esac
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "Versão $TAG. Para trocar: tela inicial → Versões." $beta
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # criado antes (à mão): os arquivos entram nele
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file notas.md $beta
+          fi
