@@ -148,7 +148,9 @@ pub const Screen = struct {
             var name_buffer: [256]u8 = undefined;
             const base = std.fs.path.basename(opened.path);
             const aero_name = if (data_sources.Format.fromPath(base) == .aero) base else std.fmt.bufPrint(&name_buffer, "{s}.aero", .{std.fs.path.stem(base)}) catch base;
-            screen.files.showSave("Salvar avião (.aero)", std.fs.path.dirname(opened.path) orelse ".", &.{".aero"}, aero_name);
+            var folder_memory: [3 * std.fs.max_path_bytes]u8 = undefined;
+            var folder_fixed = std.heap.FixedBufferAllocator.init(&folder_memory);
+            screen.files.showSave("Salvar avião (.aero)", saveFolder(folder_fixed.allocator(), opened.path), &.{".aero"}, aero_name);
         } else if (std.mem.eql(u8, name, "rodar")) {
             screen.pending_run = true;
         } else if (std.mem.startsWith(u8, name, "etapa:") or std.mem.startsWith(u8, name, "campo:")) {
@@ -2260,6 +2262,24 @@ const Loading = struct {
 };
 
 /// a pasta dos aviões de exemplo (`data/aircraft`), perto da atual
+/// a pasta que o "Salvar" sugere para o avião em `path`: a dele, menos quando ele está na pasta `data` do programa
+/// (os exemplos, dentro da versão instalada, que some ao trocar de versão ou desinstalar); aí
+/// `<pasta dos projetos>/avioes`, fora das versões
+fn saveFolder(memory: std.mem.Allocator, path: []const u8) []const u8 {
+    const folder = std.fs.path.dirname(path) orelse ".";
+    const example = assembly_mod.findExample(memory, io()) orelse return folder;
+    const data = std.fs.path.dirname(std.fs.path.dirname(example) orelse return folder) orelse return folder;
+    var data_real: [std.fs.max_path_bytes]u8 = undefined;
+    var folder_real: [std.fs.max_path_bytes]u8 = undefined;
+    const data_length = std.Io.Dir.cwd().realPathFile(io(), data, &data_real) catch return folder;
+    const folder_length = std.Io.Dir.cwd().realPathFile(io(), folder, &folder_real) catch return folder;
+    if (!std.mem.startsWith(u8, folder_real[0..folder_length], data_real[0..data_length])) return folder;
+    const root = design.stages.projectsRoot(memory) catch return folder;
+    const own = std.fs.path.join(memory, &.{ root, "avioes" }) catch return folder;
+    std.Io.Dir.cwd().createDirPath(io(), own) catch return folder;
+    return own;
+}
+
 fn exampleFolder(memory: std.mem.Allocator) []const u8 {
     const example = assembly_mod.findExample(memory, io()) orelse return ".";
     return std.fs.path.dirname(example) orelse ".";
