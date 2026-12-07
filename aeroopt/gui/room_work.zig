@@ -39,6 +39,20 @@ fn acquire(lock: *std.atomic.Mutex) void {
     while (!lock.tryLock()) std.atomic.spinLoopHint();
 }
 
+/// a pasta com a página do aeroopt para o navegador: `site/` ao lado do programa (no pacote) ou `../web` (o
+/// `zig build -Dtarget=wasm32-emscripten` em desenvolvimento); nula se não há
+fn openSite(io: std.Io) ?std.Io.Dir {
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const length = std.process.executableDirPath(io, &buffer) catch return null;
+    for ([_][]const u8{ "site", "../web" }) |folder| {
+        var path: [std.fs.max_path_bytes + 16]u8 = undefined;
+        const full = std.fmt.bufPrint(&path, "{s}/{s}", .{ buffer[0..length], folder }) catch continue;
+        const dir = std.Io.Dir.cwd().openDir(io, full, .{}) catch continue;
+        if (dir.statFile(io, "aeroopt.html", .{})) |_| return dir else |_| dir.close(io);
+    }
+    return null;
+}
+
 // ------------------------------------------------------------------------------------------------ quem otimiza
 
 /// a sala aberta por quem otimiza
@@ -79,6 +93,23 @@ pub const Host = struct {
         host.capacity = @splat(0);
         host.in_flight = @splat(0);
         try host.session.host(io, host.empty.border(), name, password, identity(own_name));
+        if (openSite(io)) |site| host.session.lan.serveSite(site);
+    }
+
+    /// o endereço que o navegador abre para ajudar: o IP desta máquina vem do anúncio da própria sala, que a
+    /// procura da janela também ouve (`found`); nulo se a página do navegador não está junto do programa
+    pub fn pageAddress(host: *const Host, buffer: []u8, found: []const room.lan.FoundRoom) ?[:0]const u8 {
+        if (host.session.lan.site == null) return null;
+        const own = &host.session.room;
+        for (found) |item| {
+            if (item.address.getPort() != host.session.lan.port or !std.mem.eql(u8, item.room_name.slice(), own.name.slice())) continue;
+            const bytes = switch (item.address) {
+                .ip4 => |ip4| ip4.bytes,
+                else => continue,
+            };
+            return std.fmt.bufPrintZ(buffer, "http://{d}.{d}.{d}.{d}:{d}/aeroopt.html#sala={s}", .{ bytes[0], bytes[1], bytes[2], bytes[3], host.session.lan.port, own.name.slice() }) catch null;
+        }
+        return std.fmt.bufPrintZ(buffer, "http://<IP deste computador>:{d}/aeroopt.html#sala={s}", .{ host.session.lan.port, own.name.slice() }) catch null;
     }
 
     /// fecha a sala (os ajudantes saem)
@@ -86,6 +117,8 @@ pub const Host = struct {
         acquire(&host.lock);
         defer host.lock.unlock();
         host.session.leave();
+        if (host.session.lan.site) |site| site.close(host.session.lan.io);
+        host.session.lan.site = null;
         host.capacity = @splat(0);
         host.in_flight = @splat(0);
         host.outstanding = @splat(.{});
@@ -461,6 +494,121 @@ pub const Helper = struct {
 pub var own_room: if (available) Host else void = if (available) .{} else {};
 pub var assistant: if (available) Helper else void = if (available) .{} else {};
 
+// ------------------------------------------------------------------------------------------- ajudar pela página
+
+/// verdadeiro na página do navegador: ali se ajuda a sala do app que serviu a página (`core.room.browser`)
+pub const in_page = room.browser.in_page;
+
+/// quem ajuda pela página: o mesmo trabalho do `Helper`, mas sem threads. A tela chama `step` a cada quadro, e cada
+/// quadro avalia no máximo um avião, para a página continuar respondendo
+pub const PageHelper = struct {
+    session: room.browser.PageSession = .{},
+    empty: Empty = .{},
+    status: HelperStatus = .stopped,
+    refusal: room.RefuseReason = .host,
+    room_name: room.Name = .{},
+    /// aviões avaliados desde que começou
+    done: usize = 0,
+    run: ?*run_mod.Run = null,
+    arena: std.heap.ArenaAllocator = std.heap.ArenaAllocator.init(std.heap.page_allocator),
+    serial: u32 = 0,
+    pending_serial: ?u32 = null,
+    jobs: [queue_size]Message = undefined,
+    job_count: usize = 0,
+    out: [run_mod.max_message]u8 = undefined,
+
+    const queue_size = 64;
+
+    /// o nome da sala no endereço da página (nulo: a página não veio de um app mestre)
+    pub fn pageRoom(buffer: []u8) ?[]const u8 {
+        return room.browser.PageSession.roomNameFromPage(buffer);
+    }
+
+    /// entra na sala que serviu a página
+    pub fn start(helper: *PageHelper, password: []const u8, name: []const u8) bool {
+        var buffer: [64]u8 = undefined;
+        const room_name = pageRoom(&buffer) orelse return false;
+        helper.room_name = room.Name.from(room_name) catch return false;
+        helper.session.join(helper.empty.border(), room_name, password, identity(name)) catch return false;
+        helper.status = .joining;
+        helper.job_count = 0;
+        helper.pending_serial = null;
+        return true;
+    }
+
+    /// sai da sala
+    pub fn stop(helper: *PageHelper) void {
+        helper.session.leave();
+        helper.status = .stopped;
+    }
+
+    /// (a cada quadro) recebe, prepara a rodada quando o contexto chega e avalia um avião pedido
+    pub fn step(helper: *PageHelper, io: std.Io) void {
+        if (helper.status == .stopped) return;
+        helper.session.poll();
+        while (helper.session.nextEvent()) |event| switch (event) {
+            .refused => |reason| {
+                helper.refusal = reason;
+                helper.status = .refused;
+            },
+            else => {},
+        };
+        if (helper.session.status == .idle) {
+            if (helper.status != .refused) helper.status = .stopped; // o mestre fechou a sala ou a conexão caiu
+            return;
+        }
+        if (!helper.session.room_ready) return; // o WebSocket ainda está abrindo
+        var message: Message = .{};
+        while (helper.session.room_ready and helper.session.room.work.take(&message)) {
+            if (message.job == ready_job) {
+                if (message.length >= 4) helper.pending_serial = std.mem.readInt(u32, message.bytes[0..4], .little);
+                continue;
+            }
+            if (helper.job_count == queue_size) continue; // não cabe: o mestre percebe pela falta e refaz
+            helper.jobs[helper.job_count] = message;
+            helper.job_count += 1;
+        }
+        if (helper.pending_serial) |serial| if (helper.session.room.work.context_ready) {
+            helper.status = .preparing;
+            if (helper.prepare(io)) {
+                helper.serial = serial;
+                var ready: [6]u8 = undefined;
+                std.mem.writeInt(u32, ready[0..4], serial, .little);
+                std.mem.writeInt(u16, ready[4..6], 1, .little); // uma conta de cada vez
+                helper.session.room.sendResult(ready_job, &ready) catch {};
+                helper.status = .working;
+            }
+            helper.pending_serial = null;
+            helper.job_count = 0;
+        };
+        if (helper.status != .working or helper.job_count == 0) return;
+        const run = helper.run orelse return;
+        const job = helper.jobs[0];
+        std.mem.copyForwards(Message, helper.jobs[0 .. helper.job_count - 1], helper.jobs[1..helper.job_count]);
+        helper.job_count -= 1;
+        if (run_mod.phaseOfJob(job.data())) |phase| if (phase != run.current_phase and phase < run.phase_count) run_mod.usePhase(run, phase);
+        // um pedido que não serve volta vazio: o mestre refaz a conta em casa
+        const result = run_mod.evaluateJob(run, io, 0, job.data(), &helper.out) orelse &.{};
+        helper.done += 1;
+        helper.session.room.sendResult(job.job, result) catch {};
+    }
+
+    fn prepare(helper: *PageHelper, io: std.Io) bool {
+        if (helper.run == null) {
+            helper.run = std.heap.page_allocator.create(run_mod.Run) catch return false;
+            helper.run.?.* = .{};
+        }
+        _ = helper.arena.reset(.free_all);
+        const memory = helper.arena.allocator();
+        const bytes = memory.dupe(u8, helper.session.room.work.contextBytes()) catch return false;
+        context_mod.prepareHelper(helper.run.?, io, memory, bytes) catch return false;
+        return true;
+    }
+};
+
+/// quem ajuda pela página (só existe no navegador)
+pub var page_helper: if (in_page) PageHelper else void = if (in_page) .{} else {};
+
 test "sala de cálculo pela rede local: o ajudante dá o mesmo resultado que fazer tudo aqui" {
     const io = std.testing.io;
     const design = @import("design");
@@ -546,4 +694,14 @@ test "sala de cálculo pela rede local: o ajudante dá o mesmo resultado que faz
     }
     try std.testing.expect(assembled > 0);
     try std.testing.expect(host_room.done > 0); // o ajudante fez parte das contas
+}
+
+test "ajudar pela página: fora do navegador não entra e não quebra" {
+    const helper = try std.testing.allocator.create(PageHelper);
+    defer std.testing.allocator.destroy(helper);
+    helper.* = .{};
+    try std.testing.expect(!helper.start("", "Ana"));
+    helper.step(std.testing.io);
+    try std.testing.expectEqual(HelperStatus.stopped, helper.status);
+    helper.stop();
 }

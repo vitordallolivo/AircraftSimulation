@@ -219,17 +219,23 @@ pub const Screen = struct {
 
     /// o que a pessoa pediu na janela Sala…: criar a sala daqui, entrar para ajudar a de outro computador, sair
     fn roomAction(screen: *Screen, action: room_window_mod.Action) void {
-        if (comptime !room_work.available) return;
         const window = &screen.room_window;
         const name = std.mem.sliceTo(&window.name, 0);
         const password = std.mem.sliceTo(&window.password, 0);
+        if (comptime room_work.in_page) switch (action) {
+            .help_page => if (!room_work.page_helper.start(password, name)) window.say("não deu para entrar na sala", .{}),
+            .leave => room_work.page_helper.stop(),
+            else => {},
+        };
+        if (comptime !room_work.available) return;
         switch (action) {
             .create => {
                 const room_name = std.mem.sliceTo(&window.room_name, 0);
                 if (room_name.len == 0) return window.say("dê um nome à sala", .{});
-                window.finder.stop(); // a sala daqui anuncia; não precisa mais procurar
+                // a procura continua: o anúncio da própria sala diz o endereço desta máquina na rede (para o navegador)
                 room_work.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});
             },
+            .help_page => {},
             .join => |index| {
                 const found = window.found(index) orelse return;
                 window.finder.stop();
@@ -251,8 +257,17 @@ pub const Screen = struct {
 
     /// a cada quadro: a sala recebe o que chegou e a coluna da esquerda mostra como ela está
     fn roomTick(screen: *Screen) void {
-        if (comptime !room_work.available) return;
         const panel = &screen.panel;
+        if (comptime room_work.in_page) {
+            const helper = &room_work.page_helper;
+            helper.step(ui_kit.system.io());
+            var name: [64]u8 = undefined;
+            panel.room_available = room_work.PageHelper.pageRoom(&name) != null;
+            panel.room_helping = helper.status != .stopped and helper.status != .refused;
+            panel.room_done = helper.done;
+            return;
+        }
+        if (comptime !room_work.available) return;
         room_work.own_room.tick();
         panel.room_available = true;
         panel.room_hosting = room_work.own_room.open();

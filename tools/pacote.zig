@@ -316,10 +316,12 @@ fn assembleInstallable(context: *Context, target: Target) ![]const u8 {
         try copyTree(context, try std.fmt.allocPrint(memory, "data/{s}", .{part}), try std.fmt.allocPrint(memory, "{s}/data/{s}", .{ out, part }));
     }
     try copy(context, "web/index.html", try std.fmt.allocPrint(memory, "{s}/site/index.html", .{out}));
-    for (web_extensions) |extension| { // o AeroDrive do navegador, se já foi compilado
-        const built = try std.fmt.allocPrint(memory, "aerodrive/zig-out/web/aerodrive{s}", .{extension});
-        if (exists(context, built)) try copy(context, built, try std.fmt.allocPrint(memory, "{s}/site/aerodrive{s}", .{ out, extension }));
-    }
+    // os programas do navegador, se já foram compilados: o AeroDrive para a tela inicial, e o aeroopt (e o aerosim)
+    // porque o app mestre da sala serve a página deles para quem entra pelo navegador
+    for (web_programs) |folder| for (web_extensions) |extension| {
+        const built = try std.fmt.allocPrint(memory, "{s}/zig-out/web/{s}{s}", .{ folder, folder, extension });
+        if (exists(context, built)) try copy(context, built, try std.fmt.allocPrint(memory, "{s}/site/{s}{s}", .{ out, folder, extension }));
+    };
     // a documentação (livro, mapa do código e tracking), que a tela inicial abre no navegador
     try shell(context, null, &.{ context.zig, "build", "site", "--", "--saida", try std.fmt.allocPrint(memory, "{s}/site", .{out}) }, null);
     std.debug.print("pasta montada: {s}\n", .{out});

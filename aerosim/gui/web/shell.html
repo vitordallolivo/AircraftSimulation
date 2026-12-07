@@ -126,6 +126,40 @@
     Module.pythonState = () => (python() && python().pythonState ? python().pythonState() : 0);
     Module.pythonCall = (request) => python().pythonCall(JSON.stringify(request));
   }
+  // A sala pelo navegador (core/src/room/browser.zig): quando o app mestre serve esta página, ela volta para ele por
+  // um WebSocket no mesmo endereço (/sala). Cada mensagem é um pacote da sala. O programa pergunta a cada quadro
+  // (salaTake) e a página copia os bytes direto na memória do wasm; nada chama o programa de volta.
+  {
+    let socket = null;
+    const arrived = [];
+    Module.salaName = () => {
+      const found = /(?:^#|&)sala=([^&]*)/.exec(location.hash);
+      return found ? decodeURIComponent(found[1]) : '';
+    };
+    Module.salaOpen = () => {
+      if (socket) socket.close();
+      arrived.length = 0;
+      socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/sala');
+      socket.binaryType = 'arraybuffer';
+      socket.onmessage = (event) => { if (event.data instanceof ArrayBuffer) arrived.push(new Uint8Array(event.data)); };
+    };
+    Module.salaState = () => {
+      if (!socket || socket.readyState >= WebSocket.CLOSING) return arrived.length ? 'open' : 'closed';
+      return socket.readyState === WebSocket.OPEN ? 'open' : 'connecting';
+    };
+    Module.salaTake = (pointer, capacity) => {
+      if (!arrived.length || arrived[0].length > capacity) return 0;
+      const bytes = arrived.shift();
+      Module.HEAPU8.set(bytes, pointer);
+      return bytes.length;
+    };
+    Module.salaSend = (pointer, length) => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return 0;
+      socket.send(Module.HEAPU8.slice(pointer, pointer + length));
+      return 1;
+    };
+    Module.salaClose = () => { if (socket) socket.close(); socket = null; };
+  }
 </script>
 {{{ SCRIPT }}}
 </body>

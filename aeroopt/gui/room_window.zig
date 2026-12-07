@@ -19,6 +19,8 @@ pub const Action = union(enum) {
     create,
     /// entrar para ajudar na sala `index` da lista das achadas
     join: usize,
+    /// (na página) ajudar a sala do app que serviu a página
+    help_page,
     /// fechar a sala daqui ou sair da sala em que ajuda
     leave,
     /// fechar a janela
@@ -73,6 +75,7 @@ pub const Window = struct {
 
     /// desenha a janela por cima de `whole`; devolve o que a pessoa pediu
     pub fn draw(window: *Window, ui: *widgets.Ui, whole: rl.Rectangle) ?Action {
+        if (comptime room_work.in_page) return window.drawPage(ui, whole);
         if (comptime !room_work.available) return null;
         if (!window.open) return null;
         if (rl.isKeyPressed(.escape) and window.focus == .none) return window.finish();
@@ -137,6 +140,13 @@ pub const Window = struct {
                 shown += 1;
             }
             y += 10;
+            var address: [200]u8 = undefined;
+            if (host.pageAddress(&address, window.finder.list())) |link| {
+                theme.text(ui.fonts.bold, "Pelo navegador", inner.x + 10, y, 14, theme.colors.label);
+                y += 22;
+                theme.text(ui.fonts.regular, link, inner.x + 20, y, 14, theme.colors.ink);
+                y += 30;
+            }
             var count: [96]u8 = undefined;
             theme.text(ui.fonts.regular, widgets.format(&count, "aviões feitos pelos ajudantes: {d}", .{host.done}), inner.x + 10, y, 14, theme.colors.muted);
             y += 30;
@@ -163,6 +173,59 @@ pub const Window = struct {
             if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y, .width = 150, .height = 32 }, "Sair da sala")) action = .leave;
         }
         theme.text(ui.fonts.regular, std.mem.sliceTo(&window.note, 0), inner.x + 10, box.y + box.height - 84, 13, theme.colors.muted);
+        if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 140, .y = box.y + box.height - 46, .width = 120, .height = 32 }, "Fechar", true)) action = window.finish();
+        ui.click_taken = true;
+        ui.wheel = 0;
+        return action;
+    }
+
+    /// a janela na página: só ajudar a sala do app que serviu a página
+    fn drawPage(window: *Window, ui: *widgets.Ui, whole: rl.Rectangle) ?Action {
+        if (!window.open) return null;
+        if (rl.isKeyPressed(.escape) and window.focus == .none) return window.finish();
+        rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const width = @min(@as(f32, 640), whole.width - 24);
+        const height = @min(@as(f32, 300), whole.height - 24);
+        const box: rl.Rectangle = .{ .x = whole.x + (whole.width - width) / 2, .y = whole.y + @max(12, (whole.height - height) / 4), .width = width, .height = height };
+        const inner = widgets.card(ui, box, "Sala");
+        var action: ?Action = null;
+        var y = inner.y + 6;
+        const helper = &room_work.page_helper;
+        var name_buffer: [64]u8 = undefined;
+        const page_room = room_work.PageHelper.pageRoom(&name_buffer);
+        var line: [200]u8 = undefined;
+        if (page_room == null) {
+            theme.text(ui.fonts.regular, "abra o endereço que o app mestre mostra na janela Sala", inner.x + 10, y + 6, 14, theme.colors.muted);
+        } else if (helper.status == .stopped or helper.status == .refused) {
+            theme.text(ui.fonts.regular, "Seu nome", inner.x + 10, y + 6, 14, theme.colors.label);
+            window.field(ui, .name, .{ .x = inner.x + 92, .y = y, .width = 170, .height = 28 }, &window.name);
+            theme.text(ui.fonts.regular, "Senha da sala", inner.x + 282, y + 6, 14, theme.colors.label);
+            window.field(ui, .password, .{ .x = inner.x + 388, .y = y, .width = inner.width - 398, .height = 28 }, &window.password);
+            y += 46;
+            if (helper.status == .refused) {
+                theme.text(ui.fonts.regular, widgets.format(&line, "A sala recusou: {s}", .{switch (helper.refusal) {
+                    .password => "senha errada",
+                    .version => "outra versão do aeroopt",
+                    .full => "a sala está cheia",
+                    .host => "o mestre recusou",
+                }}), inner.x + 10, y + 6, 14, theme.colors.warning);
+                y += 30;
+            }
+            const label = widgets.format(&line, "Ajudar a sala «{s}»", .{page_room.?});
+            if (widgets.primaryButton(ui, .{ .x = inner.x + 10, .y = y, .width = 260, .height = 32 }, label, true)) action = .help_page;
+        } else {
+            const headline = switch (helper.status) {
+                .preparing => widgets.format(&line, "Sala «{s}»: preparando a rodada", .{helper.room_name.slice()}),
+                .working => widgets.format(&line, "Ajudando na sala «{s}»", .{helper.room_name.slice()}),
+                else => widgets.format(&line, "Entrando na sala «{s}»…", .{helper.room_name.slice()}),
+            };
+            theme.text(ui.fonts.bold, headline, inner.x + 10, y, 15, theme.colors.accent);
+            y += 30;
+            var count: [96]u8 = undefined;
+            theme.text(ui.fonts.regular, widgets.format(&count, "aviões feitos aqui: {d}", .{helper.done}), inner.x + 10, y, 14, theme.colors.muted);
+            y += 30;
+            if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y, .width = 150, .height = 32 }, "Sair da sala")) action = .leave;
+        }
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 140, .y = box.y + box.height - 46, .width = 120, .height = 32 }, "Fechar", true)) action = window.finish();
         ui.click_taken = true;
         ui.wheel = 0;

@@ -63,6 +63,10 @@ jobs:
         if: matrix.alvo == 'windows'
         run: sudo apt-get update && sudo apt-get install -y nsis
 
+      # as páginas do navegador vão junto: o app mestre da sala serve a do aeroopt para quem entra pelo navegador
+      - name: Páginas do navegador
+        run: python -m ziglang build pacote -- --alvo web --so-compilar --sem-python
+
       - name: Empacotar
         run: python -m ziglang build pacote -- --alvo ${{ matrix.alvo }}
 

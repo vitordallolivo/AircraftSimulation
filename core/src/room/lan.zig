@@ -6,9 +6,13 @@
 //! da tela), e é ali, na thread do programa, que a sala recebe os pacotes; assim a sala nunca é mexida por duas
 //! threads. Mandar é direto, da thread do programa.
 //!
+//! Na mesma porta, o mestre atende o navegador (`web.zig`): uma conexão que começa com "GET " recebe os arquivos da
+//! pasta do site (`serveSite`) ou, em `/sala`, vira um WebSocket que leva os mesmos pacotes, um por mensagem.
+//!
 //! Não compila para o navegador (lá o canal é o WebSocket da página servida pelo mestre).
 const std = @import("std");
 const packet = @import("packet.zig");
+const web = @import("web.zig");
 const room_module = @import("room.zig");
 
 const Io = std.Io;
@@ -69,6 +73,8 @@ const Connection = struct {
     reader_thread: ?std.Thread = null,
     /// a sala fechou esta conexão (não precisa avisar a sala de novo quando ela cair)
     closed_here: bool = false,
+    /// é um navegador: os pacotes vão e vêm dentro de quadros do WebSocket
+    websocket: bool = false,
     inbox: Inbox = .{},
     read_buffer: [4096]u8 = undefined,
     write_buffer: [4096]u8 = undefined,
@@ -101,6 +107,8 @@ pub const Lan = struct {
     accept_thread: ?std.Thread = null,
     connections: [room_module.max_members - 1]Connection = @splat(.{}),
     frame: [packet.max_frame]u8 = undefined,
+    /// (mestre) a pasta com a página do programa para o navegador; nula: só o WebSocket, e os arquivos dão 404
+    site: ?Io.Dir = null,
 
     // o anúncio (só no mestre)
     announce_socket: ?net.Socket = null,
@@ -125,6 +133,11 @@ pub const Lan = struct {
         lan.port = lan.server.?.socket.address.getPort();
         lan.started = true;
         lan.accept_thread = try std.Thread.spawn(.{}, acceptLoop, .{lan});
+    }
+
+    /// (mestre) serve a página do programa (a pasta do site em wasm) na porta da sala, para quem entra pelo navegador
+    pub fn serveSite(lan: *Lan, dir: Io.Dir) void {
+        lan.site = dir;
     }
 
     /// (participante) conecta ao mestre em `address` (a conexão 0)
@@ -209,6 +222,7 @@ pub const Lan = struct {
         const connection = &lan.connections[index];
         connection.stream = stream;
         connection.closed_here = false;
+        connection.websocket = false;
         connection.inbox = .{};
         connection.state.store(.open, .release);
         connection.reader_thread = std.Thread.spawn(.{}, readLoop, .{ lan, connection }) catch |err| {
@@ -244,6 +258,15 @@ pub const Lan = struct {
 
     fn readLoop(lan: *Lan, connection: *Connection) void {
         var reader = connection.stream.reader(lan.io, &connection.read_buffer);
+        if (lan.role == .host) {
+            const first = reader.interface.peek(4) catch return connection.state.store(.ended, .release);
+            if (web.looksHttp(first)) {
+                lan.serveHttp(connection, &reader.interface);
+                // o navegador espera o fim da conexão (Connection: close); `poll` fecha o resto depois
+                if (!connection.websocket) connection.stream.shutdown(lan.io, .both) catch {};
+                return connection.state.store(.ended, .release);
+            }
+        }
         while (true) {
             const header_bytes = connection.frame[0..packet.header_size];
             reader.interface.readSliceAll(header_bytes) catch break;
@@ -265,8 +288,96 @@ pub const Lan = struct {
         const connection = &lan.connections[index];
         if (connection.state.load(.acquire) != .open or connection.closed_here) return error.Disconnected;
         var writer = connection.stream.writer(lan.io, &connection.write_buffer);
+        if (connection.websocket) {
+            var frame_header: [10]u8 = undefined;
+            writer.interface.writeAll(web.writeFrameHeader(.binary, bytes.len, &frame_header)) catch return error.Disconnected;
+        }
         writer.interface.writeAll(bytes) catch return error.Disconnected;
         writer.interface.flush() catch return error.Disconnected;
+    }
+
+    /// (thread que lê) um navegador: lê o pedido; em `/sala` responde o aperto de mão e passa a ler quadros, senão
+    /// manda o arquivo pedido e fecha
+    fn serveHttp(lan: *Lan, connection: *Connection, reader: *Io.Reader) void {
+        var length: usize = 0;
+        const end = while (length < web.max_request) {
+            connection.frame[length] = reader.takeByte() catch return;
+            length += 1;
+            if (web.requestEnd(connection.frame[0..length])) |end| break end;
+        } else return;
+        const request = web.parseRequest(connection.frame[0..end]) catch return;
+        var writer = connection.stream.writer(lan.io, &connection.write_buffer);
+        if (request.websocket_key) |key| {
+            if (!std.mem.eql(u8, request.path, web.socket_path)) return lan.reply(&writer.interface, web.not_found);
+            var response: [256]u8 = undefined;
+            // o aperto de mão sai desta thread, antes de a sala saber da conexão (ela só manda depois do pedido de
+            // entrada, que vem depois daqui), então não disputa o `write_buffer` com `send`
+            lan.reply(&writer.interface, web.handshake(key, &response) catch return);
+            connection.websocket = true;
+            return lan.readFrames(connection, reader);
+        }
+        lan.sendFile(&writer.interface, connection, request.path);
+    }
+
+    fn reply(lan: *Lan, writer: *Io.Writer, bytes: []const u8) void {
+        _ = lan;
+        writer.writeAll(bytes) catch return;
+        writer.flush() catch return;
+    }
+
+    fn sendFile(lan: *Lan, writer: *Io.Writer, connection: *Connection, request_path: []const u8) void {
+        const dir = lan.site orelse return lan.reply(writer, web.not_found);
+        const path = web.sitePath(request_path) orelse return lan.reply(writer, web.not_found);
+        const file = dir.openFile(lan.io, path, .{}) catch return lan.reply(writer, web.not_found);
+        defer file.close(lan.io);
+        const size = file.length(lan.io) catch return lan.reply(writer, web.not_found);
+        var header: [512]u8 = undefined;
+        writer.writeAll(web.fileHeader(web.contentType(path), size, &header) catch return) catch return;
+        var file_reader = file.reader(lan.io, &.{});
+        while (true) {
+            const count = file_reader.interface.readSliceShort(&connection.frame) catch return;
+            if (count == 0) break;
+            writer.writeAll(connection.frame[0..count]) catch return;
+            if (count < connection.frame.len) break;
+        }
+        writer.flush() catch return;
+    }
+
+    /// (thread que lê) os quadros do navegador: cada mensagem binária (com as continuações) é um pacote da sala
+    fn readFrames(lan: *Lan, connection: *Connection, reader: *Io.Reader) void {
+        var total: usize = 0;
+        while (true) {
+            var header_bytes: [14]u8 = undefined;
+            reader.readSliceAll(header_bytes[0..2]) catch return;
+            const header_size = web.frameHeaderSize(header_bytes[0..2].*);
+            reader.readSliceAll(header_bytes[2..header_size]) catch return;
+            const header = web.readFrameHeader(header_bytes[0..header_size]) catch return;
+            const mask = header.mask orelse return; // o navegador sempre mascara
+            switch (header.opcode) {
+                .binary, .continuation => {},
+                .ping, .pong => {
+                    // sem resposta: responder daqui disputaria o `write_buffer` com `send`; o navegador não manda ping
+                    reader.discardAll(@intCast(@min(header.length, 125))) catch return;
+                    continue;
+                },
+                else => return, // fechar, texto ou desconhecido
+            }
+            if (header.opcode == .binary) total = 0;
+            if (header.length > connection.frame.len - total) return; // maior que um pacote
+            const part = connection.frame[total..][0..@intCast(header.length)];
+            reader.readSliceAll(part) catch return;
+            web.unmask(mask, 0, part);
+            total += part.len;
+            if (!header.final) continue;
+            const packet_header = packet.readHeader(connection.frame[0..@min(total, packet.header_size)]) catch return;
+            if (packet.header_size + packet_header.length != total) return;
+            while (!connection.inbox.fits(total)) {
+                if (lan.stopping.load(.acquire)) return;
+                lan.io.sleep(.fromMilliseconds(1), .awake) catch {};
+            }
+            connection.inbox.push(connection.frame[0..total]);
+            total = 0;
+        }
     }
 
     fn close(context: *anyopaque, index: u16) void {
@@ -300,6 +411,7 @@ pub const Finder = struct {
 
     /// começa a ouvir os anúncios em `port` (padrão `announce_port`)
     pub fn start(finder: *Finder, io: Io, port: u16) net.IpAddress.BindError!void {
+        if (finder.socket != null) return; // já procurando
         finder.io = io;
         const address: net.IpAddress = .{ .ip4 = .unspecified(port) };
         finder.socket = try address.bind(io, .{ .mode = .dgram });
@@ -443,4 +555,109 @@ test "rede local: anúncio, entrar e trocar uma mudança pelo TCP de verdade (na
             return current.rooms[0].members[1].state == .free;
         }
     }.done);
+}
+
+test "navegador: a página e o WebSocket na porta da sala (na própria máquina)" {
+    const border = @import("border.zig");
+    const Table = border.SimpleTable(4, 8);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    // o pacote de entrada que a página mandaria: uma sala de convidado que escreve num transporte de mentira
+    const Capture = struct {
+        bytes: [512]u8 = undefined,
+        length: usize = 0,
+        fn send(context: *anyopaque, index: u16, bytes: []const u8) room_module.Transport.SendError!void {
+            _ = index;
+            const capture: *@This() = @ptrCast(@alignCast(context));
+            @memcpy(capture.bytes[0..bytes.len], bytes);
+            capture.length = bytes.len;
+        }
+        fn close(context: *anyopaque, index: u16) void {
+            _ = context;
+            _ = index;
+        }
+    };
+    const State = struct { lan: Lan, host: Room, guest: Room, tables: [2]Table, capture: Capture };
+    const state = try allocator.create(State);
+    defer allocator.destroy(state);
+    state.lan = .{};
+    state.tables = @splat(.{});
+    state.capture = .{};
+    const sources: [32]u8 = @splat(1);
+
+    var site = std.testing.tmpDir(.{});
+    defer site.cleanup();
+    try site.dir.writeFile(io, .{ .sub_path = "index.html", .data = "<p>sala</p>" });
+
+    try state.lan.listen(io, 0);
+    defer state.lan.stop();
+    state.lan.serveSite(site.dir);
+    try state.host.host(state.lan.transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = sources });
+    const address: net.IpAddress = .{ .ip4 = .loopback(state.lan.port) };
+
+    // a página
+    {
+        const stream = try address.connect(io, .{ .mode = .stream });
+        defer stream.close(io);
+        var write_buffer: [256]u8 = undefined;
+        var writer = stream.writer(io, &write_buffer);
+        try writer.interface.writeAll("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        try writer.interface.flush();
+        var read_buffer: [1024]u8 = undefined;
+        var reader = stream.reader(io, &read_buffer);
+        var answer: [1024]u8 = undefined;
+        var length: usize = 0;
+        while (reader.interface.takeByte()) |byte| : (length += 1) answer[length] = byte else |_| {}
+        try std.testing.expect(std.mem.startsWith(u8, answer[0..length], "HTTP/1.1 200 OK\r\nContent-Type: text/html"));
+        try std.testing.expect(std.mem.endsWith(u8, answer[0..length], "\r\n\r\n<p>sala</p>"));
+    }
+
+    // o WebSocket: aperto de mão, pedido de entrada num quadro mascarado, o mestre aceita e a resposta volta num quadro
+    const stream = try address.connect(io, .{ .mode = .stream });
+    defer stream.close(io);
+    var write_buffer: [1024]u8 = undefined;
+    var writer = stream.writer(io, &write_buffer);
+    try writer.interface.writeAll("GET /sala HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" ++
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+    try writer.interface.flush();
+    var read_buffer: [4096]u8 = undefined;
+    var reader = stream.reader(io, &read_buffer);
+    var response: [256]u8 = undefined;
+    var length: usize = 0;
+    while (web.requestEnd(response[0..length]) == null) : (length += 1) response[length] = try reader.interface.takeByte();
+    try std.testing.expect(std.mem.indexOf(u8, response[0..length], "101 Switching Protocols") != null);
+    try std.testing.expect(std.mem.indexOf(u8, response[0..length], "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != null);
+
+    try state.guest.join(.{ .context = &state.capture, .vtable = &.{ .send = Capture.send, .close = Capture.close } }, state.tables[1].border(), "Laboratório", "", .{ .name = "Navegador", .program = "aeroopt", .version = "0.3.3", .sources = sources });
+    const join = state.capture.bytes[0..state.capture.length];
+    const mask = [4]u8{ 1, 2, 3, 4 };
+    var frame: [600]u8 = undefined;
+    frame[0] = 0x82;
+    frame[1] = 0x80 | 126;
+    std.mem.writeInt(u16, frame[2..4], @intCast(join.len), .big);
+    frame[4..8].* = mask;
+    @memcpy(frame[8..][0..join.len], join);
+    web.unmask(mask, 0, frame[8..][0..join.len]);
+    try writer.interface.writeAll(frame[0 .. 8 + join.len]);
+    try writer.interface.flush();
+
+    // a página usou uma vaga que só volta a ficar livre no `poll`, então o navegador pode estar em outra
+    const member_id: u16 = waiting: for (0..2000) |_| {
+        state.lan.poll(&state.host);
+        for (state.host.members, 0..) |member, id| if (member.state == .waiting) break :waiting @intCast(id);
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
+    } else return error.Timeout;
+    try state.host.accept(member_id);
+
+    var header_bytes: [10]u8 = undefined;
+    try reader.interface.readSliceAll(header_bytes[0..2]);
+    const header_size = web.frameHeaderSize(header_bytes[0..2].*);
+    try reader.interface.readSliceAll(header_bytes[2..header_size]);
+    const header = try web.readFrameHeader(header_bytes[0..header_size]);
+    try std.testing.expectEqual(web.Opcode.binary, header.opcode);
+    var accepted: [packet.max_frame]u8 = undefined;
+    try reader.interface.readSliceAll(accepted[0..@intCast(header.length)]);
+    const answer = try packet.readHeader(accepted[0..packet.header_size]);
+    try std.testing.expectEqual(packet.Kind.join_accepted, answer.kind);
 }

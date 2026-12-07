@@ -6,6 +6,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 - Correção: o site não montava, porque o aeroopt no navegador tentava abrir threads, que o navegador de hoje não tem. Agora o mesmo código usa threads no app instalado e roda em série no navegador.
 - Correção: um pull request agora confere se o site, o Windows e o Linux compilam, sem montar os pacotes; antes o erro só aparecia na hora de publicar.
+- A sala de cálculo do aeroopt agora também aceita quem está no navegador: o app que abre a sala serve a página do aeroopt na mesma porta, e quem abre o endereço mostrado na janela "Sala…" entra com a senha e ajuda a avaliar os aviões, sem instalar nada.
 
 ## v0.3.2 (na `0.3_dev`, fechada em 2026-12-07)
 
