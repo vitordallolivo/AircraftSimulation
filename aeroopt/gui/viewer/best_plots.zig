@@ -141,7 +141,7 @@ pub const BestPlots = struct {
 /// a rodada: monta o avião e passa por cada análise, uma aba por vez
 fn work(best_plots: *BestPlots, run: *const run_mod.Run, index: usize, io: std.Io) void {
     var listed: [run_mod.max_genes]evaluate.Assignment = undefined;
-    var designed = evaluate.assemble(std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed)) catch {
+    var designed = evaluate.assemble(run.items, std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed)) catch {
         for (&best_plots.tabs) |*tab| finish(tab, "o avião não se montou");
         return;
     };

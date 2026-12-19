@@ -111,8 +111,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
 - `core/src/aircraft/catalog.zig` — Itens de catálogo em Zig (o par de `catalog.py`): motores, hélices e baterias que já vêm com o programa.
-  tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`
-  fn `find:217`, `setUserItems:232`, `userItems:237`, `findMotor:242`, `findPropeller:249`, `findBattery:256`, `batteryNames:263`, `motorNames:271`, `propellerNames:279`, `parseMotor:310`, `writeMotor:338`, `parseBattery:344`, `writeBattery:370`, `parsePropeller:397`
+  tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
+  fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
   tipos `MeanChord:18`, `Model:54`
   fn `chordAndStation:25`, `meanChord:44`, `revision:95`
@@ -152,8 +152,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Info:11`
   fn `Combined:21`
 - `core/src/analysis/contract.zig` — O contrato das análises em Zig (o par de `simulation.py`): a página da tela (`aerosim/gui/page.zig`) pede os
-  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:232`, `GridEdit:319`, `External:371`, `Run:381`, `Param:427`, `Plot:442`, `Curve:453`, `Guide:478`, `TrackLine:489`, `Figures:503`, `Check:663`, `Column:675`, `Cell:684`, `Button:687`, `Grid:690`, `Mesh:701`, `Focus:708`, `View:711`, `Extras:718`, `StageAction:839`, `Table:842`, `StagePage:846`, `LoadsField:1015`, `LoadsVectors:1017`, `LoadsMesh:1021`, `LoadsView:1025`
-  fn `check:160`, `register:187`, `writeTrack:559`, `withGuides:622`, `useNumerics:773`, `applyNumerics:778`, `writeSpecs:791`, `writeStagePage:876`, `beginResult:997`, `writeLoads:1052`, `writePlot:1110`, `endResult:1144`
+  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:444`, `Curve:455`, `Guide:480`, `TrackLine:491`, `Figures:505`, `Check:665`, `Column:677`, `Cell:686`, `Button:689`, `Grid:692`, `Mesh:703`, `Focus:710`, `View:713`, `Extras:720`, `StageAction:841`, `Table:844`, `StagePage:848`, `LoadsField:1017`, `LoadsVectors:1019`, `LoadsMesh:1023`, `LoadsView:1027`
+  fn `check:162`, `register:189`, `writeTrack:561`, `withGuides:624`, `useNumerics:775`, `applyNumerics:780`, `writeSpecs:793`, `writeStagePage:878`, `beginResult:999`, `writeLoads:1054`, `writePlot:1112`, `endResult:1146`
 - `core/src/analysis/exemplo.zig` — O exemplo do README de `manager/`: o envelope de voo do avião de exemplo, pedido pelo nome da análise.
   fn `main:8`
 - `core/src/analysis/flightplots.zig` — Gráficos de um voo simulado em Zig (o par de `flightplots.py`), no estilo do simulador original em C: uma cor por
@@ -258,16 +258,16 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Quantity:17`, `Constraint:88`, `Input:168`, `Field:247`
   fn `quantity:56`, `quantityKey:62`, `format:68`, `constraintList:125`, `constraintValue:137`, `readConstraint:148`, `active:155`, `input:188`, `inputPlace:194`, `variableList:200`, `constraintInput:221`, `boundsFromConstraints:227`, `fieldText:304`, `fieldNumber:310`, `rho:316`, `requirementsSummary:321`
 - `core/src/design/sheets.zig` — Planilha…: trazer dados de uma planilha `.xlsx` qualquer (as das equipes) sem mapa de células. Cada área tem o
-  tipos `Kind:22`, `Role:76`, `Block:171`, `Polynomial:398`, `NamedValue:570`, `Saved:573`, `PolynomialOptions:786`, `Kept:957`
-  fn `folder:163`, `columnName:185`, `readBlock:210`, `detectBlock:264`, `suggest:309`, `polyTerm:348`, `detectPolynomial:363`, `findLabeled:380`, `readPolynomial:417`, `polynomialRows:448`, `rowNames:455`, `markedPolynomial:474`, `polynomialCurve:481`, `writePolynomialCsv:492`, `polynomialOf:503`, `putPolynomial:525`, `markedSource:561`, `writeCsv:586`, `readCsv:615`, `kindsFor:681`, `setArea:695`, `open:704`, `workbook:724`, `openedPath:729`, `sheetIndex:734`, `selectSheet:739`, `markedRange:747`, `setRange:752`, `markedKind:759`, `setKind:764`, `polynomialCells:774`, `setPolynomialCells:779`, `polynomialOptions:789`, `setPolynomialOptions:794`, `roleColumn:802`, `setColumn:807`, `comboName:812`, `setName:817`, `motorDefaults:823`, `setMotorDefaults:828`, `markedBlock:834`, `displayText:841`, `keep:878`, `keptList:960`, `deleteKept:971`
+  tipos `Kind:22`, `Role:76`, `Importer:160`, `Block:177`, `Polynomial:404`, `NamedValue:576`, `Saved:579`, `PolynomialOptions:792`, `Kept:964`
+  fn `folder:169`, `columnName:191`, `readBlock:216`, `detectBlock:270`, `suggest:315`, `polyTerm:354`, `detectPolynomial:369`, `findLabeled:386`, `readPolynomial:423`, `polynomialRows:454`, `rowNames:461`, `markedPolynomial:480`, `polynomialCurve:487`, `writePolynomialCsv:498`, `polynomialOf:509`, `putPolynomial:531`, `markedSource:567`, `writeCsv:592`, `readCsv:621`, `kindsFor:687`, `setArea:701`, `open:710`, `workbook:730`, `openedPath:735`, `sheetIndex:740`, `selectSheet:745`, `markedRange:753`, `setRange:758`, `markedKind:765`, `setKind:770`, `polynomialCells:780`, `setPolynomialCells:785`, `polynomialOptions:795`, `setPolynomialOptions:800`, `roleColumn:808`, `setColumn:813`, `comboName:818`, `setName:823`, `motorDefaults:829`, `setMotorDefaults:834`, `markedBlock:840`, `displayText:847`, `keep:884`, `keptList:967`, `deleteKept:978`
 - `core/src/design/stage_airfoils.zig` — A etapa Perfis em Zig (`AirfoilStage` de `stages.py`): a lista de perfis candidatos do projeto (NACA, .dat ou só
   fn `entries:209`, `library:251`, `names:295`, `entryName:308`, `lookup:315`, `sectionOf:323`, `stageAirfoil:337`, `sourceOf:359`, `airfoilOf:366`, `reynolds:400`, `apply:452`, `page:554`
 - `core/src/design/stage_library.zig` — A biblioteca do programa: os motores e as hélices que o usuário acrescenta, além dos que vêm com ele, e que
-  tipos `Kind:16`
-  fn `folder:33`, `fileName:38`, `datFiles:47`, `reload:70`, `storeBattery:140`, `addFile:149`, `storeMotor:165`, `applyMotors:237`, `motorPage:298`, `applyPropellers:363`, `propellerPage:395`
+  tipos `Kind:16`, `Library:69`
+  fn `folder:33`, `fileName:38`, `datFiles:47`, `reload:82`, `storeBattery:152`, `addFile:161`, `storeMotor:177`, `applyMotors:244`, `motorPage:306`, `applyPropellers:370`, `propellerPage:403`
 - `core/src/design/stage_power.zig` — A etapa "Motores e montagem" em Zig (`PowerStage` de `stages.py`, contas de `aerosim/design/power.py`): onde
   tipos `Assembled:158`
-  fn `surfaceArea:151`, `chosenSet:212`, `assemble:220`, `firstConstraint:470`, `apply:743`, `page:821`
+  fn `surfaceArea:151`, `chosenSet:212`, `assemble:220`, `firstConstraint:470`, `apply:743`, `page:817`
 - `core/src/design/stage_requirements.zig` — A etapa "Condições e restrições" em Zig (`RequirementsStage` de `stages.py`): as condições e as regras de projeto
   fn `apply:35`, `page:125`
 - `core/src/design/stage_study.zig` — A etapa "Estudo e ponto de projeto" em Zig (`aerosim/design/study.py`): as áreas se retroalimentam e o estudo
@@ -279,8 +279,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Shape:119`
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
-  tipos `Context:35`, `Request:226`, `Stage:240`, `Session:271`
-  fn `writeIntoDocument:123`, `projectPart:136`, `projectDocument:146`, `projectFileStem:160`, `openDocument:198`, `closeProject:206`, `adoptDocument:214`, `find:261`, `projectsRoot:298`, `openProject:390`, `isProject:398`, `projectName:496`, `connect:501`, `projectAircraft:513`, `use:593`, `handle:628`, `fieldParam:704`, `applyFields:714`, `nextName:745`, `put:763`, `clone:773`, `within:791`
+  tipos `Context:36`, `Request:236`, `Stage:250`, `Session:281`
+  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `openDocument:208`, `closeProject:216`, `adoptDocument:224`, `find:271`, `projectsRoot:317`, `openProject:414`, `isProject:422`, `projectName:520`, `connect:525`, `projectAircraft:538`, `use:618`, `handle:653`, `fieldParam:729`, `applyFields:739`, `nextName:770`, `put:788`, `clone:798`, `within:816`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`
@@ -809,8 +809,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
   tipos `Screen:40`
 - `aerosim/gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
-  tipos `Place:31`, `SheetWindow:40`, `Choice:925`
-  fn `saveWhenReady:959`, `previewData:989`, `previewWorkbook:995`, `previewWorkbookWithChoices:1009`
+  tipos `Place:31`, `SheetWindow:40`, `Choice:926`
+  fn `saveWhenReady:960`, `previewData:990`, `previewWorkbook:996`, `previewWorkbookWithChoices:1010`
 - `aerosim/gui/tests.zig` — Os testes sem janela da interface do aerosim: escalas dos gráficos, exportar, o toque (mouse e dedo) e a leitura
 
 **aerosim/gui/tabs/**
@@ -906,8 +906,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Component:13`, `Entry:51`, `Listed:223`
   fn `find:195`, `componentOf:201`, `textOf:226`, `list:234`, `keysAndTexts:272`
 - `aeroopt/evaluate/evaluate.zig` — Um candidato do aeroopt avaliado em Zig (o `SurfaceSizing.point` do Python, sem a geometria e a estabilidade
-  tipos `Assignment:20`, `Point:23`, `Designed:98`, `Checks:164`, `Limit:174`, `SimpleTakeoff:305`, `Flight:442`
-  fn `assign:40`, `applyCategory:59`, `assemble:110`, `point:204`, `pointWith:209`, `flight:450`
+  tipos `Assignment:21`, `Point:24`, `Designed:99`, `Checks:165`, `Limit:175`, `SimpleTakeoff:306`, `Flight:443`
+  fn `assign:41`, `applyCategory:60`, `assemble:111`, `point:205`, `pointWith:210`, `flight:451`
 - `aeroopt/evaluate/geometry_check.zig` — A geometria de um avião montado antes da nota: se as peças cabem juntas. O avião vira uma cena de caixas, discos
   tipos `Settings:17`, `Outcome:25`
   fn `sceneOf:57`, `check:115`
@@ -926,11 +926,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Host:48`, `HelperStatus:274`, `Helper:278`, `PageHelper:484`
   fn `identity:30`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:53`
+  tipos `Screen:54`
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
-  tipos `FlowEditor:13`
+  tipos `FlowEditor:14`
 - `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
-  tipos `ScoreEditor:21`
+  tipos `ScoreEditor:22`
 - `aeroopt/gui/optimize/charts.zig` — Os gráficos da aba Otimizar que não dependem da tela: os eixos do mapa (as variáveis livres e as grandezas do
   tipos `Result:15`, `Axis:38`, `Columns:83`
   fn `axisValue:44`, `axisCount:60`, `axisAt:64`, `axisLabel:70`, `padded:99`, `drawPaths:106`, `bars:180`
@@ -972,11 +972,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `List:17`, `Context:20`
   fn `write:30`, `read:66`, `prepareHelper:86`
 - `aeroopt/run/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`<pasta das rodadas>/<problema>_<data>/`; a pasta das
-  tipos `RunFolder:65`, `TrialsLog:105`
-  fn `writeCsv:20`, `defaultRoot:53`, `saveRunCsv:209`, `writeSensitivityCsv:219`, `saveSensitivityCsv:242`, `saveProject:272`
+  tipos `RunFolder:64`, `TrialsLog:104`
+  fn `writeCsv:19`, `defaultRoot:52`, `saveRunCsv:208`, `writeSensitivityCsv:218`, `saveSensitivityCsv:241`, `saveProject:271`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:40`, `GeneticSettings:62`, `Loop:72`, `Outcome:86`, `Condition:99`, `Part:163`, `Stage:180`, `Gene:197`, `Method:208`, `Run:224`, `TrialStage:343`, `Trial:360`, `TrialSink:383`, `Remote:1206`, `Graded:1438`, `Reasons:1785`
-  fn `prepare:396`, `additionsOf:765`, `usePhase:889`, `execute:910`, `phaseMeasures:976`, `encodeJob:1308`, `evaluateJob:1318`, `phaseOfJob:1330`, `quantitiesOf:1448`, `grade:1469`, `gradeWith:1474`, `evaluateFresh:1542`, `sameValues:1753`, `assignments:1762`, `assignmentsOf:1767`, `reasonName:1800`, `reasons:1831`
+  tipos `Phase:41`, `GeneticSettings:63`, `Loop:73`, `Outcome:87`, `Condition:100`, `Part:164`, `Stage:181`, `Gene:198`, `Method:209`, `Run:225`, `TrialStage:346`, `Trial:363`, `TrialSink:386`, `Remote:1209`, `Graded:1441`, `Reasons:1788`
+  fn `prepare:399`, `additionsOf:768`, `usePhase:892`, `execute:913`, `phaseMeasures:979`, `encodeJob:1311`, `evaluateJob:1321`, `phaseOfJob:1333`, `quantitiesOf:1451`, `grade:1472`, `gradeWith:1477`, `evaluateFresh:1545`, `sameValues:1756`, `assignments:1765`, `assignmentsOf:1770`, `reasonName:1803`, `reasons:1834`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

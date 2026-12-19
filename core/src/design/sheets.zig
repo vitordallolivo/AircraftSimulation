@@ -155,9 +155,15 @@ const Draft = struct {
     area_buffer: [48]u8 = undefined,
     area_len: usize = 0,
 };
-var draft: Draft = .{};
-/// a memória dos textos do rascunho (nome, intervalo), trocada a cada pedido
-var text_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+/// a janela "Planilha…" aberta: a planilha lida e o rascunho do que se marca nela. Quem abre a janela guarda o seu
+/// (`Importer`) e passa a todas as funções daqui; nada fica global (regra 3 do fix.md)
+pub const Importer = struct {
+    draft: Draft = .{},
+    /// a biblioteca do programa, lida de novo quando a planilha manda motores para ela; nula: ninguém lê
+    program_library: ?*library.Library = null,
+    /// a memória dos textos do rascunho (nome, intervalo), trocada a cada pedido
+    text_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+};
 
 /// a pasta das combinações guardadas
 pub fn folder(memory: std.mem.Allocator) ![]const u8 {
@@ -445,10 +451,10 @@ fn rowCell(sheet: xlsx.Sheet, range: xlsx.Range, address: []const u8, row: u32) 
 }
 
 /// o nome de cada linha do bloco do polinômio (o primeiro texto à esquerda dos coeficientes, "12x7"), ou "linha N"
-pub fn polynomialRows(memory: std.mem.Allocator) ![]const []const u8 {
-    const book = draft.book orelse return &.{};
-    if (draft.sheet >= book.sheets.len) return &.{};
-    return rowNames(memory, book.sheets[draft.sheet], draft.range);
+pub fn polynomialRows(importer: *Importer, memory: std.mem.Allocator) ![]const []const u8 {
+    const book = importer.draft.book orelse return &.{};
+    if (importer.draft.sheet >= book.sheets.len) return &.{};
+    return rowNames(memory, book.sheets[importer.draft.sheet], importer.draft.range);
 }
 
 /// o nome de cada linha de números do bloco `range_text`: o primeiro texto à esquerda dele na linha, ou "linha N"
@@ -471,10 +477,10 @@ pub fn rowNames(memory: std.mem.Allocator, sheet: xlsx.Sheet, range_text: []cons
 }
 
 /// o polinômio marcado na planilha aberta, ou o problema dele (para a tela)
-pub fn markedPolynomial() PolynomialError!Polynomial {
-    const book = draft.book orelse return error.NoCoefficients;
-    if (draft.sheet >= book.sheets.len) return error.NoCoefficients;
-    return readPolynomial(book.sheets[draft.sheet], draft.range, draft.static_cell, draft.rpm_cell, polynomialOptions());
+pub fn markedPolynomial(importer: *Importer) PolynomialError!Polynomial {
+    const book = importer.draft.book orelse return error.NoCoefficients;
+    if (importer.draft.sheet >= book.sheets.len) return error.NoCoefficients;
+    return readPolynomial(book.sheets[importer.draft.sheet], importer.draft.range, importer.draft.static_cell, importer.draft.rpm_cell, polynomialOptions(importer));
 }
 
 /// a curva T(V) de 0 a `v_max` em `count` pontos
@@ -558,10 +564,10 @@ pub fn putPolynomial(memory: std.mem.Allocator, document: *std.json.Value, polyn
 }
 
 /// o polinômio marcado e de onde ele veio ("planilha.xlsx, aba Tração, H8:AB9"), para ligar ao avião
-pub fn markedSource(memory: std.mem.Allocator) ![]const u8 {
-    const book = draft.book orelse return "";
-    if (draft.sheet >= book.sheets.len) return "";
-    return std.fmt.allocPrint(memory, "{s}, aba {s}, {s}", .{ std.fs.path.basename(draft.path), book.sheets[draft.sheet].name, draft.range });
+pub fn markedSource(importer: *Importer, memory: std.mem.Allocator) ![]const u8 {
+    const book = importer.draft.book orelse return "";
+    if (importer.draft.sheet >= book.sheets.len) return "";
+    return std.fmt.allocPrint(memory, "{s}, aba {s}, {s}", .{ std.fs.path.basename(importer.draft.path), book.sheets[importer.draft.sheet].name, importer.draft.range });
 }
 
 // ------------------------------------------------------------------ o .csv de uma combinação
@@ -692,149 +698,149 @@ pub fn kindsFor(area: []const u8) []const Kind {
 }
 
 /// a área que abriu a janela: o tipo passa a ser um dos dela (e vai no `# área:` do .csv)
-pub fn setArea(area: []const u8) void {
-    const length = @min(area.len, draft.area_buffer.len);
-    @memcpy(draft.area_buffer[0..length], area[0..length]);
-    draft.area_len = length;
+pub fn setArea(importer: *Importer, area: []const u8) void {
+    const length = @min(area.len, importer.draft.area_buffer.len);
+    @memcpy(importer.draft.area_buffer[0..length], area[0..length]);
+    importer.draft.area_len = length;
     const allowed = kindsFor(area);
-    if (std.mem.indexOfScalar(Kind, allowed, draft.kind) == null) setKind(allowed[0]);
+    if (std.mem.indexOfScalar(Kind, allowed, importer.draft.kind) == null) setKind(importer, allowed[0]);
 }
 
 /// abre a planilha do arquivo; devolve "" ou o problema, para a tela
-pub fn open(io: std.Io, path: []const u8) ![]const u8 {
-    const area = draft.area_buffer;
-    const area_len = draft.area_len;
-    const kind_before = draft.kind;
-    if (draft.arena) |old| {
+pub fn open(importer: *Importer, io: std.Io, path: []const u8) ![]const u8 {
+    const area = importer.draft.area_buffer;
+    const area_len = importer.draft.area_len;
+    const kind_before = importer.draft.kind;
+    if (importer.draft.arena) |old| {
         old.deinit();
         std.heap.page_allocator.destroy(old);
     }
     const arena = try std.heap.page_allocator.create(std.heap.ArenaAllocator);
     arena.* = .init(std.heap.page_allocator);
-    draft = .{ .arena = arena, .area_buffer = area, .area_len = area_len, .kind = kind_before };
+    importer.draft = .{ .arena = arena, .area_buffer = area, .area_len = area_len, .kind = kind_before };
     const memory = arena.allocator();
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(64 << 20)) catch return "não deu para ler a planilha";
-    draft.book = xlsx.Workbook.parse(memory, bytes) catch return "o arquivo não abriu como planilha .xlsx";
-    draft.path = try memory.dupe(u8, path);
-    detectRange();
+    importer.draft.book = xlsx.Workbook.parse(memory, bytes) catch return "o arquivo não abriu como planilha .xlsx";
+    importer.draft.path = try memory.dupe(u8, path);
+    detectRange(importer);
     return "";
 }
 
 /// a planilha aberta, ou null
-pub fn workbook() ?xlsx.Workbook {
-    return draft.book;
+pub fn workbook(importer: *Importer) ?xlsx.Workbook {
+    return importer.draft.book;
 }
 
 /// o caminho da planilha aberta ("" sem planilha)
-pub fn openedPath() []const u8 {
-    return draft.path;
+pub fn openedPath(importer: *Importer) []const u8 {
+    return importer.draft.path;
 }
 
 /// a aba mostrada (o índice em `workbook().sheets`)
-pub fn sheetIndex() usize {
-    return draft.sheet;
+pub fn sheetIndex(importer: *Importer) usize {
+    return importer.draft.sheet;
 }
 
 /// troca a aba e marca o primeiro bloco dela
-pub fn selectSheet(index: usize) void {
-    const book = draft.book orelse return;
-    if (index >= book.sheets.len or index == draft.sheet) return;
-    draft.sheet = index;
-    detectRange();
+pub fn selectSheet(importer: *Importer, index: usize) void {
+    const book = importer.draft.book orelse return;
+    if (index >= book.sheets.len or index == importer.draft.sheet) return;
+    importer.draft.sheet = index;
+    detectRange(importer);
 }
 
 /// o bloco marcado ("B6" ou "B6:R40"; "" sem bloco)
-pub fn markedRange() []const u8 {
-    return draft.range;
+pub fn markedRange(importer: *Importer) []const u8 {
+    return importer.draft.range;
 }
 
 /// marca o bloco e sugere as colunas pelos títulos dele
-pub fn setRange(text: []const u8) void {
-    if (std.mem.eql(u8, text, draft.range)) return;
-    draft.range = text_arena.allocator().dupe(u8, text) catch return;
-    suggestColumns();
+pub fn setRange(importer: *Importer, text: []const u8) void {
+    if (std.mem.eql(u8, text, importer.draft.range)) return;
+    importer.draft.range = importer.text_arena.allocator().dupe(u8, text) catch return;
+    suggestColumns(importer);
 }
 
 /// o tipo do bloco
-pub fn markedKind() Kind {
-    return draft.kind;
+pub fn markedKind(importer: *Importer) Kind {
+    return importer.draft.kind;
 }
 
 /// muda o tipo do bloco e sugere as colunas de novo
-pub fn setKind(chosen: Kind) void {
-    if (chosen == draft.kind) return;
-    const was_polynomial = draft.kind == .thrust_polynomial;
-    draft.kind = chosen;
+pub fn setKind(importer: *Importer, chosen: Kind) void {
+    if (chosen == importer.draft.kind) return;
+    const was_polynomial = importer.draft.kind == .thrust_polynomial;
+    importer.draft.kind = chosen;
     // o polinômio é outro tipo de bloco (uma fila de coeficientes): procura de novo ao entrar e ao sair dele
-    if (was_polynomial or chosen == .thrust_polynomial) return detectRange();
-    suggestColumns();
+    if (was_polynomial or chosen == .thrust_polynomial) return detectRange(importer);
+    suggestColumns(importer);
 }
 
 /// polinômio de tração: as células da tração estática e da rotação ("H6", "I6")
-pub fn polynomialCells() struct { static_thrust: []const u8, rpm: []const u8 } {
-    return .{ .static_thrust = draft.static_cell, .rpm = draft.rpm_cell };
+pub fn polynomialCells(importer: *Importer) struct { static_thrust: []const u8, rpm: []const u8 } {
+    return .{ .static_thrust = importer.draft.static_cell, .rpm = importer.draft.rpm_cell };
 }
 
 /// muda as células da tração estática e da rotação
-pub fn setPolynomialCells(static_thrust: []const u8, rpm: []const u8) void {
-    const keep_memory = text_arena.allocator();
-    if (!std.mem.eql(u8, static_thrust, draft.static_cell)) draft.static_cell = keep_memory.dupe(u8, static_thrust) catch draft.static_cell;
-    if (!std.mem.eql(u8, rpm, draft.rpm_cell)) draft.rpm_cell = keep_memory.dupe(u8, rpm) catch draft.rpm_cell;
+pub fn setPolynomialCells(importer: *Importer, static_thrust: []const u8, rpm: []const u8) void {
+    const keep_memory = importer.text_arena.allocator();
+    if (!std.mem.eql(u8, static_thrust, importer.draft.static_cell)) importer.draft.static_cell = keep_memory.dupe(u8, static_thrust) catch importer.draft.static_cell;
+    if (!std.mem.eql(u8, rpm, importer.draft.rpm_cell)) importer.draft.rpm_cell = keep_memory.dupe(u8, rpm) catch importer.draft.rpm_cell;
 }
 
 /// polinômio de tração: a unidade (kgf ou N), qual variável é o x do ajuste e até que velocidade desenhar
 pub const PolynomialOptions = struct { kgf: bool, x_is_rpm: bool, v_max: f64, row: u32 = 0 };
 
 /// as opções do polinômio de tração
-pub fn polynomialOptions() PolynomialOptions {
-    return .{ .kgf = draft.kgf, .x_is_rpm = draft.x_is_rpm, .v_max = draft.v_max, .row = draft.poly_row };
+pub fn polynomialOptions(importer: *Importer) PolynomialOptions {
+    return .{ .kgf = importer.draft.kgf, .x_is_rpm = importer.draft.x_is_rpm, .v_max = importer.draft.v_max, .row = importer.draft.poly_row };
 }
 
 /// muda as opções do polinômio de tração
-pub fn setPolynomialOptions(options: PolynomialOptions) void {
-    draft.kgf = options.kgf;
-    draft.x_is_rpm = options.x_is_rpm;
-    if (options.v_max > 0) draft.v_max = options.v_max;
-    draft.poly_row = options.row;
+pub fn setPolynomialOptions(importer: *Importer, options: PolynomialOptions) void {
+    importer.draft.kgf = options.kgf;
+    importer.draft.x_is_rpm = options.x_is_rpm;
+    if (options.v_max > 0) importer.draft.v_max = options.v_max;
+    importer.draft.poly_row = options.row;
 }
 
 /// a coluna do bloco (índice em `Block.headers`) escolhida para o papel, ou null
-pub fn roleColumn(role: usize) ?usize {
-    return if (role < draft.columns.len) draft.columns[role] else null;
+pub fn roleColumn(importer: *Importer, role: usize) ?usize {
+    return if (role < importer.draft.columns.len) importer.draft.columns[role] else null;
 }
 
 /// escolhe a coluna do bloco para o papel (null: nenhuma)
-pub fn setColumn(role: usize, chosen: ?usize) void {
-    if (role < draft.columns.len) draft.columns[role] = chosen;
+pub fn setColumn(importer: *Importer, role: usize, chosen: ?usize) void {
+    if (role < importer.draft.columns.len) importer.draft.columns[role] = chosen;
 }
 
 /// o nome que a combinação vai ter
-pub fn comboName() []const u8 {
-    return draft.name;
+pub fn comboName(importer: *Importer) []const u8 {
+    return importer.draft.name;
 }
 
 /// muda o nome da combinação
-pub fn setName(text: []const u8) void {
-    if (std.mem.eql(u8, text, draft.name)) return;
-    draft.name = text_arena.allocator().dupe(u8, text) catch return;
+pub fn setName(importer: *Importer, text: []const u8) void {
+    if (std.mem.eql(u8, text, importer.draft.name)) return;
+    importer.draft.name = importer.text_arena.allocator().dupe(u8, text) catch return;
 }
 
 /// motores: a corrente máxima e a massa que valem quando a planilha não tem a coluna
-pub fn motorDefaults() struct { imax: f64, mass: f64 } {
-    return .{ .imax = draft.default_imax, .mass = draft.default_mass };
+pub fn motorDefaults(importer: *Importer) struct { imax: f64, mass: f64 } {
+    return .{ .imax = importer.draft.default_imax, .mass = importer.draft.default_mass };
 }
 
 /// muda a corrente máxima e a massa dos motores sem coluna
-pub fn setMotorDefaults(imax: f64, mass: f64) void {
-    if (imax > 0) draft.default_imax = imax;
-    if (mass > 0) draft.default_mass = mass;
+pub fn setMotorDefaults(importer: *Importer, imax: f64, mass: f64) void {
+    if (imax > 0) importer.draft.default_imax = imax;
+    if (mass > 0) importer.draft.default_mass = mass;
 }
 
 /// o bloco marcado lido da aba, ou null (sem planilha, sem bloco ou endereço inválido)
-pub fn markedBlock(memory: std.mem.Allocator) ?Block {
-    const book = draft.book orelse return null;
-    if (draft.sheet >= book.sheets.len or draft.range.len == 0) return null;
-    return readBlock(memory, book.sheets[draft.sheet], draft.range) catch null;
+pub fn markedBlock(importer: *Importer, memory: std.mem.Allocator) ?Block {
+    const book = importer.draft.book orelse return null;
+    if (importer.draft.sheet >= book.sheets.len or importer.draft.range.len == 0) return null;
+    return readBlock(memory, book.sheets[importer.draft.sheet], importer.draft.range) catch null;
 }
 
 /// o texto da célula como o Excel mostra: o número com as casas do formato dela (ou até 4, sem zeros à direita)
@@ -854,81 +860,81 @@ pub fn displayText(memory: std.mem.Allocator, value: ?xlsx.Value, style: xlsx.St
 }
 
 /// marca o primeiro bloco da aba escolhida (o usuário muda se não for esse) e sugere as colunas
-fn detectRange() void {
-    const book = draft.book orelse return;
-    if (draft.sheet >= book.sheets.len) return;
-    const sheet = book.sheets[draft.sheet];
-    const keep_memory = text_arena.allocator();
-    if (draft.kind == .thrust_polynomial) {
-        draft.range = (detectPolynomial(keep_memory, sheet) catch null) orelse "";
-        draft.poly_row = 0;
-        draft.static_cell = (findLabeled(keep_memory, sheet, &.{ "to", "t0", "tração est", "tracao est", "t est" }) catch null) orelse "";
-        draft.rpm_cell = (findLabeled(keep_memory, sheet, &.{ "rotação", "rotacao", "rpm", "n [" }) catch null) orelse "";
-    } else draft.range = (detectBlock(keep_memory, sheet) catch null) orelse "";
-    suggestColumns();
+fn detectRange(importer: *Importer) void {
+    const book = importer.draft.book orelse return;
+    if (importer.draft.sheet >= book.sheets.len) return;
+    const sheet = book.sheets[importer.draft.sheet];
+    const keep_memory = importer.text_arena.allocator();
+    if (importer.draft.kind == .thrust_polynomial) {
+        importer.draft.range = (detectPolynomial(keep_memory, sheet) catch null) orelse "";
+        importer.draft.poly_row = 0;
+        importer.draft.static_cell = (findLabeled(keep_memory, sheet, &.{ "to", "t0", "tração est", "tracao est", "t est" }) catch null) orelse "";
+        importer.draft.rpm_cell = (findLabeled(keep_memory, sheet, &.{ "rotação", "rotacao", "rpm", "n [" }) catch null) orelse "";
+    } else importer.draft.range = (detectBlock(keep_memory, sheet) catch null) orelse "";
+    suggestColumns(importer);
 }
 
-fn suggestColumns() void {
+fn suggestColumns(importer: *Importer) void {
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
-    draft.columns = if (markedBlock(scratch.allocator())) |marked| suggest(draft.kind, marked.headers) else @splat(null);
+    importer.draft.columns = if (markedBlock(importer, scratch.allocator())) |marked| suggest(importer.draft.kind, marked.headers) else @splat(null);
 }
 
 /// guarda o bloco marcado com o nome dado: um .csv na pasta, ou os motores na biblioteca de motores
-pub fn keep(io: std.Io, memory: std.mem.Allocator) ![]const u8 {
-    if (draft.kind == .thrust_polynomial) return keepPolynomial(io, memory);
-    const marked = markedBlock(memory) orelse return "abra uma planilha e marque o bloco (arraste sobre as células, ou escreva B6 ou B6:R40)";
-    for (draft.kind.roles(), 0..) |role, r| if (role.required and draft.columns[r] == null) return std.fmt.allocPrint(memory, "falta dizer qual coluna é {s}", .{role.label});
-    const book = draft.book.?;
-    const source = try std.fmt.allocPrint(memory, "{s}, aba {s}, {s}", .{ std.fs.path.basename(draft.path), book.sheets[draft.sheet].name, draft.range });
-    if (draft.kind == .motors) return keepMotors(io, memory, marked, source);
-    const chosen_name = std.mem.trim(u8, draft.name, " ");
+pub fn keep(importer: *Importer, io: std.Io, memory: std.mem.Allocator) ![]const u8 {
+    if (importer.draft.kind == .thrust_polynomial) return keepPolynomial(importer, io, memory);
+    const marked = markedBlock(importer, memory) orelse return "abra uma planilha e marque o bloco (arraste sobre as células, ou escreva B6 ou B6:R40)";
+    for (importer.draft.kind.roles(), 0..) |role, r| if (role.required and importer.draft.columns[r] == null) return std.fmt.allocPrint(memory, "falta dizer qual coluna é {s}", .{role.label});
+    const book = importer.draft.book.?;
+    const source = try std.fmt.allocPrint(memory, "{s}, aba {s}, {s}", .{ std.fs.path.basename(importer.draft.path), book.sheets[importer.draft.sheet].name, importer.draft.range });
+    if (importer.draft.kind == .motors) return keepMotors(importer, io, memory, marked, source);
+    const chosen_name = std.mem.trim(u8, importer.draft.name, " ");
     if (chosen_name.len == 0) return "dê um nome à combinação";
     var text: std.Io.Writer.Allocating = .init(memory);
-    try writeCsv(&text.writer, draft.kind, source, draft.area_buffer[0..draft.area_len], marked, draft.columns);
-    return writeKept(io, memory, chosen_name, text.written());
+    try writeCsv(&text.writer, importer.draft.kind, source, importer.draft.area_buffer[0..importer.draft.area_len], marked, importer.draft.columns);
+    return writeKept(importer, io, memory, chosen_name, text.written());
 }
 
 /// guarda o polinômio de tração marcado com o nome dado
-fn keepPolynomial(io: std.Io, memory: std.mem.Allocator) ![]const u8 {
-    const polynomial = markedPolynomial() catch |err| return switch (err) {
+fn keepPolynomial(importer: *Importer, io: std.Io, memory: std.mem.Allocator) ![]const u8 {
+    const polynomial = markedPolynomial(importer) catch |err| return switch (err) {
         error.NoCoefficients => "marque a fila dos coeficientes (os títulos p00, p10, p01... e os números embaixo)",
         error.DegreeTooHigh => "o polinômio passa do grau 5 (poly55): os termos a mais não cabem",
         error.BadCell => "a célula da tração estática ou da rotação não tem número",
     };
-    const chosen_name = std.mem.trim(u8, draft.name, " ");
+    const chosen_name = std.mem.trim(u8, importer.draft.name, " ");
     if (chosen_name.len == 0) return "dê um nome ao polinômio";
-    const book = draft.book.?;
-    const source = try std.fmt.allocPrint(memory, "{s}, aba {s}, {s}", .{ std.fs.path.basename(draft.path), book.sheets[draft.sheet].name, draft.range });
+    const book = importer.draft.book.?;
+    const source = try std.fmt.allocPrint(memory, "{s}, aba {s}, {s}", .{ std.fs.path.basename(importer.draft.path), book.sheets[importer.draft.sheet].name, importer.draft.range });
     var text: std.Io.Writer.Allocating = .init(memory);
-    try writePolynomialCsv(&text.writer, source, draft.area_buffer[0..draft.area_len], polynomial);
-    return writeKept(io, memory, chosen_name, text.written());
+    try writePolynomialCsv(&text.writer, source, importer.draft.area_buffer[0..importer.draft.area_len], polynomial);
+    return writeKept(importer, io, memory, chosen_name, text.written());
 }
 
 /// grava o texto de uma combinação na pasta da biblioteca
-fn writeKept(io: std.Io, memory: std.mem.Allocator, chosen_name: []const u8, text: []const u8) ![]const u8 {
+fn writeKept(importer: *Importer, io: std.Io, memory: std.mem.Allocator, chosen_name: []const u8, text: []const u8) ![]const u8 {
     const directory = try folder(memory);
     std.Io.Dir.cwd().createDirPath(io, directory) catch return "não deu para criar a pasta da biblioteca";
     const file_name = try library.fileName(memory, chosen_name);
     const file = try std.fs.path.join(memory, &.{ directory, try std.fmt.allocPrint(memory, "{s}.csv", .{std.fs.path.stem(file_name)}) });
     std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = text }) catch return "não deu para gravar na pasta da biblioteca";
-    return std.fmt.allocPrint(memory, "guardado na biblioteca: {s} ({s})", .{ chosen_name, draft.kind.label() });
+    return std.fmt.allocPrint(memory, "guardado na biblioteca: {s} ({s})", .{ chosen_name, importer.draft.kind.label() });
 }
 
 /// uma linha por motor: os que já existem com o mesmo nome ficam de fora
-fn keepMotors(io: std.Io, memory: std.mem.Allocator, marked: Block, source: []const u8) ![]const u8 {
+fn keepMotors(importer: *Importer, io: std.Io, memory: std.mem.Allocator, marked: Block, source: []const u8) ![]const u8 {
     var count: usize = 0;
     var skipped: usize = 0;
     for (0..marked.rowCount()) |j| {
-        const motor_name = std.mem.trim(u8, marked.texts[draft.columns[0].?][j], " ");
-        const kv = marked.numbers[draft.columns[1].?][j];
-        const resistance = marked.numbers[draft.columns[2].?][j];
+        const motor_name = std.mem.trim(u8, marked.texts[importer.draft.columns[0].?][j], " ");
+        const kv = marked.numbers[importer.draft.columns[1].?][j];
+        const resistance = marked.numbers[importer.draft.columns[2].?][j];
         if (motor_name.len == 0 or !(kv > 0) or !(resistance > 0)) {
             skipped += 1;
             continue;
         }
-        const imax = if (draft.columns[3]) |k| marked.numbers[k][j] else draft.default_imax;
-        const mass = if (draft.columns[4]) |k| marked.numbers[k][j] else draft.default_mass;
+        const imax = if (importer.draft.columns[3]) |k| marked.numbers[k][j] else importer.draft.default_imax;
+        const mass = if (importer.draft.columns[4]) |k| marked.numbers[k][j] else importer.draft.default_mass;
         // dois motores da planilha com o mesmo nome (o mesmo modelo em Kv diferentes): o Kv entra no nome
         const full_name = try std.fmt.allocPrint(memory, "{s} {d:.0}kv", .{ motor_name, kv });
         if (catalog.find(catalog.Motor, &catalog.motors, full_name) != null) {
@@ -941,15 +947,16 @@ fn keepMotors(io: std.Io, memory: std.mem.Allocator, marked: Block, source: []co
             .Rm = resistance,
             .B = 0,
             .tauc = 0,
-            .Imax = if (imax > 0) imax else draft.default_imax,
+            .Imax = if (imax > 0) imax else importer.draft.default_imax,
             .Jm = 0,
-            .mass = if (mass > 0) mass else draft.default_mass,
+            .mass = if (mass > 0) mass else importer.draft.default_mass,
             .source = source,
         };
         library.storeMotor(io, memory, motor) catch return "não deu para gravar na pasta da biblioteca";
         count += 1;
     }
-    library.reload(io);
+    // a biblioteca do programa lê a pasta de novo (os motores novos entram no catálogo)
+    if (importer.program_library) |kept| library.reload(kept, io);
     return std.fmt.allocPrint(memory, "entraram {d} motores na biblioteca (Biblioteca → Motores); {d} linhas sem nome, Kv ou resistência ficaram de fora", .{ count, skipped });
 }
 
@@ -1042,7 +1049,6 @@ test "as colunas sugeridas pelos títulos; a polar vira .csv e volta igual" {
     try testing.expectEqual(@as(f64, 2), saved.columns[0][2]);
     try testing.expectEqual(@as(f64, 0.4), saved.columns[2][2]);
 }
-
 
 test "o número aparece com as casas do formato da célula" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);

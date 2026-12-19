@@ -39,6 +39,8 @@ pub var preview: SheetWindow = .{ .is_preview = true };
 
 pub const SheetWindow = struct {
     open: bool = false,
+    /// a planilha lida e o rascunho do que se marca nela (é desta janela, não do programa)
+    importer: sheets.Importer = .{},
     /// a janela é a prévia de uma exportação: só mostra e grava, não marca blocos
     is_preview: bool = false,
     export_data: ExportData = .{},
@@ -87,11 +89,11 @@ pub const SheetWindow = struct {
     pub fn show(window: *SheetWindow, area: []const u8) void {
         window.area_len = @min(area.len, window.area_buffer.len);
         @memcpy(window.area_buffer[0..window.area_len], area[0..window.area_len]);
-        sheets.setArea(area);
+        sheets.setArea(&window.importer, area);
         window.open = true;
         window.built_kind = null;
         window.say("", .{});
-        if (sheets.workbook() == null) window.pick();
+        if (sheets.workbook(&window.importer) == null) window.pick();
     }
 
     /// a área da tela por trás (quando a janela abriu antes de as áreas chegarem, como no print)
@@ -99,7 +101,7 @@ pub const SheetWindow = struct {
         if (window.area_len > 0 or area.len == 0) return;
         window.area_len = @min(area.len, window.area_buffer.len);
         @memcpy(window.area_buffer[0..window.area_len], area[0..window.area_len]);
-        sheets.setArea(area);
+        sheets.setArea(&window.importer, area);
         window.built_kind = null;
     }
 
@@ -125,12 +127,12 @@ pub const SheetWindow = struct {
     pub fn openPath(window: *SheetWindow, path: []const u8) void {
         window.waiting_device = false;
         window.picker.open = false;
-        const problem = sheets.open(ui_kit.system.io(), path) catch "faltou memória para abrir a planilha";
+        const problem = sheets.open(&window.importer, ui_kit.system.io(), path) catch "faltou memória para abrir a planilha";
         window.first_row = 1;
         window.first_column = 1;
         window.built_kind = null;
         if (problem.len > 0) return window.say("{s}", .{problem});
-        sheets.setArea(window.areaName());
+        sheets.setArea(&window.importer, window.areaName());
         window.say("aberta: {s}. Arraste sobre as células para marcar o bloco (a primeira linha são os títulos)", .{std.fs.path.basename(path)});
     }
 
@@ -155,11 +157,11 @@ pub const SheetWindow = struct {
         // a barra de cima: abrir, o arquivo e o bloco marcado
         const bar_y = inner.y + 2;
         if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 6, .y = bar_y, .width = 150, .height = 30 }, "Abrir planilha…")) window.pick();
-        const opened = sheets.openedPath();
+        const opened = sheets.openedPath(&window.importer);
         const file_text = std.fmt.allocPrintSentinel(memory, "{s}", .{if (opened.len > 0) std.fs.path.basename(opened) else "nenhuma planilha aberta"}, 0) catch "";
         theme.text(ui.fonts.bold, file_text, inner.x + 170, bar_y + 7, 15, theme.colors.ink);
         const range_x = inner.x + 180 + theme.textWidth(ui.fonts.bold, file_text, 15) + 20;
-        const range_text = std.fmt.allocPrintSentinel(memory, "bloco {s}", .{if (sheets.markedRange().len > 0) sheets.markedRange() else "—"}, 0) catch "";
+        const range_text = std.fmt.allocPrintSentinel(memory, "bloco {s}", .{if (sheets.markedRange(&window.importer).len > 0) sheets.markedRange(&window.importer) else "—"}, 0) catch "";
         theme.text(ui.fonts.regular, range_text, range_x, bar_y + 7, 15, theme.colors.accent);
         theme.text(ui.fonts.regular, "arraste sobre as células para marcar o bloco · um clique marca só o canto de cima (o bloco desce enquanto houver números)", range_x + theme.textWidth(ui.fonts.regular, range_text, 15) + 18, bar_y + 8, 13, theme.colors.muted);
 
@@ -168,17 +170,17 @@ pub const SheetWindow = struct {
         const body: rl.Rectangle = .{ .x = inner.x, .y = body_top, .width = inner.width - side_width - 12, .height = inner.y + inner.height - body_top };
         const side: rl.Rectangle = .{ .x = body.x + body.width + 12, .y = body_top, .width = side_width, .height = body.height };
 
-        if (sheets.workbook()) |book| {
+        if (sheets.workbook(&window.importer)) |book| {
             const tabs_height: f32 = 32;
             const grid: rl.Rectangle = .{ .x = body.x, .y = body.y, .width = body.width, .height = body.height - tabs_height };
-            const index = @min(sheets.sheetIndex(), book.sheets.len - 1);
+            const index = @min(sheets.sheetIndex(&window.importer), book.sheets.len - 1);
             window.drawGrid(ui, memory, grid, book.sheets[index]);
             const labels: [][:0]const u8 = memory.alloc([:0]const u8, book.sheets.len) catch &.{};
             for (labels, book.sheets) |*label, sheet| label.* = memory.dupeZ(u8, sheet.name) catch "";
             var active = index;
             ui.pushClip(.{ .x = body.x, .y = grid.y + grid.height, .width = body.width, .height = tabs_height });
             if (widgets.tabBar(ui, .{ .x = body.x, .y = grid.y + grid.height, .width = body.width, .height = tabs_height }, labels, &active, 13)) {
-                sheets.selectSheet(active);
+                sheets.selectSheet(&window.importer, active);
                 window.first_row = 1;
                 window.first_column = 1;
             }
@@ -366,14 +368,14 @@ pub const SheetWindow = struct {
     }
 
     /// o retângulo marcado: o bloco lido (no modo do canto, até onde ele desce) ou o arraste em curso
-    fn selection(window: *const SheetWindow, memory: std.mem.Allocator) ?xlsx.Range {
+    fn selection(window: *SheetWindow, memory: std.mem.Allocator) ?xlsx.Range {
         if (window.dragging) return .{
             .first_row = @min(window.anchor.row, window.current.row),
             .first_column = @min(window.anchor.column, window.current.column),
             .last_row = @max(window.anchor.row, window.current.row),
             .last_column = @max(window.anchor.column, window.current.column),
         };
-        const marked = sheets.markedBlock(memory) orelse return null;
+        const marked = sheets.markedBlock(&window.importer, memory) orelse return null;
         return .{
             .first_row = marked.first_row,
             .first_column = marked.first_column,
@@ -454,9 +456,9 @@ pub const SheetWindow = struct {
 
         const marked = if (window.is_preview) null else window.selection(memory);
         // o bloco achado sozinho (ou escrito) fora da vista: a grade anda até ele
-        if (!window.is_preview and !window.dragging and !std.mem.eql(u8, sheets.markedRange(), window.seen_range[0..window.seen_range_len])) {
-            window.seen_range_len = @min(sheets.markedRange().len, window.seen_range.len);
-            @memcpy(window.seen_range[0..window.seen_range_len], sheets.markedRange()[0..window.seen_range_len]);
+        if (!window.is_preview and !window.dragging and !std.mem.eql(u8, sheets.markedRange(&window.importer), window.seen_range[0..window.seen_range_len])) {
+            window.seen_range_len = @min(sheets.markedRange(&window.importer).len, window.seen_range.len);
+            @memcpy(window.seen_range[0..window.seen_range_len], sheets.markedRange(&window.importer)[0..window.seen_range_len]);
             if (marked) |range| {
                 const last_visible_column = window.first_column + @as(u32, @intCast(column_count)) -| 2;
                 const last_visible_row = window.first_row + @as(u32, @intCast(row_count)) -| 2;
@@ -556,7 +558,7 @@ pub const SheetWindow = struct {
                     std.fmt.allocPrint(memory, "{s}{d}", .{ sheets.columnName(&first, left_column), top_row })
                 else
                     std.fmt.allocPrint(memory, "{s}{d}:{s}{d}", .{ sheets.columnName(&first, left_column), top_row, sheets.columnName(&last, @max(window.anchor.column, window.current.column)), @max(window.anchor.row, window.current.row) });
-                if (text) |range| sheets.setRange(range) else |_| {}
+                if (text) |range| sheets.setRange(&window.importer, range) else |_| {}
             }
         }
         drawBar(vertical_bar, window.first_row, row_limit, false, window.bar_drag == .vertical);
@@ -638,19 +640,19 @@ pub const SheetWindow = struct {
 
     /// monta o formulário de novo quando o tipo, a aba ou o bloco mudaram
     fn rebuild(window: *SheetWindow, memory: std.mem.Allocator) void {
-        const range = sheets.markedRange();
-        const book_id: ?*const anyopaque = if (sheets.workbook()) |book| @ptrCast(book.sheets.ptr) else null;
-        if (window.built_kind == sheets.markedKind() and window.built_sheet == sheets.sheetIndex() and book_id == window.built_book and
+        const range = sheets.markedRange(&window.importer);
+        const book_id: ?*const anyopaque = if (sheets.workbook(&window.importer)) |book| @ptrCast(book.sheets.ptr) else null;
+        if (window.built_kind == sheets.markedKind(&window.importer) and window.built_sheet == sheets.sheetIndex(&window.importer) and book_id == window.built_book and
             std.mem.eql(u8, range, window.built_range[0..window.built_range_len])) return;
         // o nome digitado sem Enter não se perde ao montar de novo
-        for (window.form.fields) |*field| if (field.kind == .text and field.group == 2) sheets.setName(field.textValue());
-        window.built_kind = sheets.markedKind();
-        window.built_sheet = sheets.sheetIndex();
+        for (window.form.fields) |*field| if (field.kind == .text and field.group == 2) sheets.setName(&window.importer, field.textValue());
+        window.built_kind = sheets.markedKind(&window.importer);
+        window.built_sheet = sheets.sheetIndex(&window.importer);
         window.built_book = book_id;
         window.built_range_len = @min(range.len, window.built_range.len);
         @memcpy(window.built_range[0..window.built_range_len], range[0..window.built_range_len]);
 
-        window.groups[1].title = if (sheets.markedKind() == .thrust_polynomial) "Polinômio" else "Qual coluna é qual";
+        window.groups[1].title = if (sheets.markedKind(&window.importer) == .thrust_polynomial) "Polinômio" else "Qual coluna é qual";
         var count: usize = 0;
         window.fields[count] = .{ .label = "bloco", .group = 0, .kind = .text, .help = "o canto de cima (B6: a linha 6 tem os títulos; o bloco desce enquanto houver números) ou o intervalo inteiro (B6:R40); Enter confirma" };
         window.fields[count].setText(range);
@@ -658,27 +660,27 @@ pub const SheetWindow = struct {
         // as colunas: "—" e os títulos do bloco
         var headers_writer = std.Io.Writer.fixed(window.header_choices[0 .. window.header_choices.len - 1]);
         headers_writer.writeAll("—") catch {};
-        const marked = sheets.markedBlock(memory);
+        const marked = sheets.markedBlock(&window.importer, memory);
         if (marked) |block| for (block.headers) |header| {
             headers_writer.writeByte(';') catch {};
             for (header) |char| headers_writer.writeByte(if (char == ';' or char == '\n' or char == '\r') ' ' else char) catch {};
         };
         window.header_choices[headers_writer.end] = 0;
         const header_choices = window.header_choices[0..headers_writer.end :0];
-        for (sheets.markedKind().roles(), 0..) |role, r| {
+        for (sheets.markedKind(&window.importer).roles(), 0..) |role, r| {
             if (count >= window.fields.len - 3) break;
             const label = std.fmt.bufPrintZ(&window.labels[count], "{s}{s}", .{ role.label, if (role.required) "" else " (opcional)" }) catch "";
-            const current: i32 = if (sheets.roleColumn(r)) |k| @intCast(k + 1) else 0;
+            const current: i32 = if (sheets.roleColumn(&window.importer, r)) |k| @intCast(k + 1) else 0;
             window.fields[count] = .{ .label = label, .group = 1, .kind = .choice, .choices = header_choices, .choice = current };
             count += 1;
         }
-        if (sheets.markedKind() == .thrust_polynomial) {
-            const cells = sheets.polynomialCells();
-            const options = sheets.polynomialOptions();
+        if (sheets.markedKind(&window.importer) == .thrust_polynomial) {
+            const cells = sheets.polynomialCells(&window.importer);
+            const options = sheets.polynomialOptions(&window.importer);
             // a hélice: uma por linha do bloco (a aba de polinômios das hélices); com uma linha só, nada a escolher
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
-            const rows = sheets.polynomialRows(arena.allocator()) catch &.{};
+            const rows = sheets.polynomialRows(&window.importer, arena.allocator()) catch &.{};
             window.row_count = rows.len;
             if (rows.len > 1) {
                 var rows_writer = std.Io.Writer.fixed(window.row_choices[0 .. window.row_choices.len - 1]);
@@ -696,14 +698,14 @@ pub const SheetWindow = struct {
             window.fields[count + 4] = .{ .label = "V máxima do gráfico", .unit = "m/s", .group = 1, .number = options.v_max, .minimum = 1, .maximum = 200 };
             count += 5;
         }
-        if (sheets.markedKind() == .motors) {
-            const defaults = sheets.motorDefaults();
+        if (sheets.markedKind(&window.importer) == .motors) {
+            const defaults = sheets.motorDefaults(&window.importer);
             window.fields[count] = .{ .label = "corrente máx. sem coluna", .unit = "A", .group = 2, .number = defaults.imax, .minimum = 0.1, .maximum = 500 };
             window.fields[count + 1] = .{ .label = "massa sem coluna", .unit = "kg", .group = 2, .number = defaults.mass, .minimum = 0.001, .maximum = 20 };
             count += 2;
         } else {
             window.fields[count] = .{ .label = "nome", .group = 2, .kind = .text, .help = "o nome que você quiser: é assim que ela aparece nas análises" };
-            window.fields[count].setText(sheets.comboName());
+            window.fields[count].setText(sheets.comboName(&window.importer));
             count += 1;
         }
         window.form = .{ .groups = &window.groups, .fields = window.fields[0..count] };
@@ -713,48 +715,48 @@ pub const SheetWindow = struct {
     fn readForm(window: *SheetWindow) void {
         const fields = window.form.fields;
         const typed = std.mem.trim(u8, fields[0].textValue(), " ");
-        if (!std.mem.eql(u8, typed, sheets.markedRange())) {
-            sheets.setRange(typed);
+        if (!std.mem.eql(u8, typed, sheets.markedRange(&window.importer))) {
+            sheets.setRange(&window.importer, typed);
             return;
         }
         var index: usize = 1;
-        for (sheets.markedKind().roles(), 0..) |_, r| {
+        for (sheets.markedKind(&window.importer).roles(), 0..) |_, r| {
             if (index >= fields.len or fields[index].group != 1) break;
             const choice = fields[index].choice;
-            sheets.setColumn(r, if (choice > 0) @as(usize, @intCast(choice - 1)) else null);
+            sheets.setColumn(&window.importer, r, if (choice > 0) @as(usize, @intCast(choice - 1)) else null);
             index += 1;
         }
-        var row = sheets.polynomialOptions().row;
-        if (sheets.markedKind() == .thrust_polynomial and window.row_count > 1 and index < fields.len) {
+        var row = sheets.polynomialOptions(&window.importer).row;
+        if (sheets.markedKind(&window.importer) == .thrust_polynomial and window.row_count > 1 and index < fields.len) {
             const chosen: u32 = @intCast(@max(fields[index].choice, 0));
             if (chosen != row) {
                 row = chosen;
                 // o nome da combinação segue a hélice escolhida
                 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
                 defer arena.deinit();
-                const rows = sheets.polynomialRows(arena.allocator()) catch &.{};
-                if (row < rows.len) sheets.setName(rows[row]);
-                var options = sheets.polynomialOptions();
+                const rows = sheets.polynomialRows(&window.importer, arena.allocator()) catch &.{};
+                if (row < rows.len) sheets.setName(&window.importer, rows[row]);
+                var options = sheets.polynomialOptions(&window.importer);
                 options.row = row;
-                sheets.setPolynomialOptions(options);
+                sheets.setPolynomialOptions(&window.importer, options);
                 return;
             }
             index += 1;
         }
-        if (sheets.markedKind() == .thrust_polynomial and index + 4 < fields.len) {
-            sheets.setPolynomialCells(std.mem.trim(u8, fields[index].textValue(), " "), std.mem.trim(u8, fields[index + 1].textValue(), " "));
-            sheets.setPolynomialOptions(.{ .kgf = fields[index + 2].choice == 0, .x_is_rpm = fields[index + 3].choice == 0, .v_max = fields[index + 4].number, .row = row });
+        if (sheets.markedKind(&window.importer) == .thrust_polynomial and index + 4 < fields.len) {
+            sheets.setPolynomialCells(&window.importer, std.mem.trim(u8, fields[index].textValue(), " "), std.mem.trim(u8, fields[index + 1].textValue(), " "));
+            sheets.setPolynomialOptions(&window.importer, .{ .kgf = fields[index + 2].choice == 0, .x_is_rpm = fields[index + 3].choice == 0, .v_max = fields[index + 4].number, .row = row });
             index += 5;
         }
-        if (sheets.markedKind() == .motors) {
-            if (index + 1 < fields.len) sheets.setMotorDefaults(fields[index].number, fields[index + 1].number);
-        } else if (index < fields.len) sheets.setName(fields[index].textValue());
+        if (sheets.markedKind(&window.importer) == .motors) {
+            if (index + 1 < fields.len) sheets.setMotorDefaults(&window.importer, fields[index].number, fields[index + 1].number);
+        } else if (index < fields.len) sheets.setName(&window.importer, fields[index].textValue());
     }
 
     fn drawSide(window: *SheetWindow, ui: *widgets.Ui, memory: std.mem.Allocator, side: rl.Rectangle) void {
-        const buttons_height: f32 = if (sheets.markedKind() == .thrust_polynomial) 86 else 44;
+        const buttons_height: f32 = if (sheets.markedKind(&window.importer) == .thrust_polynomial) 86 else 44;
         const message_height: f32 = 54;
-        const has_book = sheets.workbook() != null;
+        const has_book = sheets.workbook(&window.importer) != null;
         var top = side.y;
         // o tipo do bloco em abas: só os que a área usa
         const allowed = sheets.kindsFor(window.areaName());
@@ -762,13 +764,13 @@ pub const SheetWindow = struct {
         var active: usize = 0;
         for (allowed, 0..) |kind, k| {
             if (k < tab_labels.len) tab_labels[k] = memory.dupeZ(u8, kind.short()) catch "";
-            if (kind == sheets.markedKind()) active = k;
+            if (kind == sheets.markedKind(&window.importer)) active = k;
         }
         if (kindTabs(ui, side.x, top, side.width, tab_labels, &active)) |height| {
             top += height + 6;
         } else {
             window.readForm();
-            sheets.setKind(allowed[active]);
+            sheets.setKind(&window.importer, allowed[active]);
             top += 40;
         }
         if (has_book) {
@@ -786,27 +788,26 @@ pub const SheetWindow = struct {
         _ = widgets.paragraph(ui.fonts.regular, message, side.x + 4, side.y + side.height - buttons_height - message_height + 4, side.width - 8, 13, theme.colors.label);
         const buttons_y = side.y + side.height - 36;
         if (ui_kit.dialogs.button(ui, .{ .x = side.x, .y = buttons_y, .width = 110, .height = 34 }, "Fechar")) window.open = false;
-        if (has_book and sheets.markedKind() == .thrust_polynomial) {
+        if (has_book and sheets.markedKind(&window.importer) == .thrust_polynomial) {
             if (ui_kit.dialogs.button(ui, .{ .x = side.x, .y = buttons_y - 42, .width = side.width, .height = 34 }, "Usar no motor do avião")) {
                 window.readForm();
                 window.wants_aircraft = true;
             }
         }
-        const keep_label: [:0]const u8 = if (sheets.markedKind() == .motors) "Guardar os motores" else "Guardar a combinação";
+        const keep_label: [:0]const u8 = if (sheets.markedKind(&window.importer) == .motors) "Guardar os motores" else "Guardar a combinação";
         if (widgets.primaryButton(ui, .{ .x = side.x + 122, .y = buttons_y, .width = side.width - 122, .height = 34 }, keep_label, has_book)) {
             window.readForm();
-            const said = sheets.keep(ui_kit.system.io(), memory) catch "não deu para guardar";
+            const said = sheets.keep(&window.importer, ui_kit.system.io(), memory) catch "não deu para guardar";
             window.say("{s}", .{said});
         }
     }
 
     fn drawBlockPlot(window: *SheetWindow, ui: *widgets.Ui, memory: std.mem.Allocator, rect: rl.Rectangle) void {
-        _ = window;
-        const kind = sheets.markedKind();
+        const kind = sheets.markedKind(&window.importer);
         if (kind == .thrust_polynomial) {
             var series: std.ArrayList(plot.Series) = .empty;
-            if (sheets.markedPolynomial()) |polynomial| {
-                if (sheets.polynomialCurve(memory, polynomial, sheets.polynomialOptions().v_max, 61)) |curve| {
+            if (sheets.markedPolynomial(&window.importer)) |polynomial| {
+                if (sheets.polynomialCurve(memory, polynomial, sheets.polynomialOptions(&window.importer).v_max, 61)) |curve| {
                     const name = std.fmt.allocPrintSentinel(memory, "{d:.0} rpm", .{polynomial.rpm}, 0) catch "T(V)";
                     series.append(memory, .{ .name = name, .xs = curve.speeds, .ys = curve.thrusts }) catch {};
                 } else |_| {}
@@ -816,8 +817,8 @@ pub const SheetWindow = struct {
         }
         const roles = kind.roles();
         var series: std.ArrayList(plot.Series) = .empty;
-        if (kind != .motors) if (sheets.markedBlock(memory)) |block| if (sheets.roleColumn(0)) |x_column| {
-            for (roles[1..], 1..) |role, r| if (sheets.roleColumn(r)) |k| {
+        if (kind != .motors) if (sheets.markedBlock(&window.importer, memory)) |block| if (sheets.roleColumn(&window.importer, 0)) |x_column| {
+            for (roles[1..], 1..) |role, r| if (sheets.roleColumn(&window.importer, r)) |k| {
                 // a potência tem outra unidade: o gráfico do envelope fica só com as trações
                 if (std.mem.startsWith(u8, role.key, "P_")) continue;
                 // a curva genérica leva o título da coluna da planilha; os outros tipos, o nome do papel
@@ -825,7 +826,7 @@ pub const SheetWindow = struct {
                 series.append(memory, .{ .name = name, .xs = block.numbers[x_column], .ys = block.numbers[k], .color_index = r - 1 }) catch {};
             };
         };
-        const x_header: []const u8 = if (kind == .curve) (if (sheets.markedBlock(memory)) |block| (if (sheets.roleColumn(0)) |k| block.headers[k] else roles[0].label) else roles[0].label) else roles[0].label;
+        const x_header: []const u8 = if (kind == .curve) (if (sheets.markedBlock(&window.importer, memory)) |block| (if (sheets.roleColumn(&window.importer, 0)) |k| block.headers[k] else roles[0].label) else roles[0].label) else roles[0].label;
         const x_label = memory.dupeZ(u8, x_header) catch "";
         const title = memory.dupeZ(u8, kind.short()) catch "";
         const y_label: [:0]const u8 = switch (kind) {

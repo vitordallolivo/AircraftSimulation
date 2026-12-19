@@ -63,18 +63,30 @@ pub fn datFiles(memory: std.mem.Allocator, io: std.Io, path: []const u8) ![]cons
 
 /// onde mora cada item do usuário (para apagar) e os arquivos que não deram para ler
 const Loaded = struct { motor_files: []const []const u8 = &.{}, propeller_files: []const []const u8 = &.{}, problems: []const []const u8 = &.{} };
-var loaded: Loaded = .{};
+
+/// a biblioteca do programa aberta: o catálogo com os itens do usuário, onde mora cada um e o que se está
+/// escrevendo nos formulários. É de quem abriu as etapas (`stages.Session`), não global (regra 3 do fix.md)
+pub const Library = struct {
+    /// os itens que vêm com o programa e os da biblioteca, como as contas consultam
+    catalog: catalog.Catalog = .{},
+    loaded: Loaded = .{},
+    /// o motor do formulário (o selecionado, ou o que se está escrevendo)
+    motor_draft: catalog.Motor = catalog.motors[0],
+    motor_name_buffer: [96]u8 = undefined,
+    selected_motor: usize = 0,
+    selected_propeller: usize = 0,
+};
 
 /// lê a biblioteca da pasta e troca os itens do catálogo. A memória de uma leitura nunca é liberada: uma análise
 /// numa thread pode estar usando a lista anterior (a biblioteca muda poucas vezes)
-pub fn reload(io: std.Io) void {
+pub fn reload(library: *Library, io: std.Io) void {
     const arena = std.heap.page_allocator.create(std.heap.ArenaAllocator) catch return;
     arena.* = .init(std.heap.page_allocator);
     const memory = arena.allocator();
-    read(memory, io) catch {};
+    read(library, memory, io) catch {};
 }
 
-fn read(memory: std.mem.Allocator, io: std.Io) !void {
+fn read(library: *Library, memory: std.mem.Allocator, io: std.Io) !void {
     var motors: std.ArrayList(catalog.Motor) = .empty;
     var motor_files: std.ArrayList([]const u8) = .empty;
     var propellers: std.ArrayList(catalog.Propeller) = .empty;
@@ -112,8 +124,8 @@ fn read(memory: std.mem.Allocator, io: std.Io) !void {
     }
     const items = try memory.create(catalog.UserItems);
     items.* = .{ .motors = motors.items, .propellers = propellers.items, .batteries = batteries.items };
-    catalog.setUserItems(items);
-    loaded = .{ .motor_files = motor_files.items, .propeller_files = propeller_files.items, .problems = problems.items };
+    library.catalog.setUserItems(items);
+    library.loaded = .{ .motor_files = motor_files.items, .propeller_files = propeller_files.items, .problems = problems.items };
 }
 
 /// o motivo de um arquivo da biblioteca não entrar, em português
@@ -137,16 +149,16 @@ fn writeText(io: std.Io, memory: std.mem.Allocator, kind: Kind, name: []const u8
 }
 
 /// grava uma bateria na pasta da biblioteca (e relê a biblioteca)
-pub fn storeBattery(io: std.Io, memory: std.mem.Allocator, battery: catalog.Battery) !void {
+pub fn storeBattery(library: *Library, io: std.Io, memory: std.mem.Allocator, battery: catalog.Battery) !void {
     var written: std.Io.Writer.Allocating = .init(memory);
     try catalog.writeBattery(&written.writer, battery);
     _ = try writeText(io, memory, .batteries, battery.name, written.written());
-    reload(io);
+    reload(library, io);
 }
 
 /// põe uma cópia de um arquivo na biblioteca (um perfil .dat, um motor, uma hélice ou uma bateria no formato
 /// dela), depois de conferir que ele se lê; devolve o nome do item
-pub fn addFile(io: std.Io, memory: std.mem.Allocator, kind: Kind, path: []const u8) ![]const u8 {
+pub fn addFile(library: *Library, io: std.Io, memory: std.mem.Allocator, kind: Kind, path: []const u8) ![]const u8 {
     const text = try std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 22));
     const stem = std.fs.path.stem(path);
     const name: []const u8 = switch (kind) {
@@ -157,7 +169,7 @@ pub fn addFile(io: std.Io, memory: std.mem.Allocator, kind: Kind, path: []const 
     };
     if (name.len == 0) return error.EmptyName;
     _ = try writeText(io, memory, kind, if (kind == .airfoils) name else stem, text);
-    reload(io);
+    reload(library, io);
     return name;
 }
 
@@ -179,7 +191,7 @@ fn storePropeller(io: std.Io, memory: std.mem.Allocator, propeller: catalog.Prop
 
 /// traz um catálogo inteiro (.cfg, .xlsx ou .json; `data/sources.zig`) para a biblioteca: os motores e as hélices
 /// que não vêm com o programa (o "Importar catálogo" da GUI em Python)
-fn importCatalog(context: *stages.Context, memory: std.mem.Allocator, path: []const u8) ![]const u8 {
+fn importCatalog(library: *Library, context: *stages.Context, memory: std.mem.Allocator, path: []const u8) ![]const u8 {
     const bytes = std.Io.Dir.cwd().readFileAlloc(context.io, path, memory, .limited(1 << 24)) catch return "não deu para ler o catálogo";
     const items = data_sources.catalogItems(memory, path, bytes) catch return "o arquivo não é um catálogo (.cfg, .xlsx ou .json)";
     var motor_count: usize = 0;
@@ -194,7 +206,7 @@ fn importCatalog(context: *stages.Context, memory: std.mem.Allocator, path: []co
         storePropeller(context.io, memory, propeller) catch return "não deu para gravar na pasta da biblioteca";
         propeller_count += 1;
     }
-    reload(context.io);
+    reload(library, context.io);
     return std.fmt.allocPrint(memory, "do catálogo entraram {d} motores e {d} hélices (os que já vêm com o programa ficam de fora)", .{ motor_count, propeller_count });
 }
 
@@ -206,21 +218,16 @@ const motor_actions = [_]simulation.StageAction{
     catalog_action,
 };
 
-/// o motor do formulário (o selecionado, ou o que se está escrevendo)
-var motor_draft: catalog.Motor = catalog.motors[0];
-var motor_name_buffer: [96]u8 = undefined;
-var selected_motor: usize = 0;
-
-fn setDraftName(name: []const u8) void {
-    const length = @min(name.len, motor_name_buffer.len);
-    @memcpy(motor_name_buffer[0..length], name[0..length]);
-    motor_draft.name = motor_name_buffer[0..length];
+fn setDraftName(library: *Library, name: []const u8) void {
+    const length = @min(name.len, library.motor_name_buffer.len);
+    @memcpy(library.motor_name_buffer[0..length], name[0..length]);
+    library.motor_draft.name = library.motor_name_buffer[0..length];
 }
 
-fn allMotors(memory: std.mem.Allocator) ![]const catalog.Motor {
+fn allMotors(library: *Library, memory: std.mem.Allocator) ![]const catalog.Motor {
     var out: std.ArrayList(catalog.Motor) = .empty;
     try out.appendSlice(memory, &catalog.motors);
-    try out.appendSlice(memory, catalog.userItems().motors);
+    try out.appendSlice(memory, library.catalog.userItems().motors);
     return out.items;
 }
 
@@ -235,78 +242,80 @@ fn numberOf(values: *const std.json.ObjectMap, key: []const u8, current: f64) f6
 
 /// muda a biblioteca de motores conforme o pedido
 pub fn applyMotors(context: *stages.Context, memory: std.mem.Allocator, request: stages.Request) ![]const u8 {
-    const motors = try allMotors(memory);
+    const library = context.program_library orelse return error.NoLibrary;
+    const motors = try allMotors(library, memory);
     if (std.mem.eql(u8, request.do, "load")) {
         if (stages.within(request.index, motors.len)) |index| {
-            selected_motor = index;
-            motor_draft = motors[index];
-            setDraftName(motors[index].name);
+            library.selected_motor = index;
+            library.motor_draft = motors[index];
+            setDraftName(library, motors[index].name);
         }
         return "";
     }
     if (std.mem.eql(u8, request.do, "set")) {
         const values = request.values orelse return "";
-        if (values.get("name")) |name| if (name == .string) setDraftName(name.string);
-        motor_draft.Kv = numberOf(values, "Kv", motor_draft.Kv);
-        motor_draft.Rm = numberOf(values, "Rm", motor_draft.Rm);
-        motor_draft.Imax = numberOf(values, "Imax", motor_draft.Imax);
-        motor_draft.mass = numberOf(values, "mass", motor_draft.mass);
-        motor_draft.B = numberOf(values, "B", motor_draft.B);
-        motor_draft.tauc = numberOf(values, "tauc", motor_draft.tauc);
-        motor_draft.Jm = numberOf(values, "Jm", motor_draft.Jm);
+        if (values.get("name")) |name| if (name == .string) setDraftName(library, name.string);
+        library.motor_draft.Kv = numberOf(values, "Kv", library.motor_draft.Kv);
+        library.motor_draft.Rm = numberOf(values, "Rm", library.motor_draft.Rm);
+        library.motor_draft.Imax = numberOf(values, "Imax", library.motor_draft.Imax);
+        library.motor_draft.mass = numberOf(values, "mass", library.motor_draft.mass);
+        library.motor_draft.B = numberOf(values, "B", library.motor_draft.B);
+        library.motor_draft.tauc = numberOf(values, "tauc", library.motor_draft.tauc);
+        library.motor_draft.Jm = numberOf(values, "Jm", library.motor_draft.Jm);
         return "";
     }
     if (std.mem.eql(u8, request.do, "keep")) {
-        const name = std.mem.trim(u8, motor_draft.name, " ");
+        const name = std.mem.trim(u8, library.motor_draft.name, " ");
         if (name.len == 0) return "dê um nome ao motor";
         if (catalog.find(catalog.Motor, &catalog.motors, name) != null) return "esse nome é de um motor que vem com o programa: mude o nome para guardar o seu";
-        var motor = motor_draft;
+        var motor = library.motor_draft;
         motor.name = name;
-        if (std.mem.eql(u8, motor.source, "") or catalog.find(catalog.Motor, &catalog.motors, motor_draft.name) != null) motor.source = "biblioteca do usuário";
+        if (std.mem.eql(u8, motor.source, "") or catalog.find(catalog.Motor, &catalog.motors, library.motor_draft.name) != null) motor.source = "biblioteca do usuário";
         var text: std.Io.Writer.Allocating = .init(memory);
         try catalog.writeMotor(&text.writer, motor);
         _ = writeText(context.io, memory, .motors, name, text.written()) catch return "não deu para gravar na pasta da biblioteca";
-        reload(context.io);
-        selected_motor = catalog.motors.len + catalog.userItems().motors.len - 1;
-        for (catalog.userItems().motors, 0..) |item, k| if (std.mem.eql(u8, item.name, name)) {
-            selected_motor = catalog.motors.len + k;
+        reload(library, context.io);
+        library.selected_motor = catalog.motors.len + library.catalog.userItems().motors.len - 1;
+        for (library.catalog.userItems().motors, 0..) |item, k| if (std.mem.eql(u8, item.name, name)) {
+            library.selected_motor = catalog.motors.len + k;
         };
         return std.fmt.allocPrint(memory, "guardado na biblioteca: {s}", .{name});
     }
     if (std.mem.eql(u8, request.do, "delete")) {
         const index = stages.within(request.index, motors.len) orelse return "";
         if (index < catalog.motors.len) return "esse motor vem com o programa: não sai da lista";
-        const file = loaded.motor_files[index - catalog.motors.len];
+        const file = library.loaded.motor_files[index - catalog.motors.len];
         std.Io.Dir.cwd().deleteFile(context.io, file) catch return "não deu para apagar o arquivo";
-        reload(context.io);
-        selected_motor = 0;
+        reload(library, context.io);
+        library.selected_motor = 0;
         return std.fmt.allocPrint(memory, "saiu da biblioteca: {s}", .{motors[index].name});
     }
-    if (std.mem.eql(u8, request.do, "act") and std.mem.eql(u8, request.key, "catalogo")) return importCatalog(context, memory, request.arg);
+    if (std.mem.eql(u8, request.do, "act") and std.mem.eql(u8, request.key, "catalogo")) return importCatalog(library, context, memory, request.arg);
     if (std.mem.eql(u8, request.do, "act") and std.mem.eql(u8, request.key, "dat")) {
         const text = std.Io.Dir.cwd().readFileAlloc(context.io, request.arg, memory, .limited(1 << 20)) catch return "não deu para ler o arquivo";
         const motor = catalog.parseMotor(memory, text, std.fs.path.stem(request.arg)) catch |err| return problemText(err);
         if (catalog.find(catalog.Motor, &catalog.motors, motor.name) != null) return "esse nome é de um motor que vem com o programa";
         storeMotor(context.io, memory, motor) catch return "não deu para gravar na pasta da biblioteca";
-        reload(context.io);
+        reload(library, context.io);
         return std.fmt.allocPrint(memory, "entrou na biblioteca: {s}", .{motor.name});
     }
     return "";
 }
 
 /// a página dos motores: o formulário, a lista (os do programa e os da biblioteca) e a tabela
-pub fn motorPage(_: *stages.Context, memory: std.mem.Allocator) !simulation.StagePage {
-    const motors = try allMotors(memory);
+pub fn motorPage(context: *stages.Context, memory: std.mem.Allocator) !simulation.StagePage {
+    const library = context.program_library orelse return error.NoLibrary;
+    const motors = try allMotors(library, memory);
     const group = "motor";
     const params = [_]simulation.Param{
-        .{ .key = "name", .label = "nome", .kind = .str, .default = .{ .text = motor_draft.name }, .group = group },
-        .{ .key = "Kv", .label = "Kv", .unit = "rpm/V", .default = .{ .number = motor_draft.Kv }, .minimum = 1, .maximum = 10000, .group = group },
-        .{ .key = "Rm", .label = "resistência", .unit = "Ω", .default = .{ .number = motor_draft.Rm }, .minimum = 0.0001, .maximum = 10, .group = group },
-        .{ .key = "Imax", .label = "corrente máxima", .unit = "A", .default = .{ .number = motor_draft.Imax }, .minimum = 0.1, .maximum = 500, .group = group },
-        .{ .key = "mass", .label = "massa", .unit = "kg", .default = .{ .number = motor_draft.mass }, .minimum = 0.001, .maximum = 20, .group = group },
-        .{ .key = "B", .label = "atrito viscoso B", .unit = "N·m·s", .default = .{ .number = motor_draft.B }, .minimum = 0, .maximum = 1, .group = group, .help = "opcional (0 sem dado)" },
-        .{ .key = "tauc", .label = "atrito seco τc", .unit = "N·m", .default = .{ .number = motor_draft.tauc }, .minimum = 0, .maximum = 10, .group = group, .help = "opcional (0 sem dado)" },
-        .{ .key = "Jm", .label = "inércia do rotor", .unit = "kg·m²", .default = .{ .number = motor_draft.Jm }, .minimum = 0, .maximum = 1, .group = group, .help = "opcional (0 sem dado)" },
+        .{ .key = "name", .label = "nome", .kind = .str, .default = .{ .text = library.motor_draft.name }, .group = group },
+        .{ .key = "Kv", .label = "Kv", .unit = "rpm/V", .default = .{ .number = library.motor_draft.Kv }, .minimum = 1, .maximum = 10000, .group = group },
+        .{ .key = "Rm", .label = "resistência", .unit = "Ω", .default = .{ .number = library.motor_draft.Rm }, .minimum = 0.0001, .maximum = 10, .group = group },
+        .{ .key = "Imax", .label = "corrente máxima", .unit = "A", .default = .{ .number = library.motor_draft.Imax }, .minimum = 0.1, .maximum = 500, .group = group },
+        .{ .key = "mass", .label = "massa", .unit = "kg", .default = .{ .number = library.motor_draft.mass }, .minimum = 0.001, .maximum = 20, .group = group },
+        .{ .key = "B", .label = "atrito viscoso B", .unit = "N·m·s", .default = .{ .number = library.motor_draft.B }, .minimum = 0, .maximum = 1, .group = group, .help = "opcional (0 sem dado)" },
+        .{ .key = "tauc", .label = "atrito seco τc", .unit = "N·m", .default = .{ .number = library.motor_draft.tauc }, .minimum = 0, .maximum = 10, .group = group, .help = "opcional (0 sem dado)" },
+        .{ .key = "Jm", .label = "inércia do rotor", .unit = "kg·m²", .default = .{ .number = library.motor_draft.Jm }, .minimum = 0, .maximum = 1, .group = group, .help = "opcional (0 sem dado)" },
     };
     var kept: std.ArrayList([]const u8) = .empty;
     var rows: std.ArrayList([]const []const u8) = .empty;
@@ -332,7 +341,7 @@ pub fn motorPage(_: *stages.Context, memory: std.mem.Allocator) !simulation.Stag
         .kept = kept.items,
         .actions = &motor_actions,
         .tables = tables,
-        .alerts = loaded.problems,
+        .alerts = library.loaded.problems,
         .message = try std.fmt.allocPrint(memory, "{d} motores ({d} da biblioteca)", .{ motors.len, motors.len - catalog.motors.len }),
     };
 }
@@ -350,41 +359,40 @@ const propeller_plots = [_]simulation.Plot{
 };
 const palette = [_][]const u8{ "#1f77b4", "#eb6834", "#1baf7a", "#d62728", "#4a3aa7", "#8c564b", "#e87ba4", "#17becf" };
 
-var selected_propeller: usize = 0;
-
-fn allPropellers(memory: std.mem.Allocator) ![]const catalog.Propeller {
+fn allPropellers(library: *Library, memory: std.mem.Allocator) ![]const catalog.Propeller {
     var out: std.ArrayList(catalog.Propeller) = .empty;
     try out.appendSlice(memory, &catalog.propellers);
-    try out.appendSlice(memory, catalog.userItems().propellers);
+    try out.appendSlice(memory, library.catalog.userItems().propellers);
     return out.items;
 }
 
 /// muda a biblioteca de hélices conforme o pedido
 pub fn applyPropellers(context: *stages.Context, memory: std.mem.Allocator, request: stages.Request) ![]const u8 {
-    const propellers = try allPropellers(memory);
+    const library = context.program_library orelse return error.NoLibrary;
+    const propellers = try allPropellers(library, memory);
     if (std.mem.eql(u8, request.do, "load")) {
-        if (stages.within(request.index, propellers.len)) |index| selected_propeller = index;
+        if (stages.within(request.index, propellers.len)) |index| library.selected_propeller = index;
         return "";
     }
     if (std.mem.eql(u8, request.do, "delete")) {
         const index = stages.within(request.index, propellers.len) orelse return "";
         if (index < catalog.propellers.len) return "essa hélice vem com o programa: não sai da lista";
-        const file = loaded.propeller_files[index - catalog.propellers.len];
+        const file = library.loaded.propeller_files[index - catalog.propellers.len];
         std.Io.Dir.cwd().deleteFile(context.io, file) catch return "não deu para apagar o arquivo";
-        reload(context.io);
-        selected_propeller = 0;
+        reload(library, context.io);
+        library.selected_propeller = 0;
         return std.fmt.allocPrint(memory, "saiu da biblioteca: {s}", .{propellers[index].name});
     }
-    if (std.mem.eql(u8, request.do, "act") and std.mem.eql(u8, request.key, "catalogo")) return importCatalog(context, memory, request.arg);
+    if (std.mem.eql(u8, request.do, "act") and std.mem.eql(u8, request.key, "catalogo")) return importCatalog(library, context, memory, request.arg);
     if (std.mem.eql(u8, request.do, "act") and std.mem.eql(u8, request.key, "dat")) {
         const text = std.Io.Dir.cwd().readFileAlloc(context.io, request.arg, memory, .limited(1 << 20)) catch return "não deu para ler o .dat";
         const propeller = catalog.parsePropeller(memory, text, std.fs.path.stem(request.arg)) catch |err| return problemText(err);
         if (catalog.find(catalog.Propeller, &catalog.propellers, propeller.name) != null) return "esse nome é de uma hélice que vem com o programa";
         storePropeller(context.io, memory, propeller) catch return "não deu para gravar na pasta da biblioteca";
-        reload(context.io);
-        selected_propeller = catalog.propellers.len;
-        for (catalog.userItems().propellers, 0..) |item, k| if (std.mem.eql(u8, item.name, propeller.name)) {
-            selected_propeller = catalog.propellers.len + k;
+        reload(library, context.io);
+        library.selected_propeller = catalog.propellers.len;
+        for (library.catalog.userItems().propellers, 0..) |item, k| if (std.mem.eql(u8, item.name, propeller.name)) {
+            library.selected_propeller = catalog.propellers.len + k;
         };
         return std.fmt.allocPrint(memory, "entrou na biblioteca: {s}", .{propeller.name});
     }
@@ -392,9 +400,10 @@ pub fn applyPropellers(context: *stages.Context, memory: std.mem.Allocator, requ
 }
 
 /// a página das hélices: a lista, as curvas de todas e os números da selecionada
-pub fn propellerPage(_: *stages.Context, memory: std.mem.Allocator) !simulation.StagePage {
-    const propellers = try allPropellers(memory);
-    if (selected_propeller >= propellers.len) selected_propeller = 0;
+pub fn propellerPage(context: *stages.Context, memory: std.mem.Allocator) !simulation.StagePage {
+    const library = context.program_library orelse return error.NoLibrary;
+    const propellers = try allPropellers(library, memory);
+    if (library.selected_propeller >= propellers.len) library.selected_propeller = 0;
     var kept: std.ArrayList([]const u8) = .empty;
     const figures = try simulation.Figures.init(memory, &propeller_plots);
     for (propellers, 0..) |propeller, k| {
@@ -405,14 +414,14 @@ pub fn propellerPage(_: *stages.Context, memory: std.mem.Allocator) !simulation.
         const efficiency = try memory.alloc(f64, propeller.J.len);
         for (efficiency, propeller.J, propeller.CT, propeller.CP) |*eta, j, ct, cp| eta.* = if (cp > 0 and ct >= 0) j * ct / cp else std.math.nan(f64);
         const color = palette[k % palette.len];
-        const width: f64 = if (k == selected_propeller) 3 else 1.2;
+        const width: f64 = if (k == library.selected_propeller) 3 else 1.2;
         try figures.curve("ct", .{ .name = propeller.name, .x = propeller.J, .y = propeller.CT, .color = color, .width = width });
         try figures.curve("cp", .{ .name = propeller.name, .x = propeller.J, .y = propeller.CP, .color = color, .width = width });
         try figures.curve("eta", .{ .name = propeller.name, .x = propeller.J, .y = efficiency, .color = color, .width = width });
     }
     var summary: std.ArrayList([2][]const u8) = .empty;
     if (propellers.len > 0) {
-        const chosen = propellers[selected_propeller];
+        const chosen = propellers[library.selected_propeller];
         try summary.append(memory, .{ "hélice", chosen.name });
         try summary.append(memory, .{ "diâmetro, passo (m)", try std.fmt.allocPrint(memory, "{d:.4}, {d:.4}", .{ chosen.D, chosen.pitch }) });
         try summary.append(memory, .{ "massa (kg), inércia (kg·m²)", try std.fmt.allocPrint(memory, "{d:.4}, {e:.3}", .{ chosen.mass, chosen.Ip }) });
@@ -428,7 +437,7 @@ pub fn propellerPage(_: *stages.Context, memory: std.mem.Allocator) !simulation.
         .actions = &propeller_actions,
         .summary = summary.items,
         .figures = figures,
-        .alerts = loaded.problems,
+        .alerts = library.loaded.problems,
         .message = try std.fmt.allocPrint(memory, "{d} hélices ({d} da biblioteca)", .{ propellers.len, propellers.len - catalog.propellers.len }),
     };
 }

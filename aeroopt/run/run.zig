@@ -12,6 +12,7 @@ const core = @import("aerosim");
 const evaluate = @import("../evaluate/evaluate.zig");
 const aircraft_values = @import("../evaluate/aircraft_values.zig");
 const catalog = @import("../evaluate/catalog.zig");
+const equipment = @import("aircraft_model").catalog;
 const inputs = @import("../problem/inputs.zig");
 const problem_mod = @import("../problem/problem.zig");
 const design = @import("design");
@@ -227,6 +228,8 @@ pub const Run = struct {
     genes: [max_genes]Gene = undefined,
     gene_count: usize = 0,
     base: Value = .null, // a raiz do projeto da sprint (só lida)
+    /// o catálogo de motores, hélices e baterias (com a biblioteca do usuário) que os candidatos usam
+    items: *const equipment.Catalog = &equipment.builtin,
     population: usize = 16,
     generations: usize = 20,
     seed: i32 = 1,
@@ -1475,7 +1478,7 @@ pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.m
     var listed: [max_genes]evaluate.Assignment = undefined;
     var path_values: [core.optim.types.max_slots]f64 = undefined;
     const paths = scoring.path_names[0..@min(scoring.path_names.len, path_values.len)];
-    const result = evaluate.pointWith(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len], run.checks) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
+    const result = evaluate.pointWith(run.items, std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len], run.checks) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     const quantities = quantitiesOf(result);
     const graded = scoring.evaluate(quantities, path_values[0..paths.len]);
     var why: std.ArrayList(u8) = .empty;
@@ -1599,7 +1602,7 @@ const PartObjective = struct {
         if (objective.part.goal == .fly) {
             var listed: [max_genes]evaluate.Assignment = undefined;
             const run = objective.run;
-            const found = evaluate.flight(std.heap.page_allocator, objective.io, run.base, assignmentsOf(run, objective.values[0..run.gene_count], &listed), scratch.allocator(), run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+            const found = evaluate.flight(run.items, std.heap.page_allocator, objective.io, run.base, assignmentsOf(run, objective.values[0..run.gene_count], &listed), scratch.allocator(), run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
             recordTrial(run, .flown(objective.candidate, .parte, objective.values[0..run.gene_count], found));
             return -found.violation;
         }
@@ -1675,7 +1678,7 @@ const FlyObjective = struct {
         var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer scratch.deinit();
         var listed: [max_genes]evaluate.Assignment = undefined;
-        const found = evaluate.flight(std.heap.page_allocator, objective.io, objective.run.base, assignmentsOf(objective.run, objective.values[0..objective.run.gene_count], &listed), scratch.allocator(), objective.run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+        const found = evaluate.flight(objective.run.items, std.heap.page_allocator, objective.io, objective.run.base, assignmentsOf(objective.run, objective.values[0..objective.run.gene_count], &listed), scratch.allocator(), objective.run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
         const length = @min(found.why.len, why_length);
         @memcpy(objective.why[0..length], found.why[0..length]);
         objective.why_len.* = @intCast(length);

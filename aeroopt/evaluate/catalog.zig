@@ -200,16 +200,16 @@ pub fn find(key: []const u8) ?*const Entry {
 /// o componente de um caminho sem nome no catálogo, pelo começo dele
 pub fn componentOf(path: []const u8) Component {
     const prefixes = [_]struct { []const u8, Component }{
-        .{ "plane.surfaces.wing", .wing },     .{ "plane.surfaces.0.", .wing },      .{ "built.wing.", .wing },
-        .{ "built.shape.", .wing },            .{ "built.wings.", .wing },           .{ "plane.surfaces.htail", .htail },
-        .{ "plane.surfaces.vtail", .vtail },   .{ "plane.fuselage.", .fuselage },    .{ "plane.boom", .fuselage },
-        .{ "built.booms.", .fuselage },        .{ "plane.propulsion.", .motor },     .{ "plane.gear.", .gear },
-        .{ "plane.mass.", .masses },           .{ "plane.payload.", .masses },       .{ "plane.ballast.", .masses },
-        .{ "plane.tanks.", .masses },          .{ "built.result.statics.", .stability }, .{ "built.result.", .stability },
-        .{ "plane.takeoff.", .takeoff },       .{ "plane.airfield.", .takeoff },     .{ "plane.performance.", .performance },
-        .{ "speeds", .performance },           .{ "thrust", .performance },          .{ "free_thrust", .performance },
-        .{ "electric_power", .performance },   .{ "drag", .performance },            .{ "climb.", .performance },
-        .{ "masses.", .takeoff },              .{ "runs.", .takeoff },
+        .{ "plane.surfaces.wing", .wing },   .{ "plane.surfaces.0.", .wing },          .{ "built.wing.", .wing },
+        .{ "built.shape.", .wing },          .{ "built.wings.", .wing },               .{ "plane.surfaces.htail", .htail },
+        .{ "plane.surfaces.vtail", .vtail }, .{ "plane.fuselage.", .fuselage },        .{ "plane.boom", .fuselage },
+        .{ "built.booms.", .fuselage },      .{ "plane.propulsion.", .motor },         .{ "plane.gear.", .gear },
+        .{ "plane.mass.", .masses },         .{ "plane.payload.", .masses },           .{ "plane.ballast.", .masses },
+        .{ "plane.tanks.", .masses },        .{ "built.result.statics.", .stability }, .{ "built.result.", .stability },
+        .{ "plane.takeoff.", .takeoff },     .{ "plane.airfield.", .takeoff },         .{ "plane.performance.", .performance },
+        .{ "speeds", .performance },         .{ "thrust", .performance },              .{ "free_thrust", .performance },
+        .{ "electric_power", .performance }, .{ "drag", .performance },                .{ "climb.", .performance },
+        .{ "masses.", .takeoff },            .{ "runs.", .takeoff },
     };
     for (prefixes) |pair| if (std.mem.startsWith(u8, path, pair[0])) {
         if (pair[1] == .motor and std.mem.indexOf(u8, path, ".propeller.") != null) return .propeller;
@@ -304,7 +304,7 @@ test "a lista do avião de exemplo: as com nome primeiro, os itens de massa e o 
     const io = std.testing.io;
     var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();
-    var designed = try evaluate.assemble(std.heap.page_allocator, io, project.root, &.{});
+    var designed = try evaluate.assemble(&@import("aircraft_model").catalog.builtin, std.heap.page_allocator, io, project.root, &.{});
     defer designed.deinit();
     const plane = designed.plane orelse return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

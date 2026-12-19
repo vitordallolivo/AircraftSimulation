@@ -128,6 +128,7 @@ pub const Screen = struct {
         screen.requirements.bridge = &screen.bridge;
         screen.requirements.workspace = &screen.workspace;
         screen.requirements.session = &screen.design_session;
+        screen.sheet_window.importer.program_library = &screen.design_session.library;
         design.stages.connect(&screen.design_session, &screen.workspace, io());
         // o avião do projeto (o último aberto), se ele já tiver um: a Montagem e as análises começam com ele
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -175,7 +176,7 @@ pub const Screen = struct {
             screen.openSheetWindow();
             screen.sheet_window.openPath(name["planilha:".len..]);
         } else if (std.mem.startsWith(u8, name, "bloco:")) { // marca o bloco da planilha aberta (prints)
-            design.sheets.setRange(name["bloco:".len..]);
+            design.sheets.setRange(&screen.sheet_window.importer, name["bloco:".len..]);
         } else if (std.mem.startsWith(u8, name, "salvar_em:")) { // salva o avião aberto no caminho (prints)
             screen.save(name["salvar_em:".len..]);
         } else if (std.mem.eql(u8, name, "exportar")) { // "Exportar…": a prévia da planilha de desempenho, e dela se grava
@@ -188,7 +189,7 @@ pub const Screen = struct {
         } else if (std.mem.eql(u8, name, "usar_polinomio")) { // "Usar no motor do avião" (prints)
             screen.usePolynomial();
         } else if (std.mem.startsWith(u8, name, "tipo:")) { // a aba do tipo do bloco, pelo nome interno (prints)
-            if (std.meta.stringToEnum(design.sheets.Kind, name["tipo:".len..])) |kind| design.sheets.setKind(kind);
+            if (std.meta.stringToEnum(design.sheets.Kind, name["tipo:".len..])) |kind| design.sheets.setKind(&screen.sheet_window.importer, kind);
         } else if (std.mem.startsWith(u8, name, "dados_excel:")) { // "Exportar → Dados em Excel" do gráfico com esse título (prints)
             ui_kit.plot.requestExport(name["dados_excel:".len..], .xlsx);
         } else if (std.mem.startsWith(u8, name, "salvar_dados:")) { // grava a prévia dos dados no caminho (prints)
@@ -203,7 +204,7 @@ pub const Screen = struct {
             const row = std.fmt.parseInt(u32, parts.next() orelse "1", 10) catch 1;
             screen.sheet_window.pending_scroll = .{ .row = row, .column = std.fmt.parseInt(u32, parts.next() orelse "1", 10) catch 1 };
         } else if (std.mem.startsWith(u8, name, "folha:")) { // a aba da planilha, de 0 (prints)
-            design.sheets.selectSheet(std.fmt.parseInt(usize, name["folha:".len..], 10) catch 0);
+            design.sheets.selectSheet(&screen.sheet_window.importer, std.fmt.parseInt(usize, name["folha:".len..], 10) catch 0);
         } else if (std.mem.eql(u8, name, "condicoes")) {
             screen.requirements_open = true;
         } else if (std.mem.startsWith(u8, name, "projeto:")) { // abre um projeto da sprint (prints)
@@ -217,10 +218,10 @@ pub const Screen = struct {
     fn usePolynomial(screen: *Screen) void {
         const window = &screen.sheet_window;
         const opened = &(screen.assembly orelse return window.say("abra um avião antes (ou rode Motores e montagem): o polinômio vai para os motores dele", .{}));
-        const polynomial = design.sheets.markedPolynomial() catch return window.say("o polinômio marcado não vale: marque os coeficientes e as células de T0 e da rotação", .{});
+        const polynomial = design.sheets.markedPolynomial(&screen.sheet_window.importer) catch return window.say("o polinômio marcado não vale: marque os coeficientes e as células de T0 e da rotação", .{});
         const memory = opened.document_arena.allocator();
-        const name = design.sheets.comboName();
-        const source = design.sheets.markedSource(memory) catch "";
+        const name = design.sheets.comboName(&screen.sheet_window.importer);
+        const source = design.sheets.markedSource(&screen.sheet_window.importer, memory) catch "";
         const count = design.sheets.putPolynomial(memory, &opened.document, polynomial, if (name.len > 0) name else "da planilha", source) catch 0;
         if (count == 0) return window.say("o avião aberto não tem motor para receber o polinômio", .{});
         screen.commitDocument(null);

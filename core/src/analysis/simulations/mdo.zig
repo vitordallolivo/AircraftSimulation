@@ -298,15 +298,15 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
 
     // conjuntos de tração: cada motor × cada hélice das listas do projeto, com a bateria do rascunho
     const battery_name = if (run.workspace.sprint) |sprint| try sprint.field_text(sprint.context, memory, "power_draft.battery") else "";
-    const battery = catalog.findBattery(battery_name) orelse catalog.batteries[0];
+    const battery = run.workspace.catalog.findBattery(battery_name) orelse catalog.batteries[0];
     var motors: std.ArrayList(catalog.Motor) = .empty;
-    for (try listOf(memory, variables, "power.motor", try catalog.motorNames(memory))) |motor_name| {
-        if (catalog.findMotor(motor_name)) |motor| try motors.append(memory, motor) else try skipped.print(memory, "motor {s} (fora do catálogo); ", .{motor_name});
+    for (try listOf(memory, variables, "power.motor", try run.workspace.catalog.motorNames(memory))) |motor_name| {
+        if (run.workspace.catalog.findMotor(motor_name)) |motor| try motors.append(memory, motor) else try skipped.print(memory, "motor {s} (fora do catálogo); ", .{motor_name});
     }
     if (motors.items.len == 0) try motors.append(memory, catalog.motors[0]);
     var propellers: std.ArrayList(catalog.Propeller) = .empty;
-    for (try listOf(memory, variables, "power.propeller", try catalog.propellerNames(memory))) |propeller_name| {
-        if (catalog.findPropeller(propeller_name)) |propeller| try propellers.append(memory, propeller) else try skipped.print(memory, "hélice {s} (fora do catálogo); ", .{propeller_name});
+    for (try listOf(memory, variables, "power.propeller", try run.workspace.catalog.propellerNames(memory))) |propeller_name| {
+        if (run.workspace.catalog.findPropeller(propeller_name)) |propeller| try propellers.append(memory, propeller) else try skipped.print(memory, "hélice {s} (fora do catálogo); ", .{propeller_name});
     }
     if (propellers.items.len == 0) try propellers.append(memory, catalog.propellers[0]);
     var set_names: std.ArrayList([]const u8) = .empty;

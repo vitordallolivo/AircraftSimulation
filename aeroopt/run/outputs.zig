@@ -15,7 +15,6 @@ const evaluate = @import("../evaluate/evaluate.zig");
 const run_mod = @import("run.zig");
 const sensitivity = @import("sensitivity.zig");
 
-
 /// escreve o CSV das `count` primeiras avaliações da rodada
 pub fn writeCsv(writer: *std.Io.Writer, run: *const run_mod.Run, count: usize) !void {
     const scoring = &run.scoring;
@@ -271,7 +270,7 @@ fn number(writer: *std.Io.Writer, value: f64) !void {
 /// o caminho do `sprint.json` (em `memory`)
 pub fn saveProject(memory: std.mem.Allocator, io: std.Io, run: *const run_mod.Run, index: usize, folder: []const u8) ![]const u8 {
     var listed: [run_mod.max_genes]evaluate.Assignment = undefined;
-    var designed = try evaluate.assemble(std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed));
+    var designed = try evaluate.assemble(run.items, std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed));
     defer designed.deinit();
     designed.project.folder = folder;
     try designed.project.save(io);

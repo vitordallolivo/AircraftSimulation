@@ -104,7 +104,7 @@ pub const PlaneView = struct {
 /// monta o candidato `index` e as peças dele
 fn build(run: *const run_mod.Run, index: usize, io: std.Io) !*Built {
     var listed: [run_mod.max_genes]evaluate.Assignment = undefined;
-    var designed = try evaluate.assemble(std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed));
+    var designed = try evaluate.assemble(run.items, std.heap.page_allocator, io, run.base, run_mod.assignments(run, index, &listed));
     errdefer designed.deinit();
     const assembled = designed.plane orelse return error.NotAssembled;
     const built = try std.heap.page_allocator.create(Built);

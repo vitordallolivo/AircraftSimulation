@@ -3,6 +3,7 @@
 //! todos os caminhos de números do avião montado para o bloco "Valor do avião". Salvar grava um arquivo só, o .toml:
 //! a conta e, no fim dele, o desenho dos blocos; a pontuação do problema passa a ser esse arquivo.
 const std = @import("std");
+const equipment = @import("aircraft_model").catalog;
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
@@ -19,6 +20,8 @@ const Value = std.json.Value;
 const max_nodes = 256;
 
 pub const ScoreEditor = struct {
+    /// o catálogo de motores, hélices e baterias do programa (a tela liga ao abrir)
+    items: *const equipment.Catalog = &equipment.builtin,
     editor: ui_kit.blocks_editor.Editor = .{},
     picker: dialogs.FilePicker = .{},
     pending: enum { none, open, save } = .none,
@@ -79,7 +82,7 @@ pub const ScoreEditor = struct {
         if (toml_text) |found| score_editor.loadToml(found);
         // a amostra: o avião de partida montado uma vez
         if (base) |root| {
-            if (evaluate.assemble(std.heap.page_allocator, io, root, &.{})) |designed| {
+            if (evaluate.assemble(score_editor.items, std.heap.page_allocator, io, root, &.{})) |designed| {
                 score_editor.designed = designed;
                 score_editor.quantities = run_mod.quantitiesOf(designed.result);
                 // o catálogo único: as grandezas por componente, com o nome e a unidade

@@ -226,62 +226,71 @@ pub fn find(comptime Item: type, items: []const Item, name: []const u8) ?*const 
 pub const UserItems = struct { motors: []const Motor = &.{}, propellers: []const Propeller = &.{}, batteries: []const Battery = &.{} };
 
 const no_user_items: UserItems = .{};
-var user_items: std.atomic.Value(*const UserItems) = .init(&no_user_items);
 
-/// troca os itens da biblioteca do usuário (`items` tem que viver até o fim do programa)
-pub fn setUserItems(items: *const UserItems) void {
-    user_items.store(items, .release);
-}
+/// o catálogo que uma conta consulta: os itens que vêm com o programa e os da biblioteca do usuário. Quem lê a
+/// biblioteca (a etapa da biblioteca) é dono de um `Catalog` e passa um ponteiro a quem consulta; nada é global
+/// (regra 3 do fix.md). A troca da lista é atômica, porque uma análise numa thread pode estar lendo
+pub const Catalog = struct {
+    user: std.atomic.Value(*const UserItems) = .init(&no_user_items),
 
-/// os itens da biblioteca do usuário agora
-pub fn userItems() *const UserItems {
-    return user_items.load(.acquire);
-}
+    /// troca os itens da biblioteca do usuário (`items` tem que viver enquanto o catálogo vive)
+    pub fn setUserItems(the_catalog: *Catalog, items: *const UserItems) void {
+        the_catalog.user.store(items, .release);
+    }
 
-/// o motor com este nome: o que vem com o programa, senão o da biblioteca
-pub fn findMotor(name: []const u8) ?Motor {
-    if (find(Motor, &motors, name)) |motor| return motor.*;
-    if (find(Motor, userItems().motors, name)) |motor| return motor.*;
-    return null;
-}
+    /// os itens da biblioteca do usuário agora
+    pub fn userItems(the_catalog: *const Catalog) *const UserItems {
+        return the_catalog.user.load(.acquire);
+    }
 
-/// a hélice com este nome: a que vem com o programa, senão a da biblioteca
-pub fn findPropeller(name: []const u8) ?Propeller {
-    if (find(Propeller, &propellers, name)) |propeller| return propeller.*;
-    if (find(Propeller, userItems().propellers, name)) |propeller| return propeller.*;
-    return null;
-}
+    /// o motor com este nome: o que vem com o programa, senão o da biblioteca
+    pub fn findMotor(the_catalog: *const Catalog, name: []const u8) ?Motor {
+        if (find(Motor, &motors, name)) |motor| return motor.*;
+        if (find(Motor, the_catalog.userItems().motors, name)) |motor| return motor.*;
+        return null;
+    }
 
-/// a bateria com este nome: a que vem com o programa, senão a da biblioteca
-pub fn findBattery(name: []const u8) ?Battery {
-    if (find(Battery, &batteries, name)) |battery| return battery.*;
-    if (find(Battery, userItems().batteries, name)) |battery| return battery.*;
-    return null;
-}
+    /// a hélice com este nome: a que vem com o programa, senão a da biblioteca
+    pub fn findPropeller(the_catalog: *const Catalog, name: []const u8) ?Propeller {
+        if (find(Propeller, &propellers, name)) |propeller| return propeller.*;
+        if (find(Propeller, the_catalog.userItems().propellers, name)) |propeller| return propeller.*;
+        return null;
+    }
 
-/// os nomes das baterias: as que vêm com o programa e as da biblioteca
-pub fn batteryNames(memory: std.mem.Allocator) ![]const []const u8 {
-    var out: std.ArrayList([]const u8) = .empty;
-    for (batteries) |battery| try out.append(memory, battery.name);
-    for (userItems().batteries) |battery| try out.append(memory, battery.name);
-    return out.items;
-}
+    /// a bateria com este nome: a que vem com o programa, senão a da biblioteca
+    pub fn findBattery(the_catalog: *const Catalog, name: []const u8) ?Battery {
+        if (find(Battery, &batteries, name)) |battery| return battery.*;
+        if (find(Battery, the_catalog.userItems().batteries, name)) |battery| return battery.*;
+        return null;
+    }
 
-/// os nomes dos motores: os que vêm com o programa e os da biblioteca
-pub fn motorNames(memory: std.mem.Allocator) ![]const []const u8 {
-    var out: std.ArrayList([]const u8) = .empty;
-    for (motors) |motor| try out.append(memory, motor.name);
-    for (userItems().motors) |motor| try out.append(memory, motor.name);
-    return out.items;
-}
+    /// os nomes das baterias: as que vêm com o programa e as da biblioteca
+    pub fn batteryNames(the_catalog: *const Catalog, memory: std.mem.Allocator) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (batteries) |battery| try out.append(memory, battery.name);
+        for (the_catalog.userItems().batteries) |battery| try out.append(memory, battery.name);
+        return out.items;
+    }
 
-/// os nomes das hélices: as que vêm com o programa e as da biblioteca
-pub fn propellerNames(memory: std.mem.Allocator) ![]const []const u8 {
-    var out: std.ArrayList([]const u8) = .empty;
-    for (propellers) |propeller| try out.append(memory, propeller.name);
-    for (userItems().propellers) |propeller| try out.append(memory, propeller.name);
-    return out.items;
-}
+    /// os nomes dos motores: os que vêm com o programa e os da biblioteca
+    pub fn motorNames(the_catalog: *const Catalog, memory: std.mem.Allocator) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (motors) |motor| try out.append(memory, motor.name);
+        for (the_catalog.userItems().motors) |motor| try out.append(memory, motor.name);
+        return out.items;
+    }
+
+    /// os nomes das hélices: as que vêm com o programa e as da biblioteca
+    pub fn propellerNames(the_catalog: *const Catalog, memory: std.mem.Allocator) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (propellers) |propeller| try out.append(memory, propeller.name);
+        for (the_catalog.userItems().propellers) |propeller| try out.append(memory, propeller.name);
+        return out.items;
+    }
+};
+
+/// o catálogo só com o que vem com o programa (sem biblioteca do usuário): o padrão de quem não recebeu outro
+pub const builtin: Catalog = .{};
 
 // ------------------------------------------------------------------ os arquivos da biblioteca
 /// uma linha "chave: valor" (ou "# chave: valor", ou "chave = valor"); nula se a linha não é assim
@@ -488,10 +497,10 @@ test "biblioteca: lê um motor e uma hélice nos arquivos do usuário" {
     // um item da biblioteca aparece nas buscas pelo nome
     const items = try memory.create(UserItems);
     items.* = .{ .motors = try memory.dupe(Motor, &.{motor}), .propellers = try memory.dupe(Propeller, &.{propeller}) };
-    setUserItems(items);
-    defer setUserItems(&no_user_items);
-    try std.testing.expect(findPropeller("APC 12x6E") != null);
-    try std.testing.expectEqual(propellers.len + 1, (try propellerNames(memory)).len);
+    var with_library: Catalog = .{};
+    with_library.setUserItems(items);
+    try std.testing.expect(with_library.findPropeller("APC 12x6E") != null);
+    try std.testing.expectEqual(propellers.len + 1, (try with_library.propellerNames(memory)).len);
 }
 
 test "bateria da biblioteca: grava e lê de volta" {

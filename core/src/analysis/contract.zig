@@ -121,6 +121,8 @@ pub const Workspace = struct {
     arena: std.heap.ArenaAllocator,
     /// o projeto da sprint aberto na tela; nulo: sem etapas (os testes das análises)
     sprint: ?Sprint = null,
+    /// o catálogo de motores, hélices e baterias (com a biblioteca do usuário, quando quem abriu tem uma)
+    catalog: *const aircraft_model.catalog.Catalog = &aircraft_model.catalog.builtin,
     entries: [max_entries]Entry = undefined,
     count: usize = 0,
     /// a tela e a rodada (noutra thread) pedem tabelas ao mesmo tempo

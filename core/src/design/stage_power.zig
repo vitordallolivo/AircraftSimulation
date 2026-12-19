@@ -84,11 +84,11 @@ fn motorCounts(params: *const ObjectMap) [3]usize {
     return if (counts[0] + counts[1] + counts[2] == 0) .{ 1, 0, 0 } else counts;
 }
 
-fn unitOf(params: *const ObjectMap, name: []const u8, x: f64, y: f64, z: f64, sense: f64) model.Propulsion {
+fn unitOf(items: *const catalog.Catalog, params: *const ObjectMap, name: []const u8, x: f64, y: f64, z: f64, sense: f64) model.Propulsion {
     var unit: model.Propulsion = .{ .name = name, .x = x, .y = y, .z = z, .tilt = field(params, "tilt"), .sense = sense };
-    if (catalog.findMotor(registry.fieldText(params, &power_fields, "motor"))) |motor| unit.motor = .{ .Kv = motor.Kv, .Rm = motor.Rm, .B = motor.B, .tauc = motor.tauc, .Imax = motor.Imax, .Jm = motor.Jm, .mass = motor.mass };
-    if (catalog.findPropeller(registry.fieldText(params, &power_fields, "propeller"))) |propeller| unit.propeller = .{ .D = propeller.D, .Ip = propeller.Ip, .mass = propeller.mass, .J = propeller.J, .CT = propeller.CT, .CP = propeller.CP };
-    if (catalog.findBattery(registry.fieldText(params, &power_fields, "battery"))) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
+    if (items.findMotor(registry.fieldText(params, &power_fields, "motor"))) |motor| unit.motor = .{ .Kv = motor.Kv, .Rm = motor.Rm, .B = motor.B, .tauc = motor.tauc, .Imax = motor.Imax, .Jm = motor.Jm, .mass = motor.mass };
+    if (items.findPropeller(registry.fieldText(params, &power_fields, "propeller"))) |propeller| unit.propeller = .{ .D = propeller.D, .Ip = propeller.Ip, .mass = propeller.mass, .J = propeller.J, .CT = propeller.CT, .CP = propeller.CP };
+    if (items.findBattery(registry.fieldText(params, &power_fields, "battery"))) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
     return unit;
 }
 
@@ -265,16 +265,16 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     if (tandem) length = @max(length, (x_nose + result.x_cg) / 0.5);
     var units: std.ArrayList(model.Propulsion) = .empty;
     const neck = field(params, "motor_z"); // z cresce para baixo: o motor sobe `neck` acima do eixo
-    if (counts[0] > 0) try units.append(memory, unitOf(params, "motor 1", x_nose, 0, -neck, 1));
+    if (counts[0] > 0) try units.append(memory, unitOf(context.catalog, params, "motor 1", x_nose, 0, -neck, 1));
     if (counts[1] > 0) {
-        const diameter = unitOf(params, "m", 0, 0, 0, 1).propeller.D;
+        const diameter = unitOf(context.catalog, params, "m", 0, 0, 0, 1).propeller.D;
         var offset = if (field(params, "motor_y") > 0) field(params, "motor_y") else @max(diameter / 2 + width / 2 + 0.05, 0.15);
         if (counts[0] > 0 and field(params, "motor_y") <= 0) offset = @max(offset, diameter + 0.05);
         for (0..counts[1]) |k| {
             const side = offset + @as(f64, @floatFromInt(k)) * (diameter + 0.05);
             const single = counts[1] == 1;
-            try units.append(memory, unitOf(params, if (single) "motor esq" else try std.fmt.allocPrint(memory, "motor esq {d}", .{k + 1}), 0.17, -side, wing_z, 1));
-            try units.append(memory, unitOf(params, if (single) "motor dir" else try std.fmt.allocPrint(memory, "motor dir {d}", .{k + 1}), 0.17, side, wing_z, -1));
+            try units.append(memory, unitOf(context.catalog, params, if (single) "motor esq" else try std.fmt.allocPrint(memory, "motor esq {d}", .{k + 1}), 0.17, -side, wing_z, 1));
+            try units.append(memory, unitOf(context.catalog, params, if (single) "motor dir" else try std.fmt.allocPrint(memory, "motor dir {d}", .{k + 1}), 0.17, side, wing_z, -1));
         }
     }
     var second: ?model.Surface = null;
@@ -284,7 +284,7 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     };
     if (counts[2] > 0) {
         const x_rear, const z_rear = if (second) |rear| .{ rear.x - rear.sections[0].chord - 0.06, rear.z } else .{ -root_chord - 0.06, 0.0 };
-        try units.append(memory, unitOf(params, if (units.items.len > 0) "motor atrás" else "motor 1", x_rear, 0, z_rear - (if (second == null) neck else 0), if (counts[0] > 0) -1 else 1));
+        try units.append(memory, unitOf(context.catalog, params, if (units.items.len > 0) "motor atrás" else "motor 1", x_rear, 0, z_rear - (if (second == null) neck else 0), if (counts[0] > 0) -1 else 1));
     }
     plane.propulsion = units.items;
     var diameter: f64 = 0;
@@ -787,19 +787,15 @@ pub fn apply(context: *stages.Context, memory: std.mem.Allocator, request: stage
     return "";
 }
 
-var sent_path: [1024]u8 = undefined;
-var sent_len: usize = 0;
-var sent_go: []const u8 = "";
-
 /// grava o avião do rascunho em "meus aviões" (a pasta acima da sprint) e pede à tela para abri-lo
 fn send(context: *stages.Context, memory: std.mem.Allocator, performance_next: bool) ![]const u8 {
     // o avião do projeto já é o da Montagem (`project_aircraft`): o botão só leva até ele
     if ((try project_aircraft.build(context, memory)) == null) return "Guarde um conjunto primeiro.";
     const path = (try project_aircraft.sync(context, memory, .{ .stage = .power })) orelse try project_aircraft.path(context, memory);
-    const length = @min(path.len, sent_path.len);
-    @memcpy(sent_path[0..length], path[0..length]);
-    sent_len = length;
-    sent_go = if (performance_next) "envelope" else "";
+    const length = @min(path.len, context.sent_path.len);
+    @memcpy(context.sent_path[0..length], path[0..length]);
+    context.sent_len = length;
+    context.sent_go = if (performance_next) "envelope" else "";
     return "";
 }
 
@@ -823,10 +819,10 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     const params = draft(project);
     var set_names: std.ArrayList([]const u8) = .empty;
     for (project.list("sets").items) |item| try set_names.append(memory, store.nameOf(item));
-    const motors = try catalog.motorNames(memory);
-    const propellers = try catalog.propellerNames(memory);
+    const motors = try context.catalog.motorNames(memory);
+    const propellers = try context.catalog.propellerNames(memory);
     var batteries: std.ArrayList([]const u8) = .empty;
-    for (try catalog.batteryNames(memory)) |name| try batteries.append(memory, name);
+    for (try context.catalog.batteryNames(memory)) |name| try batteries.append(memory, name);
     var form: std.ArrayList(simulation.Param) = .empty;
     for (power_fields) |item| {
         var param = try stages.fieldParam(params, item, "", "", memory);
@@ -848,10 +844,10 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
         .kept = kept.items,
         .actions = actions,
     };
-    if (sent_len > 0) {
-        out.open = try memory.dupe(u8, sent_path[0..sent_len]);
-        out.go = sent_go;
-        sent_len = 0;
+    if (context.sent_len > 0) {
+        out.open = try memory.dupe(u8, context.sent_path[0..context.sent_len]);
+        out.go = context.sent_go;
+        context.sent_len = 0;
     }
     const assembled = try assemble(context, memory, params) orelse {
         out.message = "Guarde um conjunto primeiro (Estabilidade → Empenagem e comandos → Guardar conjunto).";
@@ -932,14 +928,14 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     try checks.append(memory, .{ .status = status(close, true), .item = "massa montada × massa estimada", .value = try text(memory, "{d:.2} kg", .{assembled.mass}), .criterion = try text(memory, "{d} kg ± 10 %", .{requested_mass}), .why = if (close) "" else "a asa foi dimensionada para outra massa (o ponto de partida)", .fix = if (close) "" else "o Estudo e ponto de projeto acerta a massa sozinho; ou mude a massa estimada em Condições e restrições", .group = group });
     if (assembled.boom_hits_prop) try checks.append(memory, .{ .status = .falha, .item = "hélice propulsora × tubo de cauda", .value = "atravessa", .criterion = "livre", .why = "a hélice gira onde passa o tubo", .fix = "tratora, dois motores na asa, ou cauda sem tubo", .group = group });
     const values = [_]struct { key: []const u8, value: f64 }{
-        .{ .key = "length", .value = assembled.length },               .{ .key = "n_motor", .value = @floatFromInt(assembled.plane.propulsion.len) },
-        .{ .key = "sm", .value = assembled.margin },                   .{ .key = "mass", .value = assembled.mass },
-        .{ .key = "pv", .value = assembled.empty },                    .{ .key = "cp", .value = assembled.payload },
-        .{ .key = "ee", .value = assembled.payload / assembled.empty }, .{ .key = "S", .value = assembled.built.wing.area },
-        .{ .key = "b", .value = assembled.built.wing.span },           .{ .key = "AR", .value = assembled.built.wing.aspect_ratio },
-        .{ .key = "V_S", .value = assembled.stall_speed },             .{ .key = "s_to", .value = assembled.takeoff_run },
-        .{ .key = "V_max", .value = assembled.max_speed },             .{ .key = "RC", .value = assembled.climb_max },
-        .{ .key = "TW", .value = assembled.thrust_weight },            .{ .key = "mtow", .value = assembled.runway_mtow },
+        .{ .key = "length", .value = assembled.length },                            .{ .key = "n_motor", .value = @floatFromInt(assembled.plane.propulsion.len) },
+        .{ .key = "sm", .value = assembled.margin },                                .{ .key = "mass", .value = assembled.mass },
+        .{ .key = "pv", .value = assembled.empty },                                 .{ .key = "cp", .value = assembled.payload },
+        .{ .key = "ee", .value = assembled.payload / assembled.empty },             .{ .key = "S", .value = assembled.built.wing.area },
+        .{ .key = "b", .value = assembled.built.wing.span },                        .{ .key = "AR", .value = assembled.built.wing.aspect_ratio },
+        .{ .key = "V_S", .value = assembled.stall_speed },                          .{ .key = "s_to", .value = assembled.takeoff_run },
+        .{ .key = "V_max", .value = assembled.max_speed },                          .{ .key = "RC", .value = assembled.climb_max },
+        .{ .key = "TW", .value = assembled.thrust_weight },                         .{ .key = "mtow", .value = assembled.runway_mtow },
         .{ .key = "n_surf", .value = @floatFromInt(assembled.plane.surfaces.len) },
     };
     for (values) |pair| context.rememberValue(pair.key, pair.value);
@@ -988,7 +984,7 @@ fn viewOf(memory: std.mem.Allocator, plane: model.Aircraft) !?simulation.View {
 test "motor sem a etapa aberta: o motor, a hélice e a bateria são os padrões da etapa, com a tabela da hélice" {
     // antes, sem a etapa Motores e montagem aberta, a hélice saía vazia (sem C_T e C_P) e a tração dava zero
     const empty: ObjectMap = .empty;
-    const unit = unitOf(&empty, "motor 1", 0, 0, 0, 1);
+    const unit = unitOf(&catalog.builtin, &empty, "motor 1", 0, 0, 0, 1);
     try std.testing.expect(unit.propeller.J.len > 2);
     try std.testing.expectEqual(unit.propeller.J.len, unit.propeller.CT.len);
     try std.testing.expect(unitThrust(unit, 0, 1.225, 0) > 1);

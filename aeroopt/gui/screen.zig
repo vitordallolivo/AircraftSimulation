@@ -5,6 +5,7 @@
 //! a vista 3D. Clicar num avião do mapa ou da tabela seleciona. A rodada anda fora do laço da tela; cada quadro lê o
 //! que ela já avaliou. Os avisos (a rodada que não começa, o fim) vão pelos popups comuns (`ui.popup`).
 const std = @import("std");
+const equipment = @import("aircraft_model").catalog;
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const design = @import("design");
@@ -82,7 +83,9 @@ pub const Screen = struct {
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
         // a biblioteca do programa (os motores, as hélices e as baterias do usuário, as mesmas do aerosim)
-        design.library.reload(ui_kit.system.io());
+        design.library.reload(&screen.panel.library, ui_kit.system.io());
+        screen.panel.flow_editor.items = &screen.panel.library.catalog;
+        screen.panel.score_editor.items = &screen.panel.library.catalog;
         // começa com um problema novo sobre o avião em branco: dá para mexer em tudo e otimizar sem abrir nada
         screen.panel.newProblem();
         // a pasta das rodadas: a padrão até a pessoa escolher; no PC, a escolha abre logo (no print, só com acao=pasta)
@@ -198,9 +201,10 @@ pub const Screen = struct {
     /// as opções das variáveis de lista (os perfis, motores, hélices... do projeto e do catálogo)
     const Lists = struct {
         project: ?*design.store.Project,
+        items: *const equipment.Catalog,
         pub fn optionsOf(lists: Lists, memory: std.mem.Allocator, key: []const u8) ![]const []const u8 {
             const item = inputs.find(key) orelse return &.{};
-            return link.available(memory, ui_kit.system.io(), lists.project, item);
+            return link.available(lists.items, memory, ui_kit.system.io(), lists.project, item);
         }
     };
 
@@ -221,6 +225,7 @@ pub const Screen = struct {
         if (screen.run == null) {
             screen.run = std.heap.page_allocator.create(run_mod.Run) catch return;
             screen.run.?.* = .{};
+            screen.run.?.items = &screen.panel.library.catalog;
             screen.columns = std.heap.page_allocator.create(Columns) catch return;
             screen.columns.?.* = .{};
         }
@@ -229,7 +234,7 @@ pub const Screen = struct {
         screen.sensitivity.cancel();
         screen.selected = null;
         const run = screen.run.?;
-        run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project }) catch |failure| {
+        run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project, .items = &screen.panel.library.catalog }) catch |failure| {
             warn("A rodada não começou", switch (failure) {
                 error.NoProject => "sem projeto",
                 error.NoFreeVariable => "nenhuma variável livre: marque as que a busca pode mudar em Variáveis",

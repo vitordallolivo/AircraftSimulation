@@ -23,6 +23,7 @@ const tail_stage = @import("stage_tail.zig");
 const power_stage = @import("stage_power.zig");
 const study_stage = @import("stage_study.zig");
 const library_stage = @import("stage_library.zig");
+const catalog = @import("aircraft_model").catalog;
 
 const aircraft_model = @import("aircraft_model");
 const zon_json = @import("aerosim").zon_json;
@@ -35,6 +36,15 @@ const ObjectMap = std.json.ObjectMap;
 pub const Context = struct {
     project: store.Project,
     io: std.Io,
+    /// o catálogo de motores, hélices e baterias que as etapas consultam (o da biblioteca de quem abriu; sem ela,
+    /// só o que vem com o programa)
+    catalog: *const catalog.Catalog = &catalog.builtin,
+    /// a biblioteca do programa, para as etapas da biblioteca; nula: quem montou o contexto não tem biblioteca
+    program_library: ?*library_stage.Library = null,
+    /// o avião que "Motores e montagem" mandou abrir (a tela abre na próxima página e esvazia)
+    sent_path: [1024]u8 = undefined,
+    sent_len: usize = 0,
+    sent_go: []const u8 = "",
     /// o perfil selecionado na etapa Perfis
     selected_airfoil: usize = 0,
     /// o valor de cada grandeza das restrições (`registry.quantities`) na última etapa que a calculou (a asa ou o
@@ -270,6 +280,8 @@ const undo_capacity = 64;
 /// todas as funções das etapas e a fecha no fim (`deinit`). Nada disso é global (regra 3 do fix.md)
 pub const Session = struct {
     shared: ?Context = null,
+    /// a biblioteca do programa (os motores e as hélices do usuário), que vale para todos os projetos
+    library: library_stage.Library = .{},
     /// a tela e as rodadas (noutras threads) leem o projeto ao mesmo tempo
     lock: std.atomic.Mutex = .unlocked,
 
@@ -288,6 +300,13 @@ pub const Session = struct {
         session.shared = null;
     }
 };
+
+/// o contexto com a biblioteca e o catálogo da sessão (as etapas da biblioteca e as listas de motores leem dela)
+fn bound(session: *Session, context: *Context) *Context {
+    context.program_library = &session.library;
+    context.catalog = &session.library.catalog;
+    return context;
+}
 
 /// a `Session` de quem preencheu o `simulation.Sprint`
 fn sessionOf(context: *anyopaque) *Session {
@@ -318,6 +337,11 @@ fn newFolder(memory: std.mem.Allocator, io: std.Io) ![]const u8 {
 /// o contexto aberto: o projeto aberto por `openProject` ou, no começo, um vazio (nada guardado, nenhuma asa nem
 /// conjunto) que grava numa pasta nova
 fn opened(session: *Session, io: std.Io) !*Context {
+    return bound(session, try openedContext(session, io));
+}
+
+/// o contexto aberto, ainda sem a biblioteca da sessão
+fn openedContext(session: *Session, io: std.Io) !*Context {
     if (session.shared) |*existing| return existing;
     const gpa = std.heap.page_allocator;
     var scratch = std.heap.ArenaAllocator.init(gpa);
@@ -500,8 +524,9 @@ pub fn projectName(session: *Session, memory: std.mem.Allocator) []const u8 {
 /// liga o projeto aberto às análises (o Analisar lista as asas guardadas; o Mini-MDO usa as restrições)
 pub fn connect(session: *Session, workspace: *simulation.Workspace, io: std.Io) void {
     workspace.sprint = session.sprint();
-    // os motores e as hélices da biblioteca do usuário entram no catálogo
-    library_stage.reload(io);
+    // os motores e as hélices da biblioteca do usuário entram no catálogo, que as análises também leem
+    library_stage.reload(&session.library, io);
+    workspace.catalog = &session.library.catalog;
     // o projeto abre já (o último, de onde parou): o Analisar e o Mini-MDO leem ele antes de qualquer etapa
     while (!session.lock.tryLock()) std.atomic.spinLoopHint();
     defer session.lock.unlock();
