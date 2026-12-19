@@ -86,8 +86,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Methods:12`
   fn `label:34`, `choices:53`, `byName:64`
 - `core/src/numerics.zig` — O refino numérico dos solvers do núcleo num lugar só: quantas iterações, que tolerância, que passo.
-  tipos `Numerics:11`, `Solver:162`, `Info:183`
-  fn `solverTitle:165`, `count:262`
+  tipos `Numerics:11`, `Solver:164`, `Info:185`
+  fn `solverTitle:167`, `count:265`
 - `core/src/opt.zig` — Otimizações em avaliação (`-Dopt`): cada uma é um bit, desligado por padrão (ver core/OTIMIZACOES.md).
   tipos `Opt:5`
 - `core/src/root.zig` — Interface C ABI do núcleo (o que o Python chama via ctypes).
@@ -247,8 +247,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Weights:13`, `Mover:40`, `Rebalance:46`
   fn `fullCg:17`, `rebalance:61`
 - `core/src/design/dims.zig` — As dimensões do avião medidas a partir do CG de projeto, o par de `dims.py`: altura do CG, x_TDP, x_TDN, braço
-  tipos `Row:32`, `Planform:50`
-  fn `designCg:41`, `planform:54`, `dimensions:110`
+  tipos `Row:33`, `Planform:51`
+  fn `designCg:42`, `planform:58`, `dimensions:120`
 - `core/src/design/exemplo.zig` — O exemplo do README de `design/`: o projeto de exemplo da sprint, da asa ao avião montado, pelas etapas da tela.
   fn `main:6`
 - `core/src/design/project_aircraft.zig` — O avião do projeto: um avião só, do Dimensionamento à Montagem e às análises. O arquivo do avião é o dono dele:
@@ -323,8 +323,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/loads/internal.zig` — Esforços internos ao longo da envergadura de uma semiasa (ou de um tubo de cauda), da ponta para a raiz: cortante,
   fn `shareByArea:28`, `efforts:36`, `deflection:57`, `twist:71`, `ribLoads:86`
 - `core/src/loads/llt.zig` — Linha sustentadora numérica (vórtices em ferradura) para a distribuição de carga ao longo da envergadura.
-  tipos `Curve:79`, `Node:265`, `Warm:470`, `Applied:478`
-  fn `sectionSlope:67`, `sectionLift:83`, `stallAngle:116`, `segment:128`, `horseshoe:145`, `surfaceNodes:176`, `prepare:347`, `apply:464`, `applyFrom:482`, `compute:636`, `coeffs:668`
+  tipos `Curve:80`, `Node:266`, `Warm:471`, `Applied:479`
+  fn `sectionSlope:68`, `sectionLift:84`, `stallAngle:117`, `segment:129`, `horseshoe:146`, `surfaceNodes:177`, `prepare:348`, `apply:465`, `applyFrom:483`, `compute:637`, `coeffs:669`
 - `core/src/loads/maneuver.zig` — Manobras no voo 6GDL para os casos de carga: o avião sai equilibrado em voo reto, a entrada da manobra
   tipos `Trim:22`
   fn `begin:25`, `fraction:44`, `advance:75`, `fly:92`, `samples:100`, `toCases:120`
@@ -338,8 +338,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Segment:24`, `Kind:27`, `Workspace:47`, `Loading:56`, `Study:211`, `StudyPoint:223`
   fn `trace:91`, `optimal:127`, `efficiency:196`, `raymerOswald:206`, `studyPoint:232`
 - `core/src/loads/vlm.zig` — Método dos vórtices em malha (VLM) do avião: cada faixa sustentadora do núcleo (`Params.surf`) vira uma malha de
-  tipos `Grid:40`, `Panel:43`, `Buffers:64`, `Loads:74`, `Coefficients:81`, `Derivatives:93`, `Hinge:300`
-  fn `panelCount:113`, `lattice:161`, `factor:234`, `solve:272`, `substitute:284`, `behindHinge:307`, `solveHinged:319`, `hingeMoments:334`, `loads:367`, `stationLift:392`, `stationWidth:403`, `velocityAt:409`, `coefficients:416`, `derivatives:437`, `groundCoefficients:477`, `groundCoefficientsWith:482`
+  tipos `Grid:41`, `Panel:44`, `Buffers:65`, `Loads:75`, `Coefficients:82`, `Derivatives:94`, `Hinge:301`
+  fn `panelCount:114`, `lattice:162`, `factor:235`, `solve:273`, `substitute:285`, `behindHinge:308`, `solveHinged:320`, `hingeMoments:335`, `loads:368`, `stationLift:393`, `stationWidth:404`, `velocityAt:410`, `coefficients:417`, `derivatives:438`, `groundCoefficients:478`, `groundCoefficientsWith:483`
 - `core/src/loads/vn.zig` — Diagrama V-n: o envelope de manobra e o de rajada, e os casos de carga que saem dele.
   tipos `VnNorm:21`, `VnAircraft:32`, `LoadCase:42`, `CaseKind:51`, `VnResult:56`
   fn `gustAlleviation:77`, `gustIncrement:83`, `maneuverLimits:89`, `envelope:96`, `diagram:112`
@@ -544,8 +544,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Hover:20`, `Conventional:49`, `FlyingWing:76`, `Tailsitter:102`, `Vtol:128`
   fn `pairSigma:25`, `wingsInducedFactor:37`, `check:158`
 - `core/src/sizing/motorprop.zig` — Tração em regime de um conjunto motor + hélice + bateria com acelerador cheio, para a curva T(V) da sprint
-  tipos `MotorProp:39`, `Limit:64`, `Point:74`
-  fn `point:98`, `pointWith:103`, `thrust:143`, `curve:148`, `curvePoints:153`
+  tipos `MotorProp:38`, `Limit:63`, `Point:73`
+  fn `point:97`, `pointWith:102`, `thrust:142`, `curve:147`, `curvePoints:152`
 - `core/src/sizing/optimize.zig` — Otimizadores do mini-MDO atrás de uma interface só.
   tipos `Eval:16`, `Problem:21`, `Recorder:50`, `Result:79`, `Pso:100`, `RandomSearch:156`
   fn `check:188`, `run:198`

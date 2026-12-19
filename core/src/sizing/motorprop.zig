@@ -34,7 +34,6 @@ const ground = @import("ground.zig");
 const propulsion = @import("../physics/propulsion.zig");
 
 pub const max_pts = 256;
-pub const iterations = 60;
 
 pub const MotorProp = extern struct {
     Kv: f64 = 1000, // rpm/V

@@ -29,6 +29,7 @@
 //!
 //! Nada aloca: quem chama passa a malha, a matriz e os vetores (`Buffers`), com o tamanho de `panelCount`.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const types = @import("../types.zig");
 const limits = @import("../limits.zig");
 const vec = @import("../math/vec.zig");
@@ -127,7 +128,7 @@ fn stripNodes(surface: *const types.Surface) struct { a: V3, b: V3 } {
 
 /// a corda no nó `point`: a média das faixas que têm um nó ali, ou da reta pela corda média se só esta tem
 fn nodeChord(params: *const types.Params, own: usize, point: V3, other: V3) f64 {
-    const tolerance = 1e-9;
+    const tolerance = constants.node_match_distance;
     const n_surf: usize = @intCast(@max(params.n_surf, 0));
     var total: f64 = 0;
     var count: f64 = 0;

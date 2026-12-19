@@ -148,6 +148,8 @@ pub const Numerics = extern struct {
     chain_bisections: i32 = 40,
     /// pontos da grade de carga alar em que o ponto de projeto é procurado (até 4096)
     design_grid_points: i32 = 600,
+    /// pontos na meia envergadura da integral da corda média (CMA) das dimensões do projeto (até 2001)
+    planform_samples: i32 = 201,
     /// velocidade de decolagem dividida pela de estol
     liftoff_speed_factor: f64 = 1.1,
 
@@ -243,6 +245,7 @@ pub const info = [_]Info{
     .{ .field = "tail_span_strips", .solver = .sizing, .label = "faixas da empenagem", .help = "faixas da integração na envergadura da empenagem; padrão 60" },
     .{ .field = "chain_bisections", .solver = .sizing, .label = "bisseções da cadeia", .help = "bisseções da cadeia de dimensionamento; padrão 40" },
     .{ .field = "design_grid_points", .solver = .sizing, .label = "pontos da grade de W/S", .help = "pontos de carga alar em que o ponto de projeto é procurado; padrão 600, até 4096" },
+    .{ .field = "planform_samples", .solver = .sizing, .label = "pontos da CMA", .help = "pontos na meia envergadura da integral da corda média nas dimensões do projeto; padrão 201, até 2001" },
     .{ .field = "liftoff_speed_factor", .solver = .sizing, .label = "V de decolagem / V de estol", .help = "a decolagem do diagrama de restrições acontece a este fator vezes a velocidade de estol; padrão 1,1" },
     .{ .field = "buckling_waves", .solver = .structures, .label = "meias-ondas da flambagem", .help = "meias-ondas testadas em cada direção na flambagem; padrão 12" },
     .{ .field = "flutter_iterations", .solver = .structures, .label = "iterações do flutter", .help = "iterações do p-k do flutter em cada modo; padrão 60" },

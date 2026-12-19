@@ -47,6 +47,7 @@
 //!     (Kelley e Keyes, SIAM J. Numer. Anal. 35, 1998; regra SER de Mulder e van Leer 1985 — a conferir no PDF).
 const std = @import("std");
 const numerics = @import("../numerics.zig");
+const constants = @import("../constants.zig");
 const limits = @import("../limits.zig");
 const types = @import("../types.zig");
 const fmath = @import("../math/fmath.zig");
@@ -214,7 +215,7 @@ const Wings = struct {
     /// as cadeias de painéis (asas) que dividem nós, com s, cordas e semienvergadura de cada uma
     fn build(params: *const types.Params, panels: []const types.PanelState, n_panels: usize) Wings {
         var wings = Wings{};
-        const tol = 1e-9;
+        const tol = constants.node_match_distance;
         for (0..n_panels) |j| {
             wings.g[j] = nodes(&params.surf[j], &panels[j]);
             wings.prev[j] = null;

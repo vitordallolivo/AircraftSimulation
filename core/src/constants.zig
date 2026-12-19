@@ -27,3 +27,7 @@ pub const isa = struct {
     /// a altitude mais baixa aceita (m), a mesma faixa da conta da GUI desde a `atmosphere.py`
     pub const lowest = -2000.0;
 };
+
+/// a distância (m) abaixo da qual dois nós da malha de vórtices são o mesmo ponto: é a precisão da geometria, não um
+/// refino (não muda o resultado de uma malha bem feita, só reconhece a junta entre duas faixas)
+pub const node_match_distance = 1e-9;

@@ -49,6 +49,8 @@ const checks = [_]Check{
     .{ .group = "fundação", .name = "mapa do código em dia (docs/MAP.md)", .run = codemapUpToDate },
     .{ .group = "fundação", .name = "tabelas do Quadro do TRACKING.md legíveis", .run = trackingUpToDate },
     .{ .group = "fundação", .name = "equações dos .md na forma que o GitHub desenha", .run = equationsGithubForm },
+    .{ .group = "fundação", .name = "refino só em numerics (sem iteração ou tolerância escrita num solver)", .run = refinementInNumerics },
+    .{ .group = "fundação", .name = "programa não importa programa (build.zig)", .run = programsApart },
     .{ .group = "aerodrive", .name = "AeroDrive: compila (zig build)", .run = aerodriveBuild },
     .{ .group = "aerodrive", .name = "AeroDrive: zig build test", .run = aerodriveTests },
     .{ .group = "regressão", .name = "exemplos número a número contra a referência", .run = regression },
@@ -244,6 +246,94 @@ fn equationsGithubForm(context: *Context) !Outcome {
         .ok = false,
         .summary = try std.fmt.allocPrint(memory, "{d} linhas com $$ ou $...$: use ```math ou $`...`$", .{wrong.items.len}),
         .details = wrong.items[0..@min(wrong.items.len, 5)],
+    };
+    return .{ .ok = true, .summary = "em dia" };
+}
+
+/// regra 1 do fix: um número de refino (iterações, tolerância, bisseções, pontos, passos) num solver do núcleo mora
+/// em `numerics.zig` (que aparece na tela), uma constante física em `constants.zig` e um tamanho de lista em
+/// `limits.zig`. Acusa a declaração com nome de refino e um número escrito, fora desses três e fora dos `test`;
+/// os nomes `max_*` são tamanhos de lista (memória), e o `= 0` de um contador não é refino
+fn refinementInNumerics(context: *Context) !Outcome {
+    const memory = context.memory;
+    const listed_files = try shell(context, ".", &.{ "git", "ls-files", "core/src/*.zig" });
+    const allowed = [_][]const u8{ "core/src/numerics.zig", "core/src/constants.zig", "core/src/limits.zig" };
+    var wrong: std.ArrayList([]const u8) = .empty;
+    var paths = std.mem.tokenizeAny(u8, listed_files.output, "\r\n");
+    files: while (paths.next()) |path| {
+        for (allowed) |name| if (std.mem.eql(u8, path, name)) continue :files;
+        const text = std.Io.Dir.cwd().readFileAlloc(context.io, path, memory, .limited(1 << 24)) catch continue;
+        var in_test = false;
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        var line_number: usize = 0;
+        while (lines.next()) |raw| {
+            line_number += 1;
+            const line = std.mem.trimEnd(u8, raw, " \t\r");
+            if (in_test) {
+                if (std.mem.eql(u8, line, "}")) in_test = false;
+                continue;
+            }
+            if (std.mem.startsWith(u8, line, "test ") or std.mem.startsWith(u8, line, "test{")) {
+                in_test = !std.mem.endsWith(u8, line, "}");
+                continue;
+            }
+            if (refinementLiteral(line)) |name| try wrong.append(memory, try std.fmt.allocPrint(memory, "{s}:{d}: {s}", .{ path, line_number, name }));
+        }
+    }
+    if (wrong.items.len > 0) return .{
+        .ok = false,
+        .summary = try std.fmt.allocPrint(memory, "{d} números de refino escritos no código: vão para numerics.zig (com a linha do `info`)", .{wrong.items.len}),
+        .details = wrong.items[0..@min(wrong.items.len, 8)],
+    };
+    return .{ .ok = true, .summary = "em dia" };
+}
+
+/// o nome de `line` se ela declara um refino com um número escrito (`const tolerance = 1e-9;`), senão nulo
+fn refinementLiteral(line: []const u8) ?[]const u8 {
+    var rest = std.mem.trimStart(u8, line, " \t");
+    if (std.mem.startsWith(u8, rest, "pub ")) rest = rest[4..];
+    if (std.mem.startsWith(u8, rest, "const ")) rest = rest[6..] else if (std.mem.startsWith(u8, rest, "var ")) rest = rest[4..] else return null;
+    const name_end = std.mem.indexOfAny(u8, rest, " :=") orelse return null;
+    const name = rest[0..name_end];
+    if (std.mem.startsWith(u8, name, "max_") or std.mem.startsWith(u8, name, "n_max")) return null;
+    const words = [_][]const u8{ "iter", "tol", "bisection", "halving", "samples", "steps", "epsilon" };
+    const refinement = for (words) |word| {
+        if (std.mem.indexOf(u8, name, word) != null) break true;
+    } else false;
+    if (!refinement) return null;
+    const equals = std.mem.indexOfScalar(u8, rest, '=') orelse return null;
+    var value = std.mem.trim(u8, rest[equals + 1 ..], " \t");
+    if (std.mem.indexOf(u8, value, "//")) |comment| value = std.mem.trim(u8, value[0..comment], " \t");
+    if (!std.mem.endsWith(u8, value, ";")) return null;
+    value = std.mem.trim(u8, value[0 .. value.len - 1], " \t");
+    if (value.len > 0 and value[0] == '-') value = value[1..];
+    if (value.len == 0 or !std.ascii.isDigit(value[0])) return null;
+    for (value) |char| if (!(std.ascii.isDigit(char) or char == '.' or char == '_' or char == 'e' or char == 'E' or char == '+' or char == '-')) return null;
+    if (std.mem.eql(u8, value, "0")) return null;
+    return name;
+}
+
+/// regra 7 do fix: o build.zig (e o build.zig.zon) de cada programa só liga capacidades (`core`, `gui`); um caminho
+/// `../aerosim`, `../aerodrive` ou `../aeroopt` é um programa usando outro
+fn programsApart(context: *Context) !Outcome {
+    const memory = context.memory;
+    const programs = [_][]const u8{ "aerosim", "aeroopt", "aerodrive", "launcher" };
+    var wrong: std.ArrayList([]const u8) = .empty;
+    for (programs) |program| {
+        for ([_][]const u8{ "build.zig", "build.zig.zon" }) |file| {
+            const path = try std.fmt.allocPrint(memory, "{s}/{s}", .{ program, file });
+            const text = std.Io.Dir.cwd().readFileAlloc(context.io, path, memory, .limited(1 << 24)) catch continue;
+            for (programs) |other| {
+                if (std.mem.eql(u8, other, program)) continue;
+                const needle = try std.fmt.allocPrint(memory, "../{s}", .{other});
+                if (std.mem.indexOf(u8, text, needle) != null) try wrong.append(memory, try std.fmt.allocPrint(memory, "{s} usa {s}", .{ path, needle }));
+            }
+        }
+    }
+    if (wrong.items.len > 0) return .{
+        .ok = false,
+        .summary = try std.fmt.allocPrint(memory, "{d} programas ligados a outro programa: passe a peça para uma capacidade (core ou gui)", .{wrong.items.len}),
+        .details = wrong.items,
     };
     return .{ .ok = true, .summary = "em dia" };
 }

@@ -22,6 +22,7 @@ pub const sheets = @import("sheets.zig");
 pub const library = @import("stage_library.zig");
 const aircraft_model = @import("aircraft_model");
 const manager = @import("analysis");
+const numerics = @import("aerosim").numerics;
 
 const model = aircraft_model.aircraft;
 const params = aircraft_model.params;
@@ -49,16 +50,24 @@ pub fn designCg(aircraft: *const Aircraft) [3]f64 {
 /// texto arredondar igual ao do Python
 pub const Planform = struct { chord: f64, x_leading: f64, x_center: f64 };
 
-const samples = 201;
+/// o máximo de pontos da integral (`Numerics.planform_samples`; o tamanho das listas na pilha)
+const max_samples = 2001;
 
-pub fn planform(surface: *const model.Surface) Planform {
+/// a corda média (CMA), o bordo de ataque dela e o centro aerodinâmico (1/4 da CMA) de `surface`, pela integral
+/// em `refinement.planform_samples` pontos da meia envergadura
+pub fn planform(surface: *const model.Surface, refinement: *const numerics.Numerics) Planform {
+    const samples = std.math.clamp(numerics.count(refinement.planform_samples), 2, max_samples);
     var buffer: [model.limits.sections]model.Section = undefined;
     const sections = model.sortedSections(surface, &buffer);
     const half = model.semispan(surface);
-    var stations: [samples]f64 = undefined;
-    var chords: [samples]f64 = undefined;
-    var squares: [samples]f64 = undefined;
-    var leading: [samples]f64 = undefined;
+    var station_buffer: [max_samples]f64 = undefined;
+    var chord_buffer: [max_samples]f64 = undefined;
+    var square_buffer: [max_samples]f64 = undefined;
+    var leading_buffer: [max_samples]f64 = undefined;
+    const stations = station_buffer[0..samples];
+    const chords = chord_buffer[0..samples];
+    const squares = square_buffer[0..samples];
+    const leading = leading_buffer[0..samples];
     const spacing = half / @as(f64, @floatFromInt(samples - 1));
     for (0..samples) |i| {
         stations[i] = if (i == samples - 1) half else @as(f64, @floatFromInt(i)) * spacing;
@@ -66,17 +75,18 @@ pub fn planform(surface: *const model.Surface) Planform {
         squares[i] = chords[i] * chords[i];
         leading[i] = chords[i] * (surface.x - model.sectionAt(sections, stations[i], "x_offset"));
     }
-    const area = trapezoid(&chords, &stations);
-    const mean = trapezoid(&squares, &stations) / area;
-    const x_leading = trapezoid(&leading, &stations) / area;
+    const area = trapezoid(chords, stations);
+    const mean = trapezoid(squares, stations) / area;
+    const x_leading = trapezoid(leading, stations) / area;
     return .{ .chord = mean, .x_leading = x_leading, .x_center = x_leading - 0.25 * mean };
 }
 
 /// a integral pelos trapézios, (Δy (f_i + f_i+1) / 2) somado aos pares como o `np.trapezoid`
-fn trapezoid(values: *const [samples]f64, stations: *const [samples]f64) f64 {
-    var terms: [samples - 1]f64 = undefined;
-    for (&terms, 0..) |*term, i| term.* = (stations[i + 1] - stations[i]) * (values[i + 1] + values[i]) / 2.0;
-    return pairwiseSum(&terms);
+fn trapezoid(values: []const f64, stations: []const f64) f64 {
+    var term_buffer: [max_samples - 1]f64 = undefined;
+    const terms = term_buffer[0 .. stations.len - 1];
+    for (terms, 0..) |*term, i| term.* = (stations[i + 1] - stations[i]) * (values[i + 1] + values[i]) / 2.0;
+    return pairwiseSum(terms);
 }
 
 /// a soma aos pares do numpy (`pairwise_sum`): até 8 termos em sequência, até 128 em oito somas paralelas, acima
@@ -155,7 +165,7 @@ pub fn dimensions(memory: std.mem.Allocator, aircraft: *const Aircraft, center: 
         }
     } else if (configuration.wing) |main| {
         const wing = &aircraft.surfaces[main];
-        const mean = planform(wing);
+        const mean = planform(wing, &aircraft.numerics);
         try rows.append(memory, .{ .group = "CG", .item = "x_CG / CMA (do bordo de ataque da CMA)", .value = (mean.x_leading - center[0]) / mean.chord, .note = "adimensional" });
         try rows.append(memory, .{ .group = "asa", .item = "CA da asa (1/4 da CMA)", .delta = .{ mean.x_center - center[0], 0, wing.z - center[2] }, .value = (mean.x_center - center[0]) / mean.chord, .note = "valor: (x_CA − x_CG)/CMA; + = CA à frente do CG" });
         try rows.append(memory, .{ .group = "asa", .item = "bordo de ataque da raiz", .delta = relative(.{ wing.x, wing.y, wing.z }, center), .value = heightOf(ground, wing.z), .note = "valor: altura ao chão" });
@@ -186,7 +196,7 @@ pub fn dimensions(memory: std.mem.Allocator, aircraft: *const Aircraft, center: 
     if (aircraft.surfaces.len > 1) for (aircraft.surfaces[1..], 1..) |*surface, index| {
         if (!surface.enabled or surface.sections.len == 0) continue;
         if (std.mem.indexOfScalar(usize, group_wings[0..group_count], index) != null) continue;
-        const mean = planform(surface);
+        const mean = planform(surface, &aircraft.numerics);
         try rows.append(memory, .{ .group = "empenagem", .item = try std.fmt.allocPrint(memory, "{s}: CA", .{surface.name}), .delta = .{ mean.x_center - center[0], surface.y - center[1], surface.z - center[2] }, .value = center[0] - mean.x_center, .note = "valor: braço do CG ao CA (l_h, l_v), + = atrás do CG" });
         if (ground != null) try rows.append(memory, .{ .group = "empenagem", .item = try std.fmt.allocPrint(memory, "{s}: altura ao chão", .{surface.name}), .value = heightOf(ground, surface.z), .note = "da raiz" });
     };
