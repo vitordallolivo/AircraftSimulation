@@ -18,6 +18,7 @@ const minimap = @import("../ui/minimap_view.zig");
 const touch_view = @import("../ui/touch_view.zig");
 const touch = @import("../input/touch.zig");
 const dm_mod = @import("../sim/drive_manager.zig");
+const types = @import("aerosim").types;
 const ch = @import("../input/channels.zig");
 const glyphs = @import("../ui/glyphs.zig");
 
@@ -36,6 +37,8 @@ const App = app_mod.App;
 const Next = app_mod.Next;
 
 const max_trail = 6000;
+/// por quanto tempo (s do voo) o aviso de simulação atrasada fica na tela depois do último atraso descartado
+const late_notice_seconds = 2.0;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -109,16 +112,46 @@ pub const Flight = struct {
         }
     }
 
-    /// só avança (sem desenhar) — para pular para um instante (fotos)
+    /// só avança (sem desenhar) — para pular para um instante (fotos); pelos mesmos tiques do voo
     pub fn advance(fl: *Flight, app: *App, dt: f64) void {
         const dm = &(app.dm orelse return);
-        fl.record(dm.step(dt));
-        if (app.rec) |*r| if (dm.last) |row| r.addRow(&row);
+        var cockpit: Cockpit = .{ .flight = fl, .app = app };
+        _ = dm.advance(dt, cockpit.pilot());
     }
+
+    /// quem pilota a cada tique da física: o controle (no manual) e o rastro e a gravação depois do tique
+    const Cockpit = struct {
+        flight: *Flight,
+        app: *App,
+
+        fn pilot(cockpit: *Cockpit) dm_mod.Pilot {
+            return .{ .context = cockpit, .command = command, .ticked = ticked };
+        }
+
+        /// os comandos do tique: o controle lido agora, com as curvas e a rampa do perfil (no automático o
+        /// controle fica parado, mas a rampa acompanha)
+        fn command(context: *anyopaque, tick_seconds: f64) ?dm_mod.Commands {
+            const cockpit: *Cockpit = @ptrCast(@alignCast(context));
+            const app = cockpit.app;
+            const cmd = app.channel_state.step(app.effectiveProfile(), app.reader.raw(tick_seconds), tick_seconds);
+            const dm = &(app.dm orelse return null);
+            if (dm.mode != .manual) return null;
+            return .{ .de = cmd.de, .da = cmd.da, .dr = cmd.dr, .thr = cmd.thr };
+        }
+
+        /// depois de cada tique: o rastro e a linha da gravação (a gravação fica com todos os tiques)
+        fn ticked(context: *anyopaque, frame_after: *const dm_mod.Frame, row: ?*const types.LogRow) void {
+            const cockpit: *Cockpit = @ptrCast(@alignCast(context));
+            cockpit.flight.record(frame_after);
+            if (cockpit.app.rec) |*recording| if (row) |line| recording.addRow(line);
+        }
+    };
 
     pub fn frame(fl: *Flight, app: *App, dt_in: f64) Next {
         const dm = &(app.dm orelse return .home);
-        const dt = if (std.math.isFinite(dt_in)) std.math.clamp(dt_in, 0, 0.05) else 0;
+        // o tempo do quadro inteiro vai para a física (`advance` corta o atraso grande); as câmeras e o som usam o
+        // mesmo tempo
+        const dt = if (std.math.isFinite(dt_in)) @max(dt_in, 0) else 0;
         const prof = app.profile();
         const act = app.reader.actions(prof.buttons);
         if (act.pause) return .{ .open = .pause };
@@ -135,12 +168,9 @@ pub const Flight = struct {
             if (app.recording()) app.stopRecording() else app.startRecording();
         }
 
-        // comandos do piloto (no automático o controle fica parado, mas a rampa acompanha)
-        const cmd = app.channel_state.step(app.effectiveProfile(), app.reader.raw(dt), dt);
-        if (dm.mode == .manual) dm.setCommands(.{ .de = cmd.de, .da = cmd.da, .dr = cmd.dr, .thr = cmd.thr });
-        const f = dm.step(dt);
-        fl.record(f);
-        if (app.rec) |*r| if (dm.last) |row| r.addRow(&row);
+        // a física em tiques fixos, com os comandos lidos em cada tique; `f` é o estado entre os dois últimos
+        var cockpit: Cockpit = .{ .flight = fl, .app = app };
+        const f = dm.advance(dt, cockpit.pilot());
         app.audio.update(if (f.phase == .landed or f.phase == .crashed) 0 else f.thr, app.settings.volume, dt);
         app.audio.updateWind(f.Va, app.settings.volume);
 
@@ -166,7 +196,7 @@ pub const Flight = struct {
     /// o último quadro, sem avançar (atrás da pausa)
     pub fn drawFrozen(fl: *Flight, app: *App) void {
         const dm = &(app.dm orelse return);
-        fl.draw(app, &dm.frame);
+        fl.draw(app, &dm.shown);
     }
 
     fn draw(fl: *Flight, app: *App, f: *const dm_mod.Frame) void {
@@ -209,13 +239,16 @@ pub const Flight = struct {
         const manual = f.mode == .manual;
         const legs = app.flight_ac.mission.legs;
         const stage: []const u8 = if (f.phase == .ground_run) "na pista" else if (manual) "voo livre" else if (f.seg < legs.len) legs[f.seg].name else "rolagem";
-        const ph: struct { [:0]const u8, rl.Color } = switch (f.phase) {
+        // a física descartou atraso há pouco (a máquina não deu conta dos tiques): avisa no lugar da fase
+        const late = if (dm.behind_at) |at| f.t - at < late_notice_seconds else false;
+        const phase_text: struct { [:0]const u8, rl.Color } = switch (f.phase) {
             .ground_run => .{ "na pista", theme.muted },
             .flying => .{ "voando", theme.ok },
             .landed => .{ "pousou e parou", theme.ok },
             .crashed => .{ "caiu — recomece", theme.danger },
             .timeout => .{ "tempo máximo", theme.muted },
         };
+        const ph: struct { [:0]const u8, rl.Color } = if (late) .{ "simulação atrasada", theme.danger } else .{ phase_text[0], phase_text[1] };
         if (touched) {
             rl.drawRectangleRounded(.{ .x = 8, .y = 8, .width = 236, .height = 74 }, 0.12, 6, theme.panel_glass);
             ft.draw(std.fmt.bufPrintZ(&buf, "{s} · {s} · t = {d:.0} s", .{ if (manual) "manual" else "automático", stage, f.t }) catch "", 16, 14, 15, theme.text);

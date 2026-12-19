@@ -153,6 +153,12 @@ pub const Numerics = extern struct {
     /// velocidade de decolagem dividida pela de estol
     liftoff_speed_factor: f64 = 1.1,
 
+    // tempo real (AeroDrive, sim/drive_manager.zig)
+    /// tiques da física por segundo: cada tique lê os comandos uma vez e avança o núcleo 1/taxa s
+    drive_tick_rate: f64 = 120,
+    /// tiques no máximo por quadro da tela; o atraso além disso é descartado (o voo não acelera para alcançar)
+    drive_max_ticks: i32 = 30,
+
     // estruturas e cargas
     /// meias-ondas testadas em cada direção na flambagem
     buckling_waves: i32 = 12,
@@ -161,7 +167,7 @@ pub const Numerics = extern struct {
 };
 
 /// o solver de cada campo do refino: é por ele que a tela junta os campos e decide em que análise cada um aparece
-pub const Solver = enum { trim, equilibrium, static, envelope, gust, stall_guard, lifting_line, stall_curve, propulsion, control_moment, sizing, structures };
+pub const Solver = enum { trim, equilibrium, static, envelope, gust, stall_guard, lifting_line, stall_curve, propulsion, control_moment, sizing, realtime, structures };
 
 /// o nome do solver na tela
 pub fn solverTitle(solver: Solver) []const u8 {
@@ -177,6 +183,7 @@ pub fn solverTitle(solver: Solver) []const u8 {
         .propulsion => "hélice e motor",
         .control_moment => "momento do comando",
         .sizing => "dimensionamento",
+        .realtime => "tempo real (AeroDrive)",
         .structures => "estruturas e cargas",
     };
 }
@@ -247,6 +254,8 @@ pub const info = [_]Info{
     .{ .field = "design_grid_points", .solver = .sizing, .label = "pontos da grade de W/S", .help = "pontos de carga alar em que o ponto de projeto é procurado; padrão 600, até 4096" },
     .{ .field = "planform_samples", .solver = .sizing, .label = "pontos da CMA", .help = "pontos na meia envergadura da integral da corda média nas dimensões do projeto; padrão 201, até 2001" },
     .{ .field = "liftoff_speed_factor", .solver = .sizing, .label = "V de decolagem / V de estol", .help = "a decolagem do diagrama de restrições acontece a este fator vezes a velocidade de estol; padrão 1,1" },
+    .{ .field = "drive_tick_rate", .solver = .realtime, .label = "tiques por segundo", .help = "tiques da física por segundo no voo em tempo real; os comandos são lidos uma vez por tique; padrão 120" },
+    .{ .field = "drive_max_ticks", .solver = .realtime, .label = "tiques por quadro", .help = "tiques no máximo por quadro da tela; o atraso além disso é descartado e aparece o aviso de simulação atrasada; padrão 30 (0,25 s a 120 por segundo)" },
     .{ .field = "buckling_waves", .solver = .structures, .label = "meias-ondas da flambagem", .help = "meias-ondas testadas em cada direção na flambagem; padrão 12" },
     .{ .field = "flutter_iterations", .solver = .structures, .label = "iterações do flutter", .help = "iterações do p-k do flutter em cada modo; padrão 60" },
 };

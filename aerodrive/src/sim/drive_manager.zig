@@ -7,6 +7,13 @@
 //!   autopilot   o piloto automático do núcleo segue o percurso do avião (decolagem, curvas,
 //!               passagem LAPES e pouso — o mesmo percurso padrão da GUI), com a mesma calibração
 //! `dropPayload` solta a carga LAPES agora (se houver).
+//!
+//! O tempo ("Fix Your Timestep", Glenn Fiedler, Gaffer on Games, 2004): `advance` recebe o tempo do quadro da tela,
+//! junta num acumulador e avança a física em tiques fixos (`Numerics.drive_tick_rate`, 120 por segundo). Os comandos
+//! são lidos uma vez por tique (`Pilot.command`), então o mesmo manche dá o mesmo voo em qualquer fps. Mais de
+//! `drive_max_ticks` tiques num quadro: o resto é descartado e o voo fica marcado como atrasado (nunca acelera para
+//! alcançar). A tela desenha um tique atrás, entre os dois últimos estados (`shown`): posição em linha reta, atitude
+//! pelo slerp do quatérnio e hélices pelo rpm vezes o tempo.
 const std = @import("std");
 const core = @import("aerosim");
 const model = @import("aircraft").aircraft;
@@ -23,6 +30,14 @@ pub const Mode = session.Mode;
 
 /// comandos de quem pilota (rad e 0..1)
 pub const Commands = struct { de: f64 = 0, da: f64 = 0, dr: f64 = 0, thr: f64 = 0 };
+
+/// quem pilota, tique a tique (a API do tempo real): `command` dá os comandos do tique (nulo: os de antes ficam) e
+/// `ticked` recebe o estado logo depois dele (o rastro, a gravação)
+pub const Pilot = struct {
+    context: *anyopaque,
+    command: *const fn (context: *anyopaque, tick_seconds: f64) ?Commands,
+    ticked: *const fn (context: *anyopaque, frame: *const Frame, row: ?*const types.LogRow) void,
+};
 
 pub const Phase = enum { ground_run, flying, landed, crashed, timeout };
 
@@ -41,6 +56,7 @@ pub const Frame = struct {
     phase: Phase = .ground_run,
     mode: Mode = .manual,
     rpm: f64 = 0, // do primeiro motor
+    unit_rpm: [pose.max_units]f64 = @splat(0), // de cada motor (a hélice desenhada entre dois tiques)
     current: f64 = 0, // A (bateria)
     energy_wh: f64 = 0,
     alpha: f64 = 0,
@@ -61,6 +77,13 @@ pub const DriveManager = struct {
     buf: [256]types.LogRow = undefined,
     prop_angle: [pose.max_units]f64 = @splat(0),
     n_seg: usize = 0,
+    // o tempo real (`advance`)
+    tick_seconds: f64 = 0, // 1 / Numerics.drive_tick_rate
+    max_ticks: usize = 0, // Numerics.drive_max_ticks
+    accumulator: f64 = 0, // tempo da tela ainda não simulado (s), sempre menor que um tique
+    previous: Frame = .{}, // o estado do tique de antes (a tela desenha entre ele e `frame`)
+    shown: Frame = .{}, // o que a tela desenha neste quadro
+    behind_at: ?f64 = null, // o tempo da física em que um atraso foi descartado pela última vez
 
     /// monta e calibra a simulação do avião e põe na pista
     pub fn init(gpa: std.mem.Allocator, ac: *const model.Aircraft, diag: *model.Diag, mode: Mode) !DriveManager {
@@ -70,7 +93,17 @@ pub const DriveManager = struct {
         const info = try params.setup(ac, inst, diag);
         inst.p.dtlog = 0.005; // várias linhas por quadro (o último estado é o do fim do quadro)
         core.runner.configure(inst) catch return error.CoreConfig;
-        var dm: DriveManager = .{ .gpa = gpa, .inst = inst, .info = info, .n_seg = @intCast(inst.p.n_seg), .mode = mode };
+        const refinement = &ac.numerics;
+        const rate = if (std.math.isFinite(refinement.drive_tick_rate) and refinement.drive_tick_rate > 0) refinement.drive_tick_rate else (core.numerics.Numerics{}).drive_tick_rate;
+        var dm: DriveManager = .{
+            .gpa = gpa,
+            .inst = inst,
+            .info = info,
+            .n_seg = @intCast(inst.p.n_seg),
+            .mode = mode,
+            .tick_seconds = 1 / rate,
+            .max_ticks = @max(1, core.numerics.count(refinement.drive_max_ticks)),
+        };
         dm.restart() catch |e| {
             diag.set("{s}", .{dm.reset_error});
             return e;
@@ -94,6 +127,10 @@ pub const DriveManager = struct {
         dm.status = .chunk;
         dm.prop_angle = @splat(0);
         dm.frame = .{};
+        dm.accumulator = 0;
+        dm.previous = .{};
+        dm.shown = .{};
+        dm.behind_at = null;
     }
 
     /// troca quem pilota; para o automático, o núcleo assume do estado atual sem tranco
@@ -165,7 +202,34 @@ pub const DriveManager = struct {
             }
         }
         dm.updateFrame();
+        dm.shown = dm.frame; // fora do `advance` (pista, fotos, testes) a tela mostra o estado do fim do passo
         return &dm.frame;
+    }
+
+    /// o tempo real: junta `frame_seconds` da tela, avança a física em tiques fixos (comandos de `pilot` em cada um)
+    /// e devolve o estado a desenhar, um tique atrás, entre os dois últimos tiques
+    pub fn advance(dm: *DriveManager, frame_seconds: f64, pilot: Pilot) *const Frame {
+        if (dm.last == null) { // o primeiro quadro: o estado na pista, sem avançar
+            _ = dm.step(0);
+            dm.previous = dm.frame;
+        }
+        if (std.math.isFinite(frame_seconds) and frame_seconds > 0) dm.accumulator += frame_seconds;
+        var ticks: usize = 0;
+        while (dm.accumulator >= dm.tick_seconds and !dm.finished()) : (ticks += 1) {
+            if (ticks == dm.max_ticks) { // a máquina não aguenta: o resto do atraso se perde
+                dm.accumulator = 0;
+                dm.behind_at = dm.t;
+                break;
+            }
+            if (pilot.command(pilot.context, dm.tick_seconds)) |commands| dm.setCommands(commands);
+            dm.previous = dm.frame;
+            const after = dm.step(dm.tick_seconds);
+            pilot.ticked(pilot.context, after, if (dm.last) |*row| row else null);
+            dm.accumulator -= dm.tick_seconds;
+        }
+        if (dm.finished()) dm.accumulator = 0;
+        dm.shown = blend(&dm.previous, &dm.frame, dm.accumulator / dm.tick_seconds, dm.tick_seconds);
+        return &dm.shown;
     }
 
     fn updateFrame(dm: *DriveManager) void {
@@ -186,6 +250,7 @@ pub const DriveManager = struct {
         if (ev.trel > 0) f.payload_ned = .{ row.pk_n, row.pk_e, -row.pk_h };
         f.mode = dm.mode;
         f.rpm = row.rpm[0];
+        for (0..@min(pose.max_units, limits.max_props)) |i| f.unit_rpm[i] = row.rpm[i];
         f.current = row.Ibat;
         f.energy_wh = row.E;
         f.alpha = row.alpha;
@@ -200,6 +265,39 @@ pub const DriveManager = struct {
         dm.frame = f;
     }
 };
+
+/// o ponto a uma fração `fraction` do caminho reto de `start` a `end`
+fn lerp(start: v3.V3, end: v3.V3, fraction: f64) v3.V3 {
+    var point: v3.V3 = undefined;
+    for (&point, start, end) |*component, from, to| component.* = from + (to - from) * fraction;
+    return point;
+}
+
+/// o estado a uma fração `fraction` (0 a 1) do tique entre `before` e `after`: posição e carga em linha reta, atitude
+/// pelo slerp (sem o salto de ±180° da média dos ângulos), hélices girando pelo rpm do tique; o resto é o de `after`
+fn blend(before: *const Frame, after: *const Frame, fraction_in: f64, tick_seconds: f64) Frame {
+    const fraction = std.math.clamp(fraction_in, 0, 1);
+    var shown = after.*;
+    shown.t = before.t + (after.t - before.t) * fraction;
+    shown.pos_ned = lerp(before.pos_ned, after.pos_ned, fraction);
+    const attitude = core.rotation.blendEuler(
+        .{ .roll = before.phi, .pitch = before.theta, .yaw = before.psi },
+        .{ .roll = after.phi, .pitch = after.theta, .yaw = after.psi },
+        fraction,
+    );
+    shown.phi = attitude.roll;
+    shown.theta = attitude.pitch;
+    shown.psi = attitude.yaw;
+    if (before.payload_ned) |start| if (after.payload_ned) |end| {
+        shown.payload_ned = lerp(start, end, fraction);
+    };
+    // a hélice: o ângulo do tique de antes mais o que ela gira até aqui (o ângulo do tique de depois menos o de antes
+    // pode ter dado mais de meia volta, e a média giraria para trás)
+    for (&shown.drive.prop_angle, before.drive.prop_angle, after.unit_rpm) |*angle, start, rpm| {
+        angle.* = @mod(start + rpm * 2 * std.math.pi / 60.0 * tick_seconds * fraction, 2 * std.math.pi);
+    }
+    return shown;
+}
 
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
