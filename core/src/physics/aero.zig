@@ -163,7 +163,7 @@ fn pairGamma(params: *const types.Params, Vr: V3, body_rates: V3, deflections: V
         if (V2 < 1e-6) continue;
         var al = fmath.atan2(ww, u_local);
         if (surface.downwash != 0) al -= surface.eps0 + surface.depsda * alfa;
-        al += surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        al += surface.tau * surface.deflection(deflections);
         env.gamma[i] = 0.5 * @sqrt(V2) * surface.c * surface.eta * clPanel(surface, al, params.Mst);
     }
 }
@@ -205,7 +205,7 @@ fn computeImpl(comptime trace: bool, params: *const types.Params, Vr: V3, body_r
         const Vp = @sqrt(V2);
         var al = fmath.atan2(ww, u_local);
         if (surface.downwash != 0) al -= surface.eps0 + surface.depsda * alfa;
-        al += surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        al += surface.tau * surface.deflection(deflections);
         // -Dopt=cse: σ e sincos(α) uma vez só (o mesmo valor; sem ele, o compilador não reaproveita as funções do fmath)
         const sg = sigmaStall(al, surface.a0, params.Mst);
         const scl = if (fmath.optOn(.cse)) fmath.sincos(al) else undefined;

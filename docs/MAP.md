@@ -97,7 +97,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `main:436`
 - `core/src/tests.zig` — Todos os testes do núcleo, por grupo. `zig build test` roda tudo; `-Dgrupo=math` roda só um grupo e
 - `core/src/types.zig` — Estruturas trocadas com o Python (C ABI, `extern struct`).
-  tipos `ThrustModel:21`, `PolyVariable:30`, `AeroModel:46`, `LiftingLineMethod:57`, `Refinement:69`, `Surface:79`, `GroundSettings:117`, `GroundTable:133`, `PropUnit:150`, `GearKind:192`, `Gear:202`, `TankShape:211`, `Tank:224`, `Segment:240`, `EventKind:261`, `Event:270`, `Pad:274`, `Payload:283`, `Environment:294`, `Takeoff:306`, `Pilot:324`, `Autopilot:334`, `AeroTable:383`, `LltCache:416`, `Params:430`, `PanelState:531`, `SweepSummary:551`, `Events:559`, `LogRow:601`, `AeroCoeffs:715`, `PropPoint:730`, `MassProps:742`, `TrimKind:750`, `TrimPoint:761`, `PerfRow:778`
+  tipos `ThrustModel:22`, `PolyVariable:31`, `AeroModel:47`, `LiftingLineMethod:58`, `Refinement:70`, `Surface:80`, `GroundSettings:131`, `GroundTable:147`, `PropUnit:164`, `GearKind:206`, `Gear:216`, `TankShape:225`, `Tank:238`, `Segment:254`, `EventKind:275`, `Event:284`, `Pad:288`, `Payload:297`, `Environment:308`, `Takeoff:320`, `Pilot:338`, `Autopilot:348`, `AeroTable:397`, `LltCache:430`, `Params:444`, `PanelState:545`, `SweepSummary:565`, `Events:573`, `LogRow:615`, `AeroCoeffs:729`, `PropPoint:744`, `MassProps:756`, `TrimKind:764`, `TrimPoint:775`, `PerfRow:792`
 
 **core/src/aircraft/**
 
@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:31`, `Part:41`, `Stamp:44`, `Loaded:49`, `Document:133`
   fn `looksLike:69`, `isoNow:74`, `createdOf:85`, `write:93`, `writeDocument:100`, `rewrite:120`, `readDocument:136`, `canonicalJson:176`, `read:181`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:60`, `Airfoil:77`, `Surface:88`, `Fuselage:120`, `Boom:137`, `Propeller:166`, `Motor:167`, `Battery:168`, `ThrustPoly:179`, `Propulsion:192`, `GearLeg:209`, `Gear:210`, `Tank:233`, `Payload:253`, `PointMass:267`, `Mass:268`, `Environment:279`, `Takeoff:298`, `SimSettings:299`, `Autopilot:301`, `Leg:346`, `MissionEvent:359`, `Mission:360`, `Ballast:370`, `Airfield:371`, `Modifier:389`, `Performance:404`, `Aircraft:415`, `limits:452`, `Diag:481`, `Loaded:495`
-  fn `mixedAirfoils:16`, `kindGains:50`, `parse:505`, `validate:566`, `semispan:653`, `sortedSections:660`, `sectionAt:672`, `tailOnBoom:685`, `mountPoint:703`, `applyMounts:737`
+  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `Fuselage:124`, `Boom:141`, `Propeller:170`, `Motor:171`, `Battery:172`, `ThrustPoly:183`, `Propulsion:196`, `GearLeg:213`, `Gear:214`, `Tank:237`, `Payload:257`, `PointMass:271`, `Mass:272`, `Environment:283`, `Takeoff:302`, `SimSettings:303`, `Autopilot:305`, `Leg:350`, `MissionEvent:363`, `Mission:364`, `Ballast:374`, `Airfield:375`, `Modifier:393`, `Performance:408`, `Aircraft:419`, `limits:456`, `Diag:485`, `Loaded:499`
+  fn `mixedAirfoils:16`, `kindGains:54`, `parse:509`, `validate:570`, `semispan:657`, `sortedSections:664`, `sectionAt:676`, `tailOnBoom:689`, `mountPoint:707`, `applyMounts:741`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -128,8 +128,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/aircraft/modifiers.zig` — Os modificadores do arquivo do avião -> os campos do núcleo (`Params.ground`, `Params.mods`), em Zig.
   fn `fill:39`, `groundSettings:66`
 - `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
-  tipos `Info:33`, `Coeffs:102`, `DryMass:338`
-  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:365`, `fill:435`, `setup:588`, `setupWith:594`, `calibrate:607`, `staticCharacteristics:632`
+  tipos `Info:33`, `Coeffs:102`, `DryMass:340`
+  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:590`, `setupWith:596`, `calibrate:609`, `staticCharacteristics:634`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -160,7 +160,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Refs:28`, `Flight:41`, `BatteryRow:751`
   fn `stageColor:23`, `value:60`, `column:66`, `byStage:110`, `stageSpans:126`, `eventStars:155`, `trajectory:193`, `terrainProfile:233`, `timeSeries:264`, `cgSeries:396`, `takeoffWindow:438`, `takeoffAngles:541`, `takeoffTime:562`, `landingWindow:595`, `groundClearance:626`, `lapesWindow:648`, `aircraftGlyphs:704`, `batteryByStage:763`
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
-  fn `label:287`, `unit:292`, `help:297`, `choices:302`
+  fn `label:293`, `unit:298`, `help:303`, `choices:308`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
   tipos `Event:32`, `Listener:35`, `Store:42`, `MaterialKind:144`, `Material:157`, `Materials:182`, `Shape:230`, `Support:245`, `Component:261`, `Components:319`
   fn `cellNumber:350`, `fromLabel:355`, `labels:361`

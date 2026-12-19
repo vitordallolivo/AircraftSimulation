@@ -101,7 +101,7 @@ pub fn flapCm(params: *const core_types.Params, i: usize, surface: *const core_t
     const n_mods: usize = @intCast(params.n_mod);
     for (params.mods[0..n_mods]) |*modifier| {
         if (!modifier.isOn(.flap_moment) or !modifier.affectsPanel(i)) continue;
-        delta_cm += flapmoment.cmDelta(surface.tau, modifier.settings(types.FlapMomentSettings).factor, numerics.count(params.numerics.flap_theta_bisections)) * vec.dot(vec.v3(surface.mix), deflections);
+        delta_cm += flapmoment.cmDelta(surface.tau, modifier.settings(types.FlapMomentSettings).factor, numerics.count(params.numerics.flap_theta_bisections)) * surface.deflection(deflections);
     }
     return delta_cm;
 }

@@ -257,6 +257,8 @@ fn surfacePanels(out: Panels, ac: *const Aircraft, s: *const model.Surface, owne
                 .Cmac = cs.Cmac,
                 .tau = tau,
                 .mix = if (ctl) |c| sk.controlMix(c, side) else .{ 0, 0, 0 },
+                .deflection_down = if (ctl) |c| travel(c.deflection_down) else std.math.inf(f64),
+                .deflection_up = if (ctl) |c| travel(c.deflection_up) else std.math.inf(f64),
                 .eta = s.eta,
                 .eps0 = if (s.downwash) (if (s.eps0) |x| x * D2R else dw[0]) else 0,
                 .depsda = if (s.downwash) (s.depsda orelse dw[1]) else 0,
@@ -694,6 +696,13 @@ const refs = [_]Ref{
     .{ .name = "Asa_voadora", .n_surf = 10, .m = 3.0, .Ixx = 0.25, .S = 0.6605, .c = 0.3432904365379763, .b = 2.0, .CL0 = 0.18990023335521117, .CLa = 4.39425402434299, .Vs = 7.988838222100006, .Dtrim = 0.5965329643547685 },
     .{ .name = "Bimotor_convencional_tubo_cauda_em_V", .n_surf = 12, .m = 6.3, .Ixx = 0.9, .S = 0.8568, .c = 0.3091764705882352, .b = 2.8, .CL0 = 0.4964499816909635, .CLa = 5.09252394757893, .Vs = 9.681856755277657, .Dtrim = 0.55 },
 };
+
+/// o curso de um comando no arquivo (graus, positivo) em rad; sem valor (ou inválido): sem limite
+fn travel(degrees: ?f64) f64 {
+    const value = degrees orelse return std.math.inf(f64);
+    if (!std.math.isFinite(value) or value < 0) return std.math.inf(f64);
+    return value * D2R;
+}
 
 test "exemplos: mesmos parâmetros e calibração da GUI" {
     for (refs) |r| {

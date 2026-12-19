@@ -4,6 +4,7 @@
 //! `abi.zig` gera em comptime um esquema (nome, tipo, offset) que o lado Python lê
 //! para montar as estruturas ctypes. Campos marcados "derivado" são calculados em
 //! `init` a partir dos demais e podem ser lidos de volta.
+const std = @import("std");
 const limits = @import("limits.zig");
 const numerics_mod = @import("numerics.zig");
 const poly = @import("math/poly.zig");
@@ -91,6 +92,10 @@ pub const Surface = extern struct {
     Cmac: f64 = 0,
     tau: f64 = 0,
     mix: [3]f64 = .{ 0, 0, 0 },
+    // o curso do comando do painel (rad, positivos): até onde a soma mix · (δe, δa, δr) vai para baixo (bordo de
+    // fuga descendo, mais sustentação) e para cima. Infinito: sem limite (o de antes)
+    deflection_down: f64 = std.math.inf(f64),
+    deflection_up: f64 = std.math.inf(f64),
     eta: f64 = 1,
     eps0: f64 = 0,
     depsda: f64 = 0,
@@ -110,6 +115,15 @@ pub const Surface = extern struct {
     ex: [3]f64 = .{ 0, 0, 0 },
     ey: [3]f64 = .{ 0, 0, 0 },
     ez: [3]f64 = .{ 0, 0, 0 },
+
+    /// a deflexão do painel (rad, + bordo de fuga para baixo) pelos comandos (δe, δa, δr): a mistura `mix` cortada no
+    /// curso `deflection_down`/`deflection_up`. Sem curso (infinito) é a mistura de sempre, bit a bit
+    pub fn deflection(surface: *const Surface, commands: @Vector(3, f64)) f64 {
+        const mixed = @reduce(.Add, @as(@Vector(3, f64), surface.mix) * commands);
+        if (mixed > surface.deflection_down) return surface.deflection_down;
+        if (mixed < -surface.deflection_up) return -surface.deflection_up;
+        return mixed;
+    }
 };
 
 /// como a tabela do efeito solo (`GroundTable`) é montada: a malha do VLM, as alturas e os α. Vem do modificador

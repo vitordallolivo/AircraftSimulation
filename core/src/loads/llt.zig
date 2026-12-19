@@ -456,7 +456,7 @@ fn sweptSection(surface: *const types.Surface, panel: *const types.PanelState) S
 
 /// α do comando na seção enflechada: δ_fΛ = asin(cos Λ sen δ_f) (G-H eq. 23)
 fn sweptControl(surface: *const types.Surface, deflections: V3, cosL: f64) f64 {
-    return surface.tau * fmath.asin(cosL * @sin(vec.dot(vec.v3(surface.mix), deflections)));
+    return surface.tau * fmath.asin(cosL * @sin(surface.deflection(deflections)));
 }
 
 /// Resolve as circulações e reescreve os painéis do núcleo (`ps`, de `aero.computeTrace`) com a carga da linha
@@ -517,7 +517,7 @@ pub fn applyFrom(params: *const types.Params, Vr: V3, deflections: V3, panels: [
         for (0..n_panels) |j| matrix[i][j] = if (i == j) 1 else 0;
         rhs[i] = 0;
         if (!used[i]) continue;
-        const control = if (gh) sweptControl(surface, deflections, section.cosL) else surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        const control = if (gh) sweptControl(surface, deflections, section.cosL) else surface.tau * surface.deflection(deflections);
         const ag = fmath.atan2(ww, uu) + control;
         const line = sectionLine(surface, section.cosL);
         const slope = line.slope;
@@ -605,7 +605,7 @@ pub fn applyFrom(params: *const types.Params, Vr: V3, deflections: V3, panels: [
         const ww = vec.dot(velocity, ez);
         const V2 = uu * uu + ww * ww;
         const Vp = @sqrt(V2);
-        const al = fmath.atan2(ww, uu) + (if (gh) sweptControl(surface, deflections, section.cosL) else surface.tau * vec.dot(vec.v3(surface.mix), deflections));
+        const al = fmath.atan2(ww, uu) + (if (gh) sweptControl(surface, deflections, section.cosL) else surface.tau * surface.deflection(deflections));
         const node = nodes(surface, panel);
         const rho = params.env.rho;
         // Kutta–Joukowski no segmento ligado (ar = −v): F = ρ Γ (−v) × dl, dl de nó a nó (com o enflechamento)

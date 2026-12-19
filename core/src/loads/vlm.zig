@@ -275,7 +275,7 @@ pub fn solve(params: *const types.Params, panels: []const Panel, matrix: []const
     for (panels, 0..) |*panel, i| {
         const surface = &params.surf[panel.strip];
         // o comando entra como um α0 a menos (τ δ); a matriz fica a de δ = 0 (ângulo pequeno)
-        const control = surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        const control = surface.tau * surface.deflection(deflections);
         gamma[i] = vec.dot(velocity, panel.normal(control));
     }
     substitute(matrix, pivots, gamma[0..count]);

@@ -54,6 +54,8 @@ const labels = std.StaticStringMap([]const u8).initComptime([_]Pair{
     .{ "span_end", "fim (fração)" },
     .{ "chord_frac", "corda (fração)" },
     .{ "deflection", "deflexão fixa" },
+    .{ "deflection_up", "curso para cima" },
+    .{ "deflection_down", "curso para baixo" },
     .{ "chord", "corda" },
     .{ "x_offset", "recuo do BA" },
     .{ "twist", "torção" },
@@ -145,6 +147,8 @@ const units = std.StaticStringMap([]const u8).initComptime([_]Pair{
     .{ "x_offset", "m" },
     .{ "twist", "°" },
     .{ "deflection", "°" },
+    .{ "deflection_up", "°" },
+    .{ "deflection_down", "°" },
     .{ "cl_alpha", "1/rad" },
     .{ "wind_speed", "m/s" },
     .{ "wind_from", "°" },
@@ -182,6 +186,8 @@ const units = std.StaticStringMap([]const u8).initComptime([_]Pair{
 });
 
 const helps = std.StaticStringMap([]const u8).initComptime([_]Pair{
+    .{ "deflection_up", "até onde o bordo de fuga sobe; vazio: sem limite na simulação, e o AeroDrive usa o estol da superfície" },
+    .{ "deflection_down", "até onde o bordo de fuga desce; vazio: sem limite na simulação, e o AeroDrive usa o estol da superfície" },
     .{ "x_warning", "comprimento de pista: tem de passar do z_warning antes desta distância" },
     .{ "z_warning", "altura sobre a superfície de partida que conta como decolado; ≤ 0 na mesa: quanto pode afundar" },
     .{ "sR", "distância na pista em que o profundor (ou elevon) vai para a deflexão de decolagem; a Missão otimiza" },

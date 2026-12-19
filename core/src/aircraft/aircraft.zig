@@ -26,6 +26,10 @@ pub const Control = struct {
     tau: ?f64 = null, // efetividade; null: perfil fino
     deflection: f64 = 0, // deflexão fixa (flape, flaperon baixado)
     mix: ?[3]f64 = null, // [arfagem, rolagem, guinada]; null: a do tipo (kindGains)
+    // o curso do comando (graus, positivos): bordo de fuga para cima e para baixo. null: sem limite na simulação; o
+    // AeroDrive usa então o estol da superfície (`features.stallLimit`) como o manche a 100 %
+    deflection_up: ?f64 = null,
+    deflection_down: ?f64 = null,
 
     pub fn gains(c: Control) [3]f64 {
         return c.mix orelse kindGains(c.kind);
