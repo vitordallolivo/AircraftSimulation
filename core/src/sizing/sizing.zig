@@ -20,9 +20,9 @@ pub const types = sizing_types;
 pub fn eval(cfg: *const sizing_types.SizingCfg, params: *core_types.Params, design_vars: []const f64) sizing_types.SizingOut {
     var thrust: chain.CoreThrust = .{ .p = params, .rho = cfg.rho };
     inline for (kinds.all, 0..) |Kind, i| {
-        if (@intFromEnum(cfg.kind) == i) return chain.Chain(Kind, chain.CoreThrust).eval(cfg, &thrust, design_vars);
+        if (@intFromEnum(cfg.kind) == i) return chain.Chain(Kind, chain.CoreThrust).evalWith(cfg, &thrust, design_vars, &params.numerics);
     }
-    return chain.Chain(kinds.all[0], chain.CoreThrust).eval(cfg, &thrust, design_vars);
+    return chain.Chain(kinds.all[0], chain.CoreThrust).evalWith(cfg, &thrust, design_vars, &params.numerics);
 }
 
 /// nota usada pelo otimizador: a pontuação penalizada pela violação das restrições

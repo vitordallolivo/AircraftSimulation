@@ -724,11 +724,10 @@ fn writeNumericParams(out: *Writer, solvers: []const core.numerics.Solver, aircr
     }
 }
 
-/// põe em uso o refino que veio da tela: grava no avião da rodada (a trimagem e os outros solvers leem de lá ao
-/// montar o avião) e no refino em uso (as contas que não montam avião nenhum)
+/// põe em uso o refino que veio da tela: grava no avião da rodada, e os solvers leem de lá ao montar o avião
+/// (`Params.numerics`) ou recebem pelos argumentos
 pub fn useNumerics(values: Values, aircraft: *Aircraft) void {
     applyNumerics(values, &aircraft.numerics);
-    core.numerics.active = aircraft.numerics;
 }
 
 /// o refino do núcleo que veio nos valores da tela (`num.<campo>`) por cima do que o avião tinha

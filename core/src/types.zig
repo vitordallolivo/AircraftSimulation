@@ -5,6 +5,7 @@
 //! para montar as estruturas ctypes. Campos marcados "derivado" são calculados em
 //! `init` a partir dos demais e podem ser lidos de volta.
 const limits = @import("limits.zig");
+const numerics_mod = @import("numerics.zig");
 const poly = @import("math/poly.zig");
 const modifier_types = @import("modifiers/types.zig");
 pub const Modifier = modifier_types.Modifier;
@@ -505,6 +506,10 @@ pub const Params = extern struct {
     // derivados
     steer_sign: f64 = 1, // −1 se a roda direcionável está atrás das principais (convencional)
     alpha_guard_lim: f64 = 0, // α da proteção de α na decolagem (rad; `runner.guardAlpha`); 0: ap.alpha_max
+
+    // refino dos solvers (iterações, tolerâncias, passos) deste avião: cada instância leva o seu, então duas
+    // threads com aviões diferentes não trocam o refino uma da outra
+    numerics: numerics_mod.Numerics = .{},
 
     /// a junta das pernas que a linha sustentadora usa (fração da corda; 0 fora do Goates e Hunsaker)
     pub inline fn lltJoint(self: *const Params) f64 {

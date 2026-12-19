@@ -115,7 +115,8 @@ pub const Input = struct {
     vertical_slope: f64 = 2 * pi,
     // condições e regras
     mass: f64 = 10,
-    density: f64 = 1.225,
+    density: f64 = constants.isa.sea_level_density,
+    refinement: *const numerics.Numerics = &numerics.defaults, // o refino do braço e da integração na envergadura
     cruise_speed: f64 = 15,
     elevator_up: f64 = 20, // graus
     elevator_down: f64 = 15,
@@ -202,7 +203,7 @@ pub const Result = struct {
 pub fn analyze(wing: Wing, others: []const OtherWing, strips: []const PitchStrip, input: Input, out: *Result) void {
     if (input.layout == .tailless or !input.arm_from_cg) return analyzeAt(wing, others, strips, input, 0, out);
     var shift: f64 = 0;
-    for (0..numerics.count(numerics.active.tail_arm_iterations)) |_| {
+    for (0..numerics.count(input.refinement.tail_arm_iterations)) |_| {
         analyzeAt(wing, others, strips, input, shift, out);
         const miss = input.arm - out.arm_cg;
         if (@abs(miss) < 1e-6) break;
@@ -210,8 +211,8 @@ pub fn analyze(wing: Wing, others: []const OtherWing, strips: []const PitchStrip
     }
 }
 
-fn integrate(planform: *const wing_line.Planform, start: f64, end: f64, context: anytype, comptime term: fn (@TypeOf(context), f64, f64) f64) f64 {
-    const count = @max(numerics.count(numerics.active.tail_span_strips), 2);
+fn integrate(planform: *const wing_line.Planform, start: f64, end: f64, strips_count: usize, context: anytype, comptime term: fn (@TypeOf(context), f64, f64) f64) f64 {
+    const count = @max(strips_count, 2);
     const intervals: f64 = @floatFromInt(count - 1);
     const semispan = planform.semispan;
     const low = start * semispan;
@@ -242,7 +243,7 @@ fn analyzeAt(wing: Wing, others: []const OtherWing, strips: []const PitchStrip, 
 
     // rolagem: C_lδa por faixas e C_lp de asa trapezoidal
     const tau_aileron = flapEffectiveness(input.aileron_chord);
-    const moment_arm = integrate(wing.planform, input.aileron_start, @max(input.aileron_end, input.aileron_start + 0.05), {}, struct {
+    const moment_arm = integrate(wing.planform, input.aileron_start, @max(input.aileron_end, input.aileron_start + 0.05), numerics.count(input.refinement.tail_span_strips), {}, struct {
         fn term(_: void, y: f64, local: f64) f64 {
             return local * y;
         }
@@ -451,7 +452,7 @@ fn tailless(wing: Wing, others: []const OtherWing, strips: []const PitchStrip, i
         const theta = std.math.acos(std.math.clamp(2 * strip.chord_fraction - 1, -1.0, 1.0));
         const own = -0.85 * 0.5 * @sin(theta) * (1 - @cos(theta));
         const context: StripTerm = .{ .strip = strip, .cg = cg, .slope = slope, .tau = flapEffectiveness(strip.chord_fraction), .own = own };
-        moment_control += strip.gain * 2 / (area * chord) * integrate(strip.planform, strip.span_start, strip.span_end, context, stripTerm);
+        moment_control += strip.gain * 2 / (area * chord) * integrate(strip.planform, strip.span_start, strip.span_end, numerics.count(input.refinement.tail_span_strips), context, stripTerm);
     }
     if (moment_control == 0) moment_control = -1e-9;
     out.h_n = h_n;

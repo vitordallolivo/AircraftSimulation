@@ -45,7 +45,7 @@ pub fn estimatePolar(wetted_ratio: f64, skin_friction: f64, aspect_ratio: f64, o
 
 /// os requisitos; um 0 desliga o que é opcional
 pub const Requirements = struct {
-    rho: f64 = 1.225,
+    rho: f64 = constants.isa.sea_level_density,
     V_stall: f64 = 11.0, // V_S máxima (m/s)
     S_G: f64 = 50.0, // corrida de decolagem máxima (m)
     S_L: f64 = 0.0, // corrida de pouso máxima (m); 0: não confere
@@ -60,6 +60,7 @@ pub const Requirements = struct {
     h_ceiling: f64 = 0.0, // teto pedido (m); 0: não confere
     roc_ceiling: f64 = 0.5,
     thrust_rho_exp: f64 = 1.0, // T ∝ (ρ/ρ0)^m
+    refinement: *const numerics.Numerics = &numerics.defaults, // o refino da grade e da decolagem
 };
 
 /// as curvas de T/W, na ordem do diagrama
@@ -118,7 +119,7 @@ fn dynamicPressure(rho: f64, speed: f64) f64 {
 /// a velocidade em que o requisito acontece (para a tração da hélice e para P/W)
 pub fn conditionSpeed(kind: Kind, wing_loading: f64, requirements: Requirements, polar: ParabolicPolar) f64 {
     return switch (kind) {
-        .decolagem => numerics.active.liftoff_speed_factor * @sqrt(2 * wing_loading / (requirements.rho * polar.CLmax)) / @sqrt(2.0),
+        .decolagem => requirements.refinement.liftoff_speed_factor * @sqrt(2 * wing_loading / (requirements.rho * polar.CLmax)) / @sqrt(2.0),
         .subida, .gradiente => requirements.V_climb,
         .cruzeiro => requirements.V_cruise,
         .vmax => requirements.V_max,
@@ -146,7 +147,7 @@ pub fn requiredThrustWeight(kind: Kind, wing_loading: f64, requirements: Require
         },
         .decolagem => {
             const stall = @sqrt(2 * wing_loading / (r.rho * polar.CLmax));
-            const liftoff = numerics.active.liftoff_speed_factor * stall;
+            const liftoff = r.refinement.liftoff_speed_factor * stall;
             const q = dynamicPressure(r.rho, liftoff / @sqrt(2.0));
             return liftoff * liftoff / (2 * g0 * r.S_G) + q * polar.CD_TO / wing_loading + polar.mu * (1 - q * polar.CL_TO / wing_loading);
         },
@@ -196,9 +197,9 @@ pub const DesignPoint = struct {
 
 const max_grid_points = 4096;
 
-/// quantos pontos a grade de `designPoint` tem agora
-fn gridPoints() usize {
-    return std.math.clamp(numerics.count(numerics.active.design_grid_points), 2, max_grid_points);
+/// quantos pontos a grade de `designPoint` tem com o refino `refinement`
+fn gridPoints(refinement: *const numerics.Numerics) usize {
+    return std.math.clamp(numerics.count(refinement.design_grid_points), 2, max_grid_points);
 }
 
 /// o ponto de projeto numa grade de W/S (600 pontos por padrão) de 3 % do limite até o limite (como `design_point` do Python)
@@ -209,7 +210,7 @@ pub fn designPoint(requirements: Requirements, polar: ParabolicPolar, tolerance:
     const limiter: Limit = if (landing < stall) .pouso else .estol;
     var lowest: f64 = std.math.inf(f64);
     var lowest_index: usize = 0;
-    const grid_points = gridPoints();
+    const grid_points = gridPoints(requirements.refinement);
     var buffer: [max_grid_points]f64 = undefined;
     const curve = buffer[0..grid_points];
     for (curve, 0..) |*value, i| {

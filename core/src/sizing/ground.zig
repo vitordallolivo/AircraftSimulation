@@ -98,8 +98,8 @@ pub fn rotationMoment(ground_run: *const GroundRun, speed: f64, mass: f64, accel
     return interp(speed, ground_run.rot_V[0..count], ground_run.rot_a[0..count]) - mass * g0 * ground_run.rot_arm + mass * accel * ground_run.rot_h;
 }
 
-/// a corrida (m) com massa `mass`; inf se não decola
-pub fn run(ground_run: *const GroundRun, mass: f64) f64 {
+/// a corrida (m) com massa `mass`; inf se não decola (`refinement`: passo e máximo de passos)
+pub fn run(ground_run: *const GroundRun, mass: f64, refinement: *const numerics.Numerics) f64 {
     const inf = std.math.inf(f64);
     const v_rot = rotSpeed(ground_run, mass);
     if (ground_run.rot_h == 0 and !std.math.isFinite(v_rot) and ground_run.lift_off == 0) return inf;
@@ -107,8 +107,8 @@ pub fn run(ground_run: *const GroundRun, mass: f64) f64 {
     const vg, const tg = curve(ground_run);
     var distance: f64 = 0;
     var speed: f64 = 0;
-    const time_step = numerics.active.ground_time_step;
-    for (0..numerics.count(numerics.active.ground_max_steps)) |_| {
+    const time_step = refinement.ground_time_step;
+    for (0..numerics.count(refinement.ground_max_steps)) |_| {
         const dyn_pressure = 0.5 * ground_run.rho * speed * speed;
         const thrust = interp(speed, vg, tg);
         const lift = dyn_pressure * ground_run.S * ground_run.CLg + thrust * ground_run.sin_tl;
@@ -126,14 +126,14 @@ pub fn run(ground_run: *const GroundRun, mass: f64) f64 {
     return inf;
 }
 
-/// o maior peso que corre até `runway`: bisseção de 40 passos em [lo, hi]; NaN se nem `lo` decola
-pub fn mtow(ground_run: *const GroundRun, lo0: f64, hi0: f64, runway: f64) f64 {
+/// o maior peso que corre até `runway`: bisseção em [lo, hi]; NaN se nem `lo` decola
+pub fn mtow(ground_run: *const GroundRun, lo0: f64, hi0: f64, runway: f64, refinement: *const numerics.Numerics) f64 {
     var lo = lo0;
     var hi = hi0;
-    if (run(ground_run, lo) > runway) return std.math.nan(f64);
-    for (0..numerics.count(numerics.active.ground_mtow_bisections)) |_| {
+    if (run(ground_run, lo, refinement) > runway) return std.math.nan(f64);
+    for (0..numerics.count(refinement.ground_mtow_bisections)) |_| {
         const mid = 0.5 * (lo + hi);
-        if (run(ground_run, mid) <= runway) lo = mid else hi = mid;
+        if (run(ground_run, mid, refinement) <= runway) lo = mid else hi = mid;
     }
     return lo;
 }
@@ -160,12 +160,12 @@ test "interp como o numpy: pontas, nós e meio" {
 
 test "corrida: mais pesado corre mais; a pista limita o MTOW" {
     const ground_run = sample();
-    const s1 = run(&ground_run, 3.0);
-    const s2 = run(&ground_run, 4.0);
+    const s1 = run(&ground_run, 3.0, &numerics.defaults);
+    const s2 = run(&ground_run, 4.0, &numerics.defaults);
     try std.testing.expect(std.math.isFinite(s1) and s2 > s1);
-    const max_mass = mtow(&ground_run, 1.0, 12.0, 20.0);
-    try std.testing.expect(run(&ground_run, max_mass) <= 20.0 and run(&ground_run, max_mass * 1.01) > 20.0);
-    try std.testing.expect(std.math.isNan(mtow(&ground_run, 1.0, 12.0, 0.01)));
+    const max_mass = mtow(&ground_run, 1.0, 12.0, 20.0, &numerics.defaults);
+    try std.testing.expect(run(&ground_run, max_mass, &numerics.defaults) <= 20.0 and run(&ground_run, max_mass * 1.01, &numerics.defaults) > 20.0);
+    try std.testing.expect(std.math.isNan(mtow(&ground_run, 1.0, 12.0, 0.01, &numerics.defaults)));
 }
 
 test "corrida: na atitude do chão sai sem rodar quando ½ρV²S C_Lg vence o peso" {
@@ -177,29 +177,29 @@ test "corrida: na atitude do chão sai sem rodar quando ½ρV²S C_Lg vence o pe
     ground_run.n_rot = 1;
     ground_run.rot_V[0] = 5;
     ground_run.rot_a[0] = -1; // o profundor nunca roda
-    try std.testing.expect(std.math.isInf(run(&ground_run, 2.0)));
+    try std.testing.expect(std.math.isInf(run(&ground_run, 2.0, &numerics.defaults)));
     ground_run.lift_off = 1;
     // sem arrasto nem atrito: a = T/m = 5 m/s², v = 0,1 n no passo n; sai no primeiro n com v² ≥ 2 m g0 / (ρ S C_Lg)
     // (7,70 m/s: n = 78), e o Euler explícito dá x = a dt² n (n + 1) / 2 (≈ V²/2a = 5,93 m com o passo de 0,02 s)
     const step_count: f64 = @ceil(@sqrt(2.0 * 2.0 * g0 / (1.225 * 0.6 * 0.9)) / 0.1);
-    try std.testing.expectApproxEqRel(5.0 * dt * dt * step_count * (step_count + 1) / 2.0, run(&ground_run, 2.0), 1e-9);
+    try std.testing.expectApproxEqRel(5.0 * dt * dt * step_count * (step_count + 1) / 2.0, run(&ground_run, 2.0, &numerics.defaults), 1e-9);
 }
 
 test "corrida: sem tração não sai; a rotação espera o profundor" {
     var ground_run = sample();
-    const free = run(&ground_run, 3.0);
+    const free = run(&ground_run, 3.0, &numerics.defaults);
     ground_run.rot_on = 1;
     ground_run.n_rot = 2;
     ground_run.rot_V[0..2].* = .{ 5, 15 };
     ground_run.rot_a[0..2].* = .{ -1, 1e6 };
     ground_run.rot_arm = 0.1;
     try std.testing.expectEqual(@as(f64, 15), rotSpeed(&ground_run, 3.0));
-    try std.testing.expect(run(&ground_run, 3.0) >= free);
+    try std.testing.expect(run(&ground_run, 3.0, &numerics.defaults) >= free);
     ground_run.rot_a[1] = -1;
-    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0)));
+    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0, &numerics.defaults)));
     ground_run = sample();
     ground_run.T = @splat(0);
-    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0)));
+    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0, &numerics.defaults)));
 }
 
 test "rotação: a inércia da aceleração no CG compensa a tração acima do trem" {
@@ -211,9 +211,9 @@ test "rotação: a inércia da aceleração no CG compensa a tração acima do t
     ground_run.n_rot = 2;
     ground_run.rot_V[0..2].* = .{ 0, 40 };
     ground_run.rot_a[0..2].* = .{ 2 - 12, 2 - 12 };
-    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0)));
+    try std.testing.expect(std.math.isInf(run(&ground_run, 3.0, &numerics.defaults)));
     ground_run.rot_h = 0.3;
-    const distance = run(&ground_run, 3.0);
+    const distance = run(&ground_run, 3.0, &numerics.defaults);
     try std.testing.expect(std.math.isFinite(distance));
     // o momento no começo da corrida: −10 N·m + m a · 0,3 com a = (40 − μ m g0)/m
     const accel = (40.0 - 0.04 * 3.0 * g0) / 3.0;

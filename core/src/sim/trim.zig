@@ -89,11 +89,11 @@ fn nrm(res: [3]f64) f64 {
 /// Newton amortecido sobre as incógnitas; verdadeiro se convergiu
 fn newton(ctx: Ctx, case: Case, unknowns: *[3]f64, point_out: ?*types.TrimPoint) bool {
     const free = thrFree(case.kind);
-    const refine = numerics.active;
+    const refine = ctx.p.numerics;
     const lo = [3]f64{ refine.trim_alpha_min, -refine.trim_elevator_limit, if (free) 0.02 else -0.7 };
     const hi = [3]f64{ refine.trim_alpha_max, refine.trim_elevator_limit, if (free) 3.0 else 0.7 };
     const step = [3]f64{ refine.trim_alpha_step, refine.trim_elevator_step, refine.trim_throttle_step };
-    for (0..numerics.count(numerics.active.trim_iterations)) |_| {
+    for (0..numerics.count(ctx.p.numerics.trim_iterations)) |_| {
         var res: [3]f64 = undefined;
         residual(ctx, case, unknowns.*, &res, null);
         const nr = nrm(res);
@@ -112,7 +112,7 @@ fn newton(ctx: Ctx, case: Case, unknowns: *[3]f64, point_out: ?*types.TrimPoint)
             du[i] = fmath.sat(du[i], step[i]);
         }
         var fraction: f64 = 1.0;
-        for (0..numerics.count(numerics.active.trim_step_halvings)) |k| { // passo amortecido
+        for (0..numerics.count(ctx.p.numerics.trim_step_halvings)) |k| { // passo amortecido
             var ut: [3]f64 = undefined;
             for (0..3) |i| ut[i] = fmath.lim(unknowns[i] + fraction * du[i], lo[i], hi[i]);
             var rt: [3]f64 = undefined;
@@ -170,7 +170,7 @@ pub fn performance(ctx: Ctx, V_hi: f64, V_lo: f64, dV: f64, rows: []types.PerfRo
             var lo: f64 = 1.0;
             var hi: f64 = 6.0;
             var unknowns = un_used;
-            for (0..numerics.count(numerics.active.trim_turn_bisections)) |_| {
+            for (0..numerics.count(ctx.p.numerics.trim_turn_bisections)) |_| {
                 const nm = 0.5 * (lo + hi);
                 var ut = unknowns;
                 const et = solve(ctx, types.TrimKind.turn, airspeed, nm, &ut);

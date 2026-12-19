@@ -151,7 +151,7 @@ fn selectedReynolds(memory: std.mem.Allocator, context: *stages.Context, list: *
 /// `outside`: o Reynolds está fora da faixa dos arquivos e vale o mais próximo
 fn polarAt(family: Family, model_numbers: [5]f64, reynolds_value: f64, alphas: []const f64, out: *core.section.Polar) bool {
     if (family.polars.len == 0) {
-        core.section.modelPolar(.{ .cl_alpha = model_numbers[0], .alpha0 = model_numbers[1], .cl_max = model_numbers[2], .cd0 = model_numbers[3], .cm_ac = model_numbers[4] }, alphas, out);
+        core.section.modelPolar(.{ .cl_alpha = model_numbers[0], .alpha0 = model_numbers[1], .cl_max = model_numbers[2], .cd0 = model_numbers[3], .cm_ac = model_numbers[4] }, alphas, &core.numerics.defaults, out);
         return false;
     }
     const outside = core.section.atReynolds(family.reynolds, family.polars, reynolds_value, alphas, out);
@@ -324,7 +324,7 @@ pub fn sectionOf(context: *stages.Context, memory: std.mem.Allocator, entry: ?Va
     const airfoil = if (entry) |known| try stageAirfoil(context, memory, known) else Airfoil{};
     const numbers = aircraft_model.params.props2d(airfoil) catch [5]f64{ airfoil.cl_alpha, 0, airfoil.cl_max, airfoil.cd0, 0 };
     const symmetric = @abs(numbers[1]) < 1e-9 and @abs(numbers[4]) < 1e-9;
-    return core.wing_line.modelSection(.{ .cl_alpha = numbers[0], .alpha0 = numbers[1], .cl_max = numbers[2], .cd0 = numbers[3], .cm_ac = numbers[4] }, symmetric);
+    return core.wing_line.modelSection(.{ .cl_alpha = numbers[0], .alpha0 = numbers[1], .cl_max = numbers[2], .cd0 = numbers[3], .cm_ac = numbers[4] }, symmetric, &core.numerics.defaults);
 }
 
 /// abaixo deste α de sustentação nula pela teoria do perfil fino (graus) o perfil conta como simétrico; equivale à

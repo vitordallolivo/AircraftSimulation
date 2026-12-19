@@ -40,11 +40,12 @@ fn bendingStiffness(material: Orthotropic, thickness: f64) struct { d11: f64, d2
     return .{ .d11 = d11, .d22 = material.modulus_2 * cube / denominator, .d12 = poisson_21 * d11, .d66 = material.shear_modulus * cube / 12, .poisson_21 = poisson_21 };
 }
 
-/// σ_cr (Pa) da placa plana `length` (a, na compressão) × `width` (b), espessura `thickness`
-pub fn flatPlate(material: Orthotropic, length: f64, width: f64, thickness: f64) f64 {
+/// σ_cr (Pa) da placa plana `length` (a, na compressão) × `width` (b), espessura `thickness`, testando de 1 a `waves`
+/// meias-ondas
+pub fn flatPlate(material: Orthotropic, length: f64, width: f64, thickness: f64, waves_max: usize) f64 {
     const stiffness = bendingStiffness(material, thickness);
     var lowest = std.math.inf(f64);
-    for (1..numerics.count(numerics.active.buckling_waves) + 1) |waves| {
+    for (1..waves_max + 1) |waves| {
         const ratio = @as(f64, @floatFromInt(waves)) * width / length;
         const value = stiffness.d11 * ratio * ratio + 2 * (stiffness.d12 + 2 * stiffness.d66) + stiffness.d22 / (ratio * ratio);
         lowest = @min(lowest, value);
@@ -53,7 +54,7 @@ pub fn flatPlate(material: Orthotropic, length: f64, width: f64, thickness: f64)
 }
 
 /// σ_cr (Pa) do painel curvo de raio `radius` (Donnell ortotrópico), com o fator de redução `knockdown`
-pub fn curvedPanel(material: Orthotropic, length: f64, width: f64, thickness: f64, radius: f64, knockdown: f64) f64 {
+pub fn curvedPanel(material: Orthotropic, length: f64, width: f64, thickness: f64, radius: f64, knockdown: f64, waves_max: usize) f64 {
     const stiffness = bendingStiffness(material, thickness);
     // flexibilidades de membrana (s = A⁻¹ com A = Q t): s11 = 1/(E1 t), s22 = 1/(E2 t), s12 = −ν12/(E1 t), s66 = 1/(G t)
     const s11 = 1 / (material.modulus_1 * thickness);
@@ -61,10 +62,10 @@ pub fn curvedPanel(material: Orthotropic, length: f64, width: f64, thickness: f6
     const s12 = -material.poisson_12 / (material.modulus_1 * thickness);
     const s66 = 1 / (material.shear_modulus * thickness);
     var lowest = std.math.inf(f64);
-    for (1..numerics.count(numerics.active.buckling_waves) + 1) |m| {
+    for (1..waves_max + 1) |m| {
         const lambda = @as(f64, @floatFromInt(m)) * fmath.pi / length;
         const lambda2 = lambda * lambda;
-        for (1..numerics.count(numerics.active.buckling_waves) + 1) |n| {
+        for (1..waves_max + 1) |n| {
             const mu = @as(f64, @floatFromInt(n)) * fmath.pi / width;
             const mu2 = mu * mu;
             const plate = (stiffness.d11 * lambda2 * lambda2 + 2 * (stiffness.d12 + 2 * stiffness.d66) * lambda2 * mu2 + stiffness.d22 * mu2 * mu2) / (thickness * lambda2);
@@ -92,16 +93,17 @@ pub fn webShear(material: Orthotropic, height: f64, length: f64, thickness: f64)
 
 /// quantas nervuras a mais um vão `span` precisa para a placa plana `width` × `thickness` aguentar `stress` (Pa): o
 /// menor número de divisões iguais em que σ_cr ≥ `stress`; null se nem `max_ribs` resolve
-pub fn ribsNeeded(material: Orthotropic, span: f64, width: f64, thickness: f64, stress: f64, max_ribs: usize) ?usize {
+pub fn ribsNeeded(material: Orthotropic, span: f64, width: f64, thickness: f64, stress: f64, max_ribs: usize, waves_max: usize) ?usize {
     for (0..max_ribs + 1) |extra| {
         const length = span / @as(f64, @floatFromInt(extra + 1));
-        if (flatPlate(material, length, width, thickness) >= stress) return extra;
+        if (flatPlate(material, length, width, thickness, waves_max) >= stress) return extra;
     }
     return null;
 }
 
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
+const test_waves = numerics.count(numerics.defaults.buckling_waves);
 const plot = @import("../util/plot.zig");
 
 /// um material isotrópico de teste (alumínio: E = 72 GPa, ν = 0,33), escrito como ortotrópico
@@ -112,19 +114,19 @@ test "flambagem: placa isotrópica com a/b inteiro dá k = 4 (Timoshenko e Gere)
     const width = 0.1;
     const flexural = isotropic.modulus_1 * thickness * thickness * thickness / (12 * (1 - 0.33 * 0.33));
     const expected = 4 * fmath.pi * fmath.pi * flexural / (thickness * width * width);
-    try testing.expectApproxEqRel(expected, flatPlate(isotropic, 0.3, width, thickness), 1e-12);
+    try testing.expectApproxEqRel(expected, flatPlate(isotropic, 0.3, width, thickness, test_waves), 1e-12);
     // a/b = 1,5: o mínimo cai entre m = 1 e 2, k = (2/1,5 + 1,5/2)² = 4,34
-    try testing.expectApproxEqRel(expected * 4.340277777777778 / 4, flatPlate(isotropic, 0.15, width, thickness), 1e-12);
+    try testing.expectApproxEqRel(expected * 4.340277777777778 / 4, flatPlate(isotropic, 0.15, width, thickness, test_waves), 1e-12);
 }
 
 test "flambagem: o painel curvo de raio enorme é a placa plana, e a curvatura só aumenta σ_cr" {
-    const flat = flatPlate(isotropic, 0.2, 0.1, 0.001);
-    try testing.expectApproxEqRel(flat, curvedPanel(isotropic, 0.2, 0.1, 0.001, 1e9, 1), 1e-9);
+    const flat = flatPlate(isotropic, 0.2, 0.1, 0.001, test_waves);
+    try testing.expectApproxEqRel(flat, curvedPanel(isotropic, 0.2, 0.1, 0.001, 1e9, 1, test_waves), 1e-9);
     var radii: [40]f64 = undefined;
     var critical: [40]f64 = undefined;
     for (&radii, &critical, 0..) |*radius, *stress, i| {
         radius.* = 0.05 + 0.025 * @as(f64, @floatFromInt(i));
-        stress.* = curvedPanel(isotropic, 0.2, 0.1, 0.001, radius.*, 1) / 1e6;
+        stress.* = curvedPanel(isotropic, 0.2, 0.1, 0.001, radius.*, 1, test_waves) / 1e6;
         try testing.expect(stress.* * 1e6 > flat);
     }
     // o raio do arco: corda 2 e flecha 1 é o semicírculo de raio 1
@@ -142,10 +144,10 @@ test "flambagem: alma quadrada em cisalhamento tem k = 9,34 e as nervuras param 
     try testing.expectApproxEqRel(9.34 * flexural_part * 0.0001, webShear(isotropic, 0.1, 0.1, 0.001), 1e-12);
     // muito comprida: k → 5,34
     try testing.expectApproxEqRel(5.34 * flexural_part * 0.0001, webShear(isotropic, 0.1, 1e6, 0.001), 1e-6);
-    const stress = 3 * flatPlate(isotropic, 1.0, 0.1, 0.001);
-    const ribs = ribsNeeded(isotropic, 1.0, 0.1, 0.001, stress, 50) orelse return error.TestUnexpectedResult;
+    const stress = 3 * flatPlate(isotropic, 1.0, 0.1, 0.001, test_waves);
+    const ribs = ribsNeeded(isotropic, 1.0, 0.1, 0.001, stress, 50, test_waves) orelse return error.TestUnexpectedResult;
     const length = 1.0 / @as(f64, @floatFromInt(ribs + 1));
-    try testing.expect(flatPlate(isotropic, length, 0.1, 0.001) >= stress);
-    if (ribs > 0) try testing.expect(flatPlate(isotropic, 1.0 / @as(f64, @floatFromInt(ribs)), 0.1, 0.001) < stress);
-    try testing.expectEqual(@as(?usize, null), ribsNeeded(isotropic, 1.0, 0.1, 0.001, 1e12, 5));
+    try testing.expect(flatPlate(isotropic, length, 0.1, 0.001, test_waves) >= stress);
+    if (ribs > 0) try testing.expect(flatPlate(isotropic, 1.0 / @as(f64, @floatFromInt(ribs)), 0.1, 0.001, test_waves) < stress);
+    try testing.expectEqual(@as(?usize, null), ribsNeeded(isotropic, 1.0, 0.1, 0.001, 1e12, 5, test_waves));
 }

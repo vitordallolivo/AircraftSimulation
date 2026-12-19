@@ -20,6 +20,7 @@
 //! Newton); Viterna, L. A. e Corrigan, R. D., "Fixed pitch rotor performance of large horizontal axis wind turbines",
 //! NASA CP-2230, 1982 (o pós-estol). Números das equações a conferir nos PDFs.
 const std = @import("std");
+const numerics = @import("../numerics.zig");
 const types = @import("../types.zig");
 const vec = @import("../math/vec.zig");
 const fmath = @import("../math/fmath.zig");
@@ -433,7 +434,7 @@ fn testFamily(polars: *[2]section.Polar) Family {
     var alphas: [81]f64 = undefined;
     for (&alphas, 0..) |*alpha, i| alpha.* = -10 + 0.5 * @as(f64, @floatFromInt(i));
     for (polars, [_]f64{ 1.2, 1.4 }) |*polar, lift_max| {
-        section.modelPolar(.{ .cl_alpha = two_pi, .alpha0 = -2, .cl_max = lift_max, .cd0 = 0.01, .cm_ac = 0 }, &alphas, polar);
+        section.modelPolar(.{ .cl_alpha = two_pi, .alpha0 = -2, .cl_max = lift_max, .cd0 = 0.01, .cm_ac = 0 }, &alphas, &numerics.defaults, polar);
     }
     return .{ .reynolds = &.{ 1e5, 3e5 }, .polars = polars };
 }

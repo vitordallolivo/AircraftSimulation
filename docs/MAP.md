@@ -86,18 +86,18 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Methods:12`
   fn `label:34`, `choices:53`, `byName:64`
 - `core/src/numerics.zig` — O refino numérico dos solvers do núcleo num lugar só: quantas iterações, que tolerância, que passo.
-  tipos `Numerics:12`, `Solver:163`, `Info:184`
-  fn `solverTitle:166`, `count:263`
+  tipos `Numerics:11`, `Solver:162`, `Info:183`
+  fn `solverTitle:165`, `count:262`
 - `core/src/opt.zig` — Otimizações em avaliação (`-Dopt`): cada uma é um bit, desligado por padrão (ver core/OTIMIZACOES.md).
   tipos `Opt:5`
 - `core/src/root.zig` — Interface C ABI do núcleo (o que o Python chama via ctypes).
-  fn `abiCode:51`
+  fn `abiCode:52`
   **ABI (92 exports)** `aerosim_abi_version`, `aerosim_schema`, `aerosim_probe_ground`, `aerosim_probe_slipstream`, `aerosim_aero_coeffs_thrust`, `aerosim_aero_coeffs_at`, `aerosim_tube_panel_hits`, `aerosim_tube_point_hits`, `aerosim_prop_state`, `aerosim_panel_states`, `aerosim_panel_states_llt`, `aerosim_wing_sweep`, `aerosim_wing_sweep_summary`, `aerosim_reynolds`, `aerosim_aero_coeffs_llt`, `aerosim_schema_hash`, `aerosim_acquire`, `aerosim_release`, `aerosim_params`, `aerosim_params_reset`, `aerosim_configure`, `aerosim_reset_ground`, `aerosim_reset_air`, `aerosim_run`, `aerosim_events`, `aerosim_time`, `aerosim_snapshot_size`, `aerosim_snapshot_save`, `aerosim_snapshot_load`, `aerosim_mass_props`, `aerosim_aero_coeffs`, `aerosim_aero_coeffs_ex`, `aerosim_linearize`, `aerosim_linearize_slosh`, `aerosim_autotune`, `aerosim_prop_point`, `aerosim_trim`, `aerosim_performance`, `aerosim_envelope`, `aerosim_envelope_curve`, `aerosim_simple_perf`, `aerosim_bench_math`, `aerosim_bench_dynamics`, `aerosim_fast_math`, `aerosim_expr_check`, `aerosim_expr_eval`, `aerosim_ground_runs`, `aerosim_ground_mtow`, `aerosim_motor_prop_thrust`, `aerosim_motor_prop_points`, `aerosim_section_check`, `aerosim_section_torsion`, `aerosim_buckling`, `aerosim_gear_frame`, `aerosim_gear_landing`, `aerosim_vn_diagram`, `aerosim_vn_envelope`, `aerosim_span_internal`, `aerosim_aeroelastic`, `aerosim_beam_modes`, `aerosim_flutter`, `aerosim_sizing_eval`, `aerosim_sizing_optimize`, `aerosim_sizing_name`, `aerosim_sizing_defaults`, `aerosim_geometry_check`, `aerosim_ga_init`, `aerosim_ga_next`, `aerosim_cma_init`, `aerosim_cma_ask`, `aerosim_cma_tell`, `aerosim_de_init`, `aerosim_de_trials`, `aerosim_de_trials_with`, `aerosim_de_select`, `aerosim_local_fit`, `aerosim_rbf_fit`, `aerosim_rbf_eval`, `aerosim_lhs`, `aerosim_repair_step`, `aerosim_eps_level`, `aerosim_eps_worse`, `aerosim_bandit_state_len`, `aerosim_bandit_init`, `aerosim_bandit_pick`, `aerosim_bandit_update`, `aerosim_normative`, `aerosim_lem_box`, `aerosim_box_sample`, `aerosim_sens_tolerance`, `aerosim_morris_design`, `aerosim_morris_effects`
 - `core/src/tecnicas.zig` — Bancada das técnicas de otimização (tarefa G27): cada técnica roda a conta de hoje do núcleo e a candidata no
-  fn `main:433`
+  fn `main:436`
 - `core/src/tests.zig` — Todos os testes do núcleo, por grupo. `zig build test` roda tudo; `-Dgrupo=math` roda só um grupo e
 - `core/src/types.zig` — Estruturas trocadas com o Python (C ABI, `extern struct`).
-  tipos `ThrustModel:20`, `PolyVariable:29`, `AeroModel:45`, `LiftingLineMethod:56`, `Refinement:68`, `Surface:78`, `GroundSettings:116`, `GroundTable:132`, `PropUnit:149`, `GearKind:191`, `Gear:201`, `TankShape:210`, `Tank:223`, `Segment:239`, `EventKind:260`, `Event:269`, `Pad:273`, `Payload:282`, `Environment:293`, `Takeoff:305`, `Pilot:323`, `Autopilot:333`, `AeroTable:382`, `LltCache:415`, `Params:429`, `PanelState:526`, `SweepSummary:546`, `Events:554`, `LogRow:596`, `AeroCoeffs:710`, `PropPoint:725`, `MassProps:737`, `TrimKind:745`, `TrimPoint:756`, `PerfRow:773`
+  tipos `ThrustModel:21`, `PolyVariable:30`, `AeroModel:46`, `LiftingLineMethod:57`, `Refinement:69`, `Surface:79`, `GroundSettings:117`, `GroundTable:133`, `PropUnit:150`, `GearKind:192`, `Gear:202`, `TankShape:211`, `Tank:224`, `Segment:240`, `EventKind:261`, `Event:270`, `Pad:274`, `Payload:283`, `Environment:294`, `Takeoff:306`, `Pilot:324`, `Autopilot:334`, `AeroTable:383`, `LltCache:416`, `Params:430`, `PanelState:531`, `SweepSummary:551`, `Events:559`, `LogRow:601`, `AeroCoeffs:715`, `PropPoint:730`, `MassProps:742`, `TrimKind:750`, `TrimPoint:761`, `PerfRow:778`
 
 **core/src/collision/**
 
@@ -139,7 +139,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `main:8`
 - `core/src/loads/flutter.zig` — Flutter de uma semiasa: viga de elementos finitos (flexão e torção acopladas pela massa), reduzida aos primeiros
   tipos `Element:42`, `ModePoint:55`, `FlutterResult:61`, `Modes:74`
-  fn `modes:154`, `theodorsen:203`, `pk:270`, `flutter:312`
+  fn `modes:154`, `theodorsen:203`, `pk:271`, `flutter:313`
 - `core/src/loads/ground.zig` — Cargas no solo: as reações de cada roda nos casos de pouso e de rolagem, para Cargas mandar à lista de casos e para
   tipos `Wheel:28`, `Kind:35`, `Contact:57`, `Case:65`, `WheelLoad:78`, `Result:85`
   fn `dropHeight:95`, `sinkSpeed:101`, `solve:122`, `toCase:182`
@@ -152,8 +152,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Trim:22`
   fn `begin:25`, `fraction:44`, `advance:75`, `fly:92`, `samples:100`, `toCases:120`
 - `core/src/loads/stall.zig` — Estol por estação: o VLM (`vlm.zig`) acoplado à polar 2D de cada estação no seu Reynolds, pela correção de α
-  tipos `Family:34`, `Settings:40`, `Sections:48`, `Station:55`, `Work:68`, `Point:79`, `Sweep:87`
-  fn `stationCount:99`, `point:330`, `next:342`, `sweep:366`
+  tipos `Family:35`, `Settings:41`, `Sections:49`, `Station:56`, `Work:69`, `Point:80`, `Sweep:88`
+  fn `stationCount:100`, `point:331`, `next:343`, `sweep:367`
 - `core/src/loads/sweep.zig` — Varredura das asas em α (subaba Asas da Aerodinâmica): só as superfícies escolhidas, sem trimar, sem fuselagem e
   tipos `Method:28`, `Output:34`, `Summary:92`
   fn `sweep:53`, `summarize:101`, `airViscosity:144`, `reynolds:153`
@@ -161,8 +161,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Segment:24`, `Kind:27`, `Workspace:47`, `Loading:56`, `Study:211`, `StudyPoint:223`
   fn `trace:91`, `optimal:127`, `efficiency:196`, `raymerOswald:206`, `studyPoint:232`
 - `core/src/loads/vlm.zig` — Método dos vórtices em malha (VLM) do avião: cada faixa sustentadora do núcleo (`Params.surf`) vira uma malha de
-  tipos `Grid:41`, `Panel:44`, `Buffers:63`, `Loads:73`, `Coefficients:80`, `Derivatives:92`, `Hinge:297`
-  fn `panelCount:112`, `lattice:160`, `factor:231`, `solve:269`, `substitute:281`, `behindHinge:304`, `solveHinged:316`, `hingeMoments:331`, `loads:364`, `stationLift:389`, `stationWidth:400`, `velocityAt:406`, `coefficients:413`, `derivatives:434`, `groundCoefficients:474`, `groundCoefficientsWith:479`
+  tipos `Grid:40`, `Panel:43`, `Buffers:64`, `Loads:74`, `Coefficients:81`, `Derivatives:93`, `Hinge:300`
+  fn `panelCount:113`, `lattice:161`, `factor:234`, `solve:272`, `substitute:284`, `behindHinge:307`, `solveHinged:319`, `hingeMoments:334`, `loads:367`, `stationLift:392`, `stationWidth:403`, `velocityAt:409`, `coefficients:416`, `derivatives:437`, `groundCoefficients:477`, `groundCoefficientsWith:482`
 - `core/src/loads/vn.zig` — Diagrama V-n: o envelope de manobra e o de rajada, e os casos de carga que saem dele.
   tipos `VnNorm:21`, `VnAircraft:32`, `LoadCase:42`, `CaseKind:51`, `VnResult:56`
   fn `gustAlleviation:77`, `gustIncrement:83`, `maneuverLimits:89`, `envelope:96`, `diagram:112`
@@ -189,15 +189,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/modifiers/exemplo.zig` — O exemplo do README de `modifiers/`: o fator do efeito solo em três alturas e a esteira da hélice ligada.
   fn `main:16`
 - `core/src/modifiers/flapmoment.zig` — Momento próprio do comando (flape, profundor, elevon) no quarto de corda da faixa.
-  fn `thetaOf:17`, `cmDelta:30`
+  fn `thetaOf:18`, `cmDelta:31`
 - `core/src/modifiers/ground.zig` — Efeito solo: métodos para o fator do arrasto induzido perto do chão.
   tipos `Effect:120`
   fn `factor:25`, `mccormick:33`, `buildTable:65`, `lookup:129`
 - `core/src/modifiers/interference.zig` — Interferência entre as asas da configuração no modelo de faixas, para quantas asas houver.
   fn `active:30`, `induced:40`
 - `core/src/modifiers/mod.zig` — Modificadores: metodologias da literatura que mudam a aerodinâmica do avião inteiro sem mexer no resto
-  tipos `Env:22`
-  fn `envFrom:37`, `slipstreamGrid:57`, `stripOf:66`, `induced:73`, `inducedAlone:78`, `flapCm:98`
+  tipos `Env:23`
+  fn `envFrom:38`, `slipstreamGrid:58`, `stripOf:67`, `induced:74`, `inducedAlone:79`, `flapCm:99`
 - `core/src/modifiers/slipstream.zig` — Esteira da hélice por disco atuador (modificador `esteira.disco`).
   tipos `TubeShape:32`, `Point:82`
   fn `shape:49`, `diskInduced:54`, `axialAt:62`, `radiusAt:67`, `swirlRate:75`, `at:90`
@@ -317,8 +317,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/sim/exemplo.zig` — O exemplo do README de `sim/`: vinte segundos de decolagem, o equilíbrio a 14 m/s e os modos de voo ali.
   fn `main:9`
 - `core/src/sim/gust.zig` — Resposta no tempo a uma rajada, em voo nivelado reto: o avião sai equilibrado em `airspeed` e `height`, a rajada
-  tipos `Case:24`, `Mode:180`, `Poles:185`
-  fn `begin:41`, `advance:103`, `settled:129`, `respond:163`, `gustSpeed:172`, `poles:208`
+  tipos `Case:24`, `Mode:179`, `Poles:184`
+  fn `begin:41`, `advance:103`, `settled:129`, `respond:162`, `gustSpeed:171`, `poles:207`
 - `core/src/sim/linear.zig` — Modelo linear em torno do voo nivelado equilibrado (estabilidade dinâmica).
   tipos `LinModel:29`, `LinSloshModel:231`
   fn `rigid:57`, `linearize:170`, `linearizeSlosh:291`, `residual:332`
@@ -349,8 +349,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `CoreThrust:25`, `LinearThrust:48`
   fn `checkThrust:19`, `decode:59`, `motorsFor:81`, `Chain:97`
 - `core/src/sizing/constraints.zig` — O diagrama de restrições do dimensionamento inicial (o par de `aerosim/sizing/constraints.py`): a razão
-  tipos `ParabolicPolar:28`, `Requirements:47`, `Kind:66`, `Limit:100`, `DesignPoint:187`
-  fn `estimatePolar:39`, `conditionSpeed:119`, `requiredThrustWeight:131`, `limitLoading:164`, `envelope:172`, `designPoint:205`
+  tipos `ParabolicPolar:28`, `Requirements:47`, `Kind:67`, `Limit:101`, `DesignPoint:188`
+  fn `estimatePolar:39`, `conditionSpeed:120`, `requiredThrustWeight:132`, `limitLoading:165`, `envelope:173`, `designPoint:206`
 - `core/src/sizing/exemplo.zig` — O exemplo do README de `sizing/`: a envergadura e a área livres, uma pista de 50 m e dez iterações do enxame.
   fn `main:10`
 - `core/src/sizing/ground.zig` — Corrida de decolagem rápida da sprint (etapa Motores, `aerosim/design/power.py: performance`): a mesma
@@ -361,7 +361,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `pairSigma:25`, `wingsInducedFactor:37`, `check:158`
 - `core/src/sizing/motorprop.zig` — Tração em regime de um conjunto motor + hélice + bateria com acelerador cheio, para a curva T(V) da sprint
   tipos `MotorProp:39`, `Limit:64`, `Point:74`
-  fn `point:98`, `thrust:138`, `curve:143`, `curvePoints:148`
+  fn `point:98`, `pointWith:103`, `thrust:143`, `curve:148`, `curvePoints:153`
 - `core/src/sizing/optimize.zig` — Otimizadores do mini-MDO atrás de uma interface só.
   tipos `Eval:16`, `Problem:21`, `Recorder:50`, `Result:79`, `Pso:100`, `RandomSearch:156`
   fn `check:188`, `run:198`
@@ -371,14 +371,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Curve:21`, `Geo:45`, `Polar:71`, `Env:86`, `Mass:206`
   fn `geometry:48`, `blendAirfoils:59`, `polar:74`, `stallSpeed:98`, `envelope:103`, `sustainedN:136`, `ceiling:146`, `landingRun:170`, `takeoffRun:176`, `canHover:201`, `emptyMass:209`, `linearCurve:223`
 - `core/src/sizing/tail.zig` — A empenagem da etapa "Empenagem e comandos" (`aerosim/design/tail.py`): áreas por volume de cauda, estática
-  tipos `Layout:22`, `Wing:48`, `OtherWing:67`, `PitchStrip:75`, `TailAirfoil:85`, `Input:93`, `Result:133`, `Statics:359`
-  fn `helmbold:35`, `flapEffectiveness:41`, `analyze:202`
+  tipos `Layout:22`, `Wing:48`, `OtherWing:67`, `PitchStrip:75`, `TailAirfoil:85`, `Input:93`, `Result:134`, `Statics:360`
+  fn `helmbold:35`, `flapEffectiveness:41`, `analyze:203`
 - `core/src/sizing/types.zig` — Tipos do dimensionamento inicial (mini-MDO): a configuração que vem do Python, o vetor de
   tipos `Variable:15`, `VarKind:49`, `VarSpec:57`, `Quantity:65`, `Comparison:136`, `Constraint:146`, `AirfoilData:164`, `LayoutData:175`, `PropSet:185`, `AircraftKind:193`, `Objective:206`, `SizingCfg:214`, `SizingOut:257`, `SearchMethod:274`, `OptOpts:283`, `Individual:295`
   fn `variable:44`, `quantity:116`, `massDependent:123`, `constrained:131`, `violation:154`
 - `core/src/sizing/wing_line.zig` — A etapa Asa do dimensionamento: do perfil escolhido à asa trapezoidal, pela linha sustentadora de Prandtl
-  tipos `Trapezoid:43`, `Partition:58`, `SectionAirfoil:68`, `Conditions:74`, `Station:89`, `Planform:95`, `Result:280`
-  fn `reynolds:84`, `planformOf:186`, `planformOfPartitions:207`, `totals:236`, `partitionsFromTrapezoid:249`, `analyze:435`, `analyzePlanform:443`, `modelSection:544`
+  tipos `Trapezoid:44`, `Partition:59`, `SectionAirfoil:69`, `Conditions:75`, `Station:90`, `Planform:96`, `Result:281`
+  fn `reynolds:85`, `planformOf:187`, `planformOfPartitions:208`, `totals:237`, `partitionsFromTrapezoid:250`, `analyze:436`, `analyzePlanform:444`, `modelSection:546`
 
 **core/src/structures/**
 
@@ -387,7 +387,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `solve:139`
 - `core/src/structures/buckling.zig` — Flambagem do chapeado e da alma, e quantas nervuras um vão precisa para o chapeado não flambar.
   tipos `Orthotropic:24`
-  fn `flatPlate:44`, `curvedPanel:56`, `arcRadius:79`, `webShear:84`, `ribsNeeded:95`
+  fn `flatPlate:45`, `curvedPanel:57`, `arcRadius:80`, `webShear:85`, `ribsNeeded:96`
 - `core/src/structures/exemplo.zig` — O exemplo do README de `structures/`: uma longarina com alma de balsa e dois tubos de carbono sob 60 N·m.
   fn `main:6`
 - `core/src/structures/failure.zig` — Critérios de falha num ponto em estado plano de tensão (σ1, σ2 ao longo da fibra e na transversal, τ12), com a

@@ -266,13 +266,14 @@ fn modalAero(elements: []const Element, found: *const Modes, density: f64, speed
 }
 
 /// o p-k numa velocidade: frequência e amortecimento de cada modo em `out`. Se `out` já traz a frequência de cada modo
-/// na velocidade anterior (continuação), ela é o chute; com zero, o chute é a frequência estrutural
-pub fn pk(elements: []const Element, found: *const Modes, density: f64, speed: f64, out: []ModePoint) Error!void {
+/// na velocidade anterior (continuação), ela é o chute; com zero, o chute é a frequência estrutural. `iterations`: as
+/// do p-k em cada modo (`Numerics.flutter_iterations`)
+pub fn pk(elements: []const Element, found: *const Modes, density: f64, speed: f64, iterations: usize, out: []ModePoint) Error!void {
     const count = found.count;
     for (0..count) |mode| {
         var omega = @max(if (out[mode].frequency > 0) out[mode].frequency else found.frequency[mode], 1e-3);
         var point: ModePoint = .{};
-        for (0..numerics.count(numerics.active.flutter_iterations)) |_| {
+        for (0..iterations) |_| {
             var real: ModeMatrix = undefined;
             var imaginary: ModeMatrix = undefined;
             modalAero(elements, found, density, speed, omega, &real, &imaginary);
@@ -309,12 +310,12 @@ pub fn pk(elements: []const Element, found: *const Modes, density: f64, speed: f
 
 /// a velocidade de flutter entre as velocidades `speeds` (em ordem crescente): a primeira em que o amortecimento de
 /// algum modo troca de sinal, interpolada entre os dois pontos; `modes_count` modos
-pub fn flutter(elements: []const Element, modes_count: usize, density: f64, speeds: []const f64) Error!FlutterResult {
+pub fn flutter(elements: []const Element, modes_count: usize, density: f64, speeds: []const f64, iterations: usize) Error!FlutterResult {
     const found = try modes(elements, modes_count);
     var previous: [max_modes]ModePoint = [_]ModePoint{.{}} ** max_modes;
     var current: [max_modes]ModePoint = [_]ModePoint{.{}} ** max_modes;
     for (speeds, 0..) |speed, index| {
-        try pk(elements, &found, density, speed, current[0..found.count]);
+        try pk(elements, &found, density, speed, iterations, current[0..found.count]);
         if (index > 0) {
             for (0..found.count) |mode| {
                 const before = previous[mode].damping;
@@ -382,7 +383,7 @@ test "flutter: a asa de Goland flutua perto de 137 m/s e 70 rad/s" {
     for (&speeds, 0..) |*speed, i| speed.* = 40 + 2.5 * @as(f64, @floatFromInt(i));
     const vibration = try modes(&beam, 3);
     for ([_]f64{ 49.6, 97.0, 248.9 }, vibration.frequency[0..3]) |expected, frequency| try testing.expectApproxEqRel(expected, frequency, 0.04);
-    const found = try flutter(&beam, 4, 1.225, &speeds);
+    const found = try flutter(&beam, 4, 1.225, &speeds, numerics.count(numerics.defaults.flutter_iterations));
     try testing.expectEqual(@as(i32, 1), found.found);
     try testing.expectApproxEqRel(@as(f64, 137), found.speed, 0.02);
     try testing.expectApproxEqRel(@as(f64, 70.7), found.frequency, 0.03);
@@ -392,7 +393,7 @@ test "flutter: a asa de Goland flutua perto de 137 m/s e 70 rad/s" {
     var frequency: [2][60]f64 = undefined;
     var points: [max_modes]ModePoint = [_]ModePoint{.{}} ** max_modes;
     for (speeds, 0..) |speed, i| {
-        try pk(&beam, &shapes, 1.225, speed, points[0..shapes.count]);
+        try pk(&beam, &shapes, 1.225, speed, numerics.count(numerics.defaults.flutter_iterations), points[0..shapes.count]);
         for (0..2) |mode| {
             damping[mode][i] = points[mode].damping;
             frequency[mode][i] = points[mode].frequency;

@@ -20,6 +20,9 @@ const ground = @import("modifiers/ground.zig");
 const runner = @import("sim/runner.zig");
 const gust = @import("sim/gust.zig");
 const test_aircraft = @import("sim/tests.zig");
+const numerics = @import("numerics.zig");
+/// o refino padrão, para o critério de assentado nas técnicas
+const default_numerics: numerics.Numerics = .{};
 const sizing = @import("sizing/sizing.zig");
 const sizing_types = sizing.types;
 
@@ -155,7 +158,7 @@ fn logRows() f64 {
     var count: f64 = 0;
     var rows: usize = log_rows - 64;
     while (rows <= log_rows) : (rows += 1) {
-        if (gust.settled(log[0..rows], log_tanks, log_step)) count += 1;
+        if (gust.settled(log[0..rows], log_tanks, log_step, &default_numerics)) count += 1;
     }
     return count;
 }

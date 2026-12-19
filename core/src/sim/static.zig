@@ -110,10 +110,10 @@ pub const Probe = struct {
         const ref: V3 = .{ x, 0, probe.cg[2] };
         var alpha = guess[0];
         var elevator = guess[1];
-        for (0..numerics.count(numerics.active.static_trim_iterations)) |_| {
+        for (0..numerics.count(probe.params.numerics.static_trim_iterations)) |_| {
             const base = probe.trimResidual(airspeed, lift, ref, alpha, elevator);
             if (@abs(base[0]) + @abs(base[1]) < 1e-8) return .{ alpha, elevator };
-            const h = numerics.active.static_trim_step;
+            const h = probe.params.numerics.static_trim_step;
             const by_alpha = probe.trimResidual(airspeed, lift, ref, alpha + h, elevator);
             const by_elevator = probe.trimResidual(airspeed, lift, ref, alpha, elevator + h);
             const lift_alpha = (by_alpha[0] - base[0]) / h;
@@ -143,7 +143,7 @@ pub const Probe = struct {
         var high = probe.liftMax(airspeed, 0) * 1.05;
         const guess: [2]f64 = .{ 0.05, 0 };
         if (!probe.trimWithin(airspeed, low, x, elevator_max, guess)) return std.math.nan(f64);
-        for (0..numerics.count(numerics.active.static_lift_max_bisections)) |_| {
+        for (0..numerics.count(probe.params.numerics.static_lift_max_bisections)) |_| {
             const middle = 0.5 * (low + high);
             if (probe.trimWithin(airspeed, middle, x, elevator_max, guess)) low = middle else high = middle;
         }
@@ -202,7 +202,7 @@ pub const Probe = struct {
     pub fn momentAtZeroLift(probe: *const Probe, airspeed: f64) f64 {
         var low: f64 = -15.0 * rad;
         var high: f64 = 10.0 * rad;
-        for (0..numerics.count(numerics.active.static_zero_lift_bisections)) |_| {
+        for (0..numerics.count(probe.params.numerics.static_zero_lift_bisections)) |_| {
             const middle = 0.5 * (low + high);
             if (probe.coeffs(airspeed, middle, null, .{}).CL < 0) low = middle else high = middle;
         }
@@ -279,7 +279,7 @@ pub fn gearForRotation(probe: *const Probe, rotation_speed: f64, x: f64, pitch_a
     };
     if (excess.at(probe, rotation_speed, x, pitch_acceleration, gear[2], elevator_max, high) < 0) return .{ .gear_x = null, .tip_x = tip_x };
     if (excess.at(probe, rotation_speed, x, pitch_acceleration, gear[2], elevator_max, low) > 0) return .{ .gear_x = low, .tip_x = tip_x };
-    for (0..numerics.count(numerics.active.static_gear_bisections)) |_| {
+    for (0..numerics.count(probe.params.numerics.static_gear_bisections)) |_| {
         const middle = 0.5 * (low + high);
         if (excess.at(probe, rotation_speed, x, pitch_acceleration, gear[2], elevator_max, middle) > 0) high = middle else low = middle;
     }
@@ -355,7 +355,7 @@ pub fn alphaForLift(probe: *const Probe, airspeed: f64, lift: f64, elevator: f64
     if (lift > peak) return null;
     var low: f64 = -10 * rad;
     var high = peak_alpha;
-    for (0..numerics.count(numerics.active.static_alpha_bisections)) |_| {
+    for (0..numerics.count(probe.params.numerics.static_alpha_bisections)) |_| {
         const middle = 0.5 * (low + high);
         if (probe.coeffs(airspeed, middle, null, .{ .elevator = elevator }).CL < lift) low = middle else high = middle;
     }
@@ -413,7 +413,7 @@ pub fn minTail(ratios: []const f64, forward: []const f64, aft: []const f64, cg_f
 
 /// o tempo para inclinar até `angle` (rad) com a resposta de 1ª ordem φ(t) = P_ss [t − τ_R (1 − e^{−t/τ_R})]
 /// (Sadraey, Aircraft Design, cap. 12; a conferir no PDF), por bisseção até 100 s; ∞ se não chega (`time_to_bank`)
-pub fn timeToBank(rate: f64, time_constant: f64, angle: f64) f64 {
+pub fn timeToBank(rate: f64, time_constant: f64, angle: f64, bisections: usize) f64 {
     const inf = std.math.inf(f64);
     if (rate <= 0) return inf;
     const bank = struct {
@@ -424,7 +424,7 @@ pub fn timeToBank(rate: f64, time_constant: f64, angle: f64) f64 {
     var low: f64 = 0;
     var high: f64 = 100;
     if (bank.at(rate, time_constant, angle, high) < 0) return inf;
-    for (0..numerics.count(numerics.active.static_bank_time_bisections)) |_| {
+    for (0..bisections) |_| {
         const middle = 0.5 * (low + high);
         if (bank.at(rate, time_constant, angle, middle) < 0) low = middle else high = middle;
     }
@@ -467,7 +467,7 @@ pub fn aileronSizing(probe: *const Probe, airspeed: f64, wing: WingStrip, ailero
     const roll_inertia = probe.inertia[0][0];
     const time_constant = if (damping < 0) -2 * airspeed * roll_inertia / (dynamic_pressure * probe.area * probe.span * probe.span * damping) else std.math.inf(f64);
     var out: RollSizing = .{ .damping = damping, .time_constant = time_constant, .times = undefined, .rates = undefined, .best_start = undefined };
-    const samples = @max(numerics.count(numerics.active.static_roll_samples), 2);
+    const samples = @max(numerics.count(probe.params.numerics.static_roll_samples), 2);
     for (aileron_chords, 0..) |_, k| {
         out.best_start[k] = std.math.nan(f64);
         for (aileron_starts, 0..) |start, j| {
@@ -475,7 +475,7 @@ pub fn aileronSizing(probe: *const Probe, airspeed: f64, wing: WingStrip, ailero
             const control_slope = 2 * wing.lift_slope * chord_effectiveness[k] / (probe.area * probe.span) * moment;
             const rate = -(control_slope / damping) * aileron_max * scale;
             out.rates[k][j] = rate / rad;
-            out.times[k][j] = timeToBank(rate, time_constant, requirement[0] * rad);
+            out.times[k][j] = timeToBank(rate, time_constant, requirement[0] * rad, numerics.count(probe.params.numerics.static_bank_time_bisections));
             if (out.times[k][j] <= requirement[1]) out.best_start[k] = start;
         }
     }
@@ -483,7 +483,7 @@ pub fn aileronSizing(probe: *const Probe, airspeed: f64, wing: WingStrip, ailero
         const control_slope = derivative(probe, airspeed, 2 * rad, .aileron, null, step).Cl;
         const rate = -(control_slope / damping) * aileron_max * scale;
         out.current_rate = rate / rad;
-        out.current_time = timeToBank(rate, time_constant, requirement[0] * rad);
+        out.current_time = timeToBank(rate, time_constant, requirement[0] * rad, numerics.count(probe.params.numerics.static_bank_time_bisections));
     }
     return out;
 }

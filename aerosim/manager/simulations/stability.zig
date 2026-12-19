@@ -2201,7 +2201,7 @@ fn controls(memory: std.mem.Allocator, state: *StaticState, session: *const Sess
             for (0..@intFromFloat(@max(@round(state.values.number("rolagem_bissecoes", 40)), 1))) |_| {
                 const middle = bisection.middle();
                 const rate = -(control_slope / damping) * middle * 2 * speed / probe.span;
-                bisection.move(middle, if (sizing.timeToBank(rate, time_constant, requirement[0] * rad) > requirement[1]) .raise else .lower);
+                bisection.move(middle, if (sizing.timeToBank(rate, time_constant, requirement[0] * rad, core.numerics.count(probe.params.numerics.static_bank_time_bisections)) > requirement[1]) .raise else .lower);
             }
             roll_part[i] = bisection.high / rad;
             total[i] = trim_part[i] + roll_part[i];

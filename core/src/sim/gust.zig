@@ -112,7 +112,7 @@ pub fn advance(inst: *runner.Instance, case: Case, log: []types.LogRow, rows: *u
     return switch (status) {
         .buffer_full => error.BufferFull,
         .chunk => inst.r.t >= case.span or (case.settle and dropped and inst.r.t > case.start + case.duration and
-            settled(log[0..rows.*], @intCast(inst.p.n_tank), inst.p.dtlog)),
+            settled(log[0..rows.*], @intCast(inst.p.n_tank), inst.p.dtlog, &inst.p.numerics)),
         else => true,
     };
 }
@@ -126,8 +126,7 @@ const settle_liquid = 0.1 * std.math.pi / 180.0; // rad, de cada pêndulo
 /// a resposta estabilizou: no último `settle_window` o ângulo de ataque, o líquido e o xCG quase não mudam e as taxas
 /// de rotação são pequenas. A fugóide e a espiral, lentas, seguem depois disso; o que acabou foi a resposta rápida
 /// (curto período, dutch roll, rolamento e o balanço do líquido)
-pub fn settled(log: []const types.LogRow, n_tanks: usize, log_step: f64) bool {
-    const refinement = &numerics.active;
+pub fn settled(log: []const types.LogRow, n_tanks: usize, log_step: f64, refinement: *const numerics.Numerics) bool {
     const window: usize = @intFromFloat(@ceil(refinement.settle_window / log_step));
     // os padrões ficam com a conta de sempre (o mesmo último bit); um valor da tela é convertido aqui
     const radians = std.math.pi / 180.0;

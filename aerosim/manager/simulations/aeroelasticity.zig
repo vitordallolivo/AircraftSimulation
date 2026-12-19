@@ -236,7 +236,7 @@ fn advanceRun(run: *simulation.Run, state: *RunState) simulation.Error!bool {
     if (i > 0) for (0..state.modes.count) |mode| {
         points[mode].frequency = state.frequency[mode][i - 1];
     };
-    flutter.pk(state.elements, &state.modes, state.density, speed, points[0..state.modes.count]) catch {
+    flutter.pk(state.elements, &state.modes, state.density, speed, core.numerics.count(run.aircraft.numerics.flutter_iterations), points[0..state.modes.count]) catch {
         state.failed = true;
     };
     for (0..state.modes.count) |mode| {

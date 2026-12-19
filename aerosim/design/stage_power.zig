@@ -719,10 +719,10 @@ fn performance(context: *stages.Context, memory: std.mem.Allocator, assembled: *
         run.n_rot = @intCast(rotation_points);
         run.rot_on = 1;
     }
-    assembled.takeoff_run = ground.run(&run, assembled.mass);
+    assembled.takeoff_run = ground.run(&run, assembled.mass, &core.numerics.defaults);
     const runway = firstConstraint(project, "s_to", 50);
     const low = @max(assembled.empty, 0.1);
-    assembled.runway_mtow = ground.mtow(&run, low, @max(4 * assembled.mass, 1.0), runway);
+    assembled.runway_mtow = ground.mtow(&run, low, @max(4 * assembled.mass, 1.0), runway, &core.numerics.defaults);
     const sweep: usize = @intFromFloat(@max(@round(rule(project, "ref_massa_pontos")), 2));
     const last_mass: f64 = @floatFromInt(sweep - 1);
     const masses = try memory.alloc(f64, sweep);
@@ -731,7 +731,7 @@ fn performance(context: *stages.Context, memory: std.mem.Allocator, assembled: *
     const lightest = @max(assembled.empty, 0.5);
     for (masses, runs, 0..) |*item, *distance, i| {
         item.* = lightest + (heaviest - lightest) * @as(f64, @floatFromInt(i)) / last_mass;
-        const value = ground.run(&run, item.*);
+        const value = ground.run(&run, item.*, &core.numerics.defaults);
         distance.* = if (std.math.isFinite(value)) value else std.math.nan(f64);
     }
     assembled.masses = masses;

@@ -1,11 +1,10 @@
 //! O refino numérico dos solvers do núcleo num lugar só: quantas iterações, que tolerância, que passo.
 //!
-//! Antes cada número ficava fixo dentro da função que o usava. Agora quem chama o núcleo (a GUI, pelo arquivo do
-//! avião, `Aircraft.numerics`, e pelo "Refino dos Solvers" de cada análise) escreve em `active` antes de rodar, e cada solver lê daqui. O padrão de cada campo é o
-//! valor de sempre, então um avião sem a chave no arquivo, o AeroDrive e a regressão dão o mesmo resultado, bit a bit.
-//!
-//! `active` vale para o programa todo (como a memória estática do núcleo): trocar no meio de uma conta de outra
-//! thread muda o refino dela a partir dali, sem estragar memória.
+//! Antes cada número ficava fixo dentro da função que o usava. Agora o refino vai junto da conta: no simulador, como
+//! o campo `numerics` de `types.Params` (preenchido do arquivo do avião, `Aircraft.numerics`); nas contas soltas
+//! (dimensionamento, perfis, estruturas), como argumento. Não há refino global: duas threads com aviões diferentes
+//! não trocam o refino uma da outra. O padrão de cada campo é o valor de sempre, então um avião sem a chave no
+//! arquivo, o AeroDrive e a regressão dão o mesmo resultado, bit a bit.
 const std = @import("std");
 
 /// o refino de cada solver; os campos são `i32` (contagens) e `f64`, com os mesmos nomes no arquivo do avião
@@ -256,8 +255,8 @@ comptime { // todo campo tem o rótulo dele, na mesma ordem
     for (fields, info) |field, described| if (!std.mem.eql(u8, field.name, described.field)) @compileError("numerics.info fora de ordem em " ++ field.name);
 }
 
-/// o refino em uso
-pub var active: Numerics = .{};
+/// o refino padrão (o de sempre), para quem roda sem um avião: cada conta recebe o refino pelos parâmetros
+pub const defaults: Numerics = .{};
 
 /// uma contagem do refino como `usize` (no mínimo 1)
 pub inline fn count(value: i32) usize {
@@ -265,7 +264,6 @@ pub inline fn count(value: i32) usize {
 }
 
 test "o padrão é o de sempre" {
-    const defaults: Numerics = .{};
     try std.testing.expectEqual(@as(usize, 120), count(defaults.trim_iterations));
     try std.testing.expectEqual(@as(usize, 1), count(0));
 }

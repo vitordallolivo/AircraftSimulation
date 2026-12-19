@@ -779,7 +779,7 @@ fn compute(run: *simulation.Run, state: *RunState, values: simulation.Values) si
         }
     }
     state.runs = runs.items;
-    for (runs.items) |method_run| try warnUnconverged(memory, state, method_run);
+    for (runs.items) |method_run| try warnUnconverged(memory, state, method_run, plane.numerics.llt_warn_residual);
     run.progress = 0.5;
     var chosen: std.ArrayList(aerodynamics.Solver) = .empty;
     var core_polars: std.ArrayList(Method) = .empty;
@@ -801,8 +801,7 @@ fn compute(run: *simulation.Run, state: *RunState, values: simulation.Values) si
 
 /// avisa os α em que a linha sustentadora não linear não convergiu: ali o C_L é o de menor resíduo que o Newton
 /// achou, não uma solução (acontece perto do estol, quando as faixas têm mais de uma solução)
-fn warnUnconverged(memory: std.mem.Allocator, state: *RunState, method_run: MethodRun) !void {
-    const limit = core.numerics.active.llt_warn_residual;
+fn warnUnconverged(memory: std.mem.Allocator, state: *RunState, method_run: MethodRun, limit: f64) !void {
     var first: ?f64 = null;
     var last: f64 = 0;
     var largest: f64 = 0;
@@ -1317,7 +1316,7 @@ fn stallByStation(run: *simulation.Run, state: *RunState, plane: simulation.Airc
         };
         const polar = try memory.create(core.section.Polar);
         polar.* = .{};
-        core.section.modelPolar(.{ .cl_alpha = airfoil.cl_alpha, .alpha0 = zero_lift, .cl_max = airfoil.cl_max, .cd0 = airfoil.cd0, .cm_ac = airfoil.cm_ac orelse 0 }, polar_alphas, polar);
+        core.section.modelPolar(.{ .cl_alpha = airfoil.cl_alpha, .alpha0 = zero_lift, .cl_max = airfoil.cl_max, .cd0 = airfoil.cd0, .cm_ac = airfoil.cm_ac orelse 0 }, polar_alphas, &plane.numerics, polar);
         family.* = .{ .reynolds = try memory.dupe(f64, &.{0}), .polars = polar[0..1] };
     }
     const of_strip = try memory.alloc(usize, strip_count);

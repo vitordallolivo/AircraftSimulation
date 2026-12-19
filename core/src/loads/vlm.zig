@@ -29,7 +29,6 @@
 //!
 //! Nada aloca: quem chama passa a malha, a matriz e os vetores (`Buffers`), com o tamanho de `panelCount`.
 const std = @import("std");
-const numerics = @import("../numerics.zig");
 const types = @import("../types.zig");
 const limits = @import("../limits.zig");
 const vec = @import("../math/vec.zig");
@@ -51,6 +50,8 @@ pub const Panel = struct {
     group: limits.Group,
     chord: f64, // corda da faixa ali (o núcleo dos vórtices entre grupos)
     strip: usize, // a faixa de onde veio (o comando dela)
+    core_fraction: f64, // raio do núcleo visto de outro grupo, em fração de `chord` (`Params.numerics`)
+    leg_length: f64, // comprimento das pernas que fazem o papel de infinito (m; `Params.numerics`)
 
     /// a normal girada por α0 e pelo comando: V_r · n = |V| sen(α_g − α0 + τ δ) (placa plana equivalente)
     pub fn normal(panel: *const Panel, control: f64) V3 {
@@ -198,6 +199,8 @@ pub fn lattice(params: *const types.Params, grid: Grid, out: []Panel) Error![]Pa
                     .group = surface.group,
                     .chord = 0.5 * (ca + cb),
                     .strip = strip,
+                    .core_fraction = params.numerics.vortex_core_fraction,
+                    .leg_length = params.numerics.vortex_leg_length,
                 };
                 index += 1;
             }
@@ -211,15 +214,15 @@ const trailing = V3{ -1, 0, 0 };
 
 /// o núcleo de Scully entre grupos diferentes (`llt.core_frac` da corda de quem solta)
 fn coreRadius(target: *const Panel, source: *const Panel) f64 {
-    return if (target.group != source.group) numerics.active.vortex_core_fraction * source.chord else 0;
+    return if (target.group != source.group) source.core_fraction * source.chord else 0;
 }
 
 /// a ferradura `source` (Γ = 1) induzida em `point`; com o chão em z = `ground_z` (corpo girado, z para baixo), soma a
 /// imagem: os nós espelhados no plano e a circulação trocada de sinal
 fn influence(point: V3, source: *const Panel, include_bound: bool, core_radius: f64, ground_z: ?f64) V3 {
-    const induced = llt.horseshoe(point, source.a, source.b, trailing, include_bound, core_radius);
+    const induced = llt.horseshoe(point, source.a, source.b, trailing, include_bound, core_radius, source.leg_length);
     const plane = ground_z orelse return induced;
-    return induced - llt.horseshoe(point, mirror(source.a, plane), mirror(source.b, plane), trailing, true, core_radius);
+    return induced - llt.horseshoe(point, mirror(source.a, plane), mirror(source.b, plane), trailing, true, core_radius, source.leg_length);
 }
 
 /// o ponto espelhado no plano z = `plane`

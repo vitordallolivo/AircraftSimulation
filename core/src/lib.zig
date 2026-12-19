@@ -7,7 +7,7 @@ pub const constants = @import("constants.zig");
 /// a atmosfera padrão (densidade, altitude-densidade, temperatura) e o vento
 pub const atmosphere = @import("physics/atmosphere.zig");
 pub const methods = @import("methods.zig");
-/// o refino numérico dos solvers (iterações, tolerâncias, passos): `numerics.active`
+/// o refino numérico dos solvers (iterações, tolerâncias, passos): vai em `Params.numerics` ou como argumento
 pub const numerics = @import("numerics.zig");
 pub const interface = @import("interface.zig");
 pub const runner = @import("sim/runner.zig");

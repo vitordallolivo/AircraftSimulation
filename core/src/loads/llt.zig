@@ -89,7 +89,7 @@ pub fn sectionLift(curve: Curve, alpha: f64, steepness: f64) f64 {
 }
 
 /// o maior c_l da curva em α de 0 a 0,9 rad: varredura de 0,01 rad e seção áurea em volta do melhor ponto
-fn peakLift(curve: Curve, steepness: f64) f64 {
+fn peakLift(curve: Curve, steepness: f64, golden_iterations: usize) f64 {
     var best: f64 = 0;
     var peak: f64 = -1e9;
     var alpha: f64 = 0.0;
@@ -103,7 +103,7 @@ fn peakLift(curve: Curve, steepness: f64) f64 {
     const golden = 0.6180339887498949;
     var low = @max(best - 0.01, 0.0);
     var high = @min(best + 0.01, 0.9);
-    for (0..numerics.count(numerics.active.peak_golden_iterations)) |_| {
+    for (0..golden_iterations) |_| {
         const left = high - golden * (high - low);
         const right = low + golden * (high - low);
         if (sectionLift(curve, left, steepness) < sectionLift(curve, right, steepness)) low = left else high = right;
@@ -113,13 +113,13 @@ fn peakLift(curve: Curve, steepness: f64) f64 {
 
 /// o ângulo de estol que faz o pico da curva igual a `clmax` (bisseção, como `aero.init` faz com as faixas);
 /// `clmax` ≤ 0: sem estol (0)
-pub fn stallAngle(slope: f64, zero_lift: f64, clmax: f64, steepness: f64) f64 {
+pub fn stallAngle(slope: f64, zero_lift: f64, clmax: f64, steepness: f64, refinement: *const numerics.Numerics) f64 {
     if (clmax <= 0) return 0;
     var low: f64 = 0.02;
     var high: f64 = 0.8;
-    for (0..numerics.count(numerics.active.stall_angle_bisections)) |_| {
+    for (0..numerics.count(refinement.stall_angle_bisections)) |_| {
         const stall = 0.5 * (low + high);
-        if (peakLift(.{ .slope = slope, .zero_lift = zero_lift, .stall = stall }, steepness) > clmax) high = stall else low = stall;
+        if (peakLift(.{ .slope = slope, .zero_lift = zero_lift, .stall = stall }, steepness, numerics.count(refinement.peak_golden_iterations)) > clmax) high = stall else low = stall;
     }
     return 0.5 * (low + high);
 }
@@ -142,9 +142,9 @@ pub fn segment(point: V3, start: V3, end: V3, rc: f64) V3 {
 /// ferradura: perna de longe até node_a, node_a → node_b, node_b até longe (pernas ao longo de `flow_dir`, para
 /// onde o ar vai).
 /// `bound` = false: só as pernas (painéis da mesma superfície; ver `apply`)
-pub fn horseshoe(point: V3, node_a: V3, node_b: V3, flow_dir: V3, bound: bool, rc: f64) V3 {
-    const far_a = node_a + flow_dir * vec.splat(numerics.active.vortex_leg_length);
-    const far_b = node_b + flow_dir * vec.splat(numerics.active.vortex_leg_length);
+pub fn horseshoe(point: V3, node_a: V3, node_b: V3, flow_dir: V3, bound: bool, rc: f64, leg_length: f64) V3 {
+    const far_a = node_a + flow_dir * vec.splat(leg_length);
+    const far_b = node_b + flow_dir * vec.splat(leg_length);
     const legs = segment(point, far_a, node_a, rc) + segment(point, node_b, far_b, rc);
     return if (bound) legs + segment(point, node_a, node_b, rc) else legs;
 }
@@ -272,9 +272,9 @@ fn jointDir(chord_aft: V3, tangent: V3) V3 {
 
 /// velocidade induzida em `point` (Γ = 1) pela ferradura com junta: longe → joint_a → node_a → node_b → joint_b → longe; sem o segmento ligado
 /// quando `bound` = false. Com jA = A e jB = B é a ferradura de Phillips e Snyder
-fn jointed(point: V3, node_a: V3, node_b: V3, joint_a: V3, joint_b: V3, flow_dir: V3, bound: bool, rc: f64) V3 {
-    const far_a = joint_a + flow_dir * vec.splat(numerics.active.vortex_leg_length);
-    const far_b = joint_b + flow_dir * vec.splat(numerics.active.vortex_leg_length);
+fn jointed(point: V3, node_a: V3, node_b: V3, joint_a: V3, joint_b: V3, flow_dir: V3, bound: bool, rc: f64, leg_length: f64) V3 {
+    const far_a = joint_a + flow_dir * vec.splat(leg_length);
+    const far_b = joint_b + flow_dir * vec.splat(leg_length);
     var velocity = segment(point, far_a, joint_a, rc) + segment(point, joint_a, node_a, rc) + segment(point, node_b, joint_b, rc) + segment(point, joint_b, far_b, rc);
     if (bound) velocity += segment(point, node_a, node_b, rc);
     return velocity;
@@ -292,7 +292,7 @@ fn ghInfluence(params: *const types.Params, panels: []const types.PanelState, n_
     for (0..n_panels) |j| {
         infl[j] = vec.zero;
         if (!used_geom(panels, j)) continue;
-        infl[j] = jointed(control_point, node_a[j], node_b[j], joint_a[j], joint_b[j], flow_dir, withBound(i, j), coreOf(panels, i, j));
+        infl[j] = jointed(control_point, node_a[j], node_b[j], joint_a[j], joint_b[j], flow_dir, withBound(i, j), coreOf(panels, i, j, params.numerics.vortex_core_fraction), params.numerics.vortex_leg_length);
     }
 }
 
@@ -374,7 +374,7 @@ pub fn prepare(params: *types.Params) void {
         for (0..n_panels) |j| {
             if (!used_geom(panels[0..n_panels], j)) continue;
             const pair_index = i * n_max + j;
-            const rc = coreOf(panels[0..n_panels], i, j);
+            const rc = coreOf(panels[0..n_panels], i, j, params.numerics.vortex_core_fraction);
             cache.jA[pair_index] = joint_a[j];
             cache.jB[pair_index] = joint_b[j];
             cache.s2[pair_index] = if (gh) segment(point, joint_a[j], node_a[j], rc) else vec.zero;
@@ -407,17 +407,17 @@ fn sectionLine(surface: *const types.Surface, cosL: f64) struct { slope: f64, ze
 /// o ângulo de estol da seção do painel, com o c_l,max da seção (C_Lmax / `clmax_factor`)
 fn panelStall(params: *const types.Params, surface: *const types.Surface, cosL: f64) f64 {
     const line = sectionLine(surface, cosL);
-    return stallAngle(line.slope, line.zero_lift, surface.CLmax / numerics.active.section_lift_factor, params.Mst);
+    return stallAngle(line.slope, line.zero_lift, surface.CLmax / params.numerics.section_lift_factor, params.Mst, &params.numerics);
 }
 
 /// a influência de j em i (Γ = 1) com o cache: só as duas pernas livres, somadas na mesma ordem de `horseshoe`
 /// (Phillips e Snyder) ou de `jointed` (Goates e Hunsaker)
-fn cachedInfluence(cache: *const types.LltCache, point: V3, i: usize, j: usize, flow_dir: V3, rc: f64) V3 {
+fn cachedInfluence(cache: *const types.LltCache, point: V3, i: usize, j: usize, flow_dir: V3, rc: f64, leg_length: f64) V3 {
     const pair_index = i * n_max + j;
     const joint_a = vec.v3(cache.jA[pair_index]);
     const joint_b = vec.v3(cache.jB[pair_index]);
-    const far_a = joint_a + flow_dir * vec.splat(numerics.active.vortex_leg_length);
-    const far_b = joint_b + flow_dir * vec.splat(numerics.active.vortex_leg_length);
+    const far_a = joint_a + flow_dir * vec.splat(leg_length);
+    const far_b = joint_b + flow_dir * vec.splat(leg_length);
     const bound = withBound(i, j);
     if (cache.gh != 0) {
         var velocity = segment(point, far_a, joint_a, rc) + vec.v3(cache.s2[pair_index]) + vec.v3(cache.s3[pair_index]) + segment(point, joint_b, far_b, rc);
@@ -535,7 +535,7 @@ pub fn applyFrom(params: *const types.Params, Vr: V3, deflections: V3, panels: [
             for (0..n_panels) |j| {
                 infl[i][j] = vec.zero;
                 if (!used_geom(panels, j)) continue;
-                infl[i][j] = cachedInfluence(&params.llt_cache, point, i, j, flow_dir, coreOf(panels, i, j));
+                infl[i][j] = cachedInfluence(&params.llt_cache, point, i, j, flow_dir, coreOf(panels, i, j, params.numerics.vortex_core_fraction), params.numerics.vortex_leg_length);
                 matrix[i][j] += k_i[i] * vec.dot(infl[i][j], ez);
             }
             continue;
@@ -551,7 +551,7 @@ pub fn applyFrom(params: *const types.Params, Vr: V3, deflections: V3, panels: [
             if (nonlinear) infl[i][j] = vec.zero;
             if (!used_geom(panels, j)) continue;
             const node = nodes(&params.surf[j], &panels[j]);
-            const influence = horseshoe(point, node.A, node.B, flow_dir, withBound(i, j), coreOf(panels, i, j));
+            const influence = horseshoe(point, node.A, node.B, flow_dir, withBound(i, j), coreOf(panels, i, j, params.numerics.vortex_core_fraction), params.numerics.vortex_leg_length);
             if (nonlinear) infl[i][j] = influence;
             matrix[i][j] += k_i[i] * vec.dot(influence, ez);
         }
@@ -564,7 +564,7 @@ pub fn applyFrom(params: *const types.Params, Vr: V3, deflections: V3, panels: [
         var spanwise = Spanwise{};
         if (params.llt_viscosity > 0) spanwise = Spanwise.build(params, panels, n_panels);
         const input: NewtonInput = .{ .n_panels = n_panels, .used = &used, .infl = &infl, .sections = &sections, .controls = &controls, .curves = &curves,
-            .half_chords = &half_chords, .velocities = &velocities, .steepness = params.Mst, .viscosity = params.llt_viscosity, .spanwise = &spanwise };
+            .half_chords = &half_chords, .velocities = &velocities, .steepness = params.Mst, .viscosity = params.llt_viscosity, .spanwise = &spanwise, .refinement = &params.numerics };
         // continuação: a solução do ponto anterior (o α de antes numa varredura) entra como partida quando ela deixa
         // um resíduo menor que a linear. Depois do estol o sistema tem várias soluções, e partir do linear em cada α
         // pulava de um ramo para outro (a curva C_L × α saía em dente de serra)
@@ -597,7 +597,7 @@ pub fn applyFrom(params: *const types.Params, Vr: V3, deflections: V3, panels: [
                 continue;
             }
             const node = nodes(&params.surf[j], &panels[j]);
-            induced += horseshoe(point, node.A, node.B, flow_dir, withBound(i, j), coreOf(panels, i, j)) * vec.splat(gamma[j]);
+            induced += horseshoe(point, node.A, node.B, flow_dir, withBound(i, j), coreOf(panels, i, j, params.numerics.vortex_core_fraction), params.numerics.vortex_leg_length) * vec.splat(gamma[j]);
         }
         const velocity = vec.v3(panel.v) - induced; // velocidade do painel em relação ao ar, com a induzida
         const uu = vec.dot(velocity, ex);
@@ -693,8 +693,8 @@ fn withBound(i: usize, j: usize) bool {
 }
 
 /// núcleo de Scully só entre superfícies diferentes (ver `core_frac`)
-fn coreOf(panels: []const types.PanelState, i: usize, j: usize) f64 {
-    return if (panels[j].group != panels[i].group) numerics.active.vortex_core_fraction * panels[j].c else 0;
+fn coreOf(panels: []const types.PanelState, i: usize, j: usize, core_fraction: f64) f64 {
+    return if (panels[j].group != panels[i].group) core_fraction * panels[j].c else 0;
 }
 
 /// verdadeiro se o painel j tem geometria (grupo, área e corda)
@@ -716,6 +716,7 @@ const NewtonInput = struct {
     steepness: f64,
     viscosity: f64 = 0, // ν de `Params.llt_viscosity`
     spanwise: *const Spanwise,
+    refinement: *const numerics.Numerics, // o refino do Newton (`Params.numerics`)
 };
 
 /// os vizinhos de cada painel ao longo da envergadura (as cadeias de `Wings`: mesmo grupo, nós divididos) e as
@@ -812,8 +813,8 @@ fn newton(input: NewtonInput, gamma: *[n_max]f64) f64 {
     var negative: [n_max]f64 = undefined;
     // 1) Newton com o passo cortado ao meio quando o resíduo cresce
     var stuck = false;
-    const tolerance = numerics.active.llt_tolerance;
-    for (0..numerics.count(numerics.active.llt_newton_iterations)) |_| {
+    const tolerance = input.refinement.llt_tolerance;
+    for (0..numerics.count(input.refinement.llt_newton_iterations)) |_| {
         if (largest <= tolerance * scale) return largest / scale;
         buildJacobian(input, gamma, &residual, &jacobian, &negative);
         solve(n_panels, &jacobian, &negative, &step);
@@ -821,7 +822,7 @@ fn newton(input: NewtonInput, gamma: *[n_max]f64) f64 {
         var fraction: f64 = 1;
         var trial_residual: [n_max]f64 = undefined;
         var trial_largest: f64 = largest;
-        for (0..numerics.count(numerics.active.llt_step_halvings)) |_| {
+        for (0..numerics.count(input.refinement.llt_step_halvings)) |_| {
             for (0..n_panels) |i| trial[i] = gamma[i] + fraction * step[i];
             trial_largest = residuals(input, &trial, &trial_residual);
             if (trial_largest < largest) break;
@@ -844,8 +845,8 @@ fn newton(input: NewtonInput, gamma: *[n_max]f64) f64 {
     // menor resíduo de todo o caminho (sem isso, numa asa em caixa perto do estol, o Γ saía 100 vezes o certo)
     var best = gamma.*;
     var best_largest = largest;
-    var pseudo_step: f64 = numerics.active.llt_pseudo_step;
-    for (0..numerics.count(numerics.active.llt_pseudo_iterations)) |_| {
+    var pseudo_step: f64 = input.refinement.llt_pseudo_step;
+    for (0..numerics.count(input.refinement.llt_pseudo_iterations)) |_| {
         if (largest <= tolerance * scale) break;
         buildJacobian(input, gamma, &residual, &jacobian, &negative);
         for (0..n_panels) |i| jacobian[i][i] += 1.0 / pseudo_step;
@@ -854,7 +855,7 @@ fn newton(input: NewtonInput, gamma: *[n_max]f64) f64 {
         for (0..n_panels) |i| trial[i] = gamma[i] + step[i];
         var trial_residual: [n_max]f64 = undefined;
         const trial_largest = residuals(input, &trial, &trial_residual);
-        if (!std.math.isFinite(trial_largest) or trial_largest > numerics.active.llt_pseudo_growth * largest) {
+        if (!std.math.isFinite(trial_largest) or trial_largest > input.refinement.llt_pseudo_growth * largest) {
             pseudo_step *= 0.25;
             continue;
         }
@@ -881,7 +882,7 @@ fn buildJacobian(input: NewtonInput, gamma: *const [n_max]f64, residual: *const 
         const flow = sectionFlow(input, i, gamma);
         const curve = input.curves[i];
         const lift = sectionLift(curve, flow.alpha, input.steepness);
-        const delta = numerics.active.llt_jacobian_step;
+        const delta = input.refinement.llt_jacobian_step;
         const lift_slope = (sectionLift(curve, flow.alpha + delta, input.steepness) - sectionLift(curve, flow.alpha - delta, input.steepness)) / (2 * delta);
         const speed = @max(flow.speed, 1e-12);
         for (0..n_panels) |j| {
@@ -1167,13 +1168,13 @@ test "curva da seção: reta antes do estol e pico igual ao c_l,max pedido" {
     const slope = 2.0 * fmath.pi;
     const zero_lift = -0.04;
     const clmax = 1.4;
-    const stall = stallAngle(slope, zero_lift, clmax, 50);
+    const stall = stallAngle(slope, zero_lift, clmax, 50, &numerics.defaults);
     const curve = Curve{ .slope = slope, .zero_lift = zero_lift, .stall = stall };
-    try testing.expectApproxEqRel(clmax, peakLift(curve, 50), 1e-6);
+    try testing.expectApproxEqRel(clmax, peakLift(curve, 50, numerics.count(numerics.defaults.peak_golden_iterations)), 1e-6);
     // a mistura já pesa um pouco antes do estol (σ ≈ e^(−M (α_estol − α)), como nas faixas): perto da reta, não igual
     try testing.expectApproxEqRel(slope * (0.05 - zero_lift), sectionLift(curve, 0.05, 50), 1e-3);
     try testing.expect(sectionLift(curve, 0.6, 50) < 0.8 * clmax); // depois do estol, cai
-    try testing.expectEqual(@as(f64, 0), stallAngle(slope, zero_lift, 0, 50)); // sem c_l,max: sem estol
+    try testing.expectEqual(@as(f64, 0), stallAngle(slope, zero_lift, 0, 50, &numerics.defaults)); // sem c_l,max: sem estol
 }
 
 test "não linear: em α pequeno fica com a linear; perto do estol o C_L para abaixo do c_l,max da seção" {
@@ -1188,7 +1189,7 @@ test "não linear: em α pequeno fica com a linear; perto do estol o C_L para ab
     try testing.expectApproxEqRel(linear_small, nonlinear_small, 0.01);
     // varredura em α: a linear cresce sempre; a não linear tem um máximo abaixo do c_l,max da seção (1,2 / 0,9)
     const default_surface = types.Surface{};
-    const section_clmax = default_surface.CLmax / numerics.active.section_lift_factor;
+    const section_clmax = default_surface.CLmax / numerics.defaults.section_lift_factor;
     var largest: f64 = 0;
     var alpha: f64 = 0.04;
     while (alpha < 0.45) : (alpha += 0.02) largest = @max(largest, rectLift(&params, &panels, wing_span, chord, airspeed, alpha));

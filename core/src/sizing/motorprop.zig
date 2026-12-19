@@ -96,6 +96,11 @@ fn motorCurrent(motor_prop: *const MotorProp, kv_rad: f64, resistance: f64, omeg
 
 /// o ponto de operação na velocidade `airspeed` (m/s) com densidade `rho`; tudo zero sem tabela
 pub fn point(motor_prop: *const MotorProp, airspeed: f64, rho: f64) Point {
+    return pointWith(motor_prop, airspeed, rho, &numerics.defaults);
+}
+
+/// o ponto de operação com o refino `refinement` (as iterações da rotação)
+pub fn pointWith(motor_prop: *const MotorProp, airspeed: f64, rho: f64, refinement: *const numerics.Numerics) Point {
     const np: usize = @intCast(std.math.clamp(motor_prop.n, 0, max_pts));
     if (np == 0) return .{};
     const tJ = motor_prop.J[0..np];
@@ -116,7 +121,7 @@ pub fn point(motor_prop: *const MotorProp, airspeed: f64, rho: f64) Point {
     const cp = motor_prop.CP[0..np];
     var lo: f64 = 1.0;
     var hi: f64 = motor_prop.Voc * kv;
-    for (0..numerics.count(numerics.active.motorprop_iterations)) |_| {
+    for (0..numerics.count(refinement.motorprop_iterations)) |_| {
         const mid = 0.5 * (lo + hi);
         if (resid(motor_prop, tJ, cp, kv, total_resistance, airspeed, rho, mid).residual > 0) lo = mid else hi = mid;
     }

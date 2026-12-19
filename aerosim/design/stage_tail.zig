@@ -247,7 +247,7 @@ fn tailAirfoil(context: *stages.Context, memory: std.mem.Allocator, name: []cons
     var alphas: [73]f64 = undefined;
     for (&alphas, 0..) |*alpha, i| alpha.* = -16 + 0.5 * @as(f64, @floatFromInt(i));
     var polar: core.section.Polar = .{};
-    core.section.modelPolar(.{ .cl_alpha = numbers[0], .alpha0 = numbers[1], .cl_max = numbers[2], .cd0 = numbers[3], .cm_ac = numbers[4] }, &alphas, &polar);
+    core.section.modelPolar(.{ .cl_alpha = numbers[0], .alpha0 = numbers[1], .cl_max = numbers[2], .cd0 = numbers[3], .cm_ac = numbers[4] }, &alphas, &core.numerics.defaults, &polar);
     var low: f64 = std.math.inf(f64);
     var high: f64 = -std.math.inf(f64);
     for (polar.cl[0..polar.count]) |lift| {
