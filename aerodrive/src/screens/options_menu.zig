@@ -24,7 +24,7 @@ pub const OptionsMenu = struct {
         col.space(12);
         var fs = app.settings.fullscreen;
         if (app.ui.toggle(col.next(44), "Tela cheia (F11)", &fs)) app.setFullscreen(fs);
-        _ = app.ui.toggle(col.next(44), "Painel de desempenho (F3)", &app.settings.dev_overlay);
+        _ = app.ui.toggle(col.next(44), "Painel de desempenho (F3 ou Ctrl+Shift+D)", &app.settings.dev_overlay);
         if (app.keep_awake.active()) {
             app.fonts.draw("a tela não escurece enquanto o jogo estiver aberto", col.x + 14, col.next(24).y, 15, theme.muted);
         }

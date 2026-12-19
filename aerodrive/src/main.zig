@@ -32,7 +32,6 @@ const Args = struct {
     path: ?[]const u8 = null,
     w: i32 = 1280,
     h: i32 = 720,
-    fps: ?u32 = null,
     screen: app_mod.Id = .main,
     fly_s: ?f64 = null,
     mode_auto: bool = true,
@@ -81,10 +80,6 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
             a.table = true;
         } else if (std.mem.startsWith(u8, s, "dados=")) {
             a.data_dir = s[6..];
-        } else if (std.mem.startsWith(u8, s, "fps=")) {
-            const f = std.fmt.parseInt(u32, s[4..], 10) catch return error.BadArgs;
-            if (f != 30 and f != 60) return error.BadArgs;
-            a.fps = f;
         } else if (s.len > 0 and std.ascii.isDigit(s[0]) and std.mem.indexOfScalar(u8, s, 'x') != null) {
             var it = std.mem.splitScalar(u8, s, 'x');
             a.w = std.fmt.parseInt(i32, it.next().?, 10) catch return error.BadArgs;
@@ -103,7 +98,7 @@ fn nativeMain(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const argv = try init.minimal.args.toSlice(arena);
     const args = parseArgs(argv) catch {
-        std.debug.print("uso: aerodrive [avião.aero] [fps=30|60]\n     aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=inicio|aeronave|voar|opcoes|controle|camera|som|voos|dados|video|voo|pausa] [voo=SEG] [modo=manual|auto] [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle]\n", .{});
+        std.debug.print("uso: aerodrive [avião.aero]\n     aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=inicio|aeronave|voar|opcoes|controle|camera|som|voos|dados|video|voo|pausa] [voo=SEG] [modo=manual|auto] [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle]\n", .{});
         std.process.exit(2);
     };
     var paths = try paths_mod.resolve(arena, init.environ_map);
@@ -123,8 +118,7 @@ fn nativeMain(init: std.process.Init) !void {
     var disk: storage.DiskStorage = .{ .io = init.io };
     const app = try app_mod.App.init(init.io, gpa, paths, disk.storage());
     defer app.deinit();
-    if (args.fps) |f| app.settings.fps = f;
-    rl.setTargetFPS(@intCast(app.settings.fps));
+    rl.setTargetFPS(0); // fps livre: a física anda em tiques fixos, a tela desenha o quanto puder
     if (args.path) |p| _ = app.loadPlane(p);
 
     if (!shot) {
@@ -203,7 +197,6 @@ fn browserMain() !void {
     const app = try app_mod.App.init(system.io(), gpa, paths_mod.browser, browser_storage.storage());
     browser_app = app;
     app.begin();
-    browser.setFrameRate(app.settings.fps);
     // 0 = no ritmo da tela (requestAnimationFrame); 1 = não volta daqui (o main "fica rodando")
     std.os.emscripten.emscripten_set_main_loop(browserFrame, 0, 1);
 }

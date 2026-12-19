@@ -33,7 +33,6 @@ pub const Settings = struct {
     profile: ch.Profile = .{},
     camera: CameraSettings = .{},
     volume: f64 = 0.7, // 0..1
-    fps: u32 = 60,
     dev_overlay: bool = false,
     fullscreen: bool = false,
 
@@ -52,7 +51,6 @@ pub const Settings = struct {
         s.session.sanitize();
         s.camera.sanitize();
         s.volume = fix(s.volume, 0, 1, 0.7);
-        if (s.fps != 30 and s.fps != 60) s.fps = 60;
         sanitizeProfile(&s.profile);
     }
 
@@ -61,7 +59,7 @@ pub const Settings = struct {
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const d = store_mod.decode(Disk, arena.allocator(), bytes) catch return error.BadSettings;
-        var s: Settings = .{ .session = d.session, .profile = d.profile, .camera = d.camera, .volume = d.volume, .fps = d.fps, .dev_overlay = d.dev_overlay, .fullscreen = d.fullscreen };
+        var s: Settings = .{ .session = d.session, .profile = d.profile, .camera = d.camera, .volume = d.volume, .dev_overlay = d.dev_overlay, .fullscreen = d.fullscreen };
         s.setAircraft(d.aircraft);
         s.sanitize();
         return s;
@@ -69,7 +67,7 @@ pub const Settings = struct {
 
     /// configurações → o texto do arquivo, em ZON (o chamador libera)
     pub fn toText(s: *const Settings, gpa: std.mem.Allocator) ![]u8 {
-        const d: Disk = .{ .aircraft = s.aircraft(), .session = s.session, .profile = s.profile, .camera = s.camera, .volume = s.volume, .fps = s.fps, .dev_overlay = s.dev_overlay, .fullscreen = s.fullscreen };
+        const d: Disk = .{ .aircraft = s.aircraft(), .session = s.session, .profile = s.profile, .camera = s.camera, .volume = s.volume, .dev_overlay = s.dev_overlay, .fullscreen = s.fullscreen };
         return store_mod.encode(gpa, d);
     }
 
@@ -97,7 +95,6 @@ const Disk = struct {
     profile: ch.Profile = .{},
     camera: CameraSettings = .{},
     volume: f64 = 0.7,
-    fps: u32 = 60,
     dev_overlay: bool = false,
     fullscreen: bool = false,
 };
@@ -135,7 +132,7 @@ test "reabrir o último avião: o caminho vem do próprio buffer" {
 }
 
 test "ida e volta pelo .aerocfg; o JSON antigo ainda lê; campos faltando ficam no padrão" {
-    var s: Settings = .{ .volume = 0.3, .fps = 30 };
+    var s: Settings = .{ .volume = 0.3 };
     s.setAircraft("../data/aircraft/Asa_voadora.aero");
     s.session.scenario = .table;
     s.profile.elevator.expo = 0.6;
@@ -147,14 +144,11 @@ test "ida e volta pelo .aerocfg; o JSON antigo ainda lê; campos faltando ficam 
     try testing.expectEqual(session.Scenario.table, r.session.scenario);
     try testing.expectEqual(@as(f64, 0.6), r.profile.elevator.expo);
     try testing.expectEqual(@as(f64, 5), r.camera.chase_distance);
-    try testing.expectEqual(@as(u32, 30), r.fps);
     const p = try Settings.parse(testing.allocator, "{\"volume\": 7, \"fps\": 144, \"outra\": 1}");
     try testing.expectEqual(@as(f64, 1), p.volume);
-    try testing.expectEqual(@as(u32, 60), p.fps);
     try testing.expectError(error.BadSettings, Settings.parse(testing.allocator, "{volume"));
     const zon = try Settings.parse(testing.allocator, ".{ .volume = 7, .fps = 30, .outra = 1 }");
     try testing.expectEqual(@as(f64, 1), zon.volume);
-    try testing.expectEqual(@as(u32, 30), zon.fps);
 }
 
 test "sem o .aerocfg, lê o config.json antigo da mesma pasta; gravar cria o .aerocfg" {
@@ -171,7 +165,7 @@ test "sem o .aerocfg, lê o config.json antigo da mesma pasta; gravar cria o .ae
     try testing.expectEqual(@as(f64, 0.2), old.volume);
     old.save(files, testing.allocator, path);
     const again = Settings.load(files, testing.allocator, path);
-    try testing.expectEqual(@as(u32, 30), again.fps);
+    try testing.expectEqual(@as(f64, 0.2), again.volume); // o "fps" dos arquivos antigos é ignorado
 }
 
 fn fuzzParse(_: void, src: *fz.Src) anyerror!void {

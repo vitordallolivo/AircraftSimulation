@@ -121,7 +121,7 @@ ação, as duas trocam):
 | trocar a câmera | B | C |
 | recomeçar | direcional ↑ | R |
 | girar a câmera livre | analógico direito (se livre) | arrastar o mouse |
-| painel de desempenho (fps, RAM, CPU) | — | F3 |
+| painel de desempenho (fps, RAM, CPU) | — | F3 ou Ctrl+Shift+D |
 
 **Deflexão das superfícies**: cada comando vai só até o ângulo em que a superfície estola (calculado
 pela corda do comando — linha vermelha suave no gráfico do menu Controle, "estol ±X°"). Por padrão

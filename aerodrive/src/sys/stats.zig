@@ -1,5 +1,6 @@
 //! Números do painel de desenvolvedor (F3): memória (RAM residente) e uso de CPU do processo.
-//! Linux: lê /proc/self/statm e /proc/self/stat; outros sistemas: "—". As leituras de texto são
+//! Linux: lê /proc/self/statm e /proc/self/stat. Windows: GetProcessMemoryInfo e GetProcessTimes.
+//! Navegador: a memória do WebAssembly (CPU "—", a página não mede). As leituras de texto são
 //! funções puras (testadas com lixo); `Sampler` mede a cada meio segundo.
 const std = @import("std");
 const builtin = @import("builtin");
@@ -43,19 +44,85 @@ pub const Sampler = struct {
 
     /// chame todo quadro com o tempo real do quadro
     pub fn update(s: *Sampler, io: std.Io, dt: f64) void {
-        if (builtin.os.tag != .linux) return;
         s.since += if (std.math.isFinite(dt) and dt > 0) dt else 0;
-        if (s.since < 0.5 and s.last_ticks != null) return;
-        var buf: [1024]u8 = undefined;
-        if (readSmall(io, "/proc/self/statm", &buf)) |t| s.sample.ram_bytes = parseStatm(t, 4096);
-        if (readSmall(io, "/proc/self/stat", &buf)) |t| if (parseStatTicks(t)) |ticks| {
-            if (s.last_ticks) |prev| if (s.since > 0 and ticks >= prev) {
-                s.sample.cpu_percent = 100 * @as(f64, @floatFromInt(ticks - prev)) / s.ticks_per_s / s.since;
-            };
-            s.last_ticks = ticks;
-        };
+        if (s.since < sample_period and s.last_ticks != null) return;
+        switch (builtin.os.tag) {
+            .linux => s.linux(io),
+            .windows => s.windows(),
+            .emscripten => s.browser(),
+            else => {},
+        }
         s.since = 0;
     }
+
+    /// CPU de um núcleo a partir de dois tempos de processo (em tiques de `ticks_per_s`)
+    fn cpu(s: *Sampler, ticks: u64) void {
+        if (s.last_ticks) |prev| if (s.since > 0 and ticks >= prev) {
+            s.sample.cpu_percent = 100 * @as(f64, @floatFromInt(ticks - prev)) / s.ticks_per_s / s.since;
+        };
+        s.last_ticks = ticks;
+    }
+
+    fn linux(s: *Sampler, io: std.Io) void {
+        var buf: [1024]u8 = undefined;
+        if (readSmall(io, "/proc/self/statm", &buf)) |t| s.sample.ram_bytes = parseStatm(t, 4096);
+        if (readSmall(io, "/proc/self/stat", &buf)) |t| if (parseStatTicks(t)) |ticks| s.cpu(ticks);
+    }
+
+    fn windows(s: *Sampler) void {
+        if (comptime builtin.os.tag != .windows) return;
+        const process = win.GetCurrentProcess();
+        var counters: win.MemoryCounters = .{};
+        if (win.K32GetProcessMemoryInfo(process, &counters, @sizeOf(win.MemoryCounters)) != 0) s.sample.ram_bytes = counters.working_set_size;
+        var created: win.FileTime = .{};
+        var exited: win.FileTime = .{};
+        var kernel: win.FileTime = .{};
+        var user: win.FileTime = .{};
+        if (win.GetProcessTimes(process, &created, &exited, &kernel, &user) == 0) return;
+        s.ticks_per_s = win.filetime_per_s;
+        s.cpu(kernel.ticks() +| user.ticks());
+    }
+
+    fn browser(s: *Sampler) void {
+        if (comptime !builtin.cpu.arch.isWasm()) return;
+        s.sample.ram_bytes = @as(u64, @wasmMemorySize(0)) * wasm_page;
+        s.last_ticks = 0; // só para não medir todo quadro
+    }
+};
+
+/// de quanto em quanto tempo o painel mede de novo (s)
+const sample_period = 0.5;
+/// página do WebAssembly (bytes)
+const wasm_page = 64 * 1024;
+
+/// a parte da API do Windows que o painel usa (kernel32; os nomes são os da Microsoft)
+const win = struct {
+    const Handle = *anyopaque;
+    /// FILETIME: intervalos de 100 ns
+    const filetime_per_s = 1e7;
+    const FileTime = extern struct {
+        low: u32 = 0,
+        high: u32 = 0,
+        fn ticks(t: FileTime) u64 {
+            return (@as(u64, t.high) << 32) | t.low;
+        }
+    };
+    /// PROCESS_MEMORY_COUNTERS
+    const MemoryCounters = extern struct {
+        cb: u32 = @sizeOf(MemoryCounters),
+        page_fault_count: u32 = 0,
+        peak_working_set_size: usize = 0,
+        working_set_size: usize = 0,
+        quota_peak_paged_pool_usage: usize = 0,
+        quota_paged_pool_usage: usize = 0,
+        quota_peak_non_paged_pool_usage: usize = 0,
+        quota_non_paged_pool_usage: usize = 0,
+        pagefile_usage: usize = 0,
+        peak_pagefile_usage: usize = 0,
+    };
+    extern "kernel32" fn GetCurrentProcess() callconv(.winapi) Handle;
+    extern "kernel32" fn K32GetProcessMemoryInfo(process: Handle, counters: *MemoryCounters, size: u32) callconv(.winapi) i32;
+    extern "kernel32" fn GetProcessTimes(process: Handle, created: *FileTime, exited: *FileTime, kernel: *FileTime, user: *FileTime) callconv(.winapi) i32;
 };
 
 fn readSmall(io: std.Io, path: []const u8, buf: []u8) ?[]const u8 {

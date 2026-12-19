@@ -9,7 +9,7 @@
 //!   Back (View)                 G          grava / para
 //!   B                           C          troca a câmera
 //!   direcional ↑                R          recomeça
-//!   —                           F3         painel de desempenho
+//!   —                           F3 ou Ctrl+Shift+D   painel de desempenho
 //!
 //! Teclado nos comandos: setas ↑↓ profundor, ← → aileron, A/D leme, W/S motor.
 //! No navegador, depois do primeiro toque na tela, os manches e botões de `touch.zig` também valem
@@ -29,7 +29,6 @@ pub const Actions = struct {
     record: bool = false,
     camera: bool = false,
     restart: bool = false,
-    dev: bool = false,
 };
 
 pub const Reader = struct {
@@ -112,10 +111,25 @@ pub const Reader = struct {
             .record = rl.isKeyPressed(.g) or b(pad, bind.record),
             .camera = rl.isKeyPressed(.c) or b(pad, bind.camera) or (touched and r.touch_state.pressed(.camera)),
             .restart = rl.isKeyPressed(.r) or b(pad, bind.restart),
-            .dev = rl.isKeyPressed(.f3),
         };
     }
 };
+
+/// atalho do painel de desempenho: F3, ou Ctrl+Shift+D para teclado de notebook em que o F3 é
+/// tecla de mídia (sem Fn). Lê a fila de teclas do raylib, e não `isKeyPressed`, para não perder um
+/// toque que desce e sobe entre dois quadros (no navegador isso acontece). É o único leitor da fila:
+/// chamar uma vez por quadro.
+pub fn devToggle() bool {
+    const ctrl = rl.isKeyDown(.left_control) or rl.isKeyDown(.right_control);
+    const shift = rl.isKeyDown(.left_shift) or rl.isKeyDown(.right_shift);
+    var hit = false;
+    while (true) {
+        const key = rl.getKeyPressed();
+        if (key == .null) break;
+        if (key == .f3 or (key == .d and ctrl and shift)) hit = true;
+    }
+    return hit;
+}
 
 pub fn toRaylib(p: ch.Pad) rl.GamepadButton {
     return switch (p) {

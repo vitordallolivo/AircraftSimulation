@@ -86,8 +86,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Methods:12`
   fn `label:34`, `choices:53`, `byName:64`
 - `core/src/numerics.zig` — O refino numérico dos solvers do núcleo num lugar só: quantas iterações, que tolerância, que passo.
-  tipos `Numerics:11`, `Solver:170`, `Info:192`
-  fn `solverTitle:173`, `count:274`
+  tipos `Numerics:11`, `Solver:176`, `Info:198`
+  fn `solverTitle:179`, `count:282`
 - `core/src/opt.zig` — Otimizações em avaliação (`-Dopt`): cada uma é um bit, desligado por padrão (ver core/OTIMIZACOES.md).
   tipos `Opt:5`
 - `core/src/root.zig` — Interface C ABI do núcleo (o que o Python chama via ctypes).
@@ -97,7 +97,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `main:436`
 - `core/src/tests.zig` — Todos os testes do núcleo, por grupo. `zig build test` roda tudo; `-Dgrupo=math` roda só um grupo e
 - `core/src/types.zig` — Estruturas trocadas com o Python (C ABI, `extern struct`).
-  tipos `ThrustModel:22`, `PolyVariable:31`, `AeroModel:47`, `LiftingLineMethod:58`, `Refinement:70`, `Surface:80`, `GroundSettings:131`, `GroundTable:147`, `PropUnit:164`, `GearKind:206`, `Gear:216`, `TankShape:225`, `Tank:238`, `Segment:254`, `EventKind:275`, `Event:284`, `Pad:288`, `Payload:297`, `Environment:308`, `Takeoff:320`, `Pilot:338`, `Autopilot:348`, `AeroTable:397`, `LltCache:430`, `Params:444`, `PanelState:545`, `SweepSummary:565`, `Events:573`, `LogRow:615`, `AeroCoeffs:729`, `PropPoint:744`, `MassProps:756`, `TrimKind:764`, `TrimPoint:775`, `PerfRow:792`
+  tipos `ThrustModel:22`, `PolyVariable:31`, `AeroModel:47`, `LiftingLineMethod:58`, `Refinement:70`, `Surface:80`, `GroundSettings:131`, `GroundTable:147`, `PropUnit:164`, `GearKind:206`, `Gear:216`, `TankShape:225`, `Tank:238`, `Segment:254`, `EventKind:275`, `Event:284`, `Pad:288`, `Payload:297`, `Environment:308`, `Takeoff:320`, `Pilot:338`, `Autopilot:348`, `AeroTable:397`, `LltCache:430`, `Params:444`, `PanelState:546`, `SweepSummary:566`, `Events:574`, `LogRow:616`, `AeroCoeffs:730`, `PropPoint:745`, `MassProps:757`, `TrimKind:765`, `TrimPoint:776`, `PerfRow:793`
 
 **core/src/aircraft/**
 
@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:31`, `Part:41`, `Stamp:44`, `Loaded:49`, `Document:133`
   fn `looksLike:69`, `isoNow:74`, `createdOf:85`, `write:93`, `writeDocument:100`, `rewrite:120`, `readDocument:136`, `canonicalJson:176`, `read:181`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `Fuselage:124`, `Boom:141`, `Propeller:170`, `Motor:171`, `Battery:172`, `ThrustPoly:183`, `Propulsion:196`, `GearLeg:213`, `Gear:214`, `Tank:237`, `Payload:257`, `PointMass:271`, `Mass:272`, `Environment:283`, `Takeoff:302`, `SimSettings:303`, `Autopilot:305`, `Leg:350`, `MissionEvent:363`, `Mission:364`, `Ballast:374`, `Airfield:375`, `Modifier:393`, `Performance:408`, `Aircraft:419`, `limits:456`, `Diag:485`, `Loaded:499`
-  fn `mixedAirfoils:16`, `kindGains:54`, `parse:509`, `validate:570`, `semispan:657`, `sortedSections:664`, `sectionAt:676`, `tailOnBoom:689`, `mountPoint:707`, `applyMounts:741`
+  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `Fuselage:124`, `Boom:141`, `Propeller:170`, `Motor:171`, `Battery:172`, `ThrustPoly:183`, `Propulsion:196`, `GearLeg:213`, `Gear:214`, `Tank:238`, `Payload:258`, `PointMass:272`, `Mass:273`, `Environment:284`, `Takeoff:303`, `SimSettings:304`, `Autopilot:306`, `Leg:351`, `MissionEvent:364`, `Mission:365`, `Ballast:375`, `Airfield:376`, `Modifier:394`, `Performance:409`, `Aircraft:420`, `limits:457`, `Diag:486`, `Loaded:500`
+  fn `mixedAirfoils:16`, `kindGains:54`, `parse:510`, `validate:571`, `semispan:658`, `sortedSections:665`, `sectionAt:677`, `tailOnBoom:690`, `mountPoint:708`, `applyMounts:742`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -117,8 +117,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `MeanChord:18`, `Model:54`
   fn `chordAndStation:25`, `meanChord:44`, `revision:95`
 - `core/src/aircraft/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
-  tipos `Channel:12`, `Features:28`, `Focus:128`
-  fn `detect:64`, `stallLimit:103`, `focus:130`
+  tipos `Channel:12`, `Features:28`, `Focus:162`
+  fn `detect:64`, `controlLimit:98`, `stallLimit:146`, `focus:164`
 - `core/src/aircraft/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:56`, `checkScaled:65`
@@ -129,7 +129,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `fill:39`, `groundSettings:66`
 - `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
   tipos `Info:33`, `Coeffs:102`, `DryMass:340`
-  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:590`, `setupWith:596`, `calibrate:609`, `staticCharacteristics:634`
+  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:591`, `setupWith:597`, `calibrate:610`, `staticCharacteristics:635`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -160,7 +160,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Refs:28`, `Flight:41`, `BatteryRow:751`
   fn `stageColor:23`, `value:60`, `column:66`, `byStage:110`, `stageSpans:126`, `eventStars:155`, `trajectory:193`, `terrainProfile:233`, `timeSeries:264`, `cgSeries:396`, `takeoffWindow:438`, `takeoffAngles:541`, `takeoffTime:562`, `landingWindow:595`, `groundClearance:626`, `lapesWindow:648`, `aircraftGlyphs:704`, `batteryByStage:763`
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
-  fn `label:293`, `unit:298`, `help:303`, `choices:308`
+  fn `label:295`, `unit:300`, `help:305`, `choices:310`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
   tipos `Event:32`, `Listener:35`, `Store:42`, `MaterialKind:144`, `Material:157`, `Materials:182`, `Shape:230`, `Support:245`, `Component:261`, `Components:319`
   fn `cellNumber:350`, `fromLabel:355`, `labels:361`
@@ -497,7 +497,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `core/src/sim/dynamics.zig` — Equação mestre f(t, x) (`derivatives`) e integração RK4.
   tipos `Out:26`
-  fn `derivatives:87`, `rk4:248`
+  fn `derivatives:88`, `rk4:249`
 - `core/src/sim/envelope.zig` — Envelope de voo por altitude (sem integrar no tempo).
   tipos `EnvelopeMethod:33`, `Atmosphere:42`, `EnvCfg:51`, `EnvRow:89`
   fn `density:102`, `compute:315`, `curve:348`
@@ -648,7 +648,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `PlaneSettings:14`
 - `aerodrive/src/app/settings.zig` — Configurações do jogador, guardadas entre uma vez e outra: avião escolhido, sessão (cenário,
   tipos `CameraKind:12`, `CameraSettings:14`, `Settings:29`
-  fn `sanitizeProfile:116`
+  fn `sanitizeProfile:113`
 - `aerodrive/src/app/storage.zig` — Interface de armazenamento por caminho: ler, gravar, listar e apagar. Configurações, biblioteca
   tipos `Kind:28`, `Entry:30`, `Listing:36`, `Storage:52`, `DiskStorage:85`, `BrowserStorage:140`
   fn `parseListing:174`
@@ -681,10 +681,10 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/input/**
 
 - `aerodrive/src/input/channels.zig` — Canais de comando: o que está apertado no controle (eixos −1..1, gatilhos 0..1, botões) ->
-  tipos `Source:15`, `Pad:46`, `Action:66`, `Bindings:100`, `Scheme:126`, `Curve:152`, `Raw:175`, `Commands:191`, `Profile:193`, `Inputs:224`, `State:227`
+  tipos `Source:15`, `Pad:46`, `Action:66`, `Bindings:100`, `Scheme:126`, `Curve:152`, `Raw:175`, `Commands:191`, `Profile:197`, `Inputs:229`, `State:232`
 - `aerodrive/src/input/gamepad.zig` — Leitura do controle e do teclado (raylib) → o que está apertado (`channels.Raw`) + botões de
-  tipos `Actions:25`, `Reader:35`
-  fn `toRaylib:120`, `pressedButton:142`
+  tipos `Actions:25`, `Reader:34`
+  fn `devToggle:122`, `toRaylib:134`, `pressedButton:156`
 - `aerodrive/src/input/touch.zig` — Controles por toque (celular, tablet): dois manches virtuais e dois botões, desenhados sobre o
   tipos `Point:16`, `Stick:18`, `Button:23`, `ButtonArea:25`, `Layout:30`, `State:58`, `Controls:74`
   fn `layout:38`
@@ -718,7 +718,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/screens/flight.zig` — Voo: o drive_manager avança a física em tempo real; no manual, o controle (com as curvas do
   tipos `Flight:44`
 - `aerodrive/src/screens/fly_menu.zig` — Voar: onde começa (chão ou mesa), onde pousa (chão ou plataforma), quem pilota no começo
-  tipos `FlyMenu:27`
+  tipos `FlyMenu:26`
 - `aerodrive/src/screens/main_menu.zig` — Menu inicial: logo da Albatroz, "AeroDrive", o avião escolhido e os itens; à direita a aeronave
   tipos `MainMenu:26`
 - `aerodrive/src/screens/options_menu.zig` — Opções (do menu inicial): Controle, Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
@@ -749,14 +749,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/sys/**
 
 - `aerodrive/src/sys/browser.zig` — A ponte com a página no navegador (só no alvo web). As funções `extern` estão em JS, em
-  tipos `Size:65`, `TriggerSide:100`, `ImportedFile:133`
-  fn `fileSize:32`, `fileRead:38`, `fileWrite:43`, `folderList:48`, `pathRemove:60`, `viewportSize:69`, `screenPixels:77`, `openFilePicker:86`, `download:91`, `touchSeen:96`, `gamepadTrigger:103`, `videoStart:111`, `videoStop:116`, `leave:121`, `setFrameRate:126`, `takeImport:153`, `queueImport:160`
+  tipos `Size:65`, `TriggerSide:100`, `ImportedFile:128`
+  fn `fileSize:32`, `fileRead:38`, `fileWrite:43`, `folderList:48`, `pathRemove:60`, `viewportSize:69`, `screenPixels:77`, `openFilePicker:86`, `download:91`, `touchSeen:96`, `gamepadTrigger:103`, `videoStart:111`, `videoStop:116`, `leave:121`, `takeImport:148`, `queueImport:155`
 - `aerodrive/src/sys/keep_awake.zig` — Não deixa a tela escurecer nem apagar com o jogo aberto. Jogar só com o controle não conta como
   tipos `KeepAwake:20`
 - `aerodrive/src/sys/platform.zig` — Em que plataforma o programa foi compilado (decidido em comptime pelo alvo).
 - `aerodrive/src/sys/stats.zig` — Números do painel de desenvolvedor (F3): memória (RAM residente) e uso de CPU do processo.
-  tipos `Sample:33`, `Sampler:38`
-  fn `parseStatm:9`, `parseStatTicks:18`
+  tipos `Sample:34`, `Sampler:39`
+  fn `parseStatm:10`, `parseStatTicks:19`
 
 **aerodrive/src/ui/**
 

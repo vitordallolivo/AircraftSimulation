@@ -122,11 +122,6 @@ pub fn leave() void {
     aerodrive_leave();
 }
 
-/// quadros por segundo no navegador: 60 = um quadro por atualização da tela, 30 = um a cada duas
-pub fn setFrameRate(fps: u32) void {
-    const timing_raf = 1; // EM_TIMING_RAF (emscripten.h)
-    _ = emscripten_set_main_loop_timing(timing_raf, if (fps <= 30) 2 else 1);
-}
 
 // ------------------------------------------------------------------ avião vindo da página
 /// o .json que a página entregou (nome do arquivo e bytes), à espera do próximo quadro

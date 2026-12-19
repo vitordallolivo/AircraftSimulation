@@ -22,7 +22,7 @@ pub fn draw(app: *app_mod.App) void {
     add(&lines, &bufs, &n, "AeroDrive · {d} fps · quadro {d:.1} ms", .{ rl.getFPS(), 1000 * rl.getFrameTime() });
     if (s.ram_bytes) |b| add(&lines, &bufs, &n, "RAM {d:.1} MB", .{@as(f64, @floatFromInt(b)) / (1024 * 1024)}) else add(&lines, &bufs, &n, "RAM —", .{});
     if (s.cpu_percent) |c| add(&lines, &bufs, &n, "CPU {d:.0} % (de um núcleo)", .{c}) else add(&lines, &bufs, &n, "CPU —", .{});
-    add(&lines, &bufs, &n, "tela {d}×{d} · alvo {d} fps", .{ display.width(), display.height(), app.settings.fps });
+    add(&lines, &bufs, &n, "tela {d}×{d} · fps livre", .{ display.width(), display.height() });
     if (rl.isGamepadAvailable(0)) add(&lines, &bufs, &n, "controle: {s}", .{rl.getGamepadName(0)}) else add(&lines, &bufs, &n, "controle: nenhum (teclado)", .{});
     add(&lines, &bufs, &n, "som: {s}", .{if (app.audio.available()) "ok" else "sem saída"});
     if (app.dm != null) {
