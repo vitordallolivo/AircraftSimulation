@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:31`, `Part:41`, `Stamp:44`, `Loaded:49`, `Document:133`
   fn `looksLike:69`, `isoNow:74`, `createdOf:85`, `write:93`, `writeDocument:100`, `rewrite:120`, `readDocument:136`, `canonicalJson:176`, `read:181`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:60`, `Airfoil:77`, `Surface:88`, `Fuselage:120`, `Boom:137`, `Propeller:166`, `Motor:167`, `Battery:168`, `ThrustPoly:179`, `Propulsion:192`, `GearLeg:209`, `Gear:210`, `Tank:233`, `Payload:253`, `PointMass:267`, `Mass:268`, `Environment:279`, `Takeoff:298`, `SimSettings:299`, `Autopilot:301`, `Leg:346`, `MissionEvent:359`, `Mission:360`, `Ballast:370`, `Airfield:371`, `Modifier:389`, `Performance:404`, `Aircraft:415`, `limits:451`, `Diag:480`, `Loaded:494`
-  fn `mixedAirfoils:16`, `kindGains:50`, `parse:504`, `validate:565`, `semispan:652`, `sortedSections:659`, `sectionAt:671`, `tailOnBoom:684`, `mountPoint:702`, `applyMounts:736`
+  tipos `Section:13`, `Control:21`, `Device:60`, `Airfoil:77`, `Surface:88`, `Fuselage:120`, `Boom:137`, `Propeller:166`, `Motor:167`, `Battery:168`, `ThrustPoly:179`, `Propulsion:192`, `GearLeg:209`, `Gear:210`, `Tank:233`, `Payload:253`, `PointMass:267`, `Mass:268`, `Environment:279`, `Takeoff:298`, `SimSettings:299`, `Autopilot:301`, `Leg:346`, `MissionEvent:359`, `Mission:360`, `Ballast:370`, `Airfield:371`, `Modifier:389`, `Performance:404`, `Aircraft:415`, `limits:452`, `Diag:481`, `Loaded:495`
+  fn `mixedAirfoils:16`, `kindGains:50`, `parse:505`, `validate:566`, `semispan:653`, `sortedSections:660`, `sectionAt:672`, `tailOnBoom:685`, `mountPoint:703`, `applyMounts:737`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -648,7 +648,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `buildMesh:150`, `balance:248`, `loadAircraft:260`, `loadAircraftText:268`, `readAircraftText:277`, `load:299`, `fromBytes:307`, `fillAirfoilFiles:325`, `parseDat:360`, `findExample:392`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
-  tipos `Kind:40`, `shared:45`, `Page:401`
+  tipos `Kind:39`, `shared:44`, `Page:400`
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está

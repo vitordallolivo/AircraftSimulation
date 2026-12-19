@@ -102,14 +102,7 @@ pub const Sprint = struct {
     constraints: *const fn (memory: std.mem.Allocator) Error![]const SprintConstraint,
     /// as condições (altitude-densidade, atritos, V da curva, cruzeiro)
     conditions: *const fn () SprintConditions,
-    /// os xCG (% CMA, do bordo de ataque da CMA) que a Decolagem testa, criados em Empenagem e comandos (do limite da
-    /// frente ao de trás da faixa de CG); vazio: o projeto ainda não tem conjunto
-    cg_list: *const fn (memory: std.mem.Allocator) Error![]const f64 = noCgList,
 };
-
-fn noCgList(_: std.mem.Allocator) Error![]const f64 {
-    return &.{};
-}
 
 /// o projeto da sprint aberto na tela; nulo: sem etapas (os testes dos managers)
 pub var sprint: ?Sprint = null;

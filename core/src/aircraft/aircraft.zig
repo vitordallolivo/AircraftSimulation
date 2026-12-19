@@ -439,6 +439,7 @@ pub const Aircraft = struct {
     cref: ?f64 = null,
     bref: ?f64 = null,
     design_cg: ?[3]f64 = null, // o CG de projeto (x, y, z) que a sprint grava: as dimensões da Montagem se medem dele
+    design_cg_percents: []const f64 = &.{}, // a faixa de xCG (% CMA) da Empenagem e comandos, da frente para trás: os xCG que a Decolagem testa; vazio: só o xCG do avião
 
     /// os tubos, dos dois formatos: `booms` (novo) ou o `boom` único (antigo)
     pub fn allBooms(ac: *const Aircraft) []const Boom {

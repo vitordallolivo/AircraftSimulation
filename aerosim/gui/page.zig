@@ -33,9 +33,8 @@ const aircraft_model = @import("aircraft_model");
 
 const Json = std.json.Value;
 const Arena = std.heap.ArenaAllocator;
-/// o arquivo de avião cujo refino já entrou no refino compartilhado
-var seeded_path: [1024]u8 = undefined;
-var seeded_len: usize = 0;
+/// o avião cujo refino já foi posto nas telas: o caminho e o refino gravado no arquivo (um resumo dos dois)
+var seeded_key: ?u64 = null;
 
 pub const Kind = enum { simulation, stage, todo };
 
@@ -935,12 +934,16 @@ pub const Page = struct {
         page.readSpecs(arena, reply) catch setText(&page.message, "resposta dos campos fora do esperado", .{});
     }
 
-    /// o refino do núcleo gravado no arquivo do avião passa a valer em todas as telas, uma vez por arquivo aberto
+    /// o refino do núcleo gravado no arquivo do avião passa a valer em todas as telas: de novo sempre que o arquivo
+    /// aberto ou o refino gravado nele muda (antes era uma vez por caminho, e o refino de um arquivo regravado ficava
+    /// o de antes)
     fn seedNumerics(page: *Page, plane: *const aircraft_model.aircraft.Loaded) void {
-        const path = page.aircraft_path[0..page.aircraft_len];
-        if (std.mem.eql(u8, seeded_path[0..seeded_len], path)) return;
-        seeded_len = path.len;
-        @memcpy(seeded_path[0..path.len], path);
+        var hasher: std.hash.Wyhash = .init(0);
+        hasher.update(page.aircraft_path[0..page.aircraft_len]);
+        hasher.update(std.mem.asBytes(&plane.ac.numerics));
+        const key = hasher.final();
+        if (seeded_key == key) return;
+        seeded_key = key;
         inline for (@typeInfo(@TypeOf(plane.ac.numerics)).@"struct".fields) |field| {
             const value = @field(plane.ac.numerics, field.name);
             shared.setNumber(manager.refine_key ++ field.name, if (field.type == i32) @floatFromInt(value) else value);

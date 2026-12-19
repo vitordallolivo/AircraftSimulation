@@ -16,6 +16,7 @@ const registry = @import("registry.zig");
 const stages = @import("stages.zig");
 const wing_stage = @import("stage_wing.zig");
 const power_stage = @import("stage_power.zig");
+const tail_stage = @import("stage_tail.zig");
 
 const model = aircraft_model.aircraft;
 const aero_file = aircraft_model.aero_file;
@@ -31,7 +32,11 @@ pub const template_json = templates.all[0].json;
 pub fn build(context: *stages.Context, memory: std.mem.Allocator) !?model.Aircraft {
     const project = &context.project;
     if (project.list("sets").items.len > 0) {
-        if (power_stage.assemble(context, memory, project.section("power_draft")) catch null) |assembled| return assembled.plane;
+        if (power_stage.assemble(context, memory, project.section("power_draft")) catch null) |assembled| {
+            var plane = assembled.plane;
+            plane.design_cg_percents = tail_stage.projectCgList(context, memory) catch &.{};
+            return plane;
+        }
     }
     const configs = project.list("configs").items;
     if (configs.len == 0) return null;
@@ -127,6 +132,7 @@ pub fn contribute(existing: *model.Aircraft, rebuilt: *const model.Aircraft, fro
         existing.fuselage = rebuilt.fuselage;
         existing.mass = rebuilt.mass;
         existing.design_cg = rebuilt.design_cg;
+        existing.design_cg_percents = rebuilt.design_cg_percents;
         existing.modifiers = rebuilt.modifiers;
         existing.autopilot.CL0 = rebuilt.autopilot.CL0;
         existing.autopilot.CLa = rebuilt.autopilot.CLa;

@@ -467,14 +467,11 @@ fn massGrid(memory: std.mem.Allocator, centers_note: []const u8) !simulation.Gri
 /// de onde vêm os xCG testados
 const CenterSource = enum { tail_stage, aircraft };
 
-/// os xCG (% CMA) da Decolagem: a lista de Empenagem e comandos (do limite da frente ao de trás da faixa de CG); sem
-/// ela (sem projeto ou sem conjunto), só o xCG do avião
+/// os xCG (% CMA) da Decolagem: a faixa de Empenagem e comandos que o avião rodando traz (do limite da frente ao de
+/// trás); sem ela, só o xCG do avião. A faixa é do avião, e não do projeto aberto: outro avião não herda a de antes
 fn centerPercents(memory: std.mem.Allocator, aircraft: ?*const Aircraft) !struct { values: []const f64, source: CenterSource } {
-    if (simulation.sprint) |sprint| {
-        const list = sprint.cg_list(memory) catch &.{};
-        if (list.len > 0) return .{ .values = list, .source = .tail_stage };
-    }
     const plane = aircraft orelse return .{ .values = &.{}, .source = .aircraft };
+    if (plane.design_cg_percents.len > 0) return .{ .values = try memory.dupe(f64, plane.design_cg_percents), .source = .tail_stage };
     const loaded = baseline(plane) orelse return .{ .values = &.{}, .source = .aircraft };
     return .{ .values = try memory.dupe(f64, &.{round(loaded.dry_center_percent, 1e2)}), .source = .aircraft };
 }
