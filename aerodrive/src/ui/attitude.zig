@@ -1,6 +1,7 @@
 //! O horizonte artificial do HUD (o instrumento do ícone do AeroDrive): o céu e o chão giram com a rolagem e sobem ou
 //! descem com a arfagem, atrás do avião fixo no centro. Em volta, a escala de inclinação gira junto com o céu e o
-//! índice fixo no alto marca a inclinação lida. Só desenha; os ângulos vêm do quadro do voo.
+//! índice fixo no alto marca a inclinação lida. As cores são meio transparentes: o voo aparece atrás. Só desenha; os
+//! ângulos vêm do quadro do voo.
 const std = @import("std");
 const rl = @import("raylib");
 
@@ -11,11 +12,11 @@ const bank_marks = [_]f32{ 10, 20, 30, 45, 60 };
 /// as linhas da escala de arfagem (graus): as de 10 em 10 são longas, as de 5 curtas
 const pitch_lines = [_]f32{ -20, -15, -10, -5, 5, 10, 15, 20 };
 
-const sky = rl.Color{ .r = 58, .g = 146, .b = 214, .a = 255 };
-const ground = rl.Color{ .r = 138, .g = 92, .b = 50, .a = 255 };
-const marking = rl.Color{ .r = 245, .g = 245, .b = 245, .a = 255 };
+const sky = rl.Color{ .r = 58, .g = 146, .b = 214, .a = 120 };
+const ground = rl.Color{ .r = 138, .g = 92, .b = 50, .a = 130 };
+const marking = rl.Color{ .r = 255, .g = 255, .b = 255, .a = 220 };
 const symbol = rl.Color{ .r = 255, .g = 112, .b = 32, .a = 255 };
-const bezel = rl.Color{ .r = 28, .g = 30, .b = 34, .a = 255 };
+const bezel = rl.Color{ .r = 28, .g = 30, .b = 34, .a = 70 };
 
 /// desenha o instrumento no quadrado `box` com a rolagem `roll` e a arfagem `pitch` (rad, como no quadro do voo:
 /// rolagem positiva = asa direita para baixo, arfagem positiva = nariz para cima)
@@ -31,7 +32,6 @@ pub fn draw(box: rl.Rectangle, roll: f64, pitch: f64) void {
     const reach = 4 * radius;
 
     rl.beginScissorMode(@intFromFloat(box.x), @intFromFloat(box.y), @intFromFloat(box.width), @intFromFloat(box.height));
-    rl.drawRectangleRec(box, sky);
     // o chão: o lado de baixo da linha do horizonte, que desce quando o nariz sobe
     const horizon = add(center, scale(down, std.math.clamp(pitch_deg, -80, 80) * per_degree));
     const left = add(horizon, scale(along, -reach));
@@ -39,6 +39,8 @@ pub fn draw(box: rl.Rectangle, roll: f64, pitch: f64) void {
     const far_left = add(left, scale(down, reach));
     const far_right = add(right, scale(down, reach));
     quad(left, right, far_right, far_left, ground);
+    // o céu: só o lado de cima, para as duas cores não se somarem (o mostrador é meio transparente)
+    quad(left, right, add(right, scale(down, -reach)), add(left, scale(down, -reach)), sky);
     rl.drawLineEx(left, right, 2, marking);
     // a escala de arfagem
     for (pitch_lines) |line| {

@@ -46,6 +46,8 @@ const hud_bars_width: f32 = 300;
 const hud_bars_height: f32 = 176;
 const hud_hints_height: f32 = 34;
 const hud_gap: f32 = 12;
+/// a folga do painel dos comandos até a borda da tela
+const hud_edge: f32 = 6;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -309,11 +311,11 @@ pub const Flight = struct {
         const da_max = if (manual) pr.da_max else ap.da_max;
         const dr_max = if (manual) pr.dr_max else ap.dr_max;
         if (!touched) {
-            // como a barra de itens de um jogo: o horizonte no meio, embaixo; os comandos à esquerda dele, quem
+            // como a barra de itens de um jogo: o horizonte no meio, embaixo; os comandos no canto de baixo à esquerda, quem
             // pilota no alto deles e as dicas dos botões logo abaixo, centradas
             const dial: rl.Rectangle = .{ .x = W / 2 - hud_dial_size / 2, .y = H - hud_hints_height - hud_dial_size - hud_gap, .width = hud_dial_size, .height = hud_dial_size };
             attitude.draw(dial, f.phi, f.theta);
-            const bars: rl.Rectangle = .{ .x = dial.x - hud_gap - hud_bars_width, .y = dial.y + dial.height - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
+            const bars: rl.Rectangle = .{ .x = hud_edge, .y = H - hud_edge - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
             rl.drawRectangleRounded(bars, 0.1, 6, theme.panel_glass);
             // quem pilota, no alto do painel dos comandos
             const badge: rl.Rectangle = .{ .x = bars.x + 12, .y = bars.y + 10, .width = if (manual) 110 else 160, .height = 28 };
