@@ -51,23 +51,40 @@ pub const Fonts = struct {
     }
 };
 
+/// as cores de uma barra de comando: o nome, o trilho, a parte cheia e o valor
+pub const BarColors = struct { label: rl.Color = text, track: rl.Color = selected, fill: rl.Color = accent, value: rl.Color = muted };
+/// as barras sobre o painel preto do voo
+pub const bar_on_dark: BarColors = .{
+    .label = .{ .r = 240, .g = 242, .b = 246, .a = 255 },
+    .track = .{ .r = 255, .g = 255, .b = 255, .a = 40 },
+    .fill = accent,
+    .value = .{ .r = 170, .g = 176, .b = 188, .a = 255 },
+};
+/// o painel preto do HUD do voo
+pub const panel_dark: rl.Color = .{ .r = 0, .g = 0, .b = 0, .a = 190 };
+
 /// barra de comando: centrada (−max..max, em graus) ou de 0 a 1 (em %)
 pub fn commandBar(f: *const Fonts, name: [:0]const u8, v: f64, max: f64, centered: bool, x: f32, y: f32, w: f32) void {
+    commandBarColored(f, .{}, name, v, max, centered, x, y, w);
+}
+
+/// como `commandBar`, com as cores `colors`
+pub fn commandBarColored(f: *const Fonts, colors: BarColors, name: [:0]const u8, v: f64, max: f64, centered: bool, x: f32, y: f32, w: f32) void {
     var buf: [32]u8 = undefined;
-    f.draw(name, x, y, 17, text);
+    f.draw(name, x, y, 17, colors.label);
     const bx = x + 100;
     const bw = w - 100 - 56;
-    rl.drawRectangleRounded(.{ .x = bx, .y = y + 4, .width = bw, .height = 11 }, 0.5, 6, selected);
+    rl.drawRectangleRounded(.{ .x = bx, .y = y + 4, .width = bw, .height = 11 }, 1, 8, colors.track);
     const frac: f32 = @floatCast(if (std.math.isFinite(v / max)) std.math.clamp(v / max, -1, 1) else 0);
     if (centered) {
         const mid = bx + bw / 2;
         const len = frac * bw / 2;
-        rl.drawRectangleRec(.{ .x = if (len < 0) mid + len else mid, .y = y + 4, .width = @abs(len), .height = 11 }, accent);
-        rl.drawLineEx(.{ .x = mid, .y = y }, .{ .x = mid, .y = y + 19 }, 1.5, muted);
+        if (@abs(len) >= 1) rl.drawRectangleRounded(.{ .x = if (len < 0) mid + len else mid, .y = y + 4, .width = @abs(len), .height = 11 }, 1, 8, colors.fill);
+        rl.drawLineEx(.{ .x = mid, .y = y }, .{ .x = mid, .y = y + 19 }, 1.5, colors.value);
         const deg = std.math.radiansToDegrees(v);
-        f.draw(std.fmt.bufPrintZ(&buf, "{d:.0}°", .{if (@abs(deg) < 0.5) 0 else deg}) catch "", bx + bw + 8, y, 15, muted);
+        f.draw(std.fmt.bufPrintZ(&buf, "{d:.0}°", .{if (@abs(deg) < 0.5) 0 else deg}) catch "", bx + bw + 8, y, 15, colors.value);
     } else {
-        rl.drawRectangleRec(.{ .x = bx, .y = y + 4, .width = frac * bw, .height = 11 }, accent);
-        f.draw(std.fmt.bufPrintZ(&buf, "{d:.0} %", .{100 * v}) catch "", bx + bw + 8, y, 15, muted);
+        if (frac * bw >= 1) rl.drawRectangleRounded(.{ .x = bx, .y = y + 4, .width = frac * bw, .height = 11 }, 1, 8, colors.fill);
+        f.draw(std.fmt.bufPrintZ(&buf, "{d:.0} %", .{100 * v}) catch "", bx + bw + 8, y, 15, colors.value);
     }
 }

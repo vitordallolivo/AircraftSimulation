@@ -14,6 +14,14 @@ pub const Style = enum {
     lines,
     /// o mínimo: o horizonte dentro do círculo e o arco da inclinação no alto
     arc,
+    /// vidro escuro: um disco preto semitransparente, o lado do chão mais escuro, só a linha do horizonte
+    glass,
+    /// cores escuras semitransparentes (céu azul-noite, chão marrom-escuro), contorno e escala de arfagem finos
+    tinted,
+    /// o disco preto semitransparente com as linhas do HUD (horizonte, arfagem e inclinação)
+    smoke,
+    /// só um anel escuro com a escala de inclinação; o centro fica aberto, com o horizonte e o avião
+    halo,
 };
 
 /// a arfagem que cabe do centro até a borda do mostrador (graus): a escala da faixa vertical
@@ -33,6 +41,12 @@ const bezel = rl.Color{ .r = 28, .g = 30, .b = 34, .a = 255 };
 /// a sombra das linhas dos desenhos sem fundo, para ler sobre o céu e sobre o chão
 const shade = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 90 };
 const faint = rl.Color{ .r = 255, .g = 255, .b = 255, .a = 150 };
+/// os tons escuros semitransparentes
+const smoked = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 120 };
+const smoked_ground = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 80 };
+const night_sky = rl.Color{ .r = 16, .g = 36, .b = 66, .a = 160 };
+const dark_ground = rl.Color{ .r = 52, .g = 34, .b = 18, .a = 170 };
+const thin = rl.Color{ .r = 255, .g = 255, .b = 255, .a = 70 };
 
 /// a posição do horizonte no mostrador
 const Horizon = struct {
@@ -83,12 +97,16 @@ pub fn draw(box: rl.Rectangle, roll: f64, pitch: f64, style: Style) void {
         .disc => disc(h),
         .lines => lines(h),
         .arc => arcOnly(h),
+        .glass => glass(h),
+        .tinted => tinted(h),
+        .smoke => smoke(h),
+        .halo => halo(h),
     }
 }
 
 fn classic(box: rl.Rectangle, h: Horizon) void {
     rl.drawRectangleRounded(box, 0.12, 6, bezel);
-    halves(h);
+    halves(h, sky, ground);
     if (h.chord(0, h.radius)) |line| rl.drawLineEx(line[0], line[1], 2, marking);
     pitchLadder(h, null);
     bankScale(h, null, 0.92);
@@ -97,7 +115,7 @@ fn classic(box: rl.Rectangle, h: Horizon) void {
 }
 
 fn disc(h: Horizon) void {
-    halves(h);
+    halves(h, sky, ground);
     if (h.chord(0, h.radius)) |line| rl.drawLineEx(line[0], line[1], 2, marking);
     rl.drawRing(h.center, h.radius - 1, h.radius + 1, 0, 360, circle_points, marking);
     bankIndex(h, marking);
@@ -123,29 +141,77 @@ fn arcOnly(h: Horizon) void {
     plane(h, 3);
 }
 
+fn glass(h: Horizon) void {
+    rl.drawCircleV(h.center, h.radius, smoked);
+    groundSegment(h, smoked_ground);
+    if (h.chord(0, h.radius)) |line| rl.drawLineEx(line[0], line[1], 2, marking);
+    rl.drawRing(h.center, h.radius - 1, h.radius, 0, 360, circle_points, thin);
+    bankIndex(h, marking);
+    plane(h, 3);
+}
+
+fn tinted(h: Horizon) void {
+    halves(h, night_sky, dark_ground);
+    if (h.chord(0, h.radius)) |line| rl.drawLineEx(line[0], line[1], 2, marking);
+    pitchLadder(h, null);
+    rl.drawRing(h.center, h.radius - 1, h.radius, 0, 360, circle_points, thin);
+    bankIndex(h, marking);
+    plane(h, 3);
+}
+
+fn smoke(h: Horizon) void {
+    rl.drawCircleV(h.center, h.radius, smoked);
+    if (h.chord(0, h.radius - 4)) |line| rl.drawLineEx(line[0], line[1], 2, marking);
+    pitchLadder(h, null);
+    bankScale(h, null, 0.95);
+    bankIndex(h, symbol);
+    plane(h, 3);
+}
+
+fn halo(h: Horizon) void {
+    rl.drawRing(h.center, h.radius * 0.8, h.radius, 0, 360, circle_points, smoked);
+    bankScale(h, null, 0.97);
+    if (h.chord(0, h.radius * 0.8)) |line| shadowed(line[0], line[1], 2);
+    bankIndex(h, symbol);
+    plane(h, 3);
+}
+
 /// uma linha branca com a sombra logo abaixo
 fn shadowed(from: rl.Vector2, to: rl.Vector2, thickness: f32) void {
     rl.drawLineEx(.{ .x = from.x, .y = from.y + 1.5 }, .{ .x = to.x, .y = to.y + 1.5 }, thickness, shade);
     rl.drawLineEx(from, to, thickness, marking);
 }
 
-/// o céu e o chão dentro do círculo: o chão é o segmento do círculo do lado de baixo do horizonte
-fn halves(h: Horizon) void {
+/// o céu e o chão dentro do círculo, nas cores dadas
+fn halves(h: Horizon, sky_color: rl.Color, ground_color: rl.Color) void {
     const distance = h.offset(0);
-    if (distance <= -h.radius) return rl.drawCircleV(h.center, h.radius, ground); // só chão
-    rl.drawCircleV(h.center, h.radius, sky);
-    if (distance >= h.radius) return; // só céu
+    if (distance <= -h.radius) return rl.drawCircleV(h.center, h.radius, ground_color); // só chão
+    // com cores semitransparentes, o céu não pode ficar por baixo do chão: o céu é o segmento de cima
+    if (sky_color.a == 255) rl.drawCircleV(h.center, h.radius, sky_color) else segment(h, -1, sky_color);
+    groundSegment(h, ground_color);
+}
+
+/// o chão: o segmento do círculo do lado de baixo do horizonte
+fn groundSegment(h: Horizon, color: rl.Color) void {
+    segment(h, 1, color);
+}
+
+/// o segmento do círculo de um lado do horizonte (`side` = 1: o do chão; −1: o do céu)
+fn segment(h: Horizon, side: f32, color: rl.Color) void {
+    const distance = side * h.offset(0);
+    if (distance >= h.radius) return; // esse lado não aparece
+    if (distance <= -h.radius) return rl.drawCircleV(h.center, h.radius, color); // o lado ocupa tudo
     var points: [circle_points + 1]rl.Vector2 = undefined;
-    const span = std.math.acos(distance / h.radius); // meia abertura do arco do chão, a partir de `down`
-    const middle = std.math.atan2(h.down.y, h.down.x);
+    const span = std.math.acos(distance / h.radius); // meia abertura do arco, a partir da direção do lado
+    const middle = std.math.atan2(side * h.down.y, side * h.down.x);
     for (&points, 0..) |*point, k| {
         const angle = middle - span + 2 * span * @as(f32, @floatFromInt(k)) / circle_points;
         point.* = .{ .x = h.center.x + h.radius * @cos(angle), .y = h.center.y + h.radius * @sin(angle) };
     }
     // um polígono convexo, em triângulos nas duas ordens (o raylib só pinta os de um sentido)
     for (1..points.len - 1) |k| {
-        rl.drawTriangle(points[0], points[k], points[k + 1], ground);
-        rl.drawTriangle(points[0], points[k + 1], points[k], ground);
+        rl.drawTriangle(points[0], points[k], points[k + 1], color);
+        rl.drawTriangle(points[0], points[k + 1], points[k], color);
     }
 }
 

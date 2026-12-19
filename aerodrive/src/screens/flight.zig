@@ -49,7 +49,7 @@ const hud_gap: f32 = 12;
 /// a folga do painel dos comandos até a borda da tela
 const hud_edge: f32 = 6;
 /// o desenho do horizonte artificial
-const hud_attitude_style: attitude.Style = .disc;
+const hud_attitude_style: attitude.Style = .glass;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -305,25 +305,25 @@ pub const Flight = struct {
                 ft.draw(notice, W / 2 - ft.width(notice, 16) / 2, dial.y - 24, 16, theme.danger);
             };
             const bars: rl.Rectangle = .{ .x = hud_edge, .y = H - hud_edge - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
-            rl.drawRectangleRounded(bars, 0.1, 6, theme.panel_glass);
+            rl.drawRectangleRounded(bars, 0.3, 12, theme.panel_dark);
             // quem pilota, no alto do painel dos comandos
-            const badge: rl.Rectangle = .{ .x = bars.x + 12, .y = bars.y + 10, .width = if (manual) 110 else 160, .height = 28 };
+            const badge: rl.Rectangle = .{ .x = bars.x + 14, .y = bars.y + 12, .width = if (manual) 110 else 160, .height = 28 };
             rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title);
             ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 12, badge.y + 4, 17, .white);
             var y = badge.y + badge.height + 12;
             if (feats.has(.elevator)) {
-                theme.commandBar(ft, "profundor", f.drive.de, de_max, true, bars.x + 12, y, bars.width - 20);
+                theme.commandBarColored(ft, theme.bar_on_dark, "profundor", f.drive.de, de_max, true, bars.x + 12, y, bars.width - 20);
                 y += 30;
             }
             if (feats.has(.aileron)) {
-                theme.commandBar(ft, "aileron", f.drive.da, da_max, true, bars.x + 12, y, bars.width - 20);
+                theme.commandBarColored(ft, theme.bar_on_dark, "aileron", f.drive.da, da_max, true, bars.x + 12, y, bars.width - 20);
                 y += 30;
             }
             if (feats.has(.rudder)) {
-                theme.commandBar(ft, "leme", f.drive.dr, dr_max, true, bars.x + 12, y, bars.width - 20);
+                theme.commandBarColored(ft, theme.bar_on_dark, "leme", f.drive.dr, dr_max, true, bars.x + 12, y, bars.width - 20);
                 y += 30;
             }
-            if (feats.has(.throttle)) theme.commandBar(ft, "motor", f.thr, 1, false, bars.x + 12, y, bars.width - 20);
+            if (feats.has(.throttle)) theme.commandBarColored(ft, theme.bar_on_dark, "motor", f.thr, 1, false, bars.x + 12, y, bars.width - 20);
         }
 
         // canto superior direito: minimapa
