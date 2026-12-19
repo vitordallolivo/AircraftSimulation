@@ -15,9 +15,11 @@
 //!   estol:                    W/S ≤ ½ ρ V_S² C_Lmax
 //!   corrida de pouso S_L:     W/S ≤ ρ C_Lmax g μ_f S_L / 1,15² (toque a 1,15 V_S, sem arrasto na frenagem)
 const std = @import("std");
+const constants = @import("../constants.zig");
+const atmosphere = @import("../physics/atmosphere.zig");
 const numerics = @import("../numerics.zig");
 
-pub const g0 = 9.80665;
+pub const g0 = constants.gravity;
 
 /// a interpolação linear com as pontas presas (a mesma do `np.interp`)
 pub const interp = @import("ground.zig").interp;
@@ -112,10 +114,6 @@ fn dynamicPressure(rho: f64, speed: f64) f64 {
     return 0.5 * rho * speed * speed;
 }
 
-/// a densidade da atmosfera padrão na altitude `height` (m)
-pub fn isaRho(height: f64) f64 {
-    return 1.225 * std.math.pow(f64, 1 - 2.25577e-5 * height, 4.2559);
-}
 
 /// a velocidade em que o requisito acontece (para a tração da hélice e para P/W)
 pub fn conditionSpeed(kind: Kind, wing_loading: f64, requirements: Requirements, polar: ParabolicPolar) f64 {
@@ -125,7 +123,7 @@ pub fn conditionSpeed(kind: Kind, wing_loading: f64, requirements: Requirements,
         .cruzeiro => requirements.V_cruise,
         .vmax => requirements.V_max,
         .curva => requirements.V_turn,
-        .teto => @sqrt(2 * wing_loading / (isaRho(requirements.h_ceiling) * @sqrt(3 * polar.CD0 / polar.k))),
+        .teto => @sqrt(2 * wing_loading / (atmosphere.density(requirements.h_ceiling) * @sqrt(3 * polar.CD0 / polar.k))),
     };
 }
 
@@ -153,7 +151,7 @@ pub fn requiredThrustWeight(kind: Kind, wing_loading: f64, requirements: Require
             return liftoff * liftoff / (2 * g0 * r.S_G) + q * polar.CD_TO / wing_loading + polar.mu * (1 - q * polar.CL_TO / wing_loading);
         },
         .teto => {
-            const rho_h = isaRho(r.h_ceiling);
+            const rho_h = atmosphere.density(r.h_ceiling);
             const speed = @sqrt(2 * wing_loading / (rho_h * @sqrt(3 * polar.CD0 / polar.k))); // V da subida máxima (aprox.)
             const q = dynamicPressure(rho_h, speed);
             const at_height = r.roc_ceiling / speed + q * polar.CD0 / wing_loading + polar.k * wing_loading / q;

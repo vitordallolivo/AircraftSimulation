@@ -13,7 +13,7 @@ const params_mod = aircraft_model.params;
 const simple_perf = core.simple_perf;
 const deg = 180.0 / std.math.pi;
 const rad = std.math.pi / 180.0;
-const g0 = 9.80665;
+const g0 = core.constants.gravity;
 
 /// a análise, com a interface de `simulation.check`
 pub const Performance = struct {

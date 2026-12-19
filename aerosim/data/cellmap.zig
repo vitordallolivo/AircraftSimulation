@@ -26,7 +26,7 @@ const Value = std.json.Value;
 const template_keys = [_][]const u8{ "conventional", "flying_wing", "twin_boom" };
 
 /// g padrão (m/s²), para o ganho "g" dos conjuntos de tração (o polinômio em kgf)
-const standard_gravity = 9.80665;
+const standard_gravity = core.constants.gravity;
 
 pub const Error = error{ BadMap, BadPath, UnknownBase };
 

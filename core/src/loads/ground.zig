@@ -17,10 +17,11 @@
 //! A altura de queda é a de 23.725: h = 0,0132 √(W/S) (m, com W/S em N/m²; 3,6 √(W/S) pol com W/S em lbf/ft²), entre
 //! 0,234 m e 0,475 m; o fator de pouso sai do impacto de `structures/gear.zig` (`landing`) ou do usuário.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const cases = @import("cases.zig");
 
 pub const max_wheels = 8;
-const gravity = 9.80665;
+const gravity = constants.gravity;
 
 /// uma roda: o ponto de contato a partir do CG (m, x para a frente, y para a direita, z para baixo), se é do trem
 /// principal e se tem freio

@@ -18,6 +18,7 @@
 //! potência pode ficar abaixo do V_e, e o mínimo voável é max(V_min, V_e) (Anderson, Aircraft Performance and
 //! Design, cap. 5; a conferir no PDF).
 const std = @import("std");
+const constants = @import("../constants.zig");
 const numerics = @import("../numerics.zig");
 const limits = @import("../limits.zig");
 const types = @import("../types.zig");
@@ -58,7 +59,7 @@ pub const EnvCfg = extern struct {
     V_hi: f64 = 30,
     dV: f64 = 0.05, // grade para achar os cruzamentos (depois bisseção até tol)
     tol: f64 = 1e-5,
-    rho0: f64 = 1.225,
+    rho0: f64 = constants.isa.sea_level_density,
     n_load: f64 = 2,
     alpha_cruise: f64 = 0, // rad
     // dados da planilha (método 0)
@@ -99,9 +100,9 @@ pub const EnvRow = extern struct {
 
 /// densidade com a altitude
 pub fn density(cfg: *const EnvCfg, height: f64) f64 {
-    const lam = 0.0065;
-    const Rg = 287.053;
-    const T0 = 288.15;
+    const lam = constants.isa.lapse_rate;
+    const Rg = constants.isa.gas_constant;
+    const T0 = constants.isa.sea_level_temperature;
     return if (cfg.atmos == .sheet)
         // expressão do Envelope_main original
         cfg.rho0 * fmath.pow(1.0 + lam * height / T0, -limits.g0 / (lam * Rg) - 1.0)

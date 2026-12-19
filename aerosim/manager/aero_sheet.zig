@@ -292,7 +292,7 @@ fn wingBlock(memory: std.mem.Allocator, sheet: *writer.Sheet, left: u32, surface
     try sheet.text(memory, 8, left, "Ambiente", .boxed);
     const planform = planformOf(surface);
     const mac = planform.meanChord();
-    const viscosity = core.sweep.airViscosity(core.sweep.isaTemperature(result.density_altitude)) / result.density;
+    const viscosity = core.sweep.airViscosity(core.atmosphere.temperature(result.density_altitude)) / result.density;
     try parameter(memory, sheet, 9, left, "Velocidade", "V", "[m/s]", result.airspeed, false);
     try parameter(memory, sheet, 10, left, "Densidade", "ρ", "[kg/m³]", result.density, false);
     try parameter(memory, sheet, 11, left, "Viscosidade cinemática", "ν", "[1e-5 m²/s]", viscosity * 1e5, true);

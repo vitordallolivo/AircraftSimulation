@@ -11,7 +11,7 @@ const limits = core.limits;
 pub const auto_phi_deg = 45.0; // raio automático (perna com raio 0): R = V²/(g tan φ)
 
 pub fn autoRadius(V: f64) f64 {
-    return @max(V * V / (9.80665 * @tan(std.math.degreesToRadians(auto_phi_deg))), 3.0);
+    return @max(V * V / (core.constants.gravity * @tan(std.math.degreesToRadians(auto_phi_deg))), 3.0);
 }
 
 pub const Error = error{ TooManySegments, TooManyEvents, BadLeg };

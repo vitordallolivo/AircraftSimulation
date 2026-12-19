@@ -12,6 +12,7 @@
 //! CG é a margem mínima; o dianteiro é onde o comando de arfagem chega ao fim do curso para equilibrar no pouso, no
 //! cruzeiro ou para rodar na decolagem.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const numerics = @import("../numerics.zig");
 const types = @import("../types.zig");
 const vec = @import("../math/vec.zig");
@@ -23,7 +24,7 @@ const state = @import("state.zig");
 
 const V3 = vec.V3;
 /// a gravidade padrão (m/s²), a mesma de `probe.py`
-pub const g0 = 9.80665;
+pub const g0 = constants.gravity;
 /// o passo das derivadas centrais (rad), o `D` de `probe.py`
 pub const step = 0.5 * std.math.pi / 180.0;
 const rad: f64 = std.math.pi / 180.0;

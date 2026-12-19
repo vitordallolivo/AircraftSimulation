@@ -20,7 +20,7 @@ const LoadMethod = wings.LoadMethod;
 const vec = core.vec;
 const rad = std.math.pi / 180.0;
 const deg = 180.0 / std.math.pi;
-const g0 = 9.80665;
+const g0 = core.constants.gravity;
 const max_panels = core.limits.max_surfaces;
 
 /// a análise, com a interface de `simulation.check`

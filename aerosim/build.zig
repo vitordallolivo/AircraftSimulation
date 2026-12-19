@@ -41,7 +41,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     // o catálogo de motores, hélices e baterias (model/catalog.zig, o par de `catalog.py`)
-    const catalog = b.createModule(.{ .root_source_file = b.path("model/catalog.zig"), .target = target, .optimize = optimize });
+    const catalog = b.createModule(.{ .root_source_file = b.path("model/catalog.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "aerosim", .module = core }} });
     const manager = b.createModule(.{
         .root_source_file = b.path("manager/manager.zig"),
         .target = target,

@@ -106,7 +106,7 @@ fn designModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
         .{ .name = "aerosim", .module = core },
         .{ .name = "aircraft_model", .module = aircraft_model },
     } });
-    const catalog = b.createModule(.{ .root_source_file = b.path("../aerosim/model/catalog.zig"), .target = target, .optimize = optimize });
+    const catalog = b.createModule(.{ .root_source_file = b.path("../aerosim/model/catalog.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "aerosim", .module = core }} });
     const manager = b.createModule(.{ .root_source_file = b.path("../aerosim/manager/manager.zig"), .target = target, .optimize = optimize, .imports = &.{
         .{ .name = "aerosim", .module = core },
         .{ .name = "aircraft_model", .module = aircraft_model },

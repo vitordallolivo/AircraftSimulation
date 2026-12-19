@@ -22,7 +22,7 @@ const Aircraft = model.Aircraft;
 const Leg = model.Leg;
 const deg = 180.0 / std.math.pi;
 const rad = std.math.pi / 180.0;
-const g0 = 9.80665;
+const g0 = core.constants.gravity;
 
 /// a análise, com a interface de `simulation.check`
 pub const Mission = struct {

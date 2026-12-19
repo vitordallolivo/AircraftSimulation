@@ -12,7 +12,7 @@ const types = core.types;
 const Figures = simulation.Figures;
 const Row = types.LogRow;
 const deg = 180.0 / std.math.pi;
-const g0 = 9.80665;
+const g0 = core.constants.gravity;
 
 /// as cores por etapa (as mesmas do original)
 pub const stage_colors = [_][]const u8{ "#7f7f7f", "#d62728", "#ff7f0e", "#1f77b4", "#2ca02c", "#9467bd", "#8c564b", "#17becf", "#bcbd22", "#e377c2", "#000000", "#aec7e8", "#ffbb78" };

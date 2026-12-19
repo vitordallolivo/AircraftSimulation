@@ -19,7 +19,7 @@ const sizing = core.sizing;
 const sizing_types = sizing.types;
 const Variable = sizing_types.Variable;
 const Quantity = sizing_types.Quantity;
-const g0 = 9.80665;
+const g0 = core.constants.gravity;
 
 /// a análise, com a interface de `simulation.check`
 pub const Mdo = struct {
@@ -245,7 +245,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .kind = @enumFromInt(@as(i32, @intCast(kind))),
         .objective = @enumFromInt(@as(i32, @intCast(choiceIndex(&objectives, values.text("objective", objectives[0]))))),
         .wing_count = wing_count,
-        .rho = core.constraints.isaRho(conditions.density_altitude),
+        .rho = core.atmosphere.density(conditions.density_altitude),
         .mu = conditions.mu_roll,
         .V_turn = if (conditions.V_turn > 0) conditions.V_turn else cruise_speed,
         .mu_brake = conditions.mu_brake,

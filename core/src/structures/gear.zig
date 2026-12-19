@@ -15,6 +15,7 @@
 //! (Currey, "Aircraft Landing Gear Design: Principles and Practices", modelo de um grau; a conferir no PDF). RK4 com o
 //! passo do usuário. Sai o fator de carga de pico e se o avião quicou.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const fmath = @import("../math/fmath.zig");
 const linalg = @import("../math/linalg.zig");
 const section = @import("section.zig");
@@ -273,7 +274,7 @@ fn gearForce(drop: Drop, compression: f64, rate: f64) f64 {
 
 /// integra o pouso por RK4 a partir do toque (compressão zero, descendo a `sink_speed`)
 pub fn landing(drop: Drop) DropResult {
-    const gravity = 9.80665;
+    const gravity = constants.gravity;
     const weight = drop.mass * gravity;
     var compression: f64 = 0;
     var rate = drop.sink_speed;
@@ -283,7 +284,7 @@ pub fn landing(drop: Drop) DropResult {
     const Derivative = struct { position: f64, velocity: f64 };
     const derivative = struct {
         fn at(settings: Drop, x: f64, v: f64) Derivative {
-            const net = settings.mass * 9.80665 * (1 - settings.lift_ratio) - gearForce(settings, x, v);
+            const net = settings.mass * constants.gravity * (1 - settings.lift_ratio) - gearForce(settings, x, v);
             return .{ .position = v, .velocity = net / settings.mass };
         }
     }.at;
@@ -358,7 +359,7 @@ test "trem: sem amortecimento o pico é 1 + √(1 + k v²/(m g²)) e o avião qu
     // energia: m g x + ½ m v² = ½ k x² no curso máximo
     const drop: Drop = .{ .mass = 10, .tire_stiffness = 2e4, .leg_stiffness = 2e4, .sink_speed = 1.5, .step = 1e-4, .duration = 0.4 };
     const found = landing(drop);
-    const gravity = 9.80665;
+    const gravity = constants.gravity;
     const spring = 1e4;
     const expected = 1 + @sqrt(1 + spring * 1.5 * 1.5 / (10 * gravity * gravity));
     try testing.expectApproxEqRel(expected, found.peak_load_factor, 1e-3);

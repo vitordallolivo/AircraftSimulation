@@ -342,7 +342,7 @@ pub fn suggest(kind: Kind, headers: []const []const u8) [8]?usize {
 const ThrustPoly = core.types.ThrustPoly;
 
 /// gravidade padrão, para passar de kgf a N
-const standard_gravity = 9.80665;
+const standard_gravity = core.constants.gravity;
 
 /// o termo de um título "p01" (i = 0, j = 1), ou null
 pub fn polyTerm(header: []const u8) ?[2]u32 {

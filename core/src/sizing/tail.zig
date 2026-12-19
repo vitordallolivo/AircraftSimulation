@@ -11,11 +11,12 @@
 //! As posições são distâncias para trás do bordo de ataque da raiz da asa de referência (m); `h` é a fração da CMA
 //! atrás do bordo de ataque dela.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const numerics = @import("../numerics.zig");
 const wing_line = @import("wing_line.zig");
 
 const pi = std.math.pi;
-const gravity = 9.80665;
+const gravity = constants.gravity;
 
 /// o arranjo da cauda
 pub const Layout = enum {

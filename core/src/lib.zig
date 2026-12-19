@@ -2,6 +2,10 @@
 //! que a ABI C de `root.zig` usa, sem passar pela ABI.
 pub const types = @import("types.zig");
 pub const limits = @import("limits.zig");
+/// as constantes físicas com fonte (gravidade, atmosfera padrão)
+pub const constants = @import("constants.zig");
+/// a atmosfera padrão (densidade, altitude-densidade, temperatura) e o vento
+pub const atmosphere = @import("physics/atmosphere.zig");
 pub const methods = @import("methods.zig");
 /// o refino numérico dos solvers (iterações, tolerâncias, passos): `numerics.active`
 pub const numerics = @import("numerics.zig");

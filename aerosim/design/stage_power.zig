@@ -21,7 +21,7 @@ const model = aircraft_model.aircraft;
 const ground = core.sizing.ground;
 const motorprop = core.sizing.motorprop;
 
-const gravity = 9.80665;
+const gravity = core.constants.gravity;
 const layouts = [_][]const u8{ "tratora no nariz", "dois motores na asa", "propulsora atrás da asa", "livre: nariz + asa + atrás" };
 const gears = [_][]const u8{ "triciclo", "convencional" };
 

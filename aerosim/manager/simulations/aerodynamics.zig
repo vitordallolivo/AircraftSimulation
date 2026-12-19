@@ -17,7 +17,7 @@ const trefftz = core.trefftz;
 const params_mod = aircraft_model.params;
 const model = aircraft_model.aircraft;
 const rad = std.math.pi / 180.0;
-const g0 = 9.80665;
+const g0 = core.constants.gravity;
 
 /// os métodos de polar do núcleo (`ZigPanelSolver` e `CoreLLTSolver` do Python)
 pub const Solver = enum {

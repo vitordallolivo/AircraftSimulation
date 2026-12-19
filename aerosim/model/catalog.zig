@@ -3,6 +3,7 @@
 //! As hélices genéricas são estimativas, não dados de fabricante: a curva da APC 15x8E escalada pelo passo
 //! relativo (J de tração nula ≈ 0,85 P/D), feita em tempo de compilação como `generic_propeller` do Python.
 const std = @import("std");
+const core = @import("aerosim");
 
 /// um motor elétrico (modelo de primeira ordem: Kv, resistência, atritos)
 pub const Motor = struct {
@@ -137,14 +138,14 @@ fn genericPropeller(comptime name: []const u8, comptime diameter_in: f64, compti
 fn testedTables(comptime diameter_in: f64, comptime pitch_in: f64, comptime motor: Motor, comptime thrust_kgf: f64, comptime current: f64, comptime rpm: f64) [3][generic_points]f64 {
     @setEvalBranchQuota(100_000);
     var tables = genericTables(diameter_in, pitch_in);
-    const air_density = 1.225;
+    const air_density = core.constants.isa.sea_level_density;
     const diameter = diameter_in * 0.0254;
     const revolutions = rpm / 60.0;
     const omega = 2.0 * std.math.pi * revolutions;
     const kv_rad = motor.Kv * 2.0 * std.math.pi / 60.0;
     const torque = current / kv_rad - motor.tauc - motor.B * omega;
     const dynamic = air_density * revolutions * revolutions;
-    const thrust_coefficient = thrust_kgf * 9.80665 / (dynamic * std.math.pow(f64, diameter, 4));
+    const thrust_coefficient = thrust_kgf * core.constants.gravity / (dynamic * std.math.pow(f64, diameter, 4));
     const power_coefficient = 2.0 * std.math.pi * torque / (dynamic * std.math.pow(f64, diameter, 5));
     const thrust_scale = thrust_coefficient / tables[1][0];
     const power_scale = power_coefficient / tables[2][0];

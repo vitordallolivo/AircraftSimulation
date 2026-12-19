@@ -8,7 +8,7 @@ const simulation = @import("simulation");
 
 const params_mod = aircraft_model.params;
 const rad = std.math.pi / 180.0;
-pub const gravity = 9.80665;
+pub const gravity = core.constants.gravity;
 
 /// a varredura de α da curva C_L do avião (campos "cl_*" de cada aba)
 pub const Sweep = struct {

@@ -14,9 +14,10 @@
 //! As contas seguem a mesma ordem das do Python e a interpolação é a do `numpy.interp`, então a corrida sai bit a
 //! bit igual à de antes.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const numerics = @import("../numerics.zig");
 
-pub const g0 = 9.80665; // o mesmo G0 de aerosim/design/spec.py
+pub const g0 = constants.gravity;
 pub const max_grid = 256;
 pub const dt = 0.02;
 pub const max_steps = 20000;

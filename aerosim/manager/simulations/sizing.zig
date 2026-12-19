@@ -224,7 +224,7 @@ fn available(state: *const RunState, speed: f64, weight: f64) f64 {
 /// o que o avião tem na velocidade do requisito (o teto leva a tração à altitude)
 fn availableFor(state: *const RunState, kind: Kind, speed: f64, weight: f64) f64 {
     const requirements = state.requirements;
-    const factor = if (kind == .teto) std.math.pow(f64, constraints.isaRho(requirements.h_ceiling) / 1.225, requirements.thrust_rho_exp) else 1.0;
+    const factor = if (kind == .teto) std.math.pow(f64, core.atmosphere.density(requirements.h_ceiling) / core.constants.isa.sea_level_density, requirements.thrust_rho_exp) else 1.0;
     return available(state, speed, weight) * factor;
 }
 

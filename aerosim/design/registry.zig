@@ -2,6 +2,7 @@
 //! restringem, as entradas que o otimizador pode variar, as restrições e variáveis de partida e os campos das
 //! condições e das regras de projeto. As etapas e o Mini-MDO leem o projeto (`store.Project`) por aqui.
 const std = @import("std");
+const core = @import("aerosim");
 const store = @import("store.zig");
 
 const ObjectMap = std.json.ObjectMap;
@@ -311,15 +312,9 @@ pub fn fieldNumber(section: *const ObjectMap, comptime fields: []const Field, ke
     return store.number(section, key, 0);
 }
 
-/// densidade da atmosfera padrão na altitude `height` (m), troposfera (`isa_density` de `atmosphere.py`)
-pub fn isaDensity(height: f64) f64 {
-    const clamped = std.math.clamp(height, -2000.0, 11000.0);
-    return 1.225 * std.math.pow(f64, 1.0 - 2.25577e-5 * clamped, 4.25588);
-}
-
 /// ρ do projeto (pela altitude-densidade das condições)
 pub fn rho(project: *store.Project) f64 {
-    return isaDensity(fieldNumber(project.section("requirements"), &requirement_fields, "density_altitude"));
+    return core.atmosphere.density(fieldNumber(project.section("requirements"), &requirement_fields, "density_altitude"));
 }
 
 /// "partida m = 12 kg · V = 13 m/s · AD 655 m (ρ = 1.150) · restrições: ..." (`Requirements.summary`)
@@ -345,5 +340,5 @@ test "registro: número no jeito do Python e as restrições de partida" {
     try std.testing.expectEqualStrings("0,123", format(&buffer, 0.12345));
     try std.testing.expectEqualStrings("1500", format(&buffer, 1500));
     try std.testing.expect(default_constraints[0].holds(10.5));
-    try std.testing.expectApproxEqAbs(@as(f64, 1.156), isaDensity(600), 2e-3);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.156), core.atmosphere.density(600), 2e-3);
 }

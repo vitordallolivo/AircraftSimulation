@@ -12,8 +12,9 @@
 //! A flecha sai por dupla integração trapezoidal de M/EI, e o giro por ∫T/GJ, as duas com a raiz engastada (Megson,
 //! "Aircraft Structures for Engineering Students", flexão e torção de vigas; a conferir no PDF).
 const std = @import("std");
+const constants = @import("../constants.zig");
 
-const gravity = 9.80665;
+const gravity = constants.gravity;
 
 pub const Error = error{ SizeMismatch, NotOrdered };
 

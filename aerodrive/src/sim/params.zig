@@ -24,7 +24,7 @@ const limits = core.limits;
 const V3 = v3.V3;
 const Aircraft = model.Aircraft;
 const D2R = std.math.pi / 180.0;
-const G0 = 9.80665;
+const G0 = core.constants.gravity;
 
 pub const Error = model.Error || airfoil.Error || mission.Error || error{ TooManyPanels, TooManyProps, CoreConfig, Calibration };
 

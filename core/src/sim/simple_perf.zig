@@ -14,6 +14,7 @@
 //! Resumo: V_e, V*, V_min/V_max (P_d = P_r), RC máx., γ máx., E máx. e menor ângulo de planeio,
 //! menor razão de descida, raio mínimo (fórmula fechada da planilha), autonomia e alcance máximos.
 const std = @import("std");
+const constants = @import("../constants.zig");
 const fmath = @import("../math/fmath.zig");
 const limits = @import("../limits.zig");
 
@@ -26,11 +27,11 @@ pub const SimpleCfg = extern struct {
     CD0: f64 = 0.03,
     K: f64 = 0.06,
     CLmax: f64 = 1.4,
-    rho0: f64 = 1.225,
+    rho0: f64 = constants.isa.sea_level_density,
     h: f64 = 0, // altitude (m)
-    T0: f64 = 288.15, // temperatura no nível de referência (K)
-    lapse: f64 = -0.0065, // λ (K/m)
-    Rgas: f64 = 287.053,
+    T0: f64 = constants.isa.sea_level_temperature, // temperatura no nível de referência (K)
+    lapse: f64 = -constants.isa.lapse_rate, // λ (K/m)
+    Rgas: f64 = constants.isa.gas_constant,
     phi_T: f64 = 0, // inclinação do motor (rad): parte da tração sustenta
     rho_exp: f64 = 1, // T ∝ (ρ/ρ0)^m
     V_lo: f64 = 1,
