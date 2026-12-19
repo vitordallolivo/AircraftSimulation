@@ -571,18 +571,16 @@ pub const Loading = struct {
 
     /// muda os parâmetros já preenchidos (`fill`), antes do configure
     pub fn apply(loading: Loading, params: *types.Params) void {
-        var scratch: types.Params = params.*;
-        var scratch_run: core.runner.Instance = .{ .p = scratch };
-        _ = &scratch_run;
-        const now = core.trim.Ctx.init(params, &scratch_run.r.f);
+        // a massa e o CG com o estado de partida (os mesmos sinais de uma instância nova), sem montar uma instância
+        const start_flags: core.state.Flags = .{};
+        const now = core.trim.Ctx.init(params, &start_flags);
         if (loading.mass) |wanted| if (wanted > now.m) {
             params.m_dry += wanted - now.m;
         };
         if (loading.center_x) |target| {
-            const after = core.trim.Ctx.init(params, &scratch_run.r.f);
+            const after = core.trim.Ctx.init(params, &start_flags);
             params.r_dry[0] += (target - after.rcg[0]) * after.m / params.m_dry;
         }
-        scratch = params.*;
     }
 };
 
