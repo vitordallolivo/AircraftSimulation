@@ -14,6 +14,7 @@ const features = @import("aircraft").features;
 const render = @import("../gfx/render.zig");
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
+const gui = @import("ui");
 const settings_mod = @import("settings.zig");
 const store_mod = @import("store.zig");
 const storage = @import("storage.zig");
@@ -101,6 +102,8 @@ pub const App = struct {
     gpa: std.mem.Allocator,
     fonts: theme.Fonts,
     ui: widgets.Ui,
+    // as peças de tela da capacidade gui (o gráfico dos voos gravados); as fontes do jogo são as dela
+    chart: gui.widgets.Ui,
     settings: settings_mod.Settings, // gerais (último avião, controle e câmera gerais, som, fps)
     paths: paths_mod.Paths,
     files: storage.Storage, // disco no nativo, IndexedDB no navegador
@@ -142,8 +145,9 @@ pub const App = struct {
         app.* = .{
             .io = io,
             .gpa = gpa,
-            .fonts = theme.Fonts.load(),
+            .fonts = undefined,
             .ui = undefined,
+            .chart = try gui.widgets.Ui.init(.aerodrive),
             .settings = settings_mod.Settings.load(files, gpa, paths.config),
             .paths = paths,
             .files = files,
@@ -151,6 +155,7 @@ pub const App = struct {
             .lib = library.scan(files, gpa, &paths.examples, paths.mine) catch .{ .arena = .init(gpa) },
             .audio = Player.init(),
         };
+        app.fonts = .{ .shared = app.chart.fonts };
         app.ui = .{ .fonts = &app.fonts };
         app.keep_awake = KeepAwake.start(io);
         if (app.settings.fullscreen) {
@@ -182,7 +187,7 @@ pub const App = struct {
         app.audio.deinit();
         app.keep_awake.stop(app.io);
         app.lib.deinit();
-        app.fonts.deinit();
+        app.chart.deinit(); // as fontes do jogo são as do `chart`
         app.gpa.destroy(app);
     }
 

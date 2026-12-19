@@ -634,7 +634,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/app/**
 
 - `aerodrive/src/app/app.zig` — O jogo inteiro: o que as telas dividem (fontes, widgets, configurações, o avião carregado, som,
-  tipos `Id:54`, `Next:56`, `Plane:65`, `Screens:84`, `App:99`
+  tipos `Id:55`, `Next:57`, `Plane:66`, `Screens:85`, `App:100`
 - `aerodrive/src/app/library.zig` — Biblioteca de aviões: os `.aero` (e os `.json` antigos) das pastas de exemplos e de "meus aviões" (os salvos pela
   tipos `Group:19`, `Entry:31`, `Library:39`
   fn `scan:54`, `fingerprint:92`, `safeFileName:130`, `entryName:151`
@@ -723,7 +723,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/screens/pause_menu.zig` — Pausa (Start / Esc no voo): o voo congelado por trás e o menu — continuar, ajustar controle e
   tipos `PauseMenu:14`
 - `aerodrive/src/screens/recording_view.zig` — Dados de um voo gravado: a lista de gráficos disponíveis à esquerda (as grandezas da aba Missão)
-  tipos `RecordingView:16`
+  tipos `RecordingView:17`
 - `aerodrive/src/screens/recordings_menu.zig` — Voos gravados: as gravações (mais novas primeiro); escolhida uma: assistir o vídeo aqui dentro
   tipos `RecordingsMenu:16`
 - `aerodrive/src/screens/sound_menu.zig` — Som: volume geral e o teste — o acelerador de teste (ou o gatilho / W e S) muda a altura e o
@@ -763,8 +763,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/ui/minimap_view.zig` — Desenha o minimapa (plano XY, norte para cima): pista, percurso planejado, rastro, carga solta,
   tipos `Input:11`
   fn `draw:21`
-- `aerodrive/src/ui/plot.zig` — Gráfico de linhas (raylib) para os voos gravados: eixos com marcas redondas, grade fraca,
-  fn `draw:18`
+- `aerodrive/src/ui/plot.zig` — O gráfico dos voos gravados: cada página (`record/pages.zig`) vira curvas do gráfico da capacidade gui
+  tipos `Curves:13`
+  fn `draw:63`
 - `aerodrive/src/ui/preview.zig` — Janela 3D dentro de um menu (a aeronave girando, o zoom numa superfície, a vista da câmera de
   tipos `Preview:13`
 - `aerodrive/src/ui/showcase.zig` — A aeronave em exposição num retângulo do menu: gira devagar sozinha, arrastar gira, a roda
