@@ -40,12 +40,12 @@ const Next = app_mod.Next;
 const max_trail = 6000;
 /// por quanto tempo (s do voo) o aviso de simulação atrasada fica na tela depois do último atraso descartado
 const late_notice_seconds = 2.0;
-/// o painel de baixo do HUD (pixels da tela): altura, a coluna do estado e a dos comandos; o horizonte é um quadrado
-/// da altura do painel
-const hud_panel_height: f32 = 166;
-const hud_info_width: f32 = 244;
-const hud_bars_width: f32 = 246;
-const hud_panel_width: f32 = 10 + (hud_panel_height - 20) + 14 + hud_info_width + hud_bars_width + 10;
+/// o HUD de baixo (pixels da tela): o horizonte, o painel dos comandos ao lado e a faixa das dicas embaixo
+const hud_dial_size: f32 = 150;
+const hud_bars_width: f32 = 300;
+const hud_bars_height: f32 = 176;
+const hud_hints_height: f32 = 34;
+const hud_gap: f32 = 12;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -309,38 +309,30 @@ pub const Flight = struct {
         const da_max = if (manual) pr.da_max else ap.da_max;
         const dr_max = if (manual) pr.dr_max else ap.dr_max;
         if (!touched) {
-            const panel: rl.Rectangle = .{ .x = 12, .y = H - 12 - hud_panel_height, .width = hud_panel_width, .height = hud_panel_height };
-            rl.drawRectangleRounded(panel, 0.08, 6, theme.panel_glass);
-            const dial = panel.height - 20;
-            attitude.draw(.{ .x = panel.x + 10, .y = panel.y + 10, .width = dial, .height = dial }, f.phi, f.theta);
-            // quem pilota e o estado
-            const info_x = panel.x + 10 + dial + 14;
-            const badge: rl.Rectangle = .{ .x = info_x, .y = panel.y + 12, .width = if (manual) 96 else 150, .height = 26 };
+            // como a barra de itens de um jogo: o horizonte no meio, embaixo; os comandos à esquerda dele, quem
+            // pilota no alto deles e as dicas dos botões logo abaixo, centradas
+            const dial: rl.Rectangle = .{ .x = W / 2 - hud_dial_size / 2, .y = H - hud_hints_height - hud_dial_size - hud_gap, .width = hud_dial_size, .height = hud_dial_size };
+            attitude.draw(dial, f.phi, f.theta);
+            const bars: rl.Rectangle = .{ .x = dial.x - hud_gap - hud_bars_width, .y = dial.y + dial.height - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
+            rl.drawRectangleRounded(bars, 0.1, 6, theme.panel_glass);
+            // quem pilota, no alto do painel dos comandos
+            const badge: rl.Rectangle = .{ .x = bars.x + 12, .y = bars.y + 10, .width = if (manual) 110 else 160, .height = 28 };
             rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title);
-            ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 10, badge.y + 4, 16, .white);
-            _ = glyphs.hints(ft, badge.x + badge.width + 8, badge.y + 2, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.mode), .key = "M", .label = "trocar" }}, theme.muted);
-            ft.draw(std.fmt.bufPrintZ(&buf, "{s} · t = {d:.1} s", .{ stage, f.t }) catch "", info_x, panel.y + 48, 16, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s", .{f.Va}) catch "", info_x, panel.y + 72, 16, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "h = {d:.1} m", .{-f.pos_ned[2]}) catch "", info_x + 124, panel.y + 72, 16, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "α = {d:.1}°", .{std.math.radiansToDegrees(f.alpha)}) catch "", info_x, panel.y + 96, 16, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "n = {d:.2}", .{f.nz}) catch "", info_x + 124, panel.y + 96, 16, theme.text);
-            ft.draw(ph[0], info_x, panel.y + 124, 16, ph[1]);
-            // os comandos
-            const bars_x = info_x + hud_info_width;
-            var y = panel.y + 18;
+            ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 12, badge.y + 4, 17, .white);
+            var y = badge.y + badge.height + 12;
             if (feats.has(.elevator)) {
-                theme.commandBar(ft, "profundor", f.drive.de, de_max, true, bars_x, y, hud_bars_width);
-                y += 32;
+                theme.commandBar(ft, "profundor", f.drive.de, de_max, true, bars.x + 12, y, bars.width - 20);
+                y += 30;
             }
             if (feats.has(.aileron)) {
-                theme.commandBar(ft, "aileron", f.drive.da, da_max, true, bars_x, y, hud_bars_width);
-                y += 32;
+                theme.commandBar(ft, "aileron", f.drive.da, da_max, true, bars.x + 12, y, bars.width - 20);
+                y += 30;
             }
             if (feats.has(.rudder)) {
-                theme.commandBar(ft, "leme", f.drive.dr, dr_max, true, bars_x, y, hud_bars_width);
-                y += 32;
+                theme.commandBar(ft, "leme", f.drive.dr, dr_max, true, bars.x + 12, y, bars.width - 20);
+                y += 30;
             }
-            if (feats.has(.throttle)) theme.commandBar(ft, "motor", f.thr, 1, false, bars_x, y, hud_bars_width);
+            if (feats.has(.throttle)) theme.commandBar(ft, "motor", f.thr, 1, false, bars.x + 12, y, bars.width - 20);
         }
 
         // canto superior direito: minimapa
@@ -369,9 +361,7 @@ pub const Flight = struct {
         const b = app.profile().buttons;
         var items: [ch.Action.all.len]glyphs.Hint = undefined;
         for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = a.key(), .label = short(a) };
-        // à direita do painel; numa janela estreita, sobem para cima dele
-        const hints_width = glyphs.hintsWidth(ft, &items);
-        const beside = W - hints_width - 4 >= 12 + hud_panel_width + 12;
-        if (!touched) _ = glyphs.hints(ft, if (beside) W - hints_width - 4 else 12, if (beside) H - 34 else H - 12 - hud_panel_height - 30, &items, theme.text);
+        // centradas, logo abaixo do horizonte
+        if (!touched) _ = glyphs.hints(ft, W / 2 - glyphs.hintsWidth(ft, &items) / 2, H - hud_hints_height + 4, &items, theme.text);
     }
 };
