@@ -140,6 +140,7 @@ fn nativeMain(init: std.process.Init) !void {
         }
         return;
     }
+    app.physics.threaded = false; // a foto precisa do mesmo voo sempre: a física no laço da tela
     if (args.table) app.session().scenario = .table;
     app.settings.dev_overlay = args.dev;
     app.screens.control.channel = args.channel;

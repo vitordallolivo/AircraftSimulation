@@ -637,7 +637,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/app/**
 
 - `aerodrive/src/app/app.zig` — O jogo inteiro: o que as telas dividem (fontes, widgets, configurações, o avião carregado, som,
-  tipos `Id:55`, `Next:57`, `Plane:66`, `Screens:85`, `App:100`
+  tipos `Id:56`, `Next:58`, `Plane:67`, `Screens:86`, `App:101`
 - `aerodrive/src/app/library.zig` — Biblioteca de aviões: os `.aero` (e os `.json` antigos) das pastas de exemplos e de "meus aviões" (os salvos pela
   tipos `Group:19`, `Entry:31`, `Library:39`
   fn `scan:54`, `fingerprint:92`, `safeFileName:130`, `entryName:151`
@@ -738,6 +738,10 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `aerodrive/src/sim/drive_manager.zig` — drive_manager: dono da simulação durante o voo. A cada quadro avança o núcleo até o tempo do
   tipos `Commands:32`, `Pilot:36`, `Phase:42`, `Frame:45`, `DriveManager:67`
+  fn `blend:278`
+- `aerodrive/src/sim/realtime.zig` — A física do voo numa thread própria (no PC). A thread acorda a cada tique (`Numerics.drive_tick_rate`, 120 por
+  tipos `Snapshot:67`, `Input:75`, `Realtime:81`
+  fn `TripleBuffer:27`
 - `aerodrive/src/sim/session.zig` — Sessão de voo: o que o jogador escolhe nos menus antes de voar (cenário, modo, vento, sloshing,
   tipos `Scenario:7`, `Landing:19`, `Mode:31`, `Session:43`
   fn `gearExtent:98`

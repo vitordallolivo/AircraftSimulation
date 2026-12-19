@@ -50,6 +50,8 @@ pub const Flight = struct {
     trail_t: f64 = 0,
     wind_t: f64 = 0,
     wind_lines: [600]field.Line = undefined,
+    shown: dm_mod.Frame = .{}, // o estado desenhado no último quadro (a pausa desenha este, parado)
+    behind_at: ?f64 = null, // o tempo da física do último atraso descartado (o aviso)
 
     /// novo voo (o drive_manager já foi montado)
     pub fn begin(fl: *Flight, app: *App) void {
@@ -69,7 +71,8 @@ pub const Flight = struct {
         fl.applyCamera(app);
         fl.n_trail = 0;
         fl.trail_t = 0;
-        _ = dm.step(0);
+        fl.shown = dm.step(0).*;
+        fl.behind_at = null;
     }
 
     /// distância/altura/fov da perseguição vindos das configurações
@@ -87,13 +90,15 @@ pub const Flight = struct {
 
     pub fn restart(fl: *Flight, app: *App) void {
         const dm = &(app.dm orelse return);
+        app.physics.stop(); // o DriveManager volta a ser só da tela
         app.stopRecording();
         dm.mode = app.session().start_mode;
         dm.restart() catch {};
         app.channel_state = .{};
         fl.n_trail = 0;
         fl.trail_t = 0;
-        _ = dm.step(0);
+        fl.shown = dm.step(0).*;
+        fl.behind_at = null;
     }
 
     fn camIndex(fl: *const Flight) usize {
@@ -105,10 +110,15 @@ pub const Flight = struct {
     }
 
     fn record(fl: *Flight, f: *const dm_mod.Frame) void {
-        if (f.t - fl.trail_t >= 0.1 and fl.n_trail < max_trail) {
-            fl.trail[fl.n_trail] = f.pos_ned;
+        fl.recordPoint(f.t, f.pos_ned);
+    }
+
+    /// um ponto do rastro a cada 0,1 s de voo
+    fn recordPoint(fl: *Flight, t: f64, pos_ned: v3.V3) void {
+        if (t - fl.trail_t >= 0.1 and fl.n_trail < max_trail) {
+            fl.trail[fl.n_trail] = pos_ned;
             fl.n_trail += 1;
-            fl.trail_t = f.t;
+            fl.trail_t = t;
         }
     }
 
@@ -139,6 +149,12 @@ pub const Flight = struct {
             return .{ .de = cmd.de, .da = cmd.da, .dr = cmd.dr, .thr = cmd.thr };
         }
 
+        /// uma linha de um tique da thread da física: o rastro e a gravação
+        fn threadRow(cockpit: *Cockpit, line: *const types.LogRow) void {
+            cockpit.flight.recordPoint(line.t, .{ line.n, line.e, -line.h });
+            if (cockpit.app.rec) |*recording| recording.addRow(line);
+        }
+
         /// depois de cada tique: o rastro e a linha da gravação (a gravação fica com todos os tiques)
         fn ticked(context: *anyopaque, frame_after: *const dm_mod.Frame, row: ?*const types.LogRow) void {
             const cockpit: *Cockpit = @ptrCast(@alignCast(context));
@@ -159,8 +175,14 @@ pub const Flight = struct {
             fl.restart(app);
             return .stay;
         }
-        if (act.toggle_mode) dm.toggleMode();
-        if (act.drop) dm.dropPayload();
+        // no PC a física roda na thread dela (`sim/realtime.zig`): os pedidos vão por mensagem
+        const threaded = app.physics.ensure(app.io, dm, &app.channel_state);
+        if (act.toggle_mode) {
+            if (threaded) app.physics.requestToggleMode() else dm.toggleMode();
+        }
+        if (act.drop) {
+            if (threaded) app.physics.requestDrop() else dm.dropPayload();
+        }
         if (act.camera) {
             fl.cam_kind = kinds[(fl.camIndex() + 1) % kinds.len];
         }
@@ -170,7 +192,17 @@ pub const Flight = struct {
 
         // a física em tiques fixos, com os comandos lidos em cada tique; `f` é o estado entre os dois últimos
         var cockpit: Cockpit = .{ .flight = fl, .app = app };
-        const f = dm.advance(dt, cockpit.pilot());
+        if (threaded) {
+            app.physics.post(.{ .raw = app.reader.raw(dt), .profile = app.effectiveProfile() });
+            app.physics.drainRows(&cockpit, Cockpit.threadRow);
+            const snapshot = app.physics.latest();
+            fl.shown = dm_mod.blend(&snapshot.previous, &snapshot.current, app.physics.fraction(snapshot), dm.tick_seconds);
+            fl.behind_at = snapshot.behind_at;
+        } else {
+            fl.shown = dm.advance(dt, cockpit.pilot()).*;
+            fl.behind_at = dm.behind_at;
+        }
+        const f = &fl.shown;
         app.audio.update(if (f.phase == .landed or f.phase == .crashed) 0 else f.thr, app.settings.volume, dt);
         app.audio.updateWind(f.Va, app.settings.volume);
 
@@ -195,8 +227,8 @@ pub const Flight = struct {
 
     /// o último quadro, sem avançar (atrás da pausa)
     pub fn drawFrozen(fl: *Flight, app: *App) void {
-        const dm = &(app.dm orelse return);
-        fl.draw(app, &dm.shown);
+        if (app.dm == null) return;
+        fl.draw(app, &fl.shown);
     }
 
     fn draw(fl: *Flight, app: *App, f: *const dm_mod.Frame) void {
@@ -240,7 +272,7 @@ pub const Flight = struct {
         const legs = app.flight_ac.mission.legs;
         const stage: []const u8 = if (f.phase == .ground_run) "na pista" else if (manual) "voo livre" else if (f.seg < legs.len) legs[f.seg].name else "rolagem";
         // a física descartou atraso há pouco (a máquina não deu conta dos tiques): avisa no lugar da fase
-        const late = if (dm.behind_at) |at| f.t - at < late_notice_seconds else false;
+        const late = if (fl.behind_at) |at| f.t - at < late_notice_seconds else false;
         const phase_text: struct { [:0]const u8, rl.Color } = switch (f.phase) {
             .ground_run => .{ "na pista", theme.muted },
             .flying => .{ "voando", theme.ok },

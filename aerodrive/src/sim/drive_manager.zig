@@ -275,7 +275,7 @@ fn lerp(start: v3.V3, end: v3.V3, fraction: f64) v3.V3 {
 
 /// o estado a uma fração `fraction` (0 a 1) do tique entre `before` e `after`: posição e carga em linha reta, atitude
 /// pelo slerp (sem o salto de ±180° da média dos ângulos), hélices girando pelo rpm do tique; o resto é o de `after`
-fn blend(before: *const Frame, after: *const Frame, fraction_in: f64, tick_seconds: f64) Frame {
+pub fn blend(before: *const Frame, after: *const Frame, fraction_in: f64, tick_seconds: f64) Frame {
     const fraction = std.math.clamp(fraction_in, 0, 1);
     var shown = after.*;
     shown.t = before.t + (after.t - before.t) * fraction;

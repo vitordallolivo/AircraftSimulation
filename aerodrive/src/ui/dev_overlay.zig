@@ -25,8 +25,8 @@ pub fn draw(app: *app_mod.App) void {
     add(&lines, &bufs, &n, "tela {d}×{d} · alvo {d} fps", .{ display.width(), display.height(), app.settings.fps });
     if (rl.isGamepadAvailable(0)) add(&lines, &bufs, &n, "controle: {s}", .{rl.getGamepadName(0)}) else add(&lines, &bufs, &n, "controle: nenhum (teclado)", .{});
     add(&lines, &bufs, &n, "som: {s}", .{if (app.audio.available()) "ok" else "sem saída"});
-    if (app.dm) |dm| {
-        const fr = dm.frame;
+    if (app.dm != null) {
+        const fr = app.screens.flight.shown; // o que a tela desenhou (a física pode estar na thread dela)
         add(&lines, &bufs, &n, "sim t = {d:.2} s · n {d:.1} e {d:.1} h {d:.1} m", .{ fr.t, fr.pos_ned[0], fr.pos_ned[1], -fr.pos_ned[2] });
         add(&lines, &bufs, &n, "rpm {d:.0} · I {d:.1} A · E {d:.2} Wh", .{ fr.rpm, fr.current, fr.energy_wh });
     }

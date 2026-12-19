@@ -26,6 +26,7 @@ const stats = @import("../sys/stats.zig");
 const gamepad = @import("../input/gamepad.zig");
 const ch = @import("../input/channels.zig");
 const dm_mod = @import("../sim/drive_manager.zig");
+const realtime = @import("../sim/realtime.zig");
 const recorder = @import("../record/recorder.zig");
 
 const main_menu = @import("../screens/main_menu.zig");
@@ -121,6 +122,7 @@ pub const App = struct {
     channel_state: ch.State = .{},
     // voo em andamento
     dm: ?dm_mod.DriveManager = null,
+    physics: realtime.Realtime = .{}, // a thread da física enquanto a tela de voo está aberta (no PC)
     flight_ac: model.Aircraft = .{},
     rec: ?recorder.Recorder = null,
     browser_video: bool = false, // o MediaRecorder da página está gravando o vídeo desta gravação
@@ -377,6 +379,7 @@ pub const App = struct {
     }
 
     pub fn endFlight(app: *App) void {
+        app.physics.stop();
         app.stopRecording();
         if (app.dm) |*d| d.deinit();
         app.dm = null;
@@ -525,6 +528,7 @@ pub const App = struct {
         app.ui.begin(dt);
         rl.beginDrawing();
         display.restoreScale();
+        if (app.top() != .flight) app.physics.stop(); // pausa ou outra tela: a física para junto
         const next = app.frameOf(app.top(), dt);
         if (app.top() == .flight) app.captureFrame(dt);
         if (app.settings.dev_overlay) dev_overlay.draw(app);
