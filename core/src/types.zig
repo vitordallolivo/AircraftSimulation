@@ -519,6 +519,7 @@ pub const Params = extern struct {
     refinement: Refinement = .{},
     // derivados
     steer_sign: f64 = 1, // −1 se a roda direcionável está atrás das principais (convencional)
+    steer_max: f64 = 20.0 * std.math.rad_per_deg, // o maior ângulo da roda direcionável (rad; `Gear.steer_max`)
     alpha_guard_lim: f64 = 0, // α da proteção de α na decolagem (rad; `runner.guardAlpha`); 0: ap.alpha_max
 
     // refino dos solvers (iterações, tolerâncias, passos) deste avião: cada instância leva o seu, então duas

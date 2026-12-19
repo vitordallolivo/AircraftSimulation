@@ -83,6 +83,12 @@ pub const Numerics = extern struct {
     /// passo da varredura de α (graus), de 0 a 30°
     guard_alpha_step: f64 = 0.25,
 
+    // limite de estol dos comandos (aircraft/features.zig): o manche a 100 % quando o arquivo não dá o curso
+    /// α de estol da seção do comando (graus): a deflexão limite é ele sobre a efetividade τ
+    stall_section_angle: f64 = 12,
+    /// a maior deflexão que esse limite chega a dar (graus)
+    stall_deflection_cap: f64 = 30,
+
     // linha sustentadora (loads/llt.zig)
     /// iterações do Newton da linha sustentadora não linear
     llt_newton_iterations: i32 = 50,
@@ -224,6 +230,8 @@ pub const info = [_]Info{
     .{ .field = "settle_liquid", .solver = .gust, .label = "variação do líquido (°)", .help = "variação máxima de cada pêndulo do líquido (graus); padrão 0.1" },
     .{ .field = "settle_cg", .solver = .gust, .label = "variação do xCG (m)", .help = "variação máxima do xCG (m); padrão 0.05e-3" },
     .{ .field = "guard_alpha_step", .solver = .stall_guard, .label = "passo de α (°)", .help = "passo da varredura de α (graus), de 0 a 30°; padrão 0.25" },
+    .{ .field = "stall_section_angle", .solver = .stall_guard, .label = "estol da seção do comando (°)", .help = "α de estol da seção de um comando; a deflexão limite do manche (sem curso no arquivo) é ele sobre a efetividade τ; padrão 12°" },
+    .{ .field = "stall_deflection_cap", .solver = .stall_guard, .label = "teto da deflexão (°)", .help = "a maior deflexão que o limite de estol do manche chega a dar; padrão 30°" },
     .{ .field = "llt_newton_iterations", .solver = .lifting_line, .label = "iterações (Newton)", .help = "iterações do Newton da linha sustentadora não linear; padrão 50" },
     .{ .field = "llt_step_halvings", .solver = .lifting_line, .label = "cortes do passo", .help = "cortes do passo ao meio em cada iteração; padrão 11" },
     .{ .field = "llt_pseudo_iterations", .solver = .lifting_line, .label = "iterações pós-estol", .help = "iterações da continuação em pseudo-tempo (depois do estol); padrão 300" },

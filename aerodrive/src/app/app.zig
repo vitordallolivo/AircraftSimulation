@@ -236,7 +236,8 @@ pub const App = struct {
         return p.stall[@intFromEnum(c)];
     }
 
-    /// o controle como vai para as superfícies: a deflexão máxima escolhida, nunca além do estol
+    /// o controle como vai para as superfícies: a deflexão máxima escolhida, nunca além do curso do avião (o do arquivo,
+    /// ou o estol da superfície sem curso)
     pub fn effectiveProfile(app: *App) ch.Profile {
         var p = app.profile().*;
         if (app.stallLimit(.elevator)) |l| p.de_max = @min(p.de_max, l);
@@ -356,7 +357,7 @@ pub const App = struct {
         const name = try app.gpa.dupeZ(u8, loaded.ac.name);
         errdefer app.gpa.free(name);
         var pl: Plane = .{ .loaded = loaded, .skel = skel, .scene = scene, .feats = features.detect(&loaded.ac), .name = name, .path = try app.gpa.dupe(u8, path), .span = 2 * skel.radius() };
-        inline for (@typeInfo(features.Channel).@"enum".fields) |f| pl.stall[f.value] = features.stallLimit(&pl.loaded.ac, @enumFromInt(f.value));
+        inline for (@typeInfo(features.Channel).@"enum".fields) |f| pl.stall[f.value] = features.controlLimit(&pl.loaded.ac, @enumFromInt(f.value)); // o curso do arquivo, ou o estol
         return pl;
     }
 

@@ -190,6 +190,10 @@ pub const Raw = struct {
 
 pub const Commands = struct { de: f64 = 0, da: f64 = 0, dr: f64 = 0, thr: f64 = 0 };
 
+/// o maior curso que o jogador pode pedir num canal (rad). O que vale no voo é o menor entre ele e o curso do avião,
+/// então pedir o teto é pedir o curso inteiro do avião
+pub const deflection_ceiling = std.math.degreesToRadians(45.0);
+
 pub const Profile = struct {
     scheme: Scheme = .xbox,
     // de onde cada canal lê (o esquema escolhido preenche; mudar um vira "Personalizado")
@@ -202,10 +206,11 @@ pub const Profile = struct {
     aileron: Curve = .{ .expo = 0.2 },
     rudder: Curve = .{ .expo = 0 },
     throttle: Curve = .{ .deadzone = 0.02, .expo = 0 },
-    // deflexão máxima pedida; o jogo nunca passa do estol da superfície (padrão: até o estol)
-    de_max: f64 = std.math.degreesToRadians(30.0),
-    da_max: f64 = std.math.degreesToRadians(30.0),
-    dr_max: f64 = std.math.degreesToRadians(30.0),
+    // deflexão máxima pedida; o jogo nunca passa do curso do avião (`features.controlLimit`), e o padrão é o teto:
+    // o manche a 100 % é o curso do avião
+    de_max: f64 = deflection_ceiling,
+    da_max: f64 = deflection_ceiling,
+    dr_max: f64 = deflection_ceiling,
     button_rate: f64 = 4.0, // LB/RB: quanto o leme anda por segundo (fração do curso)
     buttons: Bindings = .{},
 

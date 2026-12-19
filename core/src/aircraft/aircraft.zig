@@ -27,7 +27,7 @@ pub const Control = struct {
     deflection: f64 = 0, // deflexão fixa (flape, flaperon baixado)
     mix: ?[3]f64 = null, // [arfagem, rolagem, guinada]; null: a do tipo (kindGains)
     // o curso do comando (graus, positivos): bordo de fuga para cima e para baixo. null: sem limite na simulação; o
-    // AeroDrive usa então o estol da superfície (`features.stallLimit`) como o manche a 100 %
+    // AeroDrive usa então o estol da superfície (`features.controlLimit`) como o manche a 100 %
     deflection_up: ?f64 = null,
     deflection_down: ?f64 = null,
 
@@ -222,6 +222,7 @@ pub const Gear = struct {
     steer_z: f64 = 0.22,
     steer_k: f64 = 2000,
     steer_c: f64 = 60,
+    steer_max: f64 = 20, // o maior ângulo da roda direcionável (graus); ela segue o leme até aqui
     tail_skid: bool = true,
     skid_x: f64 = -1.1,
     skid_z: f64 = 0,

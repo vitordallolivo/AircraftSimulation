@@ -108,15 +108,15 @@ pub const ControlMenu = struct {
         _ = app.ui.slider(col.next(38), "Trim", &curve.trim, -0.25, 0.25, 0.01, "{d:.0} %", 100);
         _ = app.ui.toggle(col.next(38), "Inverter", &curve.invert);
         const deg: f64 = 180.0 / std.math.pi;
-        const lim = 30.0 / deg;
-        // deflexão máxima: até o estol da superfície (linha vermelha no gráfico); pode restringir mais
+        // deflexão máxima: até o curso do avião (o do arquivo, ou o estol da superfície sem curso; linha vermelha no
+        // gráfico); pode restringir mais
         const max_ptr: ?*f64 = switch (c) {
             .elevator => &p.de_max,
             .aileron => &p.da_max,
             .rudder => &p.dr_max,
             .throttle => null,
         };
-        const stall = app.stallLimit(c) orelse lim;
+        const stall = app.stallLimit(c) orelse ch.deflection_ceiling;
         if (max_ptr) |mp| {
             var v = @min(mp.*, stall);
             if (app.ui.slider(col.next(38), "Deflexão máxima ±", &v, 2 / deg, stall, 1 / deg, "{d:.0}°", deg)) mp.* = v;

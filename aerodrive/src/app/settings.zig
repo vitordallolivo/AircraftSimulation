@@ -112,10 +112,11 @@ fn sanitizeCurve(k: *ch.Curve) void {
 
 pub fn sanitizeProfile(p: *ch.Profile) void {
     inline for (.{ "elevator", "aileron", "rudder", "throttle" }) |f| sanitizeCurve(&@field(p, f));
-    const lim = std.math.degreesToRadians(45.0);
-    p.de_max = fix(p.de_max, 0.01, lim, std.math.degreesToRadians(20.0));
-    p.da_max = fix(p.da_max, 0.01, lim, std.math.degreesToRadians(20.0));
-    p.dr_max = fix(p.dr_max, 0.01, lim, std.math.degreesToRadians(25.0));
+    // um valor estragado volta ao padrão: o curso inteiro do avião
+    const lim = ch.deflection_ceiling;
+    p.de_max = fix(p.de_max, 0.01, lim, lim);
+    p.da_max = fix(p.da_max, 0.01, lim, lim);
+    p.dr_max = fix(p.dr_max, 0.01, lim, lim);
     p.button_rate = fix(p.button_rate, 0.2, 20, 4);
 }
 

@@ -555,6 +555,7 @@ pub fn fill(ac: *const Aircraft, params: *types.Params, diag: *model.Diag) Error
     params.n_tank = @intCast(ac.tanks.len);
     params.slosh_on = @intFromBool(ac.sim.slosh);
     params.mu_roll = gear.mu_roll;
+    params.steer_max = gear.steer_max * D2R;
     params.mu_lat = gear.mu_lat;
     params.mu_brake = gear.mu_brake;
     params.mu_skid = gear.mu_skid;

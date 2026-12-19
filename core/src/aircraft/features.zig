@@ -93,30 +93,64 @@ pub fn detect(ac: *const model.Aircraft) Features {
     return f;
 }
 
-/// deflexão máxima útil de um canal (rad), por causa do estol da superfície: o comando muda o
-/// ângulo efetivo da seção em τ·δ (τ = efetividade do comando: do arquivo, ou pelo perfil fino
-/// com a corda do comando); a seção estola perto de 12°. δ_estol = 12° / τ, no máximo 30°, e vale
-/// a superfície que estola primeiro. Motor (ou canal sem superfície): null.
-pub const section_stall_deg: f64 = 12;
-pub const max_deflection_deg: f64 = 30;
+/// o menor limite (rad) entre as superfícies que o canal `c` mexe: o curso do arquivo (`deflection_up`/`down`, o
+/// menor dos dois) ou, sem curso, o estol da superfície (`stallLimit`). É o manche a 100 % no AeroDrive
+pub fn controlLimit(ac: *const model.Aircraft, c: Channel) ?f64 {
+    if (c == .throttle) return null;
+    var best: ?f64 = null;
+    for (ac.surfaces) |s| {
+        if (!s.enabled) continue;
+        for (s.controls) |ct| {
+            if (!moves(ct, c)) continue;
+            const lim = travelOf(ct) orelse controlStall(ac, ct);
+            best = if (best) |b| @min(b, lim) else lim;
+        }
+    }
+    return best;
+}
 
+/// o curso de um comando no arquivo (rad): o menor entre subir e descer; nulo sem nenhum dos dois
+fn travelOf(ct: model.Control) ?f64 {
+    var best: ?f64 = null;
+    for ([_]?f64{ ct.deflection_up, ct.deflection_down }) |side| if (side) |degrees| {
+        if (!std.math.isFinite(degrees) or degrees < 0) continue;
+        const lim = std.math.degreesToRadians(degrees);
+        best = if (best) |b| @min(b, lim) else lim;
+    };
+    return best;
+}
+
+/// verdadeiro se o canal `c` mexe o comando `ct` (pela mistura)
+fn moves(ct: model.Control, c: Channel) bool {
+    const g = ct.gains();
+    return switch (c) {
+        .aileron => g[1] != 0,
+        .elevator => g[0] != 0,
+        .rudder => g[2] != 0,
+        .throttle => false,
+    };
+}
+
+/// a deflexão (rad) em que a seção do comando estola: o α de estol da seção (`Numerics.stall_section_angle`) sobre a
+/// efetividade τ, com o teto `Numerics.stall_deflection_cap`
+fn controlStall(ac: *const model.Aircraft, ct: model.Control) f64 {
+    const tau_raw = ct.tau orelse airfoil.flapEffectiveness(if (std.math.isFinite(ct.chord_frac)) ct.chord_frac else 0.25);
+    const tau = if (std.math.isFinite(tau_raw)) std.math.clamp(tau_raw, 0.05, 1) else 0.5;
+    return std.math.degreesToRadians(@min(ac.numerics.stall_section_angle / tau, ac.numerics.stall_deflection_cap));
+}
+
+/// deflexão máxima útil de um canal (rad), por causa do estol da superfície: o comando muda o ângulo efetivo da seção
+/// em τ·δ (τ = efetividade do comando: do arquivo, ou pelo perfil fino com a corda do comando); a seção estola perto
+/// de `stall_section_angle` (12°). δ_estol = 12° / τ, no máximo `stall_deflection_cap` (30°), e vale a superfície
+/// que estola primeiro (sem olhar o curso do arquivo). Motor (ou canal sem superfície): null
 pub fn stallLimit(ac: *const model.Aircraft, c: Channel) ?f64 {
     if (c == .throttle) return null;
     var best: ?f64 = null;
     for (ac.surfaces) |s| {
         if (!s.enabled) continue;
         for (s.controls) |ct| {
-            const g = ct.gains();
-            const hit = switch (c) {
-                .aileron => g[1] != 0,
-                .elevator => g[0] != 0,
-                .rudder => g[2] != 0,
-                .throttle => false,
-            };
-            if (!hit) continue;
-            const tau_raw = ct.tau orelse airfoil.flapEffectiveness(if (std.math.isFinite(ct.chord_frac)) ct.chord_frac else 0.25);
-            const tau = if (std.math.isFinite(tau_raw)) std.math.clamp(tau_raw, 0.05, 1) else 0.5;
-            const lim = std.math.degreesToRadians(@min(section_stall_deg / tau, max_deflection_deg));
+            if (!moves(ct, c)) continue;
+            const lim = controlStall(ac, ct);
             best = if (best) |b| @min(b, lim) else lim;
         }
     }
