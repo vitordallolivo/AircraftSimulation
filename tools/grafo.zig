@@ -771,6 +771,7 @@ fn linkCalls(graph: *Graph) !void {
     for (graph.symbols.values()) |symbol| {
         if (std.mem.endsWith(u8, symbol.modulo, ".zig") and isFunction(symbol.tipo)) try appendTo(memory, &by_name, symbol.nome, symbol.id);
     }
+    var closures: std.StringHashMapUnmanaged(std.StringHashMapUnmanaged(void)) = .empty;
     for (graph.bodies.items) |body| {
         var typed = try variableTypes(graph, body.scope, body.code);
         const code = body.code;
@@ -809,10 +810,21 @@ fn linkCalls(graph: *Graph) !void {
             const found = chain(graph, body.scope, path, 0);
             var target: ?[]const u8 = if (found) |entry| (if (entry == .function) entry.function else null) else null;
             if (target == null and parts.items.len >= 2) {
-                // x.metodo(): o tipo de x não é lido; vale só se o nome for único no projeto
-                if (by_name.get(last)) |options| if (options.items.len == 1) {
-                    target = options.items[0];
-                };
+                // x.metodo(): o tipo de x não é lido; vale só se o nome for único entre os módulos que o arquivo
+                // alcança pelos @import (senão um `draw()` do aerosim viraria uma chamada ao AeroDrive)
+                if (by_name.get(last)) |options| {
+                    const caller = graph.symbols.get(body.function) orelse continue;
+                    const reachable = try reach(graph, &closures, caller.modulo);
+                    var only: ?[]const u8 = null;
+                    var seen: usize = 0;
+                    for (options.items) |option| {
+                        const callee = graph.symbols.get(option) orelse continue;
+                        if (!reachable.contains(callee.modulo)) continue;
+                        only = option;
+                        seen += 1;
+                    }
+                    if (seen == 1) target = only;
+                }
             }
             if (target == null) if (found) |entry| if (entry == .scope) {
                 target = entry.scope; // Tipo(...) ou Tipo{...}: usa o tipo
@@ -821,6 +833,28 @@ fn linkCalls(graph: *Graph) !void {
         }
         typed.deinit(memory);
     }
+}
+
+/// os módulos que `module` alcança pelos `@import` (ele mesmo incluído), guardados em `closures`
+fn reach(graph: *Graph, closures: *std.StringHashMapUnmanaged(std.StringHashMapUnmanaged(void)), module: []const u8) !*const std.StringHashMapUnmanaged(void) {
+    const memory = graph.memory;
+    if (closures.getPtr(module)) |known| return known;
+    var found: std.StringHashMapUnmanaged(void) = .empty;
+    var pending: std.ArrayList([]const u8) = .empty;
+    try found.put(memory, module, {});
+    try pending.append(memory, module);
+    while (pending.pop()) |current| {
+        const scope_names = graph.scopes.get(current) orelse continue;
+        for (scope_names.values()) |entry| switch (entry) {
+            .import => |maybe| if (maybe) |imported| if (!found.contains(imported)) {
+                try found.put(memory, imported, {});
+                try pending.append(memory, imported);
+            },
+            else => {},
+        };
+    }
+    try closures.put(memory, module, found);
+    return closures.getPtr(module).?;
 }
 
 // ---------------------------------------------------------------- Python (só as declarações)
