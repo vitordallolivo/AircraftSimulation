@@ -13,13 +13,14 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
-    // ---- o projeto da sprint e as etapas dele (../aerosim/design), com o que elas pedem: o núcleo, o modelo do
-    // avião do AeroDrive, o contrato das análises, o manager, o catálogo e os modelos padrão (como no aerosim)
-    const design = designModule(b, target, optimize);
-    const catalog = design.import_table.get("catalog").?;
-    const core = design.import_table.get("aerosim").?;
-    const aircraft_model = design.import_table.get("aircraft_model").?;
-    const manager = design.import_table.get("manager").?;
+    // ---- só capacidades do núcleo (nenhum programa importa outro): o avião, as análises, as etapas do
+    // Dimensionamento e as pastas do usuário
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true });
+    const core = core_package.module("aerosim");
+    const aircraft_model = core_package.module("aircraft");
+    const manager = core_package.module("analysis");
+    const design = core_package.module("design");
+    const platform = core_package.module("platform");
 
     const info = buildInfo(b);
 
@@ -28,7 +29,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("tests.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "design", .module = design }, .{ .name = "catalog", .module = catalog }, .{ .name = "aerosim", .module = core }, .{ .name = "aircraft_model", .module = aircraft_model }, .{ .name = "manager", .module = manager }, .{ .name = "build_info", .module = info } },
+        .imports = &.{ .{ .name = "design", .module = design }, .{ .name = "aerosim", .module = core }, .{ .name = "aircraft_model", .module = aircraft_model }, .{ .name = "analysis", .module = manager }, .{ .name = "build_info", .module = info } },
     }) });
     b.step("test", "Testes (sem janela)").dependOn(&b.addRunArtifact(tests).step);
 
@@ -52,8 +53,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core },
         },
     });
-    // onde estão os programas (o aerosim, para "Abrir no aerosim"), o mesmo da tela inicial
-    const places = b.createModule(.{ .root_source_file = b.path("../launcher/places.zig"), .target = target, .optimize = optimize });
     const program = b.createModule(.{
         .root_source_file = b.path("main.zig"),
         .target = target,
@@ -62,11 +61,10 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib },
             .{ .name = "ui", .module = ui },
             .{ .name = "design", .module = design },
-            .{ .name = "catalog", .module = catalog },
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "manager", .module = manager },
-            .{ .name = "places", .module = places },
+            .{ .name = "analysis", .module = manager },
+            .{ .name = "platform", .module = platform },
             .{ .name = "build_info", .module = info },
         },
     });
@@ -90,43 +88,6 @@ pub fn build(b: *std.Build) void {
     shot.addArg("--shot");
     if (b.args) |args| shot.addArgs(args);
     b.step("shot", "Desenha a tela e salva uma imagem").dependOn(&shot.step);
-}
-
-/// o módulo `design` do aerosim (design/dims.zig: o projeto, o registro e as etapas), montado como no
-/// `aerosim/build.zig`
-fn designModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    const core_package = b.dependency("aerosim", .{ .target = target, .release = true });
-    const core = core_package.module("aerosim");
-    const aircraft_model = core_package.module("aircraft"); // a capacidade "aircraft" do núcleo
-    const simulation = b.createModule(.{ .root_source_file = b.path("../aerosim/interfaces/simulation.zig"), .target = target, .optimize = optimize, .imports = &.{
-        .{ .name = "aerosim", .module = core },
-        .{ .name = "aircraft_model", .module = aircraft_model },
-    } });
-    const catalog = b.createModule(.{ .root_source_file = b.path("../aerosim/model/catalog.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "aerosim", .module = core }} });
-    const manager = b.createModule(.{ .root_source_file = b.path("../aerosim/manager/manager.zig"), .target = target, .optimize = optimize, .imports = &.{
-        .{ .name = "aerosim", .module = core },
-        .{ .name = "aircraft_model", .module = aircraft_model },
-        .{ .name = "simulation", .module = simulation },
-        .{ .name = "catalog", .module = catalog },
-    } });
-    const test_options = b.addOptions();
-    test_options.addOption(bool, "slow", false);
-    manager.addOptions("test_options", test_options);
-    const data_sources = b.createModule(.{ .root_source_file = b.path("../aerosim/data/sources.zig"), .target = target, .optimize = optimize, .imports = &.{
-        .{ .name = "aerosim", .module = core },
-        .{ .name = "catalog", .module = catalog },
-        .{ .name = "aircraft_model", .module = aircraft_model },
-    } });
-    const templates = b.createModule(.{ .root_source_file = b.path("../aerosim/model/templates.zig"), .target = target, .optimize = optimize });
-    return b.createModule(.{ .root_source_file = b.path("../aerosim/design/dims.zig"), .target = target, .optimize = optimize, .imports = &.{
-        .{ .name = "aerosim", .module = core },
-        .{ .name = "aircraft_model", .module = aircraft_model },
-        .{ .name = "manager", .module = manager },
-        .{ .name = "simulation", .module = simulation },
-        .{ .name = "catalog", .module = catalog },
-        .{ .name = "templates", .module = templates },
-        .{ .name = "data_sources", .module = data_sources },
-    } });
 }
 
 /// Navegador: o programa vira uma biblioteca estática em wasm e o emcc (do emsdk que vem com o raylib-zig) liga tudo

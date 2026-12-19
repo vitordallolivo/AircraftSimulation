@@ -27,7 +27,7 @@ const numbers_mod = ui_kit.numbers;
 const phone_kit = ui_kit.phone;
 const python_bridge = @import("python_bridge.zig");
 const assembly = @import("assembly.zig");
-const manager = @import("manager");
+const manager = @import("analysis");
 const design = @import("design");
 const aircraft_model = @import("aircraft_model");
 

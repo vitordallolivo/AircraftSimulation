@@ -9,7 +9,7 @@ const aircraft_model = @import("aircraft_model");
 const view3d = @import("ui").view3d;
 const undo = @import("ui").undo;
 const design = @import("design");
-const data_sources = @import("data_sources");
+const data_sources = @import("document");
 
 const model = aircraft_model.aircraft;
 const skeleton = aircraft_model.skeleton;

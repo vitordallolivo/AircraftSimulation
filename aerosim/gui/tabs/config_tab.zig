@@ -7,7 +7,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
-const manager = @import("manager");
+const manager = @import("analysis");
 const dims = @import("design");
 
 const model = aircraft_model.aircraft;

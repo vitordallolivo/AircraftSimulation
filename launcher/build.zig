@@ -15,11 +15,16 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
+    // ---- a capacidade "platform" do núcleo (onde estão os programas e os dados)
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true });
+    const platform = core_package.module("platform");
+
     // ---- testes: só o que não abre janela (onde estão os programas e os dados)
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tests.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "platform", .module = platform }},
     }) });
     const info = buildInfo(b);
     b.step("test", "Testes (sem janela)").dependOn(&b.addRunArtifact(tests).step);
@@ -45,6 +50,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "raylib", .module = raylib },
             .{ .name = "ui", .module = ui },
+            .{ .name = "platform", .module = platform },
             .{ .name = "build_info", .module = info },
         },
     });

@@ -26,6 +26,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Correção: a Missão guardava a tabela de massas e os MTOW salvos pelo nome do avião e pelo percurso, então mexer na massa ou em qualquer outra coisa do avião mantinha os números do avião de antes. Agora qualquer mudança no avião refaz essas tabelas.
 - Correção: a Decolagem da Missão testava os xCG da faixa de Empenagem e comandos do projeto aberto mesmo com outro avião rodando. Agora a faixa vai dentro do avião quando o Dimensionamento o monta, e cada avião testa a sua; um avião sem a faixa testa só o próprio xCG.
 - Correção: o refino guardado no arquivo do avião entrava nas telas só na primeira vez que aquele arquivo abria. Agora entra de novo sempre que o arquivo aberto ou o refino gravado nele muda.
+- As análises, as etapas do Dimensionamento, a leitura dos arquivos do avião e as pastas do usuário saíram de dentro do aerosim e passaram a fazer parte do núcleo. Antes, o aeroopt e a tela inicial pegavam esses pedaços de dentro do aerosim; agora os três programas usam as mesmas peças do núcleo, e nenhum depende do outro.
 - Lançar uma versão agora é só dar merge na `main`: a tag e o Release, com os zips que a tela "Versões" baixa, os instaladores e o texto deste changelog, saem sozinhos. Antes era preciso criar a tag à mão, e um Release criado antes fazia a publicação falhar.
 
 ## v0.3.2 (na `0.3_dev`, fechada em 2026-12-07)

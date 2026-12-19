@@ -6,10 +6,10 @@ programas do PC, o aerosim (projetar), o aeroopt (otimizar) e o AeroDrive (pilot
 "Carregar avião (.json)" abre o AeroDrive já com o avião escolhido e "Documentação" abre no navegador o site da
 documentação: o livro com todos os .md do projeto, o mapa do código e o tracking.
 
-A pasta tem duas partes. Em `places.zig` fica a procura de onde estão os programas e os dados, e em `screen.zig` a
+A pasta tem duas partes. Em `core/src/platform/places.zig` (a capacidade "platform" do núcleo) fica a procura de onde estão os programas e os dados, e em `screen.zig` a
 tela. O laço do programa, as fontes e o seletor de arquivo vêm das peças comuns das telas (`aerosim/gui/ui`).
 
-## Onde estão os programas (`places.zig`)
+## Onde estão os programas (`platform.places`)
 
 No pacote instalado tudo fica numa pasta só: a tela inicial, os três programas e `data/` com os aviões de exemplo e
 os perfis. No repositório cada programa está em `<pasta>/zig-out/bin`. A tela inicial procura primeiro ao lado

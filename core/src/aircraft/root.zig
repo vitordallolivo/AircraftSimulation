@@ -6,7 +6,9 @@
 //! - `skeleton`: o esqueleto e as malhas de cada peça;
 //! - `features`: o que o avião tem (estol de cada superfície, comandos);
 //! - `params`, `mission`, `modifiers`, `methods`: o tradutor do avião para os `Params` do núcleo;
-//! - `derived`: o avião derivado uma vez (a CMA, as referências, a massa e o CG), lido por todas as contas.
+//! - `derived`: o avião derivado uma vez (a CMA, as referências, a massa e o CG), lido por todas as contas;
+//! - `catalog`: o catálogo de motores, hélices e baterias;
+//! - `templates`: os modelos padrão do avião.
 //!
 //! O aerosim, o aeroopt e o AeroDrive leem o avião só por aqui (`@import("aircraft")`); nenhum programa importa o
 //! outro para isso.
@@ -23,6 +25,10 @@ pub const modifiers = @import("modifiers.zig");
 pub const methods = @import("methods.zig");
 /// o avião derivado uma vez: a CMA de cada superfície, as referências, a massa e o CG
 pub const derived = @import("derived.zig");
+/// o catálogo de motores, hélices e baterias
+pub const catalog = @import("catalog.zig");
+/// os modelos padrão do avião (o "Restaurar" da Montagem e o projeto novo)
+pub const templates = @import("templates.zig");
 
 test {
     _ = aircraft;
@@ -36,4 +42,5 @@ test {
     _ = modifiers;
     _ = methods;
     _ = derived;
+    _ = catalog;
 }

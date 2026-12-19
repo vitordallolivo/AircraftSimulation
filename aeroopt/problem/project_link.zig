@@ -5,7 +5,7 @@
 const std = @import("std");
 const design = @import("design");
 const registry = design.registry;
-const catalog = @import("catalog");
+const catalog = @import("aircraft_model").catalog;
 const problem_mod = @import("problem.zig");
 const inputs = @import("inputs.zig");
 

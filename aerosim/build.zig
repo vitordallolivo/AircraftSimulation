@@ -16,73 +16,23 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
     // ---- o núcleo de física (core/) como módulo Zig, sempre otimizado
-    const core_package = b.dependency("aerosim", .{ .target = target, .release = true });
+    // `-Dlento` passa para o núcleo: os testes lentos das análises (o MTOW da Missão, minutos)
+    const slow = b.option(bool, "lento", "roda também os testes lentos das análises") orelse false;
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true, .lento = slow });
     const core = core_package.module("aerosim");
 
     // ---- a capacidade "aircraft" do núcleo (o formato do avião, as malhas das peças e o tradutor)
     const aircraft_model = core_package.module("aircraft");
 
-    // ---- o contrato das análises em Zig (interfaces/simulation.zig) e o manager com as análises (manager/manager.zig)
-    const simulation = b.createModule(.{
-        .root_source_file = b.path("interfaces/simulation.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "aerosim", .module = core },
-            .{ .name = "aircraft_model", .module = aircraft_model },
-        },
-    });
-    // o catálogo de motores, hélices e baterias (model/catalog.zig, o par de `catalog.py`)
-    const catalog = b.createModule(.{ .root_source_file = b.path("model/catalog.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "aerosim", .module = core }} });
-    const manager = b.createModule(.{
-        .root_source_file = b.path("manager/manager.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "aerosim", .module = core },
-            .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "simulation", .module = simulation },
-            .{ .name = "catalog", .module = catalog },
-        },
-    });
-
-    // os modelos padrão do avião (gerados de `model/templates.py`), para o "Restaurar" da Montagem
-    const templates = b.createModule(.{ .root_source_file = b.path("model/templates.zig"), .target = target, .optimize = optimize });
-    // os formatos antigos do avião e do catálogo (.cfg, .xlsx e o mapa de células; data/sources.zig)
-    const data_sources = b.createModule(.{
-        .root_source_file = b.path("data/sources.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "aerosim", .module = core },
-            .{ .name = "catalog", .module = catalog },
-            .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "templates", .module = templates },
-        },
-    });
+    // ---- as capacidades do núcleo que a tela liga (o programa não traz nenhuma conta própria):
+    // o contrato das análises, as análises, os formatos de arquivo e as etapas do Dimensionamento
+    const simulation = core_package.module("contract");
+    const manager = core_package.module("analysis");
+    const data_sources = core_package.module("document");
+    const design = core_package.module("design");
     const data_tests = b.addRunArtifact(b.addTest(.{ .root_module = data_sources }));
     data_tests.setCwd(b.path("."));
 
-    // ---- o que o design calcula para a tela (design/dims.zig: as dimensões a partir do CG)
-    const design = b.createModule(.{
-        .root_source_file = b.path("design/dims.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "aerosim", .module = core },
-            .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "manager", .module = manager },
-            .{ .name = "simulation", .module = simulation },
-            .{ .name = "catalog", .module = catalog },
-            .{ .name = "templates", .module = templates },
-            .{ .name = "data_sources", .module = data_sources },
-        },
-    });
-
-    // os testes lentos dos managers (o MTOW da Missão, minutos) só rodam com -Dlento; -Dfiltro=<nome> escolhe os testes
-    const test_options = b.addOptions();
-    test_options.addOption(bool, "slow", b.option(bool, "lento", "roda também os testes lentos dos managers") orelse false);
-    manager.addOptions("test_options", test_options);
     const filter = b.option([]const u8, "filtro", "só os testes dos managers com este texto no nome");
 
     // ---- o raylib e as peças comuns das telas (os testes também as usam, para os popups da sala)
@@ -116,9 +66,9 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "manager", .module = manager },
+            .{ .name = "analysis", .module = manager },
             .{ .name = "design", .module = design },
-            .{ .name = "data_sources", .module = data_sources },
+            .{ .name = "document", .module = data_sources },
             .{ .name = "build_info", .module = info },
             .{ .name = "raylib", .module = raylib },
             .{ .name = "raygui", .module = raygui },
@@ -139,8 +89,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&design_tests.step);
     const simulation_tests = b.addRunArtifact(b.addTest(.{ .root_module = simulation }));
     test_step.dependOn(&simulation_tests.step);
-    // o catálogo e os arquivos da biblioteca do usuário
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = catalog })).step);
+    // o catálogo e os modelos padrão estão na capacidade "aircraft"
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = aircraft_model })).step);
     test_step.dependOn(&data_tests.step);
 
     // ---- o retrato dos aviões de exemplo para a regressão bit a bit (`tools/retrato.zig`, chamado pelo `zig build check`)
@@ -150,9 +100,9 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
         .imports = &.{
             .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "manager", .module = manager },
-            .{ .name = "simulation", .module = simulation },
-            .{ .name = "data_sources", .module = data_sources },
+            .{ .name = "analysis", .module = manager },
+            .{ .name = "contract", .module = simulation },
+            .{ .name = "document", .module = data_sources },
         },
     }) });
     const portrait_run = b.addRunArtifact(portrait);
@@ -160,43 +110,20 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| portrait_run.addArgs(args);
     b.step("retrato", "Retrata os aviões de exemplo (regressão bit a bit)").dependOn(&portrait_run.step);
 
-    // ---- o exemplo do README de uma pasta (<pasta>/exemplo.zig): um programa curto com o núcleo, o avião e as análises
-    const example_imports: []const std.Build.Module.Import = &.{
-        .{ .name = "aerosim", .module = core },
-        .{ .name = "aircraft_model", .module = aircraft_model },
-        .{ .name = "simulation", .module = simulation },
-        .{ .name = "manager", .module = manager },
-        .{ .name = "design", .module = design },
-        .{ .name = "data_sources", .module = data_sources },
-        .{ .name = "templates", .module = templates },
-    };
-    if (b.option([]const u8, "exemplo", "a pasta do exemplo do README: manager, interfaces, data, design")) |folder| {
-        const example = b.addExecutable(.{ .name = "exemplo", .root_module = b.createModule(.{
-            .root_source_file = b.path(b.fmt("{s}/exemplo.zig", .{folder})),
-            .target = target,
-            .optimize = .ReleaseSafe,
-            .imports = example_imports,
-        }) });
-        const example_run = b.addRunArtifact(example);
-        example_run.setCwd(b.path("."));
-        b.step("exemplo", "Roda o exemplo do README de uma pasta (-Dexemplo=manager)").dependOn(&example_run.step);
-    } else b.step("exemplo", "Roda o exemplo do README de uma pasta (-Dexemplo=manager)").dependOn(&b.addFail("falta -Dexemplo=<pasta> (manager, interfaces, data, design)").step);
-
     // ---- o programa (gui/main.zig)
     const program = b.createModule(.{
         .root_source_file = b.path("gui/main.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "templates", .module = templates },
-            .{ .name = "raylib", .module = raylib },
+                .{ .name = "raylib", .module = raylib },
             .{ .name = "ui", .module = ui },
             .{ .name = "raygui", .module = raygui },
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft_model", .module = aircraft_model },
-            .{ .name = "manager", .module = manager },
+            .{ .name = "analysis", .module = manager },
             .{ .name = "design", .module = design },
-            .{ .name = "data_sources", .module = data_sources },
+            .{ .name = "document", .module = data_sources },
             .{ .name = "build_info", .module = info },
         },
     });

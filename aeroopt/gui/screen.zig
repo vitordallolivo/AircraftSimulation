@@ -25,7 +25,7 @@ const best_plots_mod = @import("viewer/best_plots.zig");
 const sensitivity_tab = @import("sensitivity/sensitivity_tab.zig");
 const sensitivity_mod = @import("../run/sensitivity.zig");
 const outputs = @import("../run/outputs.zig");
-const places = @import("places");
+const places = @import("platform").places;
 
 const panel_mod = @import("optimize/problem_panel.zig");
 const room_work = @import("room_work.zig");

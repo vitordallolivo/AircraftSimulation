@@ -93,6 +93,52 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "aerosim", .module = zmod }},
     });
     aircraft_mod.addImport("build_options", options_module);
+
+    // ---- as capacidades acima do avião, que os programas só ligam (nenhum programa importa outro):
+    //   contract  o contrato de uma análise (o que a tela pede e o que a análise recebe)
+    //   analysis  o registro das análises e cada uma delas, mais a decolagem otimizada
+    //   document  os formatos de arquivo do avião e do catálogo (.cfg, .xlsx, o mapa de células)
+    //   design    o projeto da sprint e as etapas do Dimensionamento
+    //   platform  as pastas do usuário
+    const contract_mod = b.addModule("contract", .{
+        .root_source_file = b.path("src/analysis/contract.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "aerosim", .module = zmod }, .{ .name = "aircraft_model", .module = aircraft_mod } },
+    });
+    // os testes lentos das análises (o MTOW da Missão, minutos) só rodam com -Dlento
+    const analysis_test_options = b.addOptions();
+    analysis_test_options.addOption(bool, "slow", b.option(bool, "lento", "roda também os testes lentos das análises") orelse false);
+    const analysis_mod = b.addModule("analysis", .{
+        .root_source_file = b.path("src/analysis/manager.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "aerosim", .module = zmod },
+            .{ .name = "aircraft_model", .module = aircraft_mod },
+            .{ .name = "contract", .module = contract_mod },
+        },
+    });
+    analysis_mod.addOptions("test_options", analysis_test_options);
+    const document_mod = b.addModule("document", .{
+        .root_source_file = b.path("src/document/sources.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "aerosim", .module = zmod }, .{ .name = "aircraft_model", .module = aircraft_mod } },
+    });
+    const design_mod = b.addModule("design", .{
+        .root_source_file = b.path("src/design/dims.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "aerosim", .module = zmod },
+            .{ .name = "aircraft_model", .module = aircraft_mod },
+            .{ .name = "analysis", .module = analysis_mod },
+            .{ .name = "contract", .module = contract_mod },
+            .{ .name = "document", .module = document_mod },
+        },
+    });
+    _ = b.addModule("platform", .{ .root_source_file = b.path("src/platform/root.zig"), .target = target, .optimize = optimize });
     b.installArtifact(lib);
 
     // documentação (o autodoc do Zig): src/aerosim.zig reexporta todas as pastas (o autodoc toma como raiz o arquivo com o nome do módulo)
@@ -118,12 +164,19 @@ pub fn build(b: *std.Build) void {
     bench_step.dependOn(&bench_run.step);
 
     // o exemplo do README de uma pasta (src/<pasta>/exemplo.zig), um programa curto que usa o núcleo como módulo
-    if (b.option([]const u8, "exemplo", "a pasta do exemplo do README: math, physics, sim, loads...")) |folder| {
+    if (b.option([]const u8, "exemplo", "a pasta do exemplo do README: math, physics, sim, loads, analysis, analysis/contrato, design, document...")) |folder| {
         const example = b.addExecutable(.{ .name = "exemplo", .root_module = b.createModule(.{
             .root_source_file = b.path(b.fmt("src/{s}/exemplo.zig", .{folder})),
             .target = target,
             .optimize = .ReleaseSafe,
-            .imports = &.{.{ .name = "aerosim", .module = zmod }},
+            .imports = &.{
+                .{ .name = "aerosim", .module = zmod },
+                .{ .name = "aircraft_model", .module = aircraft_mod },
+                .{ .name = "contract", .module = contract_mod },
+                .{ .name = "analysis", .module = analysis_mod },
+                .{ .name = "document", .module = document_mod },
+                .{ .name = "design", .module = design_mod },
+            },
         }) });
         const example_run = b.addRunArtifact(example);
         example_run.setCwd(b.path("."));

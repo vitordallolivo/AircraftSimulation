@@ -10,7 +10,7 @@ const aircraft_values = @import("aircraft_values.zig");
 const geometry_check = @import("geometry_check.zig");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
-const manager = @import("manager");
+const manager = @import("analysis");
 
 const store = design.store;
 const stages = design.stages;

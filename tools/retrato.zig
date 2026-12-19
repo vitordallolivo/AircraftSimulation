@@ -7,9 +7,9 @@
 //!     zig build retrato -- <pasta dos aviões> <saída.txt> [--rapido]
 const std = @import("std");
 const aircraft_model = @import("aircraft_model");
-const manager = @import("manager");
-const simulation = @import("simulation");
-const data_sources = @import("data_sources");
+const manager = @import("analysis");
+const simulation = @import("contract");
+const data_sources = @import("document");
 
 /// as análises do retrato (da Missão, só o resumo e as verificações); `--rapido` fica só com as rápidas
 const all_analyses = [_][]const u8{ "stability", "estabilidade_dinamica", "thrust", "envelope", "wings", "mission" };
