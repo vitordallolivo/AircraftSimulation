@@ -723,8 +723,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `MainMenu:26`
 - `aerodrive/src/screens/options_menu.zig` — Opções (do menu inicial): Controle, Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
   tipos `OptionsMenu:13`
-- `aerodrive/src/screens/pause_menu.zig` — Pausa (Start / Esc no voo): o voo congelado por trás e o menu — continuar, ajustar controle e
-  tipos `PauseMenu:14`
+- `aerodrive/src/screens/pause_menu.zig` — Pausa (Start / Esc no voo): o voo congelado por trás e o menu no painel escuro do HUD, na ordem do que se faz
+  tipos `PauseMenu:15`
 - `aerodrive/src/screens/recording_view.zig` — Dados de um voo gravado: a lista de gráficos disponíveis à esquerda (as grandezas da aba Missão)
   tipos `RecordingView:17`
 - `aerodrive/src/screens/recordings_menu.zig` — Voos gravados: as gravações (mais novas primeiro); escolhida uma: assistir o vídeo aqui dentro
@@ -786,8 +786,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/ui/touch_view.zig` — Desenha os controles por toque (`input/touch.zig`) sobre o voo: os dois manches com a bolinha
   fn `draw:15`
 - `aerodrive/src/ui/widgets.zig` — Widgets dos menus (modo imediato): cada quadro a tela chama `begin`, os widgets na ordem em que
-  tipos `Nav:33`, `Ui:42`, `Row:281`, `ScrollList:284`, `Column:341`
-  fn `touchMode:20`, `header:359`, `footer:365`
+  tipos `Nav:33`, `Ui:48`, `Row:300`, `ScrollList:303`, `Column:360`
+  fn `touchMode:20`, `header:378`, `footer:384`
 
 **aerodrive/src/world/**
 
