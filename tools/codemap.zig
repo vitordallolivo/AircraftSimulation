@@ -20,6 +20,7 @@ const zig_groups = [_][2][]const u8{
     .{ "aerosim/gui", "Zig · interface do aerosim (`aerosim/gui`)" },
     .{ "aeroopt", "Zig · interface do aeroopt (`aeroopt`)" },
     .{ "launcher", "Zig · tela inicial do pacote (`launcher`)" },
+    .{ "gui", "Zig · capacidade gui (`gui`)" },
 };
 
 /// ponto de entrada: monta o mapa e grava (ou confere, com --check)

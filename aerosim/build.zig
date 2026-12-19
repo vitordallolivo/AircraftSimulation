@@ -1,5 +1,5 @@
 //! Interface do aerosim em Zig (raylib e raygui), com o núcleo como módulo. O código Zig fica junto do Python, na
-//! pasta da interface (`gui/`); as peças comuns das telas ficam em `gui/ui` e servem também ao aeroopt. Da raiz do
+//! pasta da interface (`gui/`); as peças comuns das telas são a capacidade `gui` (na raiz do repositório), a mesma do aeroopt e da tela inicial. Da raiz do
 //! repositório, `zig build aerosim` faz o mesmo que `zig build run` aqui.
 //!
 //!   zig build run                                abre o aerosim
@@ -44,9 +44,9 @@ pub fn build(b: *std.Build) void {
     const raylib_zig = rlz orelse return;
     const raylib = raylib_zig.module("raylib");
     const raygui = raylib_zig.module("raygui");
-    // as peças comuns das telas (gui/ui/ui.zig)
+    // a capacidade "gui": as peças comuns das telas (../gui/ui.zig), as mesmas do aeroopt e da tela inicial
     const ui = b.createModule(.{
-        .root_source_file = b.path("gui/ui/ui.zig"),
+        .root_source_file = b.path("../gui/ui.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -150,7 +150,7 @@ pub fn build(b: *std.Build) void {
 }
 
 /// Navegador: o programa vira uma biblioteca estática em wasm e o emcc (do emsdk que vem com o raylib-zig) liga tudo
-/// em zig-out/web/aerosim.{html,js,wasm,data}, com a página `aerosim/gui/web/shell.html`. O .data leva as fontes
+/// em zig-out/web/aerosim.{html,js,wasm,data}, com a página `gui/web/shell.html`. O .data leva as fontes
 /// (/fonts) e os dados do repositório que a tela lê (aviões de exemplo e perfis), nas mesmas pastas, só lidos.
 fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Build.Module) void {
     const raylib_zig_build = b.lazyImport(@This(), "raylib_zig") orelse return;
@@ -171,7 +171,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
         .optimize = .ReleaseFast,
         .flags = flags,
         .settings = settings,
-        .shell_file_path = b.path("gui/web/shell.html"),
+        .shell_file_path = b.path("../gui/web/shell.html"),
         .install_dir = .{ .custom = "web" },
         .preload_paths = files,
     });
@@ -222,7 +222,7 @@ fn EmccFilePath(comptime emsdk: type) type {
 const web_data_folders = [_][]const u8{ "data/aircraft", "data/airfoils" };
 
 /// as pastas cujos fontes entram no `fontes_sha256` (os mesmos da tela inicial: os quatro programas e o núcleo)
-const source_folders = [_][]const u8{ "core", "aerosim", "aeroopt", "aerodrive", "launcher" };
+const source_folders = [_][]const u8{ "core", "gui", "aerosim", "aeroopt", "aerodrive", "launcher" };
 
 /// o módulo `build_info`: versão do `build.zig.zon` da raiz, `git describe` e o SHA-256 dos fontes. É a mesma conta da
 /// tela inicial (`launcher/build.zig`), então os dois dão o mesmo `fontes_sha256` para o mesmo código; a sala usa ele

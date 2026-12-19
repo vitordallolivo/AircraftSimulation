@@ -819,76 +819,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Row:20`, `Section:22`, `Panel:25`, `Part:321`, `Component:324`, `FieldKind:433`, `Spec:436`, `EditableList:716`, `Layout:719`, `NewPart:977`
   fn `panel:49`, `components:345`, `specs:535`, `placeMounted:698`, `layout:736`, `addItem:828`, `removeItem:843`, `apply:882`, `add:1028`, `remove:1087`, `importPart:1140`, `componentOf:1158`, `moveBy:1169`, `setWind:1194`, `rename:1201`, `serialize:1207`
 
-**aerosim/gui/ui/**
-
-- `aerosim/gui/ui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
-  tipos `Args:17`, `Click:33`
-  fn `parseArgs:40`, `run:100`, `runBrowser:213`, `openFromPage:268`
-- `aerosim/gui/ui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
-  tipos `Action:23`, `Preview:26`, `Editor:42`
-  fn `matches:1193`
-- `aerosim/gui/ui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
-- `aerosim/gui/ui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
-  tipos `Check:10`, `ChecksPanel:44`
-  fn `statusText:25`
-- `aerosim/gui/ui/dialogs.zig` — As janelas por cima da tela: o seletor de arquivo (navega pelas pastas e mostra só as extensões pedidas; para
-  tipos `FilePicker:18`, `TextPrompt:259`
-  fn `home:301`, `button:322`
-- `aerosim/gui/ui/export.zig` — Gravar o que a tela mostra em arquivo: os dados de um gráfico em CSV, a imagem dele em PNG (pelo raylib) e a
-  tipos `Column:8`
-  fn `writeCsv:15`, `writeText:33`, `saveCsv:47`, `writePdf:56`, `savePdf:107`, `fileName:115`
-- `aerosim/gui/ui/form.zig` — O formulário lateral: campos agrupados (cada grupo com o título em azul, abre e fecha no clique), número, marcador,
-  tipos `Kind:15`, `Field:26`, `Group:54`, `Form:65`
-- `aerosim/gui/ui/jobs.zig` — As contas longas fora do laço da tela: uma `Job` roda uma função numa thread própria, e a tela continua
-  tipos `Job:15`
-  fn `Mailbox:75`
-- `aerosim/gui/ui/menus.zig` — As peças de escolha que as abas repetem: a lista de itens com um selecionado (a lista de candidatos de Perfis,
-  tipos `ItemList:12`, `CheckItem:56`, `CheckMenu:65`
-  fn `buttonGrid:41`, `checkedText:122`
-- `aerosim/gui/ui/native_dialog.zig` — A janela de abrir e de salvar arquivo (e de escolher uma pasta) do próprio sistema (a do GNOME, do KDE, do Windows ou do macOS), no lugar
-  tipos `State:11`, `Dialog:13`
-- `aerosim/gui/ui/numbers.zig` — Números na tela sem janela (testáveis): o texto curto de um campo e as marcas "redondas" dos eixos.
-  tipos `Range:45`
-  fn `fieldText:7`, `numberText:12`, `niceStep:28`, `decimalsFor:38`, `significant:95`
-- `aerosim/gui/ui/phone.zig` — O jeito celular das telas: quando a janela é estreita (um celular em pé), a tela troca as abas de cima pela
-  tipos `Symbol:76`, `Mark:89`, `Chips:265`, `Level:326`, `Sheet:342`
-  fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
-- `aerosim/gui/ui/plot.zig` — Gráfico de linhas dentro de um cartão: eixos com marcas redondas, grade fraca, as curvas na paleta do tema
-  tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:405`, `DataExport:413`
-  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:472`, `clearPick:478`, `overlayActive:626`, `overlay:631`, `drawMarker:987`, `cloud:1041`, `ramp:1060`, `colorBar:1076`, `drawFrame:1096`
-- `aerosim/gui/ui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
-  tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
-- `aerosim/gui/ui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
-  tipos `Severity:32`, `LineKind:35`, `Popup:52`, `Answer:113`
-  fn `show:123`, `current:132`, `count:137`, `active:142`, `choose:147`, `dismiss:156`, `clear:167`, `draw:173`
-- `aerosim/gui/ui/scroll.zig` — A área rolável: tudo o que não cabe na altura (a barra lateral, a coluna dos gráficos) rola pela roda do mouse ou
-  tipos `ScrollArea:13`
-- `aerosim/gui/ui/stage.zig` — As peças que toda etapa do dimensionamento repete, como o `StagePage` da GUI em Python: a barra de requisitos
-  tipos `KeptAction:44`, `KeptBox:47`, `TabbedDialog:75`, `ListPicker:113`
-  fn `reqBarHeight:18`, `reqBar:25`, `title:37`
-- `aerosim/gui/ui/system.zig` — O que muda entre o programa do PC e o do navegador, num lugar só: a `Io` dos arquivos (a do sistema ou a
-  fn `io:17`, `offerDownload:24`, `goHome:34`, `askText:41`, `pickFromDevice:73`, `loadSetting:81`, `saveSetting:98`
-- `aerosim/gui/ui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
-  tipos `Kind:12`, `Column:17`, `Cell:25`, `Edit:38`, `EditTable:60`
-  fn `height:55`
-- `aerosim/gui/ui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
-  fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
-- `aerosim/gui/ui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:46`, `Fonts:257`, `Program:307`, `Logo:310`
-  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `exact:204`, `spacing:290`, `text:295`, `textWidth:301`
-- `aerosim/gui/ui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
-  fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
-- `aerosim/gui/ui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico
-- `aerosim/gui/ui/undo.zig` — O histórico do Ctrl+Z: cada mudança guarda antes uma cópia do estado em texto (o `.json` do avião, os valores
-  tipos `History:13`
-  fn `pressed:50`
-- `aerosim/gui/ui/view3d.zig` — Vista 3D dentro de um cartão, com as mesmas ideias da vista do aerosim em Python (`aerosim/gui/widgets/view3d.py`
-  tipos `Kind:17`, `View:100`
-  fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
-- `aerosim/gui/ui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:65`, `Splitter:359`, `HeightGrip:392`, `Status:743`
-  fn `restoreDisplayScale:242`, `paragraph:256`, `paragraphHeight:261`, `fitted:334`, `caretToEnd:347`, `replaceOnType:439`, `helpMark:464`, `checkBox:473`, `disclosure:489`, `glow:534`, `rounded:544`, `roundedLines:549`, `header:555`, `programName:578`, `clock:595`, `shimmer:601`, `switchMark:635`, `modeButton:643`, `tabBar:655`, `primaryButton:697`, `progressBar:708`, `card:719`, `labeledCard:727`, `statusColor:733`, `tableRow:746`, `format:753`, `qrCode:762`
-
 
 ## Zig · interface do aeroopt (`aeroopt`)
 
@@ -1007,6 +937,79 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `validTag:74`, `isBetaTag:84`, `parseReleases:91`, `secureUrl:117`, `shows:122`, `newest:127`, `parseChecksum:133`, `fileChecksum:142`, `download:166`, `downloadAlloc:197`, `extractZip:206`, `writeManifest:237`, `verifyManifest:286`, `fetchReleases:461`
 - `launcher/versions_screen.zig` — A tela "Versões" da tela inicial: escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma
   tipos `View:31`
+
+
+## Zig · capacidade gui (`gui`)
+
+**gui/**
+
+- `gui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
+  tipos `Args:17`, `Click:33`
+  fn `parseArgs:40`, `run:100`, `runBrowser:213`, `openFromPage:268`
+- `gui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
+  tipos `Action:23`, `Preview:26`, `Editor:42`
+  fn `matches:1193`
+- `gui/browser_io.zig` — O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
+- `gui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
+  tipos `Check:10`, `ChecksPanel:44`
+  fn `statusText:25`
+- `gui/dialogs.zig` — As janelas por cima da tela: o seletor de arquivo (navega pelas pastas e mostra só as extensões pedidas; para
+  tipos `FilePicker:18`, `TextPrompt:259`
+  fn `home:301`, `button:322`
+- `gui/export.zig` — Gravar o que a tela mostra em arquivo: os dados de um gráfico em CSV, a imagem dele em PNG (pelo raylib) e a
+  tipos `Column:8`
+  fn `writeCsv:15`, `writeText:33`, `saveCsv:47`, `writePdf:56`, `savePdf:107`, `fileName:115`
+- `gui/form.zig` — O formulário lateral: campos agrupados (cada grupo com o título em azul, abre e fecha no clique), número, marcador,
+  tipos `Kind:15`, `Field:26`, `Group:54`, `Form:65`
+- `gui/jobs.zig` — As contas longas fora do laço da tela: uma `Job` roda uma função numa thread própria, e a tela continua
+  tipos `Job:15`
+  fn `Mailbox:75`
+- `gui/menus.zig` — As peças de escolha que as abas repetem: a lista de itens com um selecionado (a lista de candidatos de Perfis,
+  tipos `ItemList:12`, `CheckItem:56`, `CheckMenu:65`
+  fn `buttonGrid:41`, `checkedText:122`
+- `gui/native_dialog.zig` — A janela de abrir e de salvar arquivo (e de escolher uma pasta) do próprio sistema (a do GNOME, do KDE, do Windows ou do macOS), no lugar
+  tipos `State:11`, `Dialog:13`
+- `gui/numbers.zig` — Números na tela sem janela (testáveis): o texto curto de um campo e as marcas "redondas" dos eixos.
+  tipos `Range:45`
+  fn `fieldText:7`, `numberText:12`, `niceStep:28`, `decimalsFor:38`, `significant:95`
+- `gui/phone.zig` — O jeito celular das telas: quando a janela é estreita (um celular em pé), a tela troca as abas de cima pela
+  tipos `Symbol:76`, `Mark:89`, `Chips:265`, `Level:326`, `Sheet:342`
+  fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
+- `gui/plot.zig` — Gráfico de linhas dentro de um cartão: eixos com marcas redondas, grade fraca, as curvas na paleta do tema
+  tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:405`, `DataExport:413`
+  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:472`, `clearPick:478`, `overlayActive:626`, `overlay:631`, `drawMarker:987`, `cloud:1041`, `ramp:1060`, `colorBar:1076`, `drawFrame:1096`
+- `gui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
+  tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
+- `gui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
+  tipos `Severity:32`, `LineKind:35`, `Popup:52`, `Answer:113`
+  fn `show:123`, `current:132`, `count:137`, `active:142`, `choose:147`, `dismiss:156`, `clear:167`, `draw:173`
+- `gui/scroll.zig` — A área rolável: tudo o que não cabe na altura (a barra lateral, a coluna dos gráficos) rola pela roda do mouse ou
+  tipos `ScrollArea:13`
+- `gui/stage.zig` — As peças que toda etapa do dimensionamento repete, como o `StagePage` da GUI em Python: a barra de requisitos
+  tipos `KeptAction:44`, `KeptBox:47`, `TabbedDialog:75`, `ListPicker:113`
+  fn `reqBarHeight:18`, `reqBar:25`, `title:37`
+- `gui/system.zig` — O que muda entre o programa do PC e o do navegador, num lugar só: a `Io` dos arquivos (a do sistema ou a
+  fn `io:17`, `offerDownload:24`, `goHome:34`, `askText:41`, `pickFromDevice:73`, `loadSetting:81`, `saveSetting:98`
+- `gui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
+  tipos `Kind:12`, `Column:17`, `Cell:25`, `Edit:38`, `EditTable:60`
+  fn `height:55`
+- `gui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
+  fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
+- `gui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
+  tipos `Palette:19`, `Mode:46`, `Fonts:257`, `Program:307`, `Logo:310`
+  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `exact:204`, `spacing:290`, `text:295`, `textWidth:301`
+- `gui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
+  fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
+- `gui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico
+- `gui/undo.zig` — O histórico do Ctrl+Z: cada mudança guarda antes uma cópia do estado em texto (o `.json` do avião, os valores
+  tipos `History:13`
+  fn `pressed:50`
+- `gui/view3d.zig` — Vista 3D dentro de um cartão, com as mesmas ideias da vista do aerosim em Python (`aerosim/gui/widgets/view3d.py`
+  tipos `Kind:17`, `View:100`
+  fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
+- `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
+  tipos `Ui:65`, `Splitter:359`, `HeightGrip:392`, `Status:743`
+  fn `restoreDisplayScale:242`, `paragraph:256`, `paragraphHeight:261`, `fitted:334`, `caretToEnd:347`, `replaceOnType:439`, `helpMark:464`, `checkBox:473`, `disclosure:489`, `glow:534`, `rounded:544`, `roundedLines:549`, `header:555`, `programName:578`, `clock:595`, `shimmer:601`, `switchMark:635`, `modeButton:643`, `tabBar:655`, `primaryButton:697`, `progressBar:708`, `card:719`, `labeledCard:727`, `statusColor:733`, `tableRow:746`, `format:753`, `qrCode:762`
 
 
 ## Ferramentas (`tools/`)

@@ -1,5 +1,5 @@
 //! Interface do aeroopt em Zig (raylib e raygui). As peças comuns das telas vêm da interface do aerosim
-//! (`aerosim/gui/ui`), para os dois programas terem o mesmo visual.
+//! (a capacidade `gui`, na raiz), para os programas terem o mesmo visual.
 //!
 //!   zig build run                                abre o aeroopt
 //!   zig build shot -- <saída.png> [LxA]          desenha a tela e salva uma imagem (sem interação)
@@ -42,9 +42,9 @@ pub fn build(b: *std.Build) void {
     const raylib_zig = rlz orelse return;
     const raylib = raylib_zig.module("raylib");
     const raygui = raylib_zig.module("raygui");
-    // as peças comuns das telas (../../aerosim/gui/ui/ui.zig)
+    // a capacidade "gui": as peças comuns das telas (../gui/ui.zig)
     const ui = b.createModule(.{
-        .root_source_file = b.path("../aerosim/gui/ui/ui.zig"),
+        .root_source_file = b.path("../gui/ui.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -91,7 +91,7 @@ pub fn build(b: *std.Build) void {
 }
 
 /// Navegador: o programa vira uma biblioteca estática em wasm e o emcc (do emsdk que vem com o raylib-zig) liga tudo
-/// em zig-out/web/aeroopt.{html,js,wasm,data}, com a página `aerosim/gui/web/shell.html`. O .data leva as fontes
+/// em zig-out/web/aeroopt.{html,js,wasm,data}, com a página `gui/web/shell.html`. O .data leva as fontes
 /// (/fonts).
 fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Build.Module) void {
     const raylib_zig_build = b.lazyImport(@This(), "raylib_zig") orelse return;
@@ -112,7 +112,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
         .optimize = .ReleaseFast,
         .flags = flags,
         .settings = settings,
-        .shell_file_path = b.path("../aerosim/gui/web/shell.html"),
+        .shell_file_path = b.path("../gui/web/shell.html"),
         .install_dir = .{ .custom = "web" },
         .preload_paths = files,
     });
@@ -163,7 +163,7 @@ fn EmccFilePath(comptime emsdk: type) type {
 const web_data_folders = [_][]const u8{};
 
 /// as pastas cujos fontes entram no `fontes_sha256` (os mesmos da tela inicial: os quatro programas e o núcleo)
-const source_folders = [_][]const u8{ "core", "aerosim", "aeroopt", "aerodrive", "launcher" };
+const source_folders = [_][]const u8{ "core", "gui", "aerosim", "aeroopt", "aerodrive", "launcher" };
 
 /// o módulo `build_info`: versão do `build.zig.zon` da raiz, `git describe` e o SHA-256 dos fontes, a mesma conta do
 /// `aerosim/build.zig` e do `launcher/build.zig` (a sala de cálculo usa para só deixar entrar quem está na mesma

@@ -1,7 +1,7 @@
 //! A sala vista da página no navegador: o canal é o WebSocket que a própria página abre de volta para o mestre que a
 //! serviu (`ws://<mesmo endereço>/sala`, ver `web.zig`). Só participante: quem abre a sala é sempre o app instalado.
 //!
-//! O WebSocket mora no JavaScript da página (`Module.sala*`, em `aerosim/gui/web/shell.html`). O Zig não recebe
+//! O WebSocket mora no JavaScript da página (`Module.sala*`, em `gui/web/shell.html`). O Zig não recebe
 //! chamadas de volta: a cada quadro, `poll` pergunta se chegou mensagem, e a página copia os bytes direto na
 //! memória do wasm (HEAPU8) no endereço que o Zig passou. Mandar é o mesmo caminho ao contrário. Assim não há
 //! thread nenhuma, e a sala só é mexida pela thread do programa, como no app.

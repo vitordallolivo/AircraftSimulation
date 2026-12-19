@@ -1,5 +1,5 @@
 //! A tela inicial do programa instalado (o menu do site, no PC), em Zig com raylib. Usa as peças comuns das telas
-//! (`aerosim/gui/ui`), como o aeroopt.
+//! (a capacidade `gui`, na raiz), como o aeroopt.
 //!
 //!   zig build run                                abre a tela inicial
 //!   zig build test                               testes (sem janela)
@@ -35,7 +35,7 @@ pub fn build(b: *std.Build) void {
     const raylib = raylib_zig.module("raylib");
     const raygui = raylib_zig.module("raygui");
     const ui = b.createModule(.{
-        .root_source_file = b.path("../aerosim/gui/ui/ui.zig"),
+        .root_source_file = b.path("../gui/ui.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -72,7 +72,7 @@ pub fn build(b: *std.Build) void {
 }
 
 /// as pastas cujos fontes entram no `fontes_sha256` (os quatro programas e o núcleo), a partir da raiz
-const source_folders = [_][]const u8{ "core", "aerosim", "aeroopt", "aerodrive", "launcher" };
+const source_folders = [_][]const u8{ "core", "gui", "aerosim", "aeroopt", "aerodrive", "launcher" };
 
 /// o módulo `build_info`: versão, `git describe` e o SHA-256 dos fontes, refeito a cada `zig build`
 fn buildInfo(b: *std.Build) *std.Build.Module {
