@@ -107,6 +107,10 @@ pub const bar_on_dark: BarColors = .{
     .value = .{ .r = 170, .g = 176, .b = 188, .a = 255 },
 };
 /// o painel preto do HUD do voo
+/// o cartão dos menus (o painel redondo dos itens sobre o 3D): quase preto no modo escuro, branco no claro
+pub fn card() rl.Color {
+    return if (isDark()) .{ .r = 6, .g = 7, .b = 10, .a = 225 } else .{ .r = 255, .g = 255, .b = 255, .a = 235 };
+}
 pub const panel_dark: rl.Color = .{ .r = 0, .g = 0, .b = 0, .a = 190 };
 
 /// barra de comando: centrada (−max..max, em graus) ou de 0 a 1 (em %)

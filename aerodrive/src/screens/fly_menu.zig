@@ -26,7 +26,6 @@ const cam_kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 pub const FlyMenu = struct {
     pub fn frame(_: *FlyMenu, app: *App, _: f64) Next {
         const W: f32 = @floatFromInt(display.width());
-        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Voar", if (app.plane) |p| p.name else "nenhum avião aberto");
         const s = app.session();
         var col: widgets.Column = .{ .x = 40, .y = 116, .w = @min(640, W - 80), .gap = 6 };

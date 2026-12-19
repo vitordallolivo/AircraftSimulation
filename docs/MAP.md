@@ -710,7 +710,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `aerodrive/src/screens/aircraft_menu.zig` — Aeronave: escolher o arquivo (exemplos e "meus aviões" da GUI) — o modelo 3D troca na hora —,
   tipos `AircraftMenu:25`
-  fn `compass:161`
+  fn `compass:160`
 - `aerodrive/src/screens/camera_menu.zig` — Câmera: distância e altura da perseguição (em envergaduras), campo de visão e a câmera
   tipos `CameraMenu:21`
 - `aerodrive/src/screens/control_menu.zig` — Controle, em duas abas:
@@ -719,8 +719,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Flight:55`
 - `aerodrive/src/screens/fly_menu.zig` — Voar: onde começa (chão ou mesa), onde pousa (chão ou plataforma), quem pilota no começo
   tipos `FlyMenu:26`
-- `aerodrive/src/screens/main_menu.zig` — Menu inicial: logo da Albatroz, "AeroDrive", o avião escolhido e os itens; à direita a aeronave
-  tipos `MainMenu:26`
+- `aerodrive/src/screens/main_menu.zig` — Menu inicial: a aeronave em exposição, viva (o controle mexe nas superfícies e o gatilho gira a
+  tipos `MainMenu:38`
 - `aerodrive/src/screens/options_menu.zig` — Opções (do menu inicial): Controle, Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
   tipos `OptionsMenu:13`
 - `aerodrive/src/screens/pause_menu.zig` — Pausa (Start / Esc no voo): o voo congelado por trás e o menu no painel escuro do HUD, na ordem do que se faz
@@ -782,12 +782,12 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Showcase:14`
 - `aerodrive/src/ui/theme.zig` — Aparência das telas do jogo: as cores comuns e a fonte vêm da capacidade gui (`gui/theme.zig`); aqui ficam só as
   tipos `Fonts:66`, `BarColors:91`
-  fn `bg:10`, `panel:13`, `hover:16`, `selected:19`, `text:22`, `muted:25`, `danger:28`, `ok:31`, `title:35`, `title_hi:38`, `panel_alt:41`, `muted_light:44`, `isDark:49`, `setDark:54`, `commandBar:113`, `commandBarColored:118`
+  fn `bg:10`, `panel:13`, `hover:16`, `selected:19`, `text:22`, `muted:25`, `danger:28`, `ok:31`, `title:35`, `title_hi:38`, `panel_alt:41`, `muted_light:44`, `isDark:49`, `setDark:54`, `card:111`, `commandBar:117`, `commandBarColored:122`
 - `aerodrive/src/ui/touch_view.zig` — Desenha os controles por toque (`input/touch.zig`) sobre o voo: os dois manches com a bolinha
   fn `draw:15`
 - `aerodrive/src/ui/widgets.zig` — Widgets dos menus (modo imediato): cada quadro a tela chama `begin`, os widgets na ordem em que
   tipos `Nav:33`, `Ui:48`, `Row:300`, `ScrollList:303`, `Column:360`
-  fn `touchMode:20`, `header:378`, `footer:384`
+  fn `touchMode:20`, `header:383`, `footer:394`
 
 **aerodrive/src/world/**
 
@@ -1018,8 +1018,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:745`
-  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `switchMark:637`, `modeButton:645`, `tabBar:657`, `primaryButton:699`, `progressBar:710`, `card:721`, `labeledCard:729`, `statusColor:735`, `tableRow:748`, `format:755`, `qrCode:764`
+  tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:769`
+  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:669`, `tabBar:681`, `primaryButton:723`, `progressBar:734`, `card:745`, `labeledCard:753`, `statusColor:759`, `tableRow:772`, `format:779`, `qrCode:788`
 
 
 ## Ferramentas (`tools/`)

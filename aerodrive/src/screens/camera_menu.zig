@@ -31,7 +31,6 @@ pub const CameraMenu = struct {
         const W: f32 = @floatFromInt(display.width());
         const H: f32 = @floatFromInt(display.height());
         m.t += dt;
-        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Câmera", "perseguição: atrás e acima do avião, seguindo a proa");
         var own = app.plane_cfg.own_camera;
         var col0: widgets.Column = .{ .x = 40, .y = 120, .w = @min(560, W * 0.4), .gap = 8 };

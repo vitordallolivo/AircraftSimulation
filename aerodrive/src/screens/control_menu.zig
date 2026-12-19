@@ -53,7 +53,6 @@ pub const ControlMenu = struct {
     }
 
     pub fn frame(m: *ControlMenu, app: *App, dt: f64) Next {
-        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Controle", "de onde vem cada comando, a curva de cada um e os botões do voo");
         const W: f32 = @floatFromInt(display.width());
         const lw = @min(540, W * 0.4);

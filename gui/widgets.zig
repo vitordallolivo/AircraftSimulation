@@ -602,14 +602,39 @@ pub fn clock() f64 {
 /// poucos segundos (o nome do avião aberto, que está "vivo"); devolve onde o texto acaba
 pub fn shimmer(font: rl.Font, content: [:0]const u8, x: f32, y: f32, size: f32) f32 {
     const total = theme.textWidth(font, content, size);
+    glow(.{ .x = x - 6, .y = y - 3, .width = total + 12, .height = size + 6 }, 6);
+    shimmerSpan(font, content, x, y, size, theme.colors.accent, .{ .start = x, .width = total });
+    return x + total;
+}
+
+/// o nome do programa como no `programName` ("Aero" no destaque, o resto na cor do texto), com o mesmo brilho do
+/// `shimmer` passando pelo nome inteiro; devolve onde o nome acaba
+pub fn shimmerName(font: rl.Font, name: [:0]const u8, x: f32, y: f32, size: f32) f32 {
+    const total = theme.textWidth(font, name, size);
+    glow(.{ .x = x - 6, .y = y - 3, .width = total + 12, .height = size + 6 }, 6);
+    const sweep: Sweep = .{ .start = x, .width = total };
+    const prefix = "Aero";
+    if (!std.mem.startsWith(u8, name, prefix)) {
+        shimmerSpan(font, name, x, y, size, theme.colors.accent, sweep);
+        return x + total;
+    }
+    shimmerSpan(font, prefix, x, y, size, theme.colors.accent, sweep);
+    shimmerSpan(font, name[prefix.len..], x + theme.textWidth(font, prefix, size), y, size, theme.colors.ink, sweep);
+    return x + total;
+}
+
+/// por onde o brilho passa: do começo do texto inteiro até o fim dele
+const Sweep = struct { start: f32, width: f32 };
+
+/// escreve `content` em `color`, clareando as letras por onde o brilho de `sweep` está passando agora
+fn shimmerSpan(font: rl.Font, content: [:0]const u8, x: f32, y: f32, size: f32, color: rl.Color, sweep: Sweep) void {
     const period: f64 = 3.2; // segundos entre uma passada e a outra
     const phase: f32 = @floatCast(@mod(clock(), period) / period);
     const band = 26.0; // largura do brilho (px)
-    const center = x - 2 * band + phase * (total + 4 * band);
-    glow(.{ .x = x - 6, .y = y - 3, .width = total + 12, .height = size + 6 }, 6);
+    const center = sweep.start - 2 * band + phase * (sweep.width + 4 * band);
     var cursor = x;
     var buffer: [8:0]u8 = undefined;
-    var letters = (std.unicode.Utf8View.init(content) catch return x + total).iterator();
+    var letters = (std.unicode.Utf8View.init(content) catch return).iterator();
     while (letters.nextCodepointSlice()) |letter| {
         @memcpy(buffer[0..letter.len], letter);
         buffer[letter.len] = 0;
@@ -617,10 +642,9 @@ pub fn shimmer(font: rl.Font, content: [:0]const u8, x: f32, y: f32, size: f32) 
         const advance = theme.textWidth(font, glyph, size) + theme.spacing(size);
         const distance = (cursor + advance / 2 - center) / band;
         const light: f32 = @exp(-distance * distance);
-        theme.text(font, glyph, cursor, y, size, mixColor(theme.colors.accent, theme.hex(0xffffff), light * (if (theme.mode == .dark) @as(f32, 0.85) else 0.6)));
+        theme.text(font, glyph, cursor, y, size, mixColor(color, theme.hex(0xffffff), light * (if (theme.mode == .dark) @as(f32, 0.85) else 0.6)));
         cursor += advance;
     }
-    return x + total;
 }
 
 fn mixColor(from: rl.Color, to: rl.Color, amount: f32) rl.Color {

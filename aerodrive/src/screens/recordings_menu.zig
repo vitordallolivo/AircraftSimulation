@@ -40,7 +40,6 @@ pub const RecordingsMenu = struct {
     pub fn frame(m: *RecordingsMenu, app: *App, _: f64) Next {
         const W: f32 = @floatFromInt(display.width());
         const H: f32 = @floatFromInt(display.height());
-        rl.clearBackground(theme.panel());
         var buf: [1200]u8 = undefined;
         widgets.header(&app.fonts, "Voos gravados", std.fmt.bufPrintZ(&buf, "pasta: {s}", .{app.paths.recordings}) catch null);
         const entries = if (m.cat) |c| c.entries else &.{};

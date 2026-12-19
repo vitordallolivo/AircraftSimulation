@@ -17,7 +17,6 @@ pub const SoundMenu = struct {
 
     pub fn frame(m: *SoundMenu, app: *App, dt: f64) Next {
         const W: f32 = @floatFromInt(display.width());
-        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Som", "o som da hélice sobe e fica mais alto com o motor");
         var col: widgets.Column = .{ .x = 40, .y = 120, .w = @min(620, W - 80), .gap = 8 };
         _ = app.ui.slider(col.next(44), "Volume", &app.settings.volume, 0, 1, 0.05, "{d:.0} %", 100);

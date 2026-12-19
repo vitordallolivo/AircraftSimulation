@@ -79,7 +79,6 @@ pub const AircraftMenu = struct {
         m.app = app;
         const W: f32 = @floatFromInt(display.width());
         const H: f32 = @floatFromInt(display.height());
-        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Aeronave", "escolha o arquivo; o modelo troca na hora");
 
         // lista de arquivos à esquerda; embaixo, abrir do computador (e exportar, no navegador)

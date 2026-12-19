@@ -374,8 +374,18 @@ pub const Column = struct {
     }
 };
 
-/// título de tela + dica de teclas embaixo (o padrão de todos os menus)
+/// a margem do cartão das telas de menu até a borda, e a faixa das dicas embaixo dele
+const card_margin: f32 = 20;
+const card_footer: f32 = 48;
+
+/// o começo de toda tela de menu: o fundo, o cartão redondo (claro ou escuro, pelo modo; o mesmo do menu inicial)
+/// e, nele, o título e a linha de baixo; as dicas das teclas (`footer`) ficam embaixo do cartão
 pub fn header(f: *const theme.Fonts, title: [:0]const u8, sub: ?[:0]const u8) void {
+    const W: f32 = @floatFromInt(display.width());
+    const H: f32 = @floatFromInt(display.height());
+    rl.clearBackground(theme.bg());
+    const card: Rect = .{ .x = card_margin, .y = card_margin, .width = W - 2 * card_margin, .height = H - card_margin - card_footer };
+    rl.drawRectangleRounded(card, 24 / @min(card.width, card.height), 12, theme.card());
     f.draw(title, 40, 30, 38, theme.title());
     if (sub) |s| f.draw(s, 42, 76, 17, theme.muted());
 }
