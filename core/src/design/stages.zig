@@ -133,20 +133,20 @@ pub fn writeIntoDocument(context: *Context, memory: std.mem.Allocator, json: ?[]
 }
 
 /// a parte do projeto em ZON, para gravar junto com o avião ("Salvar"); nula: o arquivo aberto não tem projeto
-pub fn projectPart(memory: std.mem.Allocator) ?aero_file.Part {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return null;
+pub fn projectPart(session: *Session, memory: std.mem.Allocator) ?aero_file.Part {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return null;
     if (!current.has_project or !current.named) return null;
     return .{ .name = aero_file.project_part, .data = zon_json.toZon(memory, current.project.root) catch return null };
 }
 
 /// o `.aero` do projeto quando nenhum avião está aberto ("Salvar" no navegador): o avião montado com o que as etapas
 /// têm (ou o modelo padrão, se ainda não há configuração) e o projeto junto, mesmo antes de ter pasta
-pub fn projectDocument(memory: std.mem.Allocator) !?[]const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return null;
+pub fn projectDocument(session: *Session, memory: std.mem.Allocator) !?[]const u8 {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return null;
     const part: aero_file.Part = .{ .name = aero_file.project_part, .data = try zon_json.toZon(memory, current.project.root) };
     const json = if (project_aircraft.build(current, memory) catch null) |plane| blk: {
         var out: std.Io.Writer.Allocating = .init(memory);
@@ -157,10 +157,10 @@ pub fn projectDocument(memory: std.mem.Allocator) !?[]const u8 {
 }
 
 /// o nome do projeto aberto (o arquivo ou a pasta, sem a extensão), para o nome do arquivo salvo; nulo: sem projeto
-pub fn projectFileStem() ?[]const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return null;
+pub fn projectFileStem(session: *Session) ?[]const u8 {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return null;
     if (!current.has_project) return null;
     const source = if (current.project.document.len > 0) current.project.document else current.project.folder;
     const name = std.fs.path.stem(source);
@@ -195,26 +195,26 @@ fn documentContext(io: std.Io, path: []const u8) !Context {
 
 /// abre o `.aero` em `path` no lugar de tudo: o projeto dele (se tiver) passa a ser o das etapas, e ele é o arquivo
 /// que o programa abre da próxima vez
-pub fn openDocument(io: std.Io, path: []const u8) !void {
+pub fn openDocument(session: *Session, io: std.Io, path: []const u8) !void {
     const context = try documentContext(io, path);
     rememberProject(io, path);
-    useContext(context);
+    useContext(session, context);
 }
 
 /// um avião aberto sem projeto (um `.json`, `.cfg` ou planilha antigos, ou "Novo"): as etapas ficam vazias e não
 /// tocam no avião
-pub fn closeProject(io: std.Io) !void {
+pub fn closeProject(session: *Session, io: std.Io) !void {
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const project = try store.empty(std.heap.page_allocator, try newFolder(scratch.allocator(), io));
-    useContext(.{ .project = project, .io = io, .named = false, .has_project = false });
+    useContext(session, .{ .project = project, .io = io, .named = false, .has_project = false });
 }
 
 /// "Salvar" gravou o avião em `path` (com o projeto, se havia): o projeto passa a morar nesse arquivo
-pub fn adoptDocument(io: std.Io, path: []const u8) void {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return;
+pub fn adoptDocument(session: *Session, io: std.Io, path: []const u8) void {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return;
     const memory = current.project.memory();
     current.project.document = memory.dupe(u8, path) catch return;
     current.project.folder = memory.dupe(u8, path[0 .. path.len - std.fs.path.extension(path).len]) catch return;
@@ -266,8 +266,33 @@ pub fn find(name: []const u8) ?*const Stage {
 /// quantos pedidos dá para desfazer em cada projeto
 const undo_capacity = 64;
 
-var shared: ?Context = null;
-var lock: std.atomic.Mutex = .unlocked;
+/// o projeto aberto de um programa (o aerosim tem o dele, o aeroopt o dele): quem abre cria a `Session`, passa a
+/// todas as funções das etapas e a fecha no fim (`deinit`). Nada disso é global (regra 3 do fix.md)
+pub const Session = struct {
+    shared: ?Context = null,
+    /// a tela e as rodadas (noutras threads) leem o projeto ao mesmo tempo
+    lock: std.atomic.Mutex = .unlocked,
+
+    /// o projeto aberto como as análises leem (`simulation.Workspace.sprint`)
+    pub fn sprint(session: *Session) simulation.Sprint {
+        return .{ .context = session, .wing_names = sprintWingNames, .wing = sprintWing, .config_names = sprintConfigNames, .config = sprintConfig, .project_name = sprintProjectName, .variables = sprintVariables, .airfoil = sprintAirfoil, .field_text = sprintFieldText, .constraints = sprintConstraints, .conditions = sprintConditions };
+    }
+
+    /// fecha o projeto aberto e solta a memória dele
+    pub fn deinit(session: *Session) void {
+        if (session.shared) |*existing| {
+            existing.project.deinit();
+            for (existing.history.items) |state| std.heap.page_allocator.free(state);
+            existing.history.deinit(std.heap.page_allocator);
+        }
+        session.shared = null;
+    }
+};
+
+/// a `Session` de quem preencheu o `simulation.Sprint`
+fn sessionOf(context: *anyopaque) *Session {
+    return @ptrCast(@alignCast(context));
+}
 
 /// a pasta dos projetos (a do Python: `default_root()`)
 pub fn projectsRoot(memory: std.mem.Allocator) ![]const u8 {
@@ -292,8 +317,8 @@ fn newFolder(memory: std.mem.Allocator, io: std.Io) ![]const u8 {
 
 /// o contexto aberto: o projeto aberto por `openProject` ou, no começo, um vazio (nada guardado, nenhuma asa nem
 /// conjunto) que grava numa pasta nova
-fn opened(io: std.Io) !*Context {
-    if (shared) |*existing| return existing;
+fn opened(session: *Session, io: std.Io) !*Context {
+    if (session.shared) |*existing| return existing;
     const gpa = std.heap.page_allocator;
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
@@ -301,19 +326,19 @@ fn opened(io: std.Io) !*Context {
     if (try lastProject(scratch.allocator(), io)) |path| {
         if (std.mem.endsWith(u8, path, aero_file.extension)) {
             if (documentContext(io, path)) |context| {
-                shared = context;
-                return &shared.?;
+                session.shared = context;
+                return &session.shared.?;
             } else |_| {}
         } else if (store.open(gpa, io, path)) |project| {
-            shared = .{ .project = project, .io = io };
-            return &shared.?;
+            session.shared = .{ .project = project, .io = io };
+            return &session.shared.?;
         } else |_| {}
     }
     // no navegador o projeto mora na memória da página desde o começo (sem pedir pasta) e vai para o computador
     // pelo "Salvar"
     const in_browser = builtin.os.tag == .emscripten;
-    shared = .{ .project = try store.empty(gpa, try newFolder(scratch.allocator(), io)), .io = io, .named = in_browser, .has_project = in_browser };
-    return &shared.?;
+    session.shared = .{ .project = try store.empty(gpa, try newFolder(scratch.allocator(), io)), .io = io, .named = in_browser, .has_project = in_browser };
+    return &session.shared.?;
 }
 
 /// o arquivo que guarda a pasta do último projeto aberto ou criado
@@ -362,10 +387,10 @@ fn nameProject(context: *Context, folder: []const u8) ![]const u8 {
 
 /// abre o projeto em `path` (a pasta, o `sprint.json` dela ou um `.json` antigo) no lugar do aberto; o Ctrl+Z
 /// começa do zero
-pub fn openProject(io: std.Io, path: []const u8) !void {
+pub fn openProject(session: *Session, io: std.Io, path: []const u8) !void {
     const project = try store.open(std.heap.page_allocator, io, path);
     rememberProject(io, project.folder);
-    use(project, io);
+    use(session, project, io);
 }
 
 /// o `.json` em `bytes` é um projeto da sprint (e não um avião): o `sprint.json` novo, um arquivo de asa dele ou
@@ -382,12 +407,11 @@ pub fn isProject(bytes: []const u8) bool {
 
 // ------------------------------------------------------------------ o projeto para as análises
 /// o que as análises leem do projeto aberto (`simulation.sprint`): a tela liga ao abrir
-pub const sprint_source: simulation.Sprint = .{ .wing_names = sprintWingNames, .wing = sprintWing, .config_names = sprintConfigNames, .config = sprintConfig, .project_name = sprintProjectName, .variables = sprintVariables, .airfoil = sprintAirfoil, .field_text = sprintFieldText, .constraints = sprintConstraints, .conditions = sprintConditions };
-
-fn sprintConfigNames(memory: std.mem.Allocator) simulation.Error![]const []const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return &.{};
+fn sprintConfigNames(context: *anyopaque, memory: std.mem.Allocator) simulation.Error![]const []const u8 {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return &.{};
     var names: std.ArrayList([]const u8) = .empty;
     for (current.project.list("configs").items) |item| {
         if (item != .object) continue;
@@ -397,20 +421,22 @@ fn sprintConfigNames(memory: std.mem.Allocator) simulation.Error![]const []const
     return names.items;
 }
 
-fn sprintConfig(memory: std.mem.Allocator, name: []const u8) simulation.Error![]const simulation.Surface {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return &.{};
+fn sprintConfig(context: *anyopaque, memory: std.mem.Allocator, name: []const u8) simulation.Error![]const simulation.Surface {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return &.{};
     return wing_stage.configSurfaces(current, memory, name) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.Failed,
     };
 }
 
-fn sprintVariables(memory: std.mem.Allocator) simulation.Error![]const simulation.SprintVariable {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return &.{};
+fn sprintVariables(context: *anyopaque, memory: std.mem.Allocator) simulation.Error![]const simulation.SprintVariable {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return &.{};
     const project = &current.project;
     var out: std.ArrayList(simulation.SprintVariable) = .empty;
     for ((try registry.variableList(project)).items) |item| {
@@ -436,10 +462,11 @@ fn sprintVariables(memory: std.mem.Allocator) simulation.Error![]const simulatio
     return out.items;
 }
 
-fn sprintAirfoil(memory: std.mem.Allocator, name: []const u8) simulation.Error!?simulation.Airfoil {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return null;
+fn sprintAirfoil(context: *anyopaque, memory: std.mem.Allocator, name: []const u8) simulation.Error!?simulation.Airfoil {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return null;
     const entry = airfoil_stage.lookup(current, name) orelse return null;
     return airfoil_stage.stageAirfoil(current, memory, entry) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
@@ -447,44 +474,46 @@ fn sprintAirfoil(memory: std.mem.Allocator, name: []const u8) simulation.Error!?
     };
 }
 
-fn sprintFieldText(memory: std.mem.Allocator, path: []const u8) simulation.Error![]const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return "";
+fn sprintFieldText(context: *anyopaque, memory: std.mem.Allocator, path: []const u8) simulation.Error![]const u8 {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return "";
     const dot = std.mem.indexOfScalar(u8, path, '.') orelse return "";
     return memory.dupe(u8, store.text(current.project.section(path[0..dot]), path[dot + 1 ..], ""));
 }
 
-fn sprintProjectName(memory: std.mem.Allocator) simulation.Error![]const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return "";
+fn sprintProjectName(context: *anyopaque, memory: std.mem.Allocator) simulation.Error![]const u8 {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return "";
     if (!current.named or !current.has_project) return "";
     return memory.dupe(u8, std.fs.path.basename(current.project.folder));
 }
 
 /// o nome do projeto aberto (a pasta); vazio se ele ainda não tem nome
-pub fn projectName(memory: std.mem.Allocator) []const u8 {
-    return sprintProjectName(memory) catch "";
+pub fn projectName(session: *Session, memory: std.mem.Allocator) []const u8 {
+    return sprintProjectName(session, memory) catch "";
 }
 
 /// liga o projeto aberto às análises (o Analisar lista as asas guardadas; o Mini-MDO usa as restrições)
-pub fn connect(io: std.Io) void {
-    simulation.sprint = sprint_source;
+pub fn connect(session: *Session, workspace: *simulation.Workspace, io: std.Io) void {
+    workspace.sprint = session.sprint();
     // os motores e as hélices da biblioteca do usuário entram no catálogo
     library_stage.reload(io);
     // o projeto abre já (o último, de onde parou): o Analisar e o Mini-MDO leem ele antes de qualquer etapa
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    _ = opened(io) catch {};
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    _ = opened(session, io) catch {};
 }
 
 /// o avião do projeto aberto (montado e gravado só se o projeto ainda não tinha avião); nulo: o projeto ainda não tem
 /// avião
-pub fn projectAircraft(io: std.Io, memory: std.mem.Allocator) ?[]const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = opened(io) catch return null;
+pub fn projectAircraft(session: *Session, io: std.Io, memory: std.mem.Allocator) ?[]const u8 {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = opened(session, io) catch return null;
     // o `.aero` aberto da última vez: o avião é ele, como foi gravado
     if (current.project.document.len > 0) {
         return (project_aircraft.sync(current, memory, .create) catch null) orelse (memory.dupe(u8, current.project.document) catch null);
@@ -494,10 +523,11 @@ pub fn projectAircraft(io: std.Io, memory: std.mem.Allocator) ?[]const u8 {
     return (project_aircraft.sync(current, memory, .create) catch null) orelse (project_aircraft.path(current, memory) catch null);
 }
 
-fn sprintWingNames(memory: std.mem.Allocator) simulation.Error![]const []const u8 {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return &.{};
+fn sprintWingNames(context: *anyopaque, memory: std.mem.Allocator) simulation.Error![]const []const u8 {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return &.{};
     var names: std.ArrayList([]const u8) = .empty;
     for (current.project.list("wings").items) |item| {
         const name = store.nameOf(item);
@@ -506,10 +536,11 @@ fn sprintWingNames(memory: std.mem.Allocator) simulation.Error![]const []const u
     return names.items;
 }
 
-fn sprintWing(memory: std.mem.Allocator, name: []const u8) simulation.Error!?simulation.Surface {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return null;
+fn sprintWing(context: *anyopaque, memory: std.mem.Allocator, name: []const u8) simulation.Error!?simulation.Surface {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return null;
     const params = wing_stage.keptWing(&current.project, name) orelse return null;
     return wing_stage.surfaceOf(current, memory, params, try memory.dupe(u8, name), 0) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
@@ -517,9 +548,10 @@ fn sprintWing(memory: std.mem.Allocator, name: []const u8) simulation.Error!?sim
     };
 }
 
-fn sprintConstraints(memory: std.mem.Allocator) simulation.Error![]const simulation.SprintConstraint {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
+fn sprintConstraints(context: *anyopaque, memory: std.mem.Allocator) simulation.Error![]const simulation.SprintConstraint {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
     var out: std.ArrayList(simulation.SprintConstraint) = .empty;
     const add = struct {
         fn one(list: *std.ArrayList(simulation.SprintConstraint), gpa: std.mem.Allocator, constraint: registry.Constraint) !void {
@@ -528,16 +560,17 @@ fn sprintConstraints(memory: std.mem.Allocator) simulation.Error![]const simulat
             try list.append(gpa, .{ .key = try gpa.dupe(u8, constraint.key), .label = info.label, .unit = info.unit, .op = try gpa.dupe(u8, constraint.op), .value = constraint.value, .tol = constraint.tol });
         }
     }.one;
-    if (shared) |*current| {
+    if (session.shared) |*current| {
         for ((try registry.constraintList(&current.project)).items) |item| try add(&out, memory, registry.readConstraint(item));
     } else for (registry.default_constraints) |constraint| try add(&out, memory, constraint);
     return out.items;
 }
 
-fn sprintConditions() simulation.SprintConditions {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = if (shared) |*existing| existing else return .{};
+fn sprintConditions(context: *anyopaque) simulation.SprintConditions {
+    const session = sessionOf(context);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = if (session.shared) |*existing| existing else return .{};
     const requirements = current.project.section("requirements");
     const rules = current.project.section("rules");
     const fields = &registry.requirement_fields;
@@ -557,27 +590,27 @@ fn sprintConditions() simulation.SprintConditions {
 }
 
 /// troca o projeto (abrir outra pasta; os testes usam um projeto da pasta `data`)
-pub fn use(project: store.Project, io: std.Io) void {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    if (shared) |*existing| {
+pub fn use(session: *Session, project: store.Project, io: std.Io) void {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    if (session.shared) |*existing| {
         existing.project.deinit();
         for (existing.history.items) |state| std.heap.page_allocator.free(state);
         existing.history.deinit(std.heap.page_allocator);
     }
-    shared = .{ .project = project, .io = io };
+    session.shared = .{ .project = project, .io = io };
 }
 
 /// troca o contexto inteiro (o projeto e o que se sabe dele); o Ctrl+Z começa do zero
-fn useContext(context: Context) void {
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    if (shared) |*existing| {
+fn useContext(session: *Session, context: Context) void {
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    if (session.shared) |*existing| {
         existing.project.deinit();
         for (existing.history.items) |state| std.heap.page_allocator.free(state);
         existing.history.deinit(std.heap.page_allocator);
     }
-    shared = context;
+    session.shared = context;
 }
 
 /// o aviso das etapas quando o arquivo aberto não tem projeto: o que se mexe aqui não muda o avião aberto
@@ -592,7 +625,7 @@ fn noProject(page: *simulation.StagePage) void {
 
 /// atende o pedido (`fields`: o JSON do pedido sem as chaves, como a tela manda à ponte) e devolve a página em JSON,
 /// já lida, na memória `memory`
-pub fn handle(memory: std.mem.Allocator, io: std.Io, fields: []const u8) !Value {
+pub fn handle(session: *Session, memory: std.mem.Allocator, io: std.Io, fields: []const u8) !Value {
     const text = try std.fmt.allocPrint(memory, "{{{s}}}", .{fields});
     const parsed = try std.json.parseFromSliceLeaky(Value, memory, text, .{});
     if (parsed != .object) return error.BadRequest;
@@ -602,9 +635,9 @@ pub fn handle(memory: std.mem.Allocator, io: std.Io, fields: []const u8) !Value 
     var request: Request = .{ .do = store.text(object, "do", "show"), .key = store.text(object, "key", ""), .arg = store.text(object, "arg", ""), .grid = store.text(object, "grid", ""), .edit = store.text(object, "edit", "set"), .index = @intFromFloat(store.number(object, "index", -1)), .row = @intFromFloat(store.number(object, "row", -1)), .value = object.get("value") orelse .null };
     if (store.child(object, "values")) |values| request.values = values;
 
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    const current = try opened(io);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = try opened(session, io);
     // clicar numa linha de tabela não muda o projeto: a etapa só fica sabendo (a vista aproxima do item) e mostra
     if (std.mem.eql(u8, request.do, "grid") and std.mem.eql(u8, request.edit, "select")) {
         const length = @min(request.grid.len, current.selected_grid.len);
@@ -632,8 +665,7 @@ pub fn handle(memory: std.mem.Allocator, io: std.Io, fields: []const u8) !Value 
     const message = if (std.mem.eql(u8, request.do, "undo")) blk: {
         changed = try current.undo();
         break :blk if (changed) "desfeito" else "nada para desfazer";
-    }
-    else if (std.mem.eql(u8, request.do, "show"))
+    } else if (std.mem.eql(u8, request.do, "show"))
         try stage.apply(current, memory, request)
     else blk: {
         const gpa = std.heap.page_allocator;
@@ -766,16 +798,18 @@ test {
 }
 
 test "etapas em Zig: cada uma monta a página do projeto de exemplo, com a conta" {
+    var session: Session = .{};
+    defer session.deinit();
     const io = std.testing.io;
     var project = try store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json");
     project.folder = ".zig-cache/teste_sprint"; // nunca gravar em data/
-    use(project, io);
+    use(&session, project, io);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const memory = arena.allocator();
     for (all) |stage| {
         const request = try std.fmt.allocPrint(memory, "\"name\": \"{s}\", \"do\": \"show\"", .{stage.name});
-        const reply = try handle(memory, io, request);
+        const reply = try handle(&session, memory, io, request);
         try std.testing.expect(reply == .object);
         try std.testing.expect(reply.object.get("params") != null);
         if (std.mem.eql(u8, stage.name, "estudo") or std.mem.eql(u8, stage.name, "requisitos")) continue;
@@ -785,18 +819,20 @@ test "etapas em Zig: cada uma monta a página do projeto de exemplo, com a conta
 }
 
 test "Ctrl+Z da etapa: o projeto volta ao de antes do último pedido que mudou algo" {
+    var session: Session = .{};
+    defer session.deinit();
     const io = std.testing.io;
     var project = try store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json");
     project.folder = ".zig-cache/teste_desfazer"; // nunca gravar em data/
-    use(project, io);
+    use(&session, project, io);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    _ = try handle(memory, io, "\"name\": \"asa\", \"do\": \"grid\", \"grid\": \"asas\", \"edit\": \"add\", \"row\": -1");
-    _ = try handle(memory, io, "\"name\": \"asa\", \"do\": \"grid\", \"grid\": \"dispositivos\", \"edit\": \"add\", \"row\": -1");
+    _ = try handle(&session, memory, io, "\"name\": \"asa\", \"do\": \"grid\", \"grid\": \"asas\", \"edit\": \"add\", \"row\": -1");
+    _ = try handle(&session, memory, io, "\"name\": \"asa\", \"do\": \"grid\", \"grid\": \"dispositivos\", \"edit\": \"add\", \"row\": -1");
     const devices = struct {
-        fn count() usize {
-            const rows = shared.?.project.list("wing_layout").items;
+        fn count(opened_session: *Session) usize {
+            const rows = opened_session.shared.?.project.list("wing_layout").items;
             var total: usize = 0;
             for (rows) |row| if (row.object.get("devices")) |list| {
                 total += list.array.items.len;
@@ -804,21 +840,23 @@ test "Ctrl+Z da etapa: o projeto volta ao de antes do último pedido que mudou a
             return total;
         }
     }.count;
-    try std.testing.expectEqual(@as(usize, 1), devices());
-    try std.testing.expect(shared.?.focus_device != null); // a vista aproxima do dispositivo novo
-    const page = try handle(memory, io, "\"name\": \"asa\", \"do\": \"undo\"");
+    try std.testing.expectEqual(@as(usize, 1), devices(&session));
+    try std.testing.expect(session.shared.?.focus_device != null); // a vista aproxima do dispositivo novo
+    const page = try handle(&session, memory, io, "\"name\": \"asa\", \"do\": \"undo\"");
     try std.testing.expectEqualStrings("desfeito", page.object.get("message").?.string);
-    try std.testing.expectEqual(@as(usize, 0), devices());
-    try std.testing.expectEqual(@as(usize, 1), shared.?.project.list("wing_layout").items.len);
-    _ = try handle(memory, io, "\"name\": \"asa\", \"do\": \"undo\"");
-    try std.testing.expectEqual(@as(usize, 0), shared.?.project.list("wing_layout").items.len);
-    const nothing = try handle(memory, io, "\"name\": \"asa\", \"do\": \"undo\"");
+    try std.testing.expectEqual(@as(usize, 0), devices(&session));
+    try std.testing.expectEqual(@as(usize, 1), session.shared.?.project.list("wing_layout").items.len);
+    _ = try handle(&session, memory, io, "\"name\": \"asa\", \"do\": \"undo\"");
+    try std.testing.expectEqual(@as(usize, 0), session.shared.?.project.list("wing_layout").items.len);
+    const nothing = try handle(&session, memory, io, "\"name\": \"asa\", \"do\": \"undo\"");
     try std.testing.expectEqualStrings("nada para desfazer", nothing.object.get("message").?.string);
 }
 
 test "pedidos em sequência, cada um com a memória dele liberada depois (como a tela): o projeto não guarda nada dela" {
+    var session: Session = .{};
+    defer session.deinit();
     const io = std.testing.io;
-    use(try store.empty(std.heap.page_allocator, ".zig-cache/teste_memoria"), io);
+    use(&session, try store.empty(std.heap.page_allocator, ".zig-cache/teste_memoria"), io);
     const requests = [_][]const u8{
         "\"name\": \"asa\", \"do\": \"keep\"", // o projeto vazio: o rascunho ainda sem nome
         "\"name\": \"asa\", \"do\": \"set\", \"values\": {\"name\": \"asa de cima\", \"span\": 2.0}",
@@ -842,15 +880,15 @@ test "pedidos em sequência, cada um com a memória dele liberada depois (como a
     for (requests) |request| {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         const text = try arena.allocator().dupe(u8, request);
-        _ = handle(arena.allocator(), io, text) catch {};
+        _ = handle(&session, arena.allocator(), io, text) catch {};
         @memset(text, 0xaa);
         arena.deinit();
         // nenhum texto do projeto pode apontar para a memória do pedido que acabou
-        const written = try std.json.Stringify.valueAlloc(std.testing.allocator, shared.?.project.root, .{});
+        const written = try std.json.Stringify.valueAlloc(std.testing.allocator, session.shared.?.project.root, .{});
         defer std.testing.allocator.free(written);
         try std.testing.expect(std.unicode.utf8ValidateSlice(written));
     }
-    for (shared.?.project.list("wings").items) |wing| try std.testing.expect(store.nameOf(wing).len > 0);
+    for (session.shared.?.project.list("wings").items) |wing| try std.testing.expect(store.nameOf(wing).len > 0);
 }
 
 test "o .aero leva o projeto: aberto sem projeto não muda nada, gravado e aberto de novo volta com o projeto e o mesmo avião" {

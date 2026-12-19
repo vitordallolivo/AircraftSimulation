@@ -138,7 +138,8 @@ pub const RunState = struct {
     base: simple_perf.SimpleCfg = .{}, // a configuração do núcleo sem a altitude
 };
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    _ = workspace;
     _ = values;
     // a primeira altitude é a altitude-densidade do avião (o ar do dia)
     var buffer: [64]u8 = undefined;
@@ -641,7 +642,9 @@ test "Desempenho: a polar, o teto e as curvas por altitude batem com o Python" {
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Performance);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"h_list\": [0, 900]}"));
     try testing.expect(try registered.advance(&run));

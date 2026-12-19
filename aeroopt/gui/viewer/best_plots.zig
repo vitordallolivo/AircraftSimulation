@@ -150,9 +150,12 @@ fn work(best_plots: *BestPlots, run: *const run_mod.Run, index: usize, io: std.I
         for (&best_plots.tabs) |*tab| finish(tab, "o avião não se montou");
         return;
     };
+    // o melhor avião é um documento só dele: as análises guardam aqui o que dividem entre si
+    var workspace = manager.Workspace.init(std.heap.page_allocator);
+    defer workspace.deinit();
     for (analyses, &best_plots.tabs) |analysis, *tab| {
         if (best_plots.stop.load(.acquire)) return finish(tab, "parado");
-        runOne(analysis, &assembled.plane, tab, &best_plots.stop, io) catch |failure| {
+        runOne(analysis, &workspace, &assembled.plane, tab, &best_plots.stop, io) catch |failure| {
             if (tab.failure[0] == 0) _ = widgets.format(&tab.failure, "a análise parou: {s}", .{@errorName(failure)});
         };
         tab.ready.store(true, .release);
@@ -165,9 +168,9 @@ fn finish(tab: *Tab, text: []const u8) void {
 }
 
 /// roda uma análise até o fim e lê os gráficos dela
-fn runOne(analysis: Analysis, aircraft: *const aircraft_model.aircraft.Aircraft, tab: *Tab, stop: *const std.atomic.Value(bool), io: std.Io) !void {
+fn runOne(analysis: Analysis, workspace: *manager.Workspace, aircraft: *const aircraft_model.aircraft.Aircraft, tab: *Tab, stop: *const std.atomic.Value(bool), io: std.Io) !void {
     const simulation = manager.find(analysis.name) orelse return error.UnknownAnalysis;
-    var job: manager.Run = .{ .arena = std.heap.ArenaAllocator.init(std.heap.page_allocator), .aircraft = aircraft, .stop = stop, .io = io };
+    var job: manager.Run = .{ .arena = std.heap.ArenaAllocator.init(std.heap.page_allocator), .aircraft = aircraft, .workspace = workspace, .stop = stop, .io = io };
     defer job.arena.deinit();
     const values = manager.Values.fromRequest(job.memory(), analysis.request);
     simulation.start(&job, values) catch {

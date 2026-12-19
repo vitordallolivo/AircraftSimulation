@@ -5,7 +5,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
 
 const aeroelastic = core.aeroelastic;
@@ -43,7 +43,8 @@ fn surfaceNames(memory: std.mem.Allocator, aircraft: ?*const simulation.Aircraft
     return list.items;
 }
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -93,11 +94,12 @@ const RunState = struct {
 
 /// EI e GJ: do componente escolhido (seção e material de Estruturas) ou dos campos
 fn stiffnessOf(run: *simulation.Run, values: simulation.Values) ![2]f64 {
+    const store = try run.workspace.tables(load_store.Store);
     const choice = values.text("stiffness", uniform_label);
     if (std.mem.eql(u8, choice, uniform_label)) return .{ values.number("EI", 0), values.number("GJ", 0) };
     for (store.components.view()) |*component| {
         if (!std.mem.eql(u8, component.title(), choice)) continue;
-        var materials_buffer: [store.max_materials]section.Material = undefined;
+        var materials_buffer: [load_store.max_materials]section.Material = undefined;
         const materials = store.materials.sectionMaterials(&materials_buffer);
         var parts_buffer: [3]section.SectionPart = undefined;
         const properties = section.properties(materials, component.parts(&parts_buffer)) catch {
@@ -117,6 +119,7 @@ fn stiffnessOf(run: *simulation.Run, values: simulation.Values) ![2]f64 {
 }
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
     const plane = try common.build(run, .{});

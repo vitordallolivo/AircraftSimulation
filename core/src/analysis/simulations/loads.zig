@@ -12,7 +12,7 @@ const aircraft_model = @import("aircraft_model");
 const simulation = @import("contract");
 const alert_rules = @import("../alerts.zig");
 const wings = @import("wings.zig");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 
 const params_mod = aircraft_model.params;
 const model = aircraft_model.aircraft;
@@ -129,7 +129,8 @@ const RunState = struct {
 
 const manual_point = "ponto dos campos";
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -287,6 +288,7 @@ fn strips(run: *simulation.Run, state: *const RunState, method: LoadMethod, prop
 }
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     const aircraft = run.aircraft;
     state.airspeed = values.number("V", 12);
@@ -687,7 +689,9 @@ test "Cargas: a trimagem e a sustentação de cada superfície batem com o Pytho
     var loaded = try model.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Loads);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"helice\": \"com hélice\"}"));
     const state: *RunState = @ptrCast(@alignCast(run.state.?));

@@ -95,7 +95,8 @@ const RunState = struct {
     curve_points: usize = 300, // pontos das curvas de potência
 };
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    _ = workspace;
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
@@ -502,7 +503,9 @@ test "Envelope: os dois métodos e a tabela batem com o Python" {
     try testing.expectApproxEqAbs(@as(f64, 0.059917155), sheet.K, 1e-9);
 
     const registered = simulation.register(Envelope);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"h_step\": 500}"));
     while (!try registered.advance(&run)) {}

@@ -44,7 +44,10 @@ pub fn included(include: ?[]const bool, index: usize) bool {
 /// `include` diz que superfícies entram (uma entrada por superfície do avião; null: todas); a conta é sempre a do
 /// avião inteiro, só o que se mostra muda
 pub fn workbook(memory: std.mem.Allocator, aircraft: *const simulation.Aircraft, include: ?[]const bool) ![]const u8 {
-    var run: simulation.Run = .{ .arena = .init(memory), .aircraft = aircraft };
+    // uma folha avulsa: um documento só dela, sem as tabelas da tela
+    var workspace = simulation.Workspace.init(memory);
+    defer workspace.deinit();
+    var run: simulation.Run = .{ .arena = .init(memory), .aircraft = aircraft, .workspace = &workspace };
     const count: usize = @intFromFloat(alpha_last - alpha_first + 1);
     const alphas = try memory.alloc(f64, count);
     for (alphas, 0..) |*alpha, k| alpha.* = alpha_first + @as(f64, @floatFromInt(k));

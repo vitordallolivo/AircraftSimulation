@@ -30,12 +30,12 @@ pub fn Combined(comptime First: type, comptime Second: type, comptime info: Info
             first_done: bool = false,
         };
 
-        pub fn specs(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+        pub fn specs(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
             const memory = arena.allocator();
-            const first = try written(memory, First.specs, .{ aircraft, values });
-            const second = try written(memory, Second.specs, .{ aircraft, values });
+            const first = try written(workspace, memory, First.specs, .{ aircraft, values });
+            const second = try written(workspace, memory, Second.specs, .{ aircraft, values });
             var merged = first;
             try appendAll(memory, &merged, second, "params", "", info.second_group);
             try appendAll(memory, &merged, second, "plots", "key", "");
@@ -101,9 +101,9 @@ pub fn Combined(comptime First: type, comptime Second: type, comptime info: Info
 }
 
 /// os campos e os gráficos que `specs` escreve, lidos de volta como JSON
-fn written(memory: std.mem.Allocator, comptime specs: anytype, args: anytype) simulation.Error!Json {
+fn written(workspace: *simulation.Workspace, memory: std.mem.Allocator, comptime specs: anytype, args: anytype) simulation.Error!Json {
     var text: std.Io.Writer.Allocating = .init(memory);
-    try @call(.auto, specs, .{&text.writer} ++ args);
+    try @call(.auto, specs, .{ workspace, &text.writer } ++ args);
     return parsed(memory, text.written());
 }
 

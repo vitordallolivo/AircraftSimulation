@@ -86,7 +86,8 @@ fn wingAspect(aircraft: *const simulation.Aircraft) f64 {
     return rounded(span * span / params_mod.area(wing), 100);
 }
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    _ = workspace;
     const cruise_speed = if (aircraft) |plane| cruise(plane) else 15.0;
     const requirements_group = "Requisitos (0 desliga)";
     const polar_group = "Polar";
@@ -386,7 +387,9 @@ test "Diagrama de restrições: o ponto de projeto e a aeronave batem com o Pyth
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Sizing);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {}"));
     try testing.expect(try registered.advance(&run));

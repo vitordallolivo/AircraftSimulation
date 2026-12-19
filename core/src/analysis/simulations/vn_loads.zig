@@ -6,7 +6,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
 
 const cases_mod = core.load_cases;
@@ -54,7 +54,8 @@ const plots = [_]simulation.Plot{
     .{ .key = "vn", .title = "Diagrama V-n", .xlabel = "$V$ (m/s)", .ylabel = "$n$" },
 };
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     const params = [_]simulation.Param{
@@ -79,6 +80,7 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
 }
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
     const plane = try common.build(run, common.sweepFrom(values));
@@ -108,7 +110,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .dive_gust = values.number("U_d", 0),
         .safety_factor = values.number("safety", 1.5),
     };
-    state.method = store.fromLabel(cases_mod.Alleviation, values.text("alleviation", alleviation_labels[0])) orelse .pratt;
+    state.method = load_store.fromLabel(cases_mod.Alleviation, values.text("alleviation", alleviation_labels[0])) orelse .pratt;
     state.found = core.vn.diagram(state.norm, state.aircraft) catch |err| {
         switch (err) {
             error.NoNorm => run.fail("preencha a norma: n máximo, V_C e V_D (V_D ≥ V_C)", .{}),

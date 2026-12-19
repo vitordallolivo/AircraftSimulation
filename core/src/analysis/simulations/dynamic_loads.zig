@@ -9,7 +9,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
 
 const cases_mod = core.load_cases;
@@ -50,7 +50,8 @@ const Table = struct {
     }
 };
 
-var maneuver_table: Table = .{};
+/// o que o Voo dinâmico guarda no documento aberto (`simulation.Workspace`): a tabela das manobras
+pub const Tables = struct { maneuvers: Table = .{} };
 
 const kind_labels = blk: {
     var out: [std.enums.values(cases_mod.ManeuverKind).len][]const u8 = undefined;
@@ -77,7 +78,7 @@ fn isGust(kind: cases_mod.ManeuverKind) bool {
     return kind == .gust_vertical or kind == .gust_lateral;
 }
 
-fn maneuverGrid(memory: std.mem.Allocator) !simulation.Grid {
+fn maneuverGrid(maneuver_table: *Table, memory: std.mem.Allocator) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, maneuver_table.count);
     for (maneuver_table.slice(), rows) |*item, *row| {
         const cells = try memory.alloc(simulation.Cell, columns.len);
@@ -105,7 +106,9 @@ fn maneuverGrid(memory: std.mem.Allocator) !simulation.Grid {
     };
 }
 
-fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn editGrid(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
+    const maneuver_table = &(try workspace.tables(Tables)).maneuvers;
     store.sync(aircraft);
     if (!std.mem.eql(u8, change.grid, "maneuvers")) return;
     const operation = std.meta.stringToEnum(enum { set, add, delete }, change.operation) orelse return;
@@ -126,7 +129,7 @@ fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) 
             const column = std.meta.stringToEnum(Column, change.key) orelse return;
             switch (column) {
                 .name => item.rename(change.text()),
-                .kind => item.kind = store.fromLabel(cases_mod.ManeuverKind, change.text()) orelse item.kind,
+                .kind => item.kind = load_store.fromLabel(cases_mod.ManeuverKind, change.text()) orelse item.kind,
                 else => {
                     const value = change.number() orelse return;
                     switch (column) {
@@ -155,7 +158,8 @@ const plots = [_]simulation.Plot{
     .{ .key = "vn", .title = "V-n dinâmico", .xlabel = "$V$ (m/s)", .ylabel = "$n$" },
 };
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -184,7 +188,7 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
         .{ .key = "liquid_free", .label = "líquido livre nos tanques", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
         .{ .key = "send", .label = "Mandar para os casos", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
     };
-    const grids = [_]simulation.Grid{try maneuverGrid(memory)};
+    const grids = [_]simulation.Grid{try maneuverGrid(&(try workspace.tables(Tables)).maneuvers, memory)};
     try simulation.writeSpecs(out, &params, &plots, DynamicLoads.description, .{ .grids = &grids, .solvers = &.{ .trim, .stall_guard }, .aircraft = aircraft });
 }
 
@@ -216,7 +220,7 @@ const RunState = struct {
     cases: []cases_mod.Case = &.{},
 };
 
-fn fromNorm(values: simulation.Values) void {
+fn fromNorm(maneuver_table: *Table, values: simulation.Values) void {
     var buffer: [max_maneuvers]cases_mod.Maneuver = undefined;
     const inputs: cases_mod.NormInputs = .{
         .maneuver_speed = values.number("V_A", 0),
@@ -255,9 +259,11 @@ fn fromNorm(values: simulation.Values) void {
 }
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
+    const maneuver_table = &(try run.workspace.tables(Tables)).maneuvers;
     const memory = run.memory();
     store.sync(run.aircraft);
-    if (std.mem.eql(u8, values.text("origin", origin_choices[0]), origin_choices[0])) fromNorm(values);
+    if (std.mem.eql(u8, values.text("origin", origin_choices[0]), origin_choices[0])) fromNorm(maneuver_table, values);
     if (maneuver_table.count == 0) {
         run.fail("nenhuma manobra: preencha V_A, V_C, V_D e os comandos máximos, ou ponha manobras na tabela", .{});
         return error.Failed;
@@ -345,6 +351,7 @@ fn advanceRun(run: *simulation.Run, state: *RunState) simulation.Error!bool {
 }
 
 fn finish(run: *simulation.Run, state: *RunState) !void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     var out: std.ArrayList(cases_mod.Case) = .empty;
     for (state.flights) |*flight| {

@@ -38,9 +38,10 @@ pub const Simulation = struct {
     area: []const u8, // a aba de cima onde a subaba entra ("Estabilidade")
     description: []const u8,
     /// escreve os campos e os gráficos para o avião e os valores de agora (o avião pode faltar)
-    specs: *const fn (out: *Writer, aircraft: ?*const Aircraft, values: Values) Error!void,
-    /// uma edição numa tabela da aba (`grids`), guardada pela própria análise até a próxima rodada; nulo: sem tabelas
-    edit: ?*const fn (aircraft: ?*const Aircraft, change: GridEdit) Error!void = null,
+    specs: *const fn (workspace: *Workspace, out: *Writer, aircraft: ?*const Aircraft, values: Values) Error!void,
+    /// uma edição numa tabela da aba (`grids`), guardada no documento (`workspace`) até a próxima rodada; nulo: sem
+    /// tabelas
+    edit: ?*const fn (workspace: *Workspace, aircraft: ?*const Aircraft, change: GridEdit) Error!void = null,
     /// prepara a rodada em `run` (o avião já foi lido)
     start: *const fn (run: *Run, values: Values) Error!void,
     /// avança uma fatia da rodada; verdadeiro quando acabou
@@ -79,33 +80,81 @@ pub const SprintConditions = struct {
 /// "variável", "calculado"), a faixa, o valor de agora (número ou texto) e as opções das listas
 pub const SprintVariable = struct { key: []const u8, mode: []const u8, lo: f64, hi: f64, number: f64 = 0, text: []const u8 = "", options: []const []const u8 = &.{} };
 
-/// o que as análises leem do projeto da sprint, sem depender das etapas (`design`, que preenche `sprint` ao abrir
-/// a tela): as asas guardadas na etapa Asa e as condições e restrições. Tudo copiado para `memory`
+/// o que as análises leem do projeto da sprint, sem depender das etapas (`design`, que preenche `Workspace.sprint` ao
+/// abrir a tela): as asas guardadas na etapa Asa e as condições e restrições. Tudo copiado para `memory`
 pub const Sprint = struct {
+    /// o projeto aberto, de quem preencheu (as etapas); cada função recebe de volta
+    context: *anyopaque,
     /// os nomes das asas guardadas
-    wing_names: *const fn (memory: std.mem.Allocator) Error![]const []const u8,
+    wing_names: *const fn (context: *anyopaque, memory: std.mem.Allocator) Error![]const []const u8,
     /// a asa guardada com este nome, como superfície do avião (bordo de ataque da raiz em x = 0); nula: não existe
-    wing: *const fn (memory: std.mem.Allocator, name: []const u8) Error!?aircraft_model.aircraft.Surface,
+    wing: *const fn (context: *anyopaque, memory: std.mem.Allocator, name: []const u8) Error!?aircraft_model.aircraft.Surface,
     /// os nomes das configurações guardadas em Projetar ("Guardar configuração")
-    config_names: *const fn (memory: std.mem.Allocator) Error![]const []const u8,
+    config_names: *const fn (context: *anyopaque, memory: std.mem.Allocator) Error![]const []const u8,
     /// as asas de uma configuração, cada uma no lugar dela, com os dispositivos e as pontas ligadas
-    config: *const fn (memory: std.mem.Allocator, name: []const u8) Error![]const Surface,
+    config: *const fn (context: *anyopaque, memory: std.mem.Allocator, name: []const u8) Error![]const Surface,
     /// o nome do projeto (a pasta); vazio se ainda não tem pasta
-    project_name: *const fn (memory: std.mem.Allocator) Error![]const u8,
+    project_name: *const fn (context: *anyopaque, memory: std.mem.Allocator) Error![]const u8,
     /// as variáveis do projeto (todas as entradas, com o modo de cada uma)
-    variables: *const fn (memory: std.mem.Allocator) Error![]const SprintVariable,
+    variables: *const fn (context: *anyopaque, memory: std.mem.Allocator) Error![]const SprintVariable,
     /// um perfil do projeto ou da biblioteca pelo nome; nulo: não existe
-    airfoil: *const fn (memory: std.mem.Allocator, name: []const u8) Error!?aircraft_model.aircraft.Airfoil,
+    airfoil: *const fn (context: *anyopaque, memory: std.mem.Allocator, name: []const u8) Error!?aircraft_model.aircraft.Airfoil,
     /// o texto de um campo do projeto ("power_draft.battery"); vazio se não tem
-    field_text: *const fn (memory: std.mem.Allocator, path: []const u8) Error![]const u8,
+    field_text: *const fn (context: *anyopaque, memory: std.mem.Allocator, path: []const u8) Error![]const u8,
     /// as restrições ligadas
-    constraints: *const fn (memory: std.mem.Allocator) Error![]const SprintConstraint,
+    constraints: *const fn (context: *anyopaque, memory: std.mem.Allocator) Error![]const SprintConstraint,
     /// as condições (altitude-densidade, atritos, V da curva, cruzeiro)
-    conditions: *const fn () SprintConditions,
+    conditions: *const fn (context: *anyopaque) SprintConditions,
 };
 
-/// o projeto da sprint aberto na tela; nulo: sem etapas (os testes dos managers)
-pub var sprint: ?Sprint = null;
+// ------------------------------------------------------------------ o que vive com o documento aberto
+
+/// o que as análises guardam entre uma rodada e outra, por documento aberto: as tabelas que a tela edita (os
+/// trechos e as massas da Missão, os tanques, os casos de carga...), os MTOW salvos e o projeto da sprint. Nada disso
+/// é global (regra 3 do fix.md): quem abre o documento cria um `Workspace`, passa a todas as chamadas da análise
+/// (`Simulation.specs`, `Simulation.edit`, `Run.workspace`) e o desfaz ao fechar. Trocar de documento é trocar de
+/// `Workspace`, e o estado de um avião nunca vaza para o outro.
+///
+/// A memória é uma arena só, que vive enquanto o documento está aberto. Cada análise pede a tabela dela pelo tipo
+/// (`tables`); a primeira vez cria com os valores padrão do tipo.
+pub const Workspace = struct {
+    arena: std.heap.ArenaAllocator,
+    /// o projeto da sprint aberto na tela; nulo: sem etapas (os testes das análises)
+    sprint: ?Sprint = null,
+    entries: [max_entries]Entry = undefined,
+    count: usize = 0,
+    /// a tela e a rodada (noutra thread) pedem tabelas ao mesmo tempo
+    lock: std.atomic.Mutex = .unlocked,
+
+    /// quantos tipos de tabela cabem (um por análise que guarda alguma coisa, com folga)
+    pub const max_entries = 32;
+    const Entry = struct { key: [*]const u8, data: *anyopaque };
+
+    /// um documento novo, sem nenhuma tabela ainda
+    pub fn init(backing: std.mem.Allocator) Workspace {
+        return .{ .arena = .init(backing) };
+    }
+
+    /// fecha o documento: tudo o que as análises guardaram some junto
+    pub fn deinit(workspace: *Workspace) void {
+        workspace.arena.deinit();
+        workspace.* = undefined;
+    }
+
+    /// a tabela do tipo `T` deste documento, criada com os valores padrão (`T{}`) na primeira vez
+    pub fn tables(workspace: *Workspace, comptime T: type) error{OutOfMemory}!*T {
+        const key = @typeName(T).ptr;
+        while (!workspace.lock.tryLock()) std.atomic.spinLoopHint();
+        defer workspace.lock.unlock();
+        for (workspace.entries[0..workspace.count]) |entry| if (entry.key == key) return @ptrCast(@alignCast(entry.data));
+        if (workspace.count == max_entries) return error.OutOfMemory;
+        const made = try workspace.arena.allocator().create(T);
+        made.* = .{};
+        workspace.entries[workspace.count] = .{ .key = key, .data = made };
+        workspace.count += 1;
+        return made;
+    }
+};
 
 /// confere em comptime que `Analysis` tem a interface de uma análise
 pub fn check(comptime Analysis: type) void {
@@ -115,13 +164,13 @@ pub fn check(comptime Analysis: type) void {
         .{ .name = "title", .type = [:0]const u8 },
         .{ .name = "area", .type = []const u8 },
         .{ .name = "description", .type = []const u8 },
-        .{ .name = "specs", .type = fn (*Writer, ?*const Aircraft, Values) Error!void },
+        .{ .name = "specs", .type = fn (*Workspace, *Writer, ?*const Aircraft, Values) Error!void },
         .{ .name = "start", .type = fn (*Run, *State, Values) Error!void },
         .{ .name = "advance", .type = fn (*Run, *State) Error!bool },
         .{ .name = "result", .type = fn (*Run, *State, *Writer) Error!void },
     });
     if (comptime core.interface.has(Analysis, "edit")) core.interface.require(Analysis, "análise", &.{
-        .{ .name = "edit", .type = fn (?*const Aircraft, GridEdit) Error!void },
+        .{ .name = "edit", .type = fn (*Workspace, ?*const Aircraft, GridEdit) Error!void },
     });
     if (comptime core.interface.has(Analysis, "python")) core.interface.require(Analysis, "análise", &.{
         .{ .name = "python", .type = fn (Values) bool },
@@ -332,6 +381,8 @@ pub const External = struct {
 pub const Run = struct {
     arena: std.heap.ArenaAllocator,
     aircraft: *const Aircraft,
+    /// o documento aberto: as tabelas da análise e o projeto da sprint (`Workspace`)
+    workspace: *Workspace,
     state: ?*anyopaque = null,
     progress: f32 = 0, // de 0 a 1
     message: [160:0]u8 = [_:0]u8{0} ** 160,
@@ -1116,7 +1167,6 @@ fn optionalNumber(out: *Writer, value: ?f64) !void {
 fn str(text: []const u8) std.json.Formatter([]const u8) {
     return std.json.fmt(text, .{});
 }
-
 
 test "os métodos saem dos campos pelo nome" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

@@ -6,7 +6,7 @@ const std = @import("std");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
 const simulation = @import("contract");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
 
 const ground = core.ground_loads;
@@ -68,8 +68,7 @@ const Tables = struct {
     }
 };
 
-var tables: Tables = .{};
-
+/// o que o Solo guarda no documento aberto (`simulation.Workspace`) é o `Tables`
 const contact_labels = [_][]const u8{ "todas", "só o principal", "só a auxiliar", "uma roda" };
 const kind_labels = blk: {
     var out: [std.enums.values(ground.Kind).len][]const u8 = undefined;
@@ -96,7 +95,7 @@ const case_columns = [_]simulation.Column{
     .{ .key = "wheel", .label = "roda (uma roda)", .help = "o número da linha da roda, de 1" },
 };
 
-fn wheelGrid(memory: std.mem.Allocator) !simulation.Grid {
+fn wheelGrid(tables: *const Tables, memory: std.mem.Allocator) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, tables.wheel_count);
     for (tables.wheels[0..tables.wheel_count], rows) |wheel, *row| {
         const cells = try memory.alloc(simulation.Cell, wheel_columns.len);
@@ -114,7 +113,7 @@ fn wheelGrid(memory: std.mem.Allocator) !simulation.Grid {
     } };
 }
 
-fn caseGrid(memory: std.mem.Allocator) !simulation.Grid {
+fn caseGrid(tables: *const Tables, memory: std.mem.Allocator) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, tables.case_count);
     for (tables.cases[0..tables.case_count], rows) |case, *row| {
         const cells = try memory.alloc(simulation.Cell, case_columns.len);
@@ -138,7 +137,9 @@ fn flag(change: simulation.GridEdit) i32 {
     return @intFromBool(change.value == .bool and change.value.bool);
 }
 
-fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn editGrid(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
+    const tables = try workspace.tables(Tables);
     store.sync(aircraft);
     if (aircraft) |plane| tables.sync(plane);
     const operation = std.meta.stringToEnum(enum { set, add, delete, reset }, change.operation) orelse return;
@@ -181,7 +182,7 @@ fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) 
                 const case = &tables.cases[row];
                 const column = std.meta.stringToEnum(enum { kind, contact, vertical, drag, brake, inboard, outboard, wheel }, change.key) orelse return;
                 switch (column) {
-                    .kind => case.kind = store.fromLabel(ground.Kind, change.text()) orelse case.kind,
+                    .kind => case.kind = load_store.fromLabel(ground.Kind, change.text()) orelse case.kind,
                     .contact => for (contact_labels, 0..) |label, i| {
                         if (std.mem.eql(u8, label, change.text())) case.contact = @enumFromInt(@as(i32, @intCast(i)));
                     },
@@ -209,7 +210,9 @@ const plots = [_]simulation.Plot{
     .{ .key = "wheels", .title = "Reação das rodas", .xlabel = "caso", .ylabel = "$R$ (N)" },
 };
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
+    const tables = try workspace.tables(Tables);
     _ = values;
     store.sync(aircraft);
     if (aircraft) |plane| tables.sync(plane);
@@ -231,7 +234,7 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
         .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_out },
         .{ .key = "send", .label = "Mandar para os casos", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
     };
-    const grids = [_]simulation.Grid{ try wheelGrid(memory), try caseGrid(memory) };
+    const grids = [_]simulation.Grid{ try wheelGrid(tables, memory), try caseGrid(tables, memory) };
     try simulation.writeSpecs(out, &params, &plots, GroundLoads.description, .{ .grids = &grids, .aircraft = aircraft });
 }
 
@@ -251,6 +254,8 @@ const RunState = struct {
 };
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
+    const tables = try run.workspace.tables(Tables);
     const memory = run.memory();
     store.sync(run.aircraft);
     const plane = try common.build(run, .{});
@@ -274,7 +279,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     state.wheels = try memory.dupe(ground.Wheel, tables.wheels[0..tables.wheel_count]);
     state.rows = try memory.alloc(Row, tables.case_count);
     const safety = values.number("safety", 1.5);
-    var fresh: std.ArrayList(store.Case) = .empty;
+    var fresh: std.ArrayList(load_store.Case) = .empty;
     for (tables.cases[0..tables.case_count], state.rows) |case, *row| {
         var used = case;
         const landing = case.kind == .level_landing or case.kind == .tail_down or case.kind == .one_wheel;

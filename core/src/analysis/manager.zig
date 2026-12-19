@@ -46,6 +46,7 @@ const Flight = combined.Combined(envelope.Envelope, performance.Performance, .{
 
 pub const Simulation = simulation.Simulation;
 pub const Run = simulation.Run;
+pub const Workspace = simulation.Workspace;
 pub const Values = simulation.Values;
 pub const GridEdit = simulation.GridEdit;
 /// o grupo e a chave dos campos do "Refino dos Solvers", e como o refino da tela entra na rodada
@@ -92,14 +93,17 @@ pub const layout = [_]Area{
         .{ .title = "Empenagem e comandos", .kind = .stage, .name = "empenagem" },
         .{ .title = "Avião montado", .kind = .simulation, .name = "stability" },
     } },
-    .{ .title = "Desempenho", .tabs = &.{
-        .{ .title = "Motores e montagem", .kind = .stage, .name = "motores" },
-        .{ .title = "Voo nivelado e envelopes", .kind = .simulation, .name = "envelope" },
-        .{ .title = "Tração", .kind = .simulation, .name = "thrust" },
-        .{ .title = "Missão", .kind = .simulation, .name = "mission" },
-        // o estudo rápido da sprint (o ponto acoplado, sem 6GDL); o estudo no voo simulado é o modo da Missão
-        .{ .title = "Estudo rápido (sprint)", .kind = .stage, .name = "estudo" },
-    } },
+    .{
+        .title = "Desempenho",
+        .tabs = &.{
+            .{ .title = "Motores e montagem", .kind = .stage, .name = "motores" },
+            .{ .title = "Voo nivelado e envelopes", .kind = .simulation, .name = "envelope" },
+            .{ .title = "Tração", .kind = .simulation, .name = "thrust" },
+            .{ .title = "Missão", .kind = .simulation, .name = "mission" },
+            // o estudo rápido da sprint (o ponto acoplado, sem 6GDL); o estudo no voo simulado é o modo da Missão
+            .{ .title = "Estudo rápido (sprint)", .kind = .stage, .name = "estudo" },
+        },
+    },
     .{ .title = "Cargas", .tabs = &.{
         .{ .title = "Casos de carga", .kind = .simulation, .name = "load_cases" },
         .{ .title = "V-n", .kind = .simulation, .name = "vn_loads" },
@@ -174,7 +178,9 @@ test "Voo nivelado e envelopes junta o desempenho da planilha sem os gráficos r
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = find("envelope").?;
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, Values.fromRequest(run.memory(), "\"values\": {\"method\": \"planilha\"}"));
     var steps: usize = 0;

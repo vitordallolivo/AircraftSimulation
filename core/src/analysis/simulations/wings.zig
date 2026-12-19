@@ -197,7 +197,8 @@ fn surfaceKey(memory: std.mem.Allocator, index: usize) ![]const u8 {
     return std.fmt.allocPrint(memory, "surf_{d}", .{index});
 }
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    _ = workspace;
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
@@ -1254,7 +1255,6 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     try simulation.endResult(out);
 }
 
-
 // ------------------------------------------------------------------ estol por estação (VLM + polar)
 
 /// o nome do método na tela, com o tipo dele em palavras simples
@@ -1516,7 +1516,9 @@ test "Analisar: o C_L máximo da asa do Convencional bate com o Python" {
     const registered = simulation.register(Wings);
     try testing.expect(!needsExternal(.{}));
     for (expected) |case| {
-        var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+        var workspace = simulation.Workspace.init(gpa);
+        defer workspace.deinit();
+        var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
         defer run.arena.deinit();
         // só o método do caso marcado
         const request = try std.fmt.allocPrint(run.memory(), "\"values\": {{\"run_faixas\": {}, \"run_llt_nl\": {}}}", .{ case.method == .faixas, case.method == .llt_nl });
@@ -1544,7 +1546,9 @@ test "Analisar: o estol por estação (VLM + polar) na asa do Convencional dá u
     var loaded = try model.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Wings);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"run_estol\": true}"));
     const state: *RunState = @ptrCast(@alignCast(run.state.?));
@@ -1590,7 +1594,9 @@ test "Analisar: asa em caixa de perfil muito arqueado não explode perto do esto
     };
     loaded.ac.surfaces = &surfaces;
     const registered = simulation.register(Wings);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"run_faixas\": false}"));
     const state: *RunState = @ptrCast(@alignCast(run.state.?));
@@ -1606,7 +1612,9 @@ test "Analisar: o VLM do núcleo roda como método e dá o C_L perto da linha su
     var loaded = try model.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Wings);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"run_faixas\": false, \"run_llt_nl\": false, \"run_llt\": true, \"run_vlm\": true}"));
     const state: *RunState = @ptrCast(@alignCast(run.state.?));

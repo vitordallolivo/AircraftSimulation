@@ -14,7 +14,9 @@ pub fn main(init: std.process.Init) !void {
     defer loaded.deinit();
 
     const envelope = manager.find("envelope").?; // a análise "Voo nivelado e envelopes"
-    var run: simulation.Run = .{ .arena = .init(gpa), .aircraft = &loaded.ac, .io = init.io };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run: simulation.Run = .{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace, .io = init.io };
     defer run.arena.deinit();
     try envelope.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"h_step\": 500}"));
     while (!try envelope.advance(&run)) {} // a tela chama advance fora do laço do desenho, um pedaço por vez

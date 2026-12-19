@@ -137,7 +137,7 @@ const Layout = struct {
     }
 
     fn delete(layout: *Layout, row: usize) void {
-        if (row >= tanks_table.count) return;
+        if (row >= layout.count) return;
         for (row + 1..layout.count) |k| layout.move(k, k - 1);
         layout.count -= 1;
     }
@@ -150,7 +150,8 @@ const Layout = struct {
     }
 };
 
-var tanks_table: Layout = .{};
+/// o que a Estabilidade guarda no documento aberto (`simulation.Workspace`): a tabela dos tanques
+pub const Tables = struct { tanks: Layout = .{} };
 
 /// o que identifica os tanques de um avião: o nome dele e cada número dos tanques
 fn fingerprint(aircraft: *const simulation.Aircraft) u64 {
@@ -192,7 +193,8 @@ const tank_columns = [_]simulation.Column{
 };
 
 /// muda a tabela dos tanques
-fn editTanks(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn editTanks(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const tanks_table = &(try workspace.tables(Tables)).tanks;
     if (aircraft) |plane| tanks_table.sync(plane);
     if (!std.mem.eql(u8, change.grid, "tanks")) return;
     const operation = std.meta.stringToEnum(enum { set, add, delete, reset }, change.operation) orelse return;
@@ -238,7 +240,7 @@ fn payloadFrom(aircraft: *const simulation.Aircraft, values: simulation.Values) 
 }
 
 /// o avião da aba: o do arquivo com os tanques da tabela e a LAPES do formulário
-fn configured(aircraft: *const simulation.Aircraft, values: simulation.Values) simulation.Aircraft {
+fn configured(tanks_table: *Layout, aircraft: *const simulation.Aircraft, values: simulation.Values) simulation.Aircraft {
     tanks_table.sync(aircraft);
     var plane = aircraft.*;
     plane.tanks = tanks_table.slice();
@@ -317,7 +319,7 @@ fn view(memory: std.mem.Allocator, plane: *const simulation.Aircraft, mass: ?Bal
     return .{ .meshes = meshes.items, .cg = if (mass) |known| known.center else null };
 }
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
@@ -327,7 +329,7 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
     var extras: simulation.Extras = .{};
     var has_tanks = true;
     if (aircraft) |source| {
-        const plane = configured(source, values);
+        const plane = configured(&(try workspace.tables(Tables)).tanks, source, values);
         has_tanks = plane.tanks.len > 0;
         const mass = balance(&plane, values);
         const grids = try memory.alloc(simulation.Grid, 1);
@@ -408,7 +410,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .autopilot = autopilot,
     };
     const plane = try memory.create(simulation.Aircraft);
-    plane.* = configured(run.aircraft, values);
+    plane.* = configured(&(try run.workspace.tables(Tables)).tanks, run.aircraft, values);
     plane.tanks = try memory.dupe(Tank, plane.tanks); // a tabela pode mudar depois; a rodada fica com os de agora
     const aircraft = plane;
     state.n_tanks = aircraft.tanks.len;
@@ -1213,9 +1215,9 @@ fn basicsOf(aircraft: *const Aircraft) Basics {
 }
 
 /// os MTOW salvos deste avião, com o rótulo da pista ("55 m · 12.51 kg", com o z quando a mesma pista tem dois)
-fn savedRuns(memory: std.mem.Allocator, aircraft: *const Aircraft) !struct { labels: []const []const u8, runs: []const mission.SavedMtow } {
-    var buffer: [8]mission.SavedMtow = undefined;
-    const found = mission.savedMtows(aircraft, &buffer);
+fn savedRuns(workspace: *simulation.Workspace, memory: std.mem.Allocator, aircraft: *const Aircraft) !struct { labels: []const []const u8, runs: []const mission.SavedMtow } {
+    var buffer: [mission.max_saved_mtows]mission.SavedMtow = undefined;
+    const found = mission.savedMtows(try workspace.tables(mission.Tables), aircraft, &buffer);
     const labels = try memory.alloc([]const u8, found.len);
     for (found, 0..) |saved, k| {
         var twice = false;
@@ -1233,16 +1235,16 @@ fn everything() Configuration {
     return .{ .wing = 0, .htail = 0, .pitch = .{ .surface = 0, .control = 0 }, .roll = .{ .surface = 0, .control = 0 }, .yaw = .{ .surface = 0, .control = 0 } };
 }
 
-fn writeStaticFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeStaticFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    const params = try staticParams(memory, aircraft, values);
+    const params = try staticParams(workspace, memory, aircraft, values);
     try simulation.writeSpecs(out, params, try staticPlots(memory, aircraft, values), Stability.description, .{ .solvers = &.{ .trim, .equilibrium, .static, .stall_curve, .control_moment }, .aircraft = aircraft });
 }
 
 /// os campos pela configuração (`parameters_for`)
-fn staticParams(memory: std.mem.Allocator, aircraft: ?*const Aircraft, values: simulation.Values) ![]const simulation.Param {
+fn staticParams(workspace: *simulation.Workspace, memory: std.mem.Allocator, aircraft: ?*const Aircraft, values: simulation.Values) ![]const simulation.Param {
     const configuration = if (aircraft) |plane| detectConfiguration(plane) else everything();
     const known = aircraft == null;
     const basics: Basics = if (aircraft) |plane| basicsOf(plane) else .{};
@@ -1253,7 +1255,7 @@ fn staticParams(memory: std.mem.Allocator, aircraft: ?*const Aircraft, values: s
     try list.append(memory, .{ .key = "mass_source", .label = "massa do voo", .kind = .choice, .default = .{ .text = flight_mass_sources[0] }, .choices = &flight_mass_sources, .rebuild = true, .group = mass_group, .help = "a do avião; o MTOW que o modo MTOW da Missão achou para uma pista; ou a digitada" });
     const source = values.text("mass_source", flight_mass_sources[0]);
     if (std.mem.eql(u8, source, flight_mass_sources[1])) {
-        const saved = if (aircraft) |plane| try savedRuns(memory, plane) else null;
+        const saved = if (aircraft) |plane| try savedRuns(workspace, memory, plane) else null;
         const labels: []const []const u8 = if (saved != null and saved.?.labels.len > 0) saved.?.labels else &.{"nenhum salvo"};
         try list.append(memory, .{ .key = "mtow_run", .label = "pista do MTOW", .kind = .choice, .default = .{ .text = labels[0] }, .choices = labels, .group = mass_group, .help = "distância de decolagem e MTOW achado (Desempenho → Missão, modo MTOW)" });
     } else if (std.mem.eql(u8, source, flight_mass_sources[2])) {
@@ -1536,7 +1538,7 @@ fn startStatic(run: *simulation.Run, state: *StaticState, values: simulation.Val
     // a massa do voo
     const source = values.text("mass_source", flight_mass_sources[0]);
     if (std.mem.eql(u8, source, flight_mass_sources[1])) {
-        const saved = try savedRuns(memory, run.aircraft);
+        const saved = try savedRuns(run.workspace, memory, run.aircraft);
         const wanted = values.text("mtow_run", "");
         var found: ?mission.SavedMtow = null;
         for (saved.labels, saved.runs) |label, entry| if (std.mem.eql(u8, label, wanted)) {
@@ -2359,7 +2361,6 @@ fn tailless(run: *simulation.Run, state: *StaticState) !void {
 
 // ------------------------------------------------------------------ 2. a área do EH (tesoura)
 
-
 /// um tamanho de EH por fatia: os limites do CG com a EH × k (de 0,3 a 2); verdadeiro quando acabou
 fn tailAreaStep(run: *simulation.Run, state: *StaticState) !bool {
     const memory = run.memory();
@@ -2784,6 +2785,8 @@ const testing = std.testing;
 const registered = simulation.register(DynamicStability);
 
 test "campos e resultado no JSON da ponte; o líquido livre mexe o xCG e o travado não" {
+    var workspace = simulation.Workspace.init(testing.allocator);
+    defer workspace.deinit();
     const gpa = testing.allocator;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
@@ -2794,7 +2797,7 @@ test "campos e resultado no JSON da ponte; o líquido livre mexe o xCG e o trava
 
     var text: std.Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
-    try writeFields(&text.writer, &loaded.ac, .{});
+    try writeFields(&workspace, &text.writer, &loaded.ac, .{});
     const form = try std.json.parseFromSlice(std.json.Value, gpa, text.written(), .{});
     defer form.deinit();
     // os campos da análise e dos métodos; os de "Refino dos Solvers" (trimagem, equilíbrio, rajada) vêm à parte
@@ -2814,7 +2817,7 @@ test "campos e resultado no JSON da ponte; o líquido livre mexe o xCG e o trava
     try testing.expect(view_json.get("meshes").?.array.items.len > 3);
     try testing.expectEqual(@as(usize, 3), view_json.get("markers").?.object.get("cg").?.array.items.len);
 
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     const values = simulation.Values.fromRequest(run.memory(), "\"op\": \"run\", \"values\": {\"span\": 4, \"up\": 3}");
     try registered.start(&run, values);
@@ -2860,25 +2863,28 @@ test "a tabela dos tanques: soma, edita, apaga e volta ao arquivo; a LAPES solta
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const plane = &loaded.ac;
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    const tanks_table = &(try workspace.tables(Tables)).tanks;
     tanks_table.reset(plane);
     const original = plane.tanks.len;
-    try editTanks(plane, .{ .grid = "tanks", .operation = "add", .row = 0 });
+    try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "add", .row = 0 });
     try testing.expectEqual(original + 1, tanks_table.count);
-    try editTanks(plane, .{ .grid = "tanks", .operation = "set", .row = 1, .key = "volume", .value = .{ .string = "0,75" } });
-    try editTanks(plane, .{ .grid = "tanks", .operation = "set", .row = 1, .key = "y", .value = .{ .float = -0.3 } });
-    try editTanks(plane, .{ .grid = "tanks", .operation = "set", .row = 1, .key = "shape", .value = .{ .string = "cilindro" } });
+    try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "set", .row = 1, .key = "volume", .value = .{ .string = "0,75" } });
+    try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "set", .row = 1, .key = "y", .value = .{ .float = -0.3 } });
+    try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "set", .row = 1, .key = "shape", .value = .{ .string = "cilindro" } });
     try testing.expectEqual(@as(f64, 0.75), tanks_table.tanks[1].volume);
     try testing.expectEqual(@as(f64, -0.3), tanks_table.tanks[1].y);
     try testing.expectEqualStrings("cylinder", tanks_table.tanks[1].shape);
-    try editTanks(plane, .{ .grid = "tanks", .operation = "delete", .row = 0 });
+    try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "delete", .row = 0 });
     try testing.expectEqual(original, tanks_table.count);
     try testing.expectEqual(@as(f64, -0.3), tanks_table.tanks[0].y);
-    try editTanks(plane, .{ .grid = "tanks", .operation = "reset" });
+    try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "reset" });
     try testing.expectEqual(plane.tanks[0].y, tanks_table.tanks[0].y);
 
     // sem tanques e com a LAPES solta em 2 s: roda sem a parte do líquido e o voo segue sem a carga
-    for (0..original) |_| try editTanks(plane, .{ .grid = "tanks", .operation = "delete", .row = 0 });
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = plane };
+    for (0..original) |_| try editTanks(&workspace, plane, .{ .grid = "tanks", .operation = "delete", .row = 0 });
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = plane, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"span\": 5, \"lapes\": true, \"lapes_mass\": 1.2, \"drop\": true, \"drop_t\": 2}"));
     while (!try registered.advance(&run)) {}
@@ -2902,8 +2908,10 @@ test "o método escolhido no formulário vale na rodada: a linha sustentadora vo
     var diagnosis: aircraft_model.aircraft.Diag = .{};
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
-    tanks_table.reset(&loaded.ac);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    (try workspace.tables(Tables)).tanks.reset(&loaded.ac);
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"span\": 3, \"compare\": false, \"aero_model\": \"linha sustentadora\"}"));
     const state: *RunState = @ptrCast(@alignCast(run.state.?));
@@ -2971,8 +2979,6 @@ test "a sonda da estabilidade estática dá os números do Python no Convenciona
     }
 }
 
-
-
 test "os modos e a MIL-F-8785C dão os números do Python no Convencional_original" {
     const gpa = testing.allocator;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
@@ -3013,8 +3019,10 @@ test "a aba Estabilidade inteira dá o diagnóstico do Python no Convencional_or
     const analysis = simulation.register(Stability);
     var text: std.Io.Writer.Allocating = .init(gpa);
     defer text.deinit();
-    try analysis.specs(&text.writer, &loaded.ac, .{});
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    try analysis.specs(&workspace, &text.writer, &loaded.ac, .{});
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     const values = simulation.Values.fromRequest(run.memory(), "\"op\": \"run\", \"values\": {}");
     try analysis.start(&run, values);

@@ -6,8 +6,9 @@
 //! (Superfícies, Verificação, Trem de pouso) lê a lista e escolhe pelo nome (`caseTitles`, `findCase`). Quem precisa
 //! saber que algo mudou (um resultado guardado que deixou de valer) se inscreve com `subscribe` e recebe o `Event`.
 //!
-//! Tudo é memória estática de tamanho fixo, como no núcleo: nada aqui aloca, a não ser as listas de texto que a tela
-//! pede (na memória que ela passa).
+//! Tudo mora num `Store`, guardado no documento aberto (`simulation.Workspace.tables(Store)`), e não numa variável
+//! global: trocar de documento é trocar de `Store`. É memória de tamanho fixo, como no núcleo: nada aqui aloca, a
+//! não ser as listas de texto que a tela pede (na memória que ela passa).
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
@@ -36,80 +37,105 @@ pub const Listener = struct {
     call: *const fn (context: ?*anyopaque, event: Event) void,
 };
 
-var listeners: [max_listeners]Listener = undefined;
-var listener_count: usize = 0;
+/// o que Cargas e Estruturas dividem no documento aberto: os casos, os materiais, os componentes e quem quer saber
+/// quando algo muda
+pub const Store = struct {
+    listeners: [max_listeners]Listener = undefined,
+    listener_count: usize = 0,
+    /// de qual avião é o que está guardado (o nome): trocar de avião limpa tudo
+    owner: u64 = 0,
+    case_list: cases_mod.List = .{},
+    materials: Materials = .{},
+    components: Components = .{},
 
-/// inscreve `listener` (uma vez; repetir a mesma função não duplica). Falso se a lista está cheia
-pub fn subscribe(listener: Listener) bool {
-    for (listeners[0..listener_count]) |existing| if (existing.call == listener.call and existing.context == listener.context) return true;
-    if (listener_count >= max_listeners) return false;
-    listeners[listener_count] = listener;
-    listener_count += 1;
-    return true;
-}
+    /// inscreve `listener` (uma vez; repetir a mesma função não duplica). Falso se a lista está cheia
+    pub fn subscribe(store: *Store, listener: Listener) bool {
+        for (store.listeners[0..store.listener_count]) |existing| if (existing.call == listener.call and existing.context == listener.context) return true;
+        if (store.listener_count >= max_listeners) return false;
+        store.listeners[store.listener_count] = listener;
+        store.listener_count += 1;
+        return true;
+    }
 
-fn notify(event: Event) void {
-    for (listeners[0..listener_count]) |listener| listener.call(listener.context, event);
-}
+    fn notify(store: *Store, event: Event) void {
+        for (store.listeners[0..store.listener_count]) |listener| listener.call(listener.context, event);
+    }
 
-// ------------------------------------------------------------------ o avião aberto
+    /// confere se o avião é o mesmo da memória; se mudou, esvazia tudo e avisa
+    pub fn sync(store: *Store, aircraft: ?*const simulation.Aircraft) void {
+        const plane = aircraft orelse return;
+        const now = fingerprint(plane);
+        if (now == store.owner) return;
+        store.owner = now;
+        store.case_list = .{};
+        store.materials = .{};
+        store.components = .{};
+        store.notify(.aircraft);
+    }
 
-var owner: u64 = 0;
+    /// a lista inteira (só leitura)
+    pub fn cases(store: *const Store) []const Case {
+        return store.case_list.view();
+    }
 
-/// o que identifica o avião aberto (o nome): trocar de avião limpa tudo
+    /// a lista para editar (a aba Casos de carga); quem muda chama `touched` no fim
+    pub fn editableCases(store: *Store) *cases_mod.List {
+        return &store.case_list;
+    }
+
+    /// avisa que os casos mudaram (depois de editar pela `editableCases`)
+    pub fn touched(store: *Store) void {
+        store.notify(.cases);
+    }
+
+    /// troca os casos da origem `source` pelos de `fresh` (os outros ficam)
+    pub fn publish(store: *Store, source: Source, fresh: []const Case) cases_mod.Error!void {
+        try store.case_list.replaceSource(source, fresh);
+        store.notify(.cases);
+    }
+
+    /// os nomes dos casos ligados, para um campo de escolha (com `first` na frente, se não for vazio)
+    pub fn caseTitles(store: *const Store, memory: std.mem.Allocator, first: []const u8) ![]const []const u8 {
+        var list: std.ArrayList([]const u8) = .empty;
+        if (first.len > 0) try list.append(memory, first);
+        for (store.case_list.view()) |*case| if (case.enabled != 0) try list.append(memory, try memory.dupe(u8, case.title()));
+        return list.items;
+    }
+
+    /// o caso com este nome (o primeiro), ou nulo
+    pub fn findCase(store: *const Store, title: []const u8) ?Case {
+        for (store.case_list.view()) |*case| if (std.mem.eql(u8, case.title(), title)) return case.*;
+        return null;
+    }
+
+    /// os nomes dos materiais, para um campo de escolha
+    pub fn materialTitles(store: *const Store, memory: std.mem.Allocator) ![]const []const u8 {
+        const out = try memory.alloc([]const u8, store.materials.count);
+        for (store.materials.view(), out) |*material, *title| title.* = try memory.dupe(u8, material.title());
+        return out;
+    }
+
+    /// avisa que os materiais mudaram
+    pub fn materialsTouched(store: *Store) void {
+        store.notify(.materials);
+    }
+
+    /// os nomes dos componentes, para um campo de escolha
+    pub fn componentTitles(store: *const Store, memory: std.mem.Allocator) ![]const []const u8 {
+        const out = try memory.alloc([]const u8, store.components.count);
+        for (store.components.view(), out) |*component, *title| title.* = try memory.dupe(u8, component.title());
+        return out;
+    }
+
+    /// avisa que os componentes mudaram
+    pub fn componentsTouched(store: *Store) void {
+        store.notify(.components);
+    }
+};
+
+/// o que identifica o avião aberto (o nome)
 fn fingerprint(aircraft: *const simulation.Aircraft) u64 {
     return std.hash.Wyhash.hash(0, aircraft.name);
-}
-
-/// confere se o avião é o mesmo da memória; se mudou, esvazia tudo e avisa
-pub fn sync(aircraft: ?*const simulation.Aircraft) void {
-    const plane = aircraft orelse return;
-    const now = fingerprint(plane);
-    if (now == owner) return;
-    owner = now;
-    case_list = .{};
-    materials = .{};
-    components = .{};
-    notify(.aircraft);
-}
-
-// ------------------------------------------------------------------ os casos
-
-var case_list: cases_mod.List = .{};
-
-/// a lista inteira (só leitura)
-pub fn cases() []const Case {
-    return case_list.view();
-}
-
-/// a lista para editar (a aba Casos de carga); quem muda chama `touched` no fim
-pub fn editableCases() *cases_mod.List {
-    return &case_list;
-}
-
-/// avisa que os casos mudaram (depois de editar pela `editableCases`)
-pub fn touched() void {
-    notify(.cases);
-}
-
-/// troca os casos da origem `source` pelos de `fresh` (os outros ficam)
-pub fn publish(source: Source, fresh: []const Case) cases_mod.Error!void {
-    try case_list.replaceSource(source, fresh);
-    notify(.cases);
-}
-
-/// os nomes dos casos ligados, para um campo de escolha (com `first` na frente, se não for vazio)
-pub fn caseTitles(memory: std.mem.Allocator, first: []const u8) ![]const []const u8 {
-    var list: std.ArrayList([]const u8) = .empty;
-    if (first.len > 0) try list.append(memory, first);
-    for (case_list.view()) |*case| if (case.enabled != 0) try list.append(memory, try memory.dupe(u8, case.title()));
-    return list.items;
-}
-
-/// o caso com este nome (o primeiro), ou nulo
-pub fn findCase(title: []const u8) ?Case {
-    for (case_list.view()) |*case| if (std.mem.eql(u8, case.title(), title)) return case.*;
-    return null;
 }
 
 // ------------------------------------------------------------------ os materiais
@@ -197,20 +223,6 @@ pub const Materials = struct {
         return out[0..count];
     }
 };
-
-pub var materials: Materials = .{};
-
-/// os nomes dos materiais, para um campo de escolha
-pub fn materialTitles(memory: std.mem.Allocator) ![]const []const u8 {
-    const out = try memory.alloc([]const u8, materials.count);
-    for (materials.view(), out) |*material, *title| title.* = try memory.dupe(u8, material.title());
-    return out;
-}
-
-/// avisa que os materiais mudaram
-pub fn materialsTouched() void {
-    notify(.materials);
-}
 
 // ------------------------------------------------------------------ os componentes
 
@@ -331,20 +343,6 @@ pub const Components = struct {
         list.count -= 1;
     }
 };
-
-pub var components: Components = .{};
-
-/// os nomes dos componentes, para um campo de escolha
-pub fn componentTitles(memory: std.mem.Allocator) ![]const []const u8 {
-    const out = try memory.alloc([]const u8, components.count);
-    for (components.view(), out) |*component, *title| title.* = try memory.dupe(u8, component.title());
-    return out;
-}
-
-/// avisa que os componentes mudaram
-pub fn componentsTouched() void {
-    notify(.components);
-}
 
 // ------------------------------------------------------------------ ajudas para as tabelas
 

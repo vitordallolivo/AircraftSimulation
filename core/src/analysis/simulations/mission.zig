@@ -358,7 +358,17 @@ const LegTable = struct {
     }
 };
 
-var leg_table: LegTable = .{};
+/// o que a Missão guarda no documento aberto (`simulation.Workspace`): as tabelas que a tela edita, os
+/// checkpoints das pernas e os MTOW salvos
+pub const Tables = struct {
+    legs: LegTable = .{},
+    masses: MassTable = .{},
+    checkpoints: Checkpoints = .{},
+    saved_mtows: [max_saved_mtows]?SavedMtow = [_]?SavedMtow{null} ** max_saved_mtows,
+};
+
+/// quantos MTOW (um por pista) ficam guardados
+pub const max_saved_mtows = 8;
 
 /// o que identifica o avião aberto: a revisão do avião inteiro (`aircraft.derived.revision`). Antes eram só o nome e
 /// o percurso, e a massa e os MTOW salvos de um avião continuavam valendo depois de mexer na massa ou trocar de avião
@@ -381,9 +391,9 @@ fn optionalCell(value: ?f64) simulation.Cell {
     return if (value) |number| .{ .number = number } else .{ .text = "" };
 }
 
-fn legGrid(memory: std.mem.Allocator) !simulation.Grid {
-    const rows = try memory.alloc([]const simulation.Cell, leg_table.count);
-    for (leg_table.slice(), 0..) |leg, i| {
+fn legGrid(tables: *Tables, memory: std.mem.Allocator) !simulation.Grid {
+    const rows = try memory.alloc([]const simulation.Cell, tables.legs.count);
+    for (tables.legs.slice(), 0..) |leg, i| {
         const turn = std.mem.eql(u8, leg.kind, "turn");
         const cells = try memory.alloc(simulation.Cell, leg_columns.len);
         cells[0] = .{ .text = leg.name };
@@ -393,7 +403,7 @@ fn legGrid(memory: std.mem.Allocator) !simulation.Grid {
         cells[4] = if (turn and leg.radius > 0) .{ .number = leg.radius } else .{ .text = "" };
         cells[5] = optionalCell(leg.h);
         cells[6] = optionalCell(leg.V);
-        cells[7] = optionalCell(leg_table.gusts[i]);
+        cells[7] = optionalCell(tables.legs.gusts[i]);
         rows[i] = cells;
     }
     return .{
@@ -432,8 +442,6 @@ const MassTable = struct {
     }
 };
 
-var mass_table: MassTable = .{};
-
 fn round(value: f64, scale: f64) f64 {
     return @round(value * scale) / scale;
 }
@@ -445,11 +453,11 @@ const mass_columns = [_]simulation.Column{
     .{ .key = "max", .label = "máximo" },
 };
 
-fn massGrid(memory: std.mem.Allocator, centers_note: []const u8) !simulation.Grid {
+fn massGrid(tables: *Tables, memory: std.mem.Allocator, centers_note: []const u8) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, 1);
     const cells = try memory.alloc(simulation.Cell, 4);
     cells[0] = .{ .text = "Massa total (kg)" };
-    for (0..3) |k| cells[k + 1] = .{ .number = mass_table.total[k] };
+    for (0..3) |k| cells[k + 1] = .{ .number = tables.masses.total[k] };
     rows[0] = cells;
     return .{
         .name = "masses",
@@ -503,25 +511,26 @@ fn vlmAtCenters(memory: std.mem.Allocator, aircraft: *const Aircraft, centers: [
     return out;
 }
 
-fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn editGrid(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const tables = try workspace.tables(Tables);
     const operation = std.meta.stringToEnum(enum { set, add, delete, reset }, change.operation) orelse return;
     if (std.mem.eql(u8, change.grid, "legs")) {
-        if (aircraft) |plane| leg_table.sync(plane);
+        if (aircraft) |plane| tables.legs.sync(plane);
         switch (operation) {
-            .add => leg_table.add(change.row),
-            .delete => if (change.row) |row| leg_table.delete(row),
-            .reset => if (aircraft) |plane| leg_table.reset(plane),
-            .set => if (change.row) |row| leg_table.set(row, change.key, change),
+            .add => tables.legs.add(change.row),
+            .delete => if (change.row) |row| tables.legs.delete(row),
+            .reset => if (aircraft) |plane| tables.legs.reset(plane),
+            .set => if (change.row) |row| tables.legs.set(row, change.key, change),
         }
     } else if (std.mem.eql(u8, change.grid, "masses")) {
-        if (aircraft) |plane| mass_table.sync(plane);
+        if (aircraft) |plane| tables.masses.sync(plane);
         switch (operation) {
-            .reset => if (aircraft) |plane| mass_table.reset(plane),
+            .reset => if (aircraft) |plane| tables.masses.reset(plane),
             .set => {
                 if (change.row != 0) return;
                 const column = std.meta.stringToEnum(enum { min, nom, max }, change.key) orelse return;
                 const value = change.number() orelse return;
-                mass_table.total[@intFromEnum(column)] = value;
+                tables.masses.total[@intFromEnum(column)] = value;
             },
             else => {},
         }
@@ -562,8 +571,6 @@ const Checkpoints = struct {
     }
 };
 
-var checkpoints: Checkpoints = .{};
-
 /// a massa e o CG com que o avião voa: o que passa da massa montada entra no CG seco, e o CG pode ser levado a um x
 pub const Loading = struct {
     mass: ?f64 = null, // a massa total (kg)
@@ -586,21 +593,20 @@ pub const Loading = struct {
 
 /// o MTOW que o modo MTOW achou para uma pista (o avião, x_warning e z_warning)
 pub const SavedMtow = struct { source: u64, x_warning: f64, z_warning: f64, loading: Loading, mass: f64 };
-var saved_mtows: [8]?SavedMtow = [_]?SavedMtow{null} ** 8;
 
-fn savedFor(aircraft: *const Aircraft, x_warning: f64, z_warning: f64) ?SavedMtow {
+fn savedFor(tables: *const Tables, aircraft: *const Aircraft, x_warning: f64, z_warning: f64) ?SavedMtow {
     const source = fingerprint(aircraft);
-    for (saved_mtows) |entry| if (entry) |saved| {
+    for (tables.saved_mtows) |entry| if (entry) |saved| {
         if (saved.source == source and @abs(saved.x_warning - x_warning) < 1e-3 and @abs(saved.z_warning - z_warning) < 1e-3) return saved;
     };
     return null;
 }
 
 /// os MTOW salvos deste avião, na ordem da pista (x_warning, depois z_warning), como `saved_mtows` do Python
-pub fn savedMtows(aircraft: *const Aircraft, out: *[saved_mtows.len]SavedMtow) []SavedMtow {
+pub fn savedMtows(tables: *const Tables, aircraft: *const Aircraft, out: *[max_saved_mtows]SavedMtow) []SavedMtow {
     const source = fingerprint(aircraft);
     var count: usize = 0;
-    for (saved_mtows) |entry| if (entry) |saved| if (saved.source == source) {
+    for (tables.saved_mtows) |entry| if (entry) |saved| if (saved.source == source) {
         out[count] = saved;
         count += 1;
     };
@@ -612,30 +618,31 @@ pub fn savedMtows(aircraft: *const Aircraft, out: *[saved_mtows.len]SavedMtow) [
     return out[0..count];
 }
 
-fn saveMtow(entry: SavedMtow) void {
-    for (&saved_mtows) |*slot| if (slot.*) |saved| {
+fn saveMtow(tables: *Tables, entry: SavedMtow) void {
+    for (&tables.saved_mtows) |*slot| if (slot.*) |saved| {
         if (saved.source == entry.source and @abs(saved.x_warning - entry.x_warning) < 1e-3 and @abs(saved.z_warning - entry.z_warning) < 1e-3) {
             slot.* = entry;
             return;
         }
     };
-    for (&saved_mtows) |*slot| if (slot.* == null) {
+    for (&tables.saved_mtows) |*slot| if (slot.* == null) {
         slot.* = entry;
         return;
     };
-    saved_mtows[0] = entry;
+    tables.saved_mtows[0] = entry;
 }
 
 // ------------------------------------------------------------------ o formulário
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const tables = try workspace.tables(Tables);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
     const mode = Mode.named(values.text("mode", Mode.mission.label()));
     if (aircraft) |plane| {
-        leg_table.sync(plane);
-        mass_table.sync(plane);
+        tables.legs.sync(plane);
+        tables.masses.sync(plane);
     }
     var params: std.ArrayList(simulation.Param) = .empty;
     try params.append(memory, .{ .key = "mode", .label = "Análise", .kind = .choice, .default = .{ .text = Mode.mission.label() }, .choices = &mode_labels, .rebuild = true });
@@ -684,12 +691,12 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
     var grids: std.ArrayList(simulation.Grid) = .empty;
     switch (mode) {
         .mission => {
-            try grids.append(memory, try legGrid(memory));
+            try grids.append(memory, try legGrid(tables, memory));
             var starts: std.ArrayList([]const u8) = .empty;
             var stops: std.ArrayList([]const u8) = .empty;
             try starts.append(memory, "chão");
             try stops.append(memory, end_label);
-            const legs = leg_table.slice();
+            const legs = tables.legs.slice();
             for (legs, 0..) |leg, k| {
                 if (k > 0) try starts.append(memory, try std.fmt.allocPrint(memory, "início: {s}", .{leg.name}));
                 if (k + 1 < legs.len) try stops.append(memory, try std.fmt.allocPrint(memory, "fim: {s}", .{leg.name}));
@@ -711,7 +718,7 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
         },
         .takeoff => {
             try params.appendSlice(memory, &runway);
-            try grids.append(memory, try massGrid(memory, try centersNote(memory, aircraft)));
+            try grids.append(memory, try massGrid(tables, memory, try centersNote(memory, aircraft)));
         },
         .turns => {
             try params.appendSlice(memory, runway[0..2]);
@@ -730,7 +737,7 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
                 .{ .key = "study_steps", .label = "valores", .kind = .int, .default = .{ .number = 5 }, .minimum = 2, .maximum = 21, .group = group_study, .help = "cada valor é um MTOW inteiro (uns segundos cada)" },
             });
             try params.appendSlice(memory, &runway);
-            try grids.append(memory, try massGrid(memory, "o estudo usa o xCG do avião"));
+            try grids.append(memory, try massGrid(tables, memory, "o estudo usa o xCG do avião"));
         },
     }
     try simulation.writeSpecs(out, params.items, try plotsFor(memory, mode, aircraft), Mission.description, .{ .grids = grids.items, .solvers = &.{ .trim, .stall_guard, .propulsion }, .aircraft = aircraft });
@@ -765,10 +772,12 @@ const takeoff_plots = [_]simulation.Plot{
 };
 const optimization_plot = plot("op", "Acionamento do profundor × n_dec (★ escolhido)", "s (m)", "n_dec (m)");
 const first_plots = [_]simulation.Plot{
-    trajectory_plots[1],                                         takeoff_plots[0], takeoff_plots[5],
-    plot("tcl", "Decolagem: C_L", "t (s)", "C_L"),               plot("tcd", "Decolagem: C_D", "t (s)", "C_D"),
-    plot("tld", "Decolagem: sustentação e arrasto", "t (s)", "N"), plot("tmL", "Decolagem: rolamento L e δ_a", "t (s)", "N·m / °"),
-    plot("tmM", "Decolagem: arfagem M e δ_e", "t (s)", "N·m / °"), plot("tmN", "Decolagem: guinada N e δ_r", "t (s)", "N·m / °"),
+    trajectory_plots[1],                           takeoff_plots[0],                              takeoff_plots[5],
+    plot("tcl", "Decolagem: C_L", "t (s)", "C_L"), plot("tcd", "Decolagem: C_D", "t (s)", "C_D"),
+    plot("tld", "Decolagem: sustentação e arrasto", "t (s)", "N"),
+    plot("tmL", "Decolagem: rolamento L e δ_a", "t (s)", "N·m / °"),
+    plot("tmM", "Decolagem: arfagem M e δ_e", "t (s)", "N·m / °"),
+    plot("tmN", "Decolagem: guinada N e δ_r", "t (s)", "N·m / °"),
 };
 const rest_plots = [_]simulation.Plot{ takeoff_plots[1], takeoff_plots[2], takeoff_plots[3], takeoff_plots[4], takeoff_plots[6], trajectory_plots[0] };
 /// os gráficos da Decolagem que se atualizam a cada xCG terminado
@@ -793,15 +802,19 @@ const turn_plots = [_]simulation.Plot{
     plot("rmin", "Raio mínimo", "V (m/s)", "R mínimo (m)"),
 };
 const time_plots = [_]simulation.Plot{
-    plot("vel", "Velocidades", "t (s)", "V (m/s)"),              plot("alt", "Altura", "t (s)", "h (m)"),
-    plot("ang", "Ângulos", "t (s)", "ângulo (°)"),               plot("rumo", "Proa e curso", "t (s)", "ângulo (°)"),
-    plot("momL", "Rolamento L", "t (s)", "N·m"),                 plot("momM", "Arfagem M", "t (s)", "N·m"),
-    plot("momN", "Guinada N", "t (s)", "N·m"),                   plot("cmd", "Comandos", "t (s)", "δ (°)"),
-    plot("thr", "Acelerador", "t (s)", "0–1"),                   plot("cl", "C_L", "t (s)", "C_L"),
-    plot("cd", "C_D", "t (s)", "C_D"),                           plot("roc", "Razão de subida", "t (s)", "dh/dt (m/s)"),
-    plot("nz", "Fator de carga", "t (s)", "n_z"),                plot("motor", "Motor", "t (s)", "rpm/100, A, N"),
-    plot("ene", "Energia", "t (s)", "Wh"),                       plot("bat", "Consumo de bateria", "t (s)", "mAh"),
-    plot("batp", "Bateria: SOC", "t (s)", "SOC (%) / I (A)"),    plot("cgp", "Passeio do CG (% CMA, a partir do bordo de ataque)", "t (s)", "% CMA"),
+    plot("vel", "Velocidades", "t (s)", "V (m/s)"),           plot("alt", "Altura", "t (s)", "h (m)"),
+    plot("ang", "Ângulos", "t (s)", "ângulo (°)"),
+    plot("rumo", "Proa e curso", "t (s)", "ângulo (°)"),
+    plot("momL", "Rolamento L", "t (s)", "N·m"),
+    plot("momM", "Arfagem M", "t (s)", "N·m"),
+    plot("momN", "Guinada N", "t (s)", "N·m"),
+    plot("cmd", "Comandos", "t (s)", "δ (°)"),
+    plot("thr", "Acelerador", "t (s)", "0–1"),
+    plot("cl", "C_L", "t (s)", "C_L"),                        plot("cd", "C_D", "t (s)", "C_D"),
+    plot("roc", "Razão de subida", "t (s)", "dh/dt (m/s)"),
+    plot("nz", "Fator de carga", "t (s)", "n_z"),             plot("motor", "Motor", "t (s)", "rpm/100, A, N"),
+    plot("ene", "Energia", "t (s)", "Wh"),                    plot("bat", "Consumo de bateria", "t (s)", "mAh"),
+    plot("batp", "Bateria: SOC", "t (s)", "SOC (%) / I (A)"), plot("cgp", "Passeio do CG (% CMA, a partir do bordo de ataque)", "t (s)", "% CMA"),
     plot("mem", "Margem estática ao longo do voo", "t (s)", "ME (% CMA)"),
 };
 const landing_plots = [_]simulation.Plot{
@@ -886,6 +899,8 @@ const CenterResult = struct {
 const TurnCase = struct { speed: f64, turn: analysis.Turn, rows: []const types.LogRow };
 
 const RunState = struct {
+    /// as tabelas do documento aberto (`Tables`), lidas no começo da rodada
+    tables: *Tables = undefined,
     memory: std.mem.Allocator = undefined,
     mode: Mode = .mission,
     aircraft: Aircraft = .{}, // o avião da rodada (o percurso da tabela, a rajada do formulário)
@@ -957,6 +972,7 @@ const RunState = struct {
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
     const memory = run.memory();
+    state.tables = try run.workspace.tables(Tables);
     state.memory = memory;
     state.mode = Mode.named(values.text("mode", Mode.mission.label()));
     state.x_warning = values.number("x_warning", run.aircraft.airfield.x_warning);
@@ -980,12 +996,12 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     if (std.mem.eql(u8, values.text("trigger", ""), trigger_labels[1]))
         state.hand_trigger = .{ values.number("s_hand", run.aircraft.takeoff.sR), values.number("de_hand", run.aircraft.takeoff.de1) };
     state.aircraft = run.aircraft.*;
-    if (state.mode == .mission) try applyTable(memory, &state.aircraft, values);
+    if (state.mode == .mission) try applyTable(state.tables, memory, &state.aircraft, values);
     // a massa do voo: a do avião, o MTOW salvo desta pista ou a digitada
     if (state.mode != .takeoff and state.mode != .study) {
         const source = values.text("mass_source", mass_labels[0]);
         if (std.mem.eql(u8, source, mass_labels[1])) {
-            const saved = savedFor(run.aircraft, state.x_warning, state.z_warning) orelse {
+            const saved = savedFor(state.tables, run.aircraft, state.x_warning, state.z_warning) orelse {
                 run.fail("ainda não há MTOW salvo para x_warning = {d} m e z_warning = {d} m: rode antes a Decolagem com esta pista", .{ state.x_warning, state.z_warning });
                 return error.Failed;
             };
@@ -1008,7 +1024,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
             state.speeds = try memory.dupe(f64, values.numbers("V_list", &buffer, &.{ 13, 15, 17 }));
         },
         .takeoff, .study => {
-            mass_table.sync(run.aircraft);
+            state.tables.masses.sync(run.aircraft);
             // a Decolagem testa a lista de E&C; o estudo, só o xCG do avião
             var percents: []const f64 = &.{};
             if (state.mode == .takeoff) {
@@ -1077,12 +1093,12 @@ fn refsOf(aircraft: *const Aircraft, info: params_mod.Info, x_warning: f64, z_wa
 }
 
 /// o percurso da tabela e a rajada do formulário no avião da rodada
-fn applyTable(memory: std.mem.Allocator, aircraft: *Aircraft, values: simulation.Values) !void {
-    leg_table.sync(aircraft);
-    const legs = try memory.dupe(Leg, leg_table.slice());
+fn applyTable(tables: *Tables, memory: std.mem.Allocator, aircraft: *Aircraft, values: simulation.Values) !void {
+    tables.legs.sync(aircraft);
+    const legs = try memory.dupe(Leg, tables.legs.slice());
     var events: std.ArrayList(model.MissionEvent) = .empty;
     for (aircraft.mission.events) |event| if (!std.mem.eql(u8, event.kind, "gust") and event.leg < legs.len) try events.append(memory, event);
-    for (leg_table.gusts[0..leg_table.count], 0..) |gust, k| if (gust) |at| try events.append(memory, .{ .kind = "gust", .leg = @intCast(k), .s = at });
+    for (tables.legs.gusts[0..tables.legs.count], 0..) |gust, k| if (gust) |at| try events.append(memory, .{ .kind = "gust", .leg = @intCast(k), .s = at });
     aircraft.mission.legs = legs;
     aircraft.mission.events = events.items;
     const environment = &aircraft.environment;
@@ -1270,7 +1286,7 @@ fn takeoffChecks(state: *RunState, aircraft: *const Aircraft, best: takeoff_opt.
 fn startMission(run: *simulation.Run, state: *RunState, values: simulation.Values) !void {
     const memory = state.memory;
     const aircraft = &state.aircraft;
-    checkpoints.sync(run.aircraft);
+    state.tables.checkpoints.sync(run.aircraft);
     state.legs = try memory.dupe(Leg, aircraft.mission.legs);
     state.events = try memory.dupe(model.MissionEvent, aircraft.mission.events);
     const names = try memory.alloc([]const u8, state.legs.len);
@@ -1296,7 +1312,7 @@ fn startMission(run: *simulation.Run, state: *RunState, values: simulation.Value
         state.drop_leg = @intCast(event.leg);
     };
     state.aim = aircraft.payload.aim and state.drop_leg != null;
-    if (state.first > 0 and checkpoints.get(state.first) != null) state.phase = .fly;
+    if (state.first > 0 and state.tables.checkpoints.get(state.first) != null) state.phase = .fly;
 }
 
 /// o avião da rodada com o percurso e os eventos de agora
@@ -1346,7 +1362,7 @@ fn advanceMission(run: *simulation.Run, state: *RunState) simulation.Error!bool 
                     state.phase = .finish;
                     return false;
                 }
-                checkpoints.put(k + 1, state.flight);
+                state.tables.checkpoints.put(k + 1, state.flight);
                 state.current += 1;
                 return false;
             }
@@ -1376,14 +1392,14 @@ fn beginFlight(run: *simulation.Run, state: *RunState) !void {
     const plane = currentPlane(state);
     try configureFlight(&plane, state.flight, state.calibrated.p.ap, state.loading);
     const first = state.first;
-    if (first > 0) if (checkpoints.get(first)) |snapshot| {
+    if (first > 0) if (state.tables.checkpoints.get(first)) |snapshot| {
         state.flight.r = snapshot.*;
         state.current = first;
         state.status = .stopped;
         return;
     };
     try core.runner.resetGround(state.flight);
-    checkpoints.put(0, state.flight);
+    state.tables.checkpoints.put(0, state.flight);
     if (first > 0) {
         try state.notes.append(state.memory, try printed(state.memory, "não havia checkpoint no início de '{s}': voou do chão até lá e salvou", .{state.leg_names[first]}));
         for (0..first) |k| {
@@ -1393,7 +1409,7 @@ fn beginFlight(run: *simulation.Run, state: *RunState) !void {
                 run.fail("o voo terminou ({s}) em '{s}', antes de chegar em '{s}'", .{ runner.statusName(outcome.status), state.leg_names[k], state.leg_names[first] });
                 return error.Failed;
             }
-            checkpoints.put(k + 1, state.flight);
+            state.tables.checkpoints.put(k + 1, state.flight);
         }
     }
     state.current = first;
@@ -1402,7 +1418,7 @@ fn beginFlight(run: *simulation.Run, state: *RunState) !void {
 
 /// antes da etapa k: o raio automático da curva e o ponto de soltura da LAPES (do checkpoint)
 fn prepareLeg(state: *RunState, k: usize) !void {
-    const snapshot = checkpoints.get(k) orelse return;
+    const snapshot = state.tables.checkpoints.get(k) orelse return;
     const memory = state.memory;
     const leg = state.legs[k];
     if (std.mem.eql(u8, leg.kind, "turn") and leg.radius <= 0) {
@@ -1631,7 +1647,7 @@ fn finishMission(state: *RunState) !void {
         .{ "I_pico", try number(memory, events.Ipeak) },
     });
     var saved: std.ArrayList(u8) = .empty;
-    for (state.leg_names, 0..) |leg_name, k| if (checkpoints.get(k) != null) {
+    for (state.leg_names, 0..) |leg_name, k| if (state.tables.checkpoints.get(k) != null) {
         if (saved.items.len > 0) try saved.appendSlice(memory, ", ");
         try saved.print(memory, "missão: início de {s}", .{leg_name});
     };
@@ -1877,16 +1893,15 @@ fn finishTurns(state: *RunState) !void {
 // ------------------------------------------------------------------ MTOW
 
 /// o máximo de simulações (decolagens e missões) da busca do MTOW: ao bater nele a busca para com o que achou
-
 /// a massa total da fração t entre o mínimo e o máximo da tabela
-fn massAt(fraction: f64) f64 {
-    return mass_table.total[0] + fraction * (mass_table.total[2] - mass_table.total[0]);
+fn massAt(tables: *const Tables, fraction: f64) f64 {
+    return tables.masses.total[0] + fraction * (tables.masses.total[2] - tables.masses.total[0]);
 }
 
 /// a decolagem numa massa (fração t entre o mínimo e o máximo) no xCG de agora. `refine` falso é a busca rápida da
 /// bisseção (o primeiro acionamento que passa basta); verdadeiro, o melhor acionamento
 fn mtowCase(state: *RunState, fraction: f64, refine: bool) !MtowCase {
-    const total = massAt(fraction);
+    const total = massAt(state.tables, fraction);
     const center = state.centers[state.center_index];
     const outcome = try searchTakeoff(state, &state.aircraft, .{ .mass = total, .center_x = center }, refine);
     state.simulations += outcome.tried.len;
@@ -1959,12 +1974,12 @@ fn passes(state: *RunState, case: MtowCase) !bool {
 /// massa, com "decola e completa a missão" como critério. Tudo até `simulation_limit` simulações
 fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
     const bisection = &state.bisection;
-    const same = mass_table.total[0] == mass_table.total[2];
+    const same = state.tables.masses.total[0] == state.tables.masses.total[2];
     if (bisection.stage != .done and state.simulations >= state.refinement.simulation_limit) try stopAtLimit(state);
     const phase_name = if (state.with_mission) "decolagem e missão" else "só a decolagem";
     switch (bisection.stage) {
         .low => {
-            run.say("{s}: a menor massa, {d:.2} kg", .{ phase_name, massAt(0) });
+            run.say("{s}: a menor massa, {d:.2} kg", .{ phase_name, massAt(state.tables, 0) });
             const case = try mtowCase(state, 0, false);
             const ok = try passes(state, case);
             const k = try keepCase(state, case);
@@ -1980,7 +1995,7 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
             return false;
         },
         .high => {
-            run.say("{s}: a maior massa, {d:.2} kg", .{ phase_name, massAt(1) });
+            run.say("{s}: a maior massa, {d:.2} kg", .{ phase_name, massAt(state.tables, 1) });
             const case = try mtowCase(state, 1, false);
             const ok = try passes(state, case);
             const k = try keepCase(state, case);
@@ -1999,7 +2014,7 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
                 return false;
             }
             const middle = bisection.interval.middle();
-            run.say("{s}: bisseção {d}/{d}, {d:.2} kg", .{ phase_name, bisection.interval.step + 1, state.mass_steps, massAt(middle) });
+            run.say("{s}: bisseção {d}/{d}, {d:.2} kg", .{ phase_name, bisection.interval.step + 1, state.mass_steps, massAt(state.tables, middle) });
             const case = try mtowCase(state, middle, false);
             const ok = try passes(state, case);
             const k = try keepCase(state, case);
@@ -2010,7 +2025,7 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
         .refine => {
             // o profundor otimizado na massa achada (a mesma conta do modo Decolagem); a busca rápida só garantiu
             // que alguma decolagem passa
-            run.say("otimizando o profundor em {d:.2} kg", .{massAt(bisection.mtow_fraction.?)});
+            run.say("otimizando o profundor em {d:.2} kg", .{massAt(state.tables, bisection.mtow_fraction.?)});
             const fraction = bisection.mtow_fraction.?;
             const refined = try mtowCase(state, fraction, true);
             const k = bisection.best.?;
@@ -2319,7 +2334,7 @@ fn finishTakeoff(run: *simulation.Run, state: *RunState) !void {
     const chosen = state.center_results.items[k];
     const mtow = chosen.mtow.?;
     const best = chosen.best;
-    saveMtow(.{ .source = fingerprint(run.aircraft), .x_warning = state.x_warning, .z_warning = state.z_warning, .loading = .{ .mass = mtow, .center_x = chosen.center_x }, .mass = mtow });
+    saveMtow(state.tables, .{ .source = fingerprint(run.aircraft), .x_warning = state.x_warning, .z_warning = state.z_warning, .loading = .{ .mass = mtow, .center_x = chosen.center_x }, .mass = mtow });
     try state.summary.appendSlice(memory, &.{
         .{ "MTOW (kg)", try printed(memory, "{d:.4}", .{mtow}) },
         .{ "MTOW: xCG (m)", try printed(memory, "{d:.4}", .{chosen.center_x}) },
@@ -2368,7 +2383,9 @@ test "Missão: a decolagem otimizada e a missão inteira no Convencional_origina
     defer loaded.deinit();
     const registered = simulation.register(Mission);
     {
-        var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+        var workspace = simulation.Workspace.init(gpa);
+        defer workspace.deinit();
+        var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
         defer run.arena.deinit();
         try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"mode\": \"missão\"}"));
         while (!try registered.advance(&run)) {}
@@ -2395,7 +2412,9 @@ test "Missão: a decolagem otimizada e a missão inteira no Convencional_origina
 /// roda um modo da Missão no avião e devolve o resumo (`summary`) do JSON do resultado
 fn summaryOf(gpa: std.mem.Allocator, aircraft: *const Aircraft, request: []const u8) !std.json.Parsed(std.json.Value) {
     const registered = simulation.register(Mission);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = aircraft };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = aircraft, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), request));
     while (!try registered.advance(&run)) {}

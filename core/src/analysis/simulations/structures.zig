@@ -11,7 +11,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
 
 const section = core.structures.section;
@@ -46,8 +46,8 @@ pub const Materials = struct {
 };
 
 const material_kind_labels = blk: {
-    var out: [std.enums.values(store.MaterialKind).len][]const u8 = undefined;
-    for (std.enums.values(store.MaterialKind), 0..) |value, i| out[i] = value.label();
+    var out: [std.enums.values(load_store.MaterialKind).len][]const u8 = undefined;
+    for (std.enums.values(load_store.MaterialKind), 0..) |value, i| out[i] = value.label();
     break :blk out;
 };
 
@@ -73,7 +73,7 @@ const material_columns = [_]simulation.Column{
 const giga = 1e9;
 const mega = 1e6;
 
-fn materialGrid(memory: std.mem.Allocator) !simulation.Grid {
+fn materialGrid(store: *const load_store.Store, memory: std.mem.Allocator) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, store.materials.count);
     for (store.materials.view(), rows) |*material, *row| {
         const cells = try memory.alloc(simulation.Cell, material_columns.len);
@@ -102,7 +102,8 @@ fn materialGrid(memory: std.mem.Allocator) !simulation.Grid {
     } };
 }
 
-fn materialEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn materialEdit(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     store.sync(aircraft);
     if (!std.mem.eql(u8, change.grid, "materials")) return;
     const operation = std.meta.stringToEnum(enum { set, add, delete }, change.operation) orelse return;
@@ -114,7 +115,7 @@ fn materialEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridEd
             const column = std.meta.stringToEnum(MaterialColumn, change.key) orelse return;
             switch (column) {
                 .name => material.rename(change.text()),
-                .kind => material.kind = store.fromLabel(store.MaterialKind, change.text()) orelse material.kind,
+                .kind => material.kind = load_store.fromLabel(load_store.MaterialKind, change.text()) orelse material.kind,
                 else => {
                     const value = change.number() orelse return;
                     const iso = &material.isotropic;
@@ -164,21 +165,23 @@ fn materialEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridEd
 
 const material_plots = [_]simulation.Plot{.{ .key = "specific", .title = "Rigidez e resistência", .xlabel = "$E/\\rho$ (MN·m/kg)", .ylabel = "$\\sigma_t/\\rho$ (kN·m/kg)" }};
 
-fn materialFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn materialFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
-    const grids = [_]simulation.Grid{try materialGrid(arena.allocator())};
+    const grids = [_]simulation.Grid{try materialGrid(store, arena.allocator())};
     try simulation.writeSpecs(out, &.{}, &material_plots, Materials.description, .{ .grids = &grids, .aircraft = aircraft });
 }
 
-const MaterialsState = struct { list: []const store.Material = &.{} };
+const MaterialsState = struct { list: []const load_store.Material = &.{} };
 
 fn materialStart(run: *simulation.Run, state: *MaterialsState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     _ = values;
     store.sync(run.aircraft);
-    state.list = try run.memory().dupe(store.Material, store.materials.view());
+    state.list = try run.memory().dupe(load_store.Material, store.materials.view());
     run.progress = 1;
 }
 
@@ -229,19 +232,19 @@ pub const Components = struct {
 };
 
 const shape_labels = blk: {
-    var out: [std.enums.values(store.Shape).len][]const u8 = undefined;
-    for (std.enums.values(store.Shape), 0..) |value, i| out[i] = value.label();
+    var out: [std.enums.values(load_store.Shape).len][]const u8 = undefined;
+    for (std.enums.values(load_store.Shape), 0..) |value, i| out[i] = value.label();
     break :blk out;
 };
 const support_labels = blk: {
-    var out: [std.enums.values(store.Support).len][]const u8 = undefined;
-    for (std.enums.values(store.Support), 0..) |value, i| out[i] = value.label();
+    var out: [std.enums.values(load_store.Support).len][]const u8 = undefined;
+    for (std.enums.values(load_store.Support), 0..) |value, i| out[i] = value.label();
     break :blk out;
 };
 
 const ComponentColumn = enum { name, surface, shape, material, support, length, outer, inner, width, flange, elements };
 
-fn componentColumns(memory: std.mem.Allocator, aircraft: ?*const simulation.Aircraft) ![]const simulation.Column {
+fn componentColumns(store: *const load_store.Store, memory: std.mem.Allocator, aircraft: ?*const simulation.Aircraft) ![]const simulation.Column {
     var surfaces: std.ArrayList([]const u8) = .empty;
     try surfaces.append(memory, "");
     if (aircraft) |plane| for (plane.surfaces) |surface| if (surface.enabled) try surfaces.append(memory, surface.name);
@@ -261,7 +264,7 @@ fn componentColumns(memory: std.mem.Allocator, aircraft: ?*const simulation.Airc
     });
 }
 
-fn componentGrid(memory: std.mem.Allocator, aircraft: ?*const simulation.Aircraft) !simulation.Grid {
+fn componentGrid(store: *const load_store.Store, memory: std.mem.Allocator, aircraft: ?*const simulation.Aircraft) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, store.components.count);
     for (store.components.view(), rows) |*component, *row| {
         const cells = try memory.alloc(simulation.Cell, 11);
@@ -279,13 +282,14 @@ fn componentGrid(memory: std.mem.Allocator, aircraft: ?*const simulation.Aircraf
         cells[10] = .{ .number = @floatFromInt(component.elements) };
         row.* = cells;
     }
-    return .{ .name = "components", .title = "Componentes", .columns = try componentColumns(memory, aircraft), .rows = rows, .buttons = &.{
+    return .{ .name = "components", .title = "Componentes", .columns = try componentColumns(store, memory, aircraft), .rows = rows, .buttons = &.{
         .{ .operation = "add", .label = "+ componente", .help = "copia o selecionado" },
         .{ .operation = "delete", .label = "− componente" },
     } };
 }
 
-fn componentEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn componentEdit(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     store.sync(aircraft);
     if (!std.mem.eql(u8, change.grid, "components")) return;
     const operation = std.meta.stringToEnum(enum { set, add, delete }, change.operation) orelse return;
@@ -298,8 +302,8 @@ fn componentEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridE
             switch (column) {
                 .name => component.rename(change.text()),
                 .surface => component.setSurface(change.text()),
-                .shape => component.shape = store.fromLabel(store.Shape, change.text()) orelse component.shape,
-                .support => component.support = store.fromLabel(store.Support, change.text()) orelse component.support,
+                .shape => component.shape = load_store.fromLabel(load_store.Shape, change.text()) orelse component.shape,
+                .support => component.support = load_store.fromLabel(load_store.Support, change.text()) orelse component.support,
                 .material => component.material = store.materials.find(change.text()) orelse component.material,
                 else => {
                     const value = change.number() orelse return;
@@ -321,35 +325,37 @@ fn componentEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridE
 
 const component_plots = [_]simulation.Plot{.{ .key = "stiffness", .title = "Rigidez dos componentes", .xlabel = "massa por metro (g/m)", .ylabel = "$EI$ (N·m²)" }};
 
-fn componentFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn componentFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
-    const grids = [_]simulation.Grid{try componentGrid(arena.allocator(), aircraft)};
+    const grids = [_]simulation.Grid{try componentGrid(store, arena.allocator(), aircraft)};
     try simulation.writeSpecs(out, &.{}, &component_plots, Components.description, .{ .grids = &grids, .aircraft = aircraft });
 }
 
 const ComponentsState = struct {
-    list: []const store.Component = &.{},
+    list: []const load_store.Component = &.{},
     properties: []?section.SectionProperties = &.{},
 };
 
 /// as propriedades da seção de um componente com os materiais de agora (nulo se falta material ou medida)
-fn propertiesOf(component: *const store.Component) ?section.SectionProperties {
-    var materials_buffer: [store.max_materials]section.Material = undefined;
+fn propertiesOf(store: *const load_store.Store, component: *const load_store.Component) ?section.SectionProperties {
+    var materials_buffer: [load_store.max_materials]section.Material = undefined;
     const materials = store.materials.sectionMaterials(&materials_buffer);
     var parts_buffer: [3]section.SectionPart = undefined;
     return section.properties(materials, component.parts(&parts_buffer)) catch null;
 }
 
 fn componentStart(run: *simulation.Run, state: *ComponentsState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     _ = values;
     store.sync(run.aircraft);
     const memory = run.memory();
-    state.list = try memory.dupe(store.Component, store.components.view());
+    state.list = try memory.dupe(load_store.Component, store.components.view());
     state.properties = try memory.alloc(?section.SectionProperties, state.list.len);
-    for (state.list, state.properties) |*component, *found| found.* = propertiesOf(component);
+    for (state.list, state.properties) |*component, *found| found.* = propertiesOf(store, component);
     run.progress = 1;
 }
 
@@ -436,7 +442,8 @@ const verification_plots = [_]simulation.Plot{
     .{ .key = "margin", .title = "Margem", .xlabel = "$y$ (m)", .ylabel = "MS" },
 };
 
-fn verificationFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn verificationFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -475,7 +482,7 @@ const VerificationState = struct {
     problems: std.ArrayList([]const u8) = .empty,
 };
 
-fn supportMasks(support: store.Support) [2]u8 {
+fn supportMasks(support: load_store.Support) [2]u8 {
     return switch (support) {
         .clamped_root => .{ beam.clamped, 0 },
         .pinned_both => .{ beam.pinned, beam.pinned },
@@ -483,14 +490,14 @@ fn supportMasks(support: store.Support) [2]u8 {
     };
 }
 
-fn verifyOne(memory: std.mem.Allocator, component: *const store.Component, case: store.Case, plane_mass: f64, values: simulation.Values, criterion: failure.Criterion) !?Check {
-    const properties = propertiesOf(component) orelse return null;
+fn verifyOne(store: *const load_store.Store, memory: std.mem.Allocator, component: *const load_store.Component, case: load_store.Case, plane_mass: f64, values: simulation.Values, criterion: failure.Criterion) !?Check {
+    const properties = propertiesOf(store, component) orelse return null;
     if (component.material >= store.materials.count or !(component.length > 0)) return null;
     const material = store.materials.view()[component.material];
     const count = @max(component.elements, 1);
     const nodes = try memory.alloc(beam.Node, count + 1);
     const elements = try memory.alloc(beam.Element, count);
-    const distribution = store.fromLabel(Distribution, values.text("distribution", distribution_labels[2])) orelse .schrenk;
+    const distribution = load_store.fromLabel(Distribution, values.text("distribution", distribution_labels[2])) orelse .schrenk;
     const factor = if (values.toggle("ultimate", true)) case.ultimate else case.load_factor;
     const mass = if (case.mass > 0) case.mass else plane_mass;
     const total = factor * mass * common.gravity * values.number("share", 0.5);
@@ -522,7 +529,7 @@ fn verifyOne(memory: std.mem.Allocator, component: *const store.Component, case:
         .margin = try memory.alloc(f64, count + 1),
         .worst = std.math.inf(f64),
     };
-    var materials_buffer: [store.max_materials]section.Material = undefined;
+    var materials_buffer: [load_store.max_materials]section.Material = undefined;
     const section_materials = store.materials.sectionMaterials(&materials_buffer);
     const modulus = section_materials[component.material].modulus;
     const fiber = 0.5 * component.outer;
@@ -543,10 +550,11 @@ fn verifyOne(memory: std.mem.Allocator, component: *const store.Component, case:
 }
 
 fn verificationStart(run: *simulation.Run, state: *VerificationState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
     const plane = try common.build(run, .{});
-    state.criterion = store.fromLabel(failure.Criterion, values.text("criterion", criterion_labels[0])) orelse .von_mises;
+    state.criterion = load_store.fromLabel(failure.Criterion, values.text("criterion", criterion_labels[0])) orelse .von_mises;
     state.margin_min = values.number("margin_min", 0);
     const wanted = values.text("component", all_components);
     var list: std.ArrayList(Check) = .empty;
@@ -555,7 +563,7 @@ fn verificationStart(run: *simulation.Run, state: *VerificationState, values: si
         var any = false;
         for (store.cases()) |case| {
             if (case.enabled == 0 or case.source == .ground) continue;
-            if (try verifyOne(memory, component, case, plane.mass, values, state.criterion)) |found| {
+            if (try verifyOne(store, memory, component, case, plane.mass, values, state.criterion)) |found| {
                 if (state.worst == null or found.worst < list.items[state.worst.?].worst) state.worst = list.items.len;
                 try list.append(memory, found);
                 any = true;
@@ -572,6 +580,7 @@ fn verificationAdvance(run: *simulation.Run, state: *VerificationState) simulati
 }
 
 fn verificationResult(run: *simulation.Run, state: *VerificationState, out: *simulation.Writer) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     const figures = try simulation.Figures.init(memory, &verification_plots);
     var summary: std.ArrayList([2][]const u8) = .empty;
@@ -633,8 +642,7 @@ const GearTables = struct {
     member_count: usize = 0,
 };
 
-var gear_tables: GearTables = .{};
-
+/// o que o Trem de pouso guarda no documento aberto (`simulation.Workspace`) é o `GearTables`
 const node_columns = [_]simulation.Column{
     .{ .key = "x", .label = "x (m)" },
     .{ .key = "y", .label = "y (m)" },
@@ -643,7 +651,7 @@ const node_columns = [_]simulation.Column{
     .{ .key = "wheel", .label = "roda", .kind = .check, .help = "a carga do caso entra aqui" },
 };
 
-fn gearGrids(memory: std.mem.Allocator) ![2]simulation.Grid {
+fn gearGrids(store: *const load_store.Store, gear_tables: *const GearTables, memory: std.mem.Allocator) ![2]simulation.Grid {
     const node_rows = try memory.alloc([]const simulation.Cell, gear_tables.node_count);
     for (gear_tables.nodes[0..gear_tables.node_count], gear_tables.wheel[0..gear_tables.node_count], node_rows) |node, wheel, *row| {
         const cells = try memory.alloc(simulation.Cell, node_columns.len);
@@ -681,10 +689,11 @@ fn gearGrids(memory: std.mem.Allocator) ![2]simulation.Grid {
     };
 }
 
-fn gearEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn gearEdit(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     store.sync(aircraft);
     const operation = std.meta.stringToEnum(enum { set, add, delete }, change.operation) orelse return;
-    const tables = &gear_tables;
+    const tables = try workspace.tables(GearTables);
     if (std.mem.eql(u8, change.grid, "gear_nodes")) {
         switch (operation) {
             .add => if (tables.node_count < gear.max_nodes) {
@@ -740,7 +749,8 @@ fn gearEdit(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) 
 
 const gear_plots = [_]simulation.Plot{.{ .key = "margins", .title = "Margens dos tubos", .xlabel = "tubo", .ylabel = "MS" }};
 
-fn gearFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn gearFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -753,7 +763,7 @@ fn gearFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, va
         .{ .key = "ultimate", .label = "usar o n último", .kind = .bool, .default = .{ .toggle = true } },
         .{ .key = "share", .label = "fração do peso neste trem", .default = .{ .number = 1 }, .minimum = 0, .maximum = 1, .help = "1: a carga toda do caso nas rodas marcadas" },
     };
-    const grids = try gearGrids(memory);
+    const grids = try gearGrids(store, try workspace.tables(GearTables), memory);
     try simulation.writeSpecs(out, &params, &gear_plots, LandingGear.description, .{ .grids = &grids, .aircraft = aircraft });
 }
 
@@ -764,6 +774,7 @@ const GearState = struct {
 };
 
 fn gearStart(run: *simulation.Run, state: *GearState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
     const chosen = values.text("case", "");
@@ -773,7 +784,7 @@ fn gearStart(run: *simulation.Run, state: *GearState, values: simulation.Values)
     };
     state.case_name = try memory.dupe(u8, chosen);
     const plane = try common.build(run, .{});
-    const tables = &gear_tables;
+    const tables = try run.workspace.tables(GearTables);
     const nodes = try memory.dupe(gear.Node, tables.nodes[0..tables.node_count]);
     var wheels: usize = 0;
     for (tables.wheel[0..tables.node_count]) |wheel| wheels += @intFromBool(wheel);
@@ -789,7 +800,7 @@ fn gearStart(run: *simulation.Run, state: *GearState, values: simulation.Values)
         // vertical para cima (−z), arrasto para trás (−x), lateral em y
         node.force = .{ -case.load_factor_x * each, case.load_factor_y * each, -case.load_factor * each };
     }
-    var materials_buffer: [store.max_materials]section.Material = undefined;
+    var materials_buffer: [load_store.max_materials]section.Material = undefined;
     const materials = store.materials.sectionMaterials(&materials_buffer);
     state.results = try memory.alloc(gear.MemberResult, tables.member_count);
     gear.solveFrame(materials, nodes, tables.members[0..tables.member_count], state.results) catch |err| {

@@ -152,8 +152,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Info:11`
   fn `Combined:21`
 - `core/src/analysis/contract.zig` — O contrato das análises em Zig (o par de `simulation.py`): a página da tela (`aerosim/gui/page.zig`) pede os
-  tipos `Simulation:35`, `SprintConstraint:61`, `SprintConditions:65`, `SprintVariable:80`, `Sprint:84`, `Values:183`, `GridEdit:270`, `External:322`, `Run:332`, `Param:376`, `Plot:391`, `Curve:402`, `Guide:427`, `TrackLine:438`, `Figures:452`, `Check:612`, `Column:624`, `Cell:633`, `Button:636`, `Grid:639`, `Mesh:650`, `Focus:657`, `View:660`, `Extras:667`, `StageAction:788`, `Table:791`, `StagePage:795`, `LoadsField:964`, `LoadsVectors:966`, `LoadsMesh:970`, `LoadsView:974`
-  fn `check:111`, `register:138`, `writeTrack:508`, `withGuides:571`, `useNumerics:722`, `applyNumerics:727`, `writeSpecs:740`, `writeStagePage:825`, `beginResult:946`, `writeLoads:1001`, `writePlot:1059`, `endResult:1093`
+  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:232`, `GridEdit:319`, `External:371`, `Run:381`, `Param:427`, `Plot:442`, `Curve:453`, `Guide:478`, `TrackLine:489`, `Figures:503`, `Check:663`, `Column:675`, `Cell:684`, `Button:687`, `Grid:690`, `Mesh:701`, `Focus:708`, `View:711`, `Extras:718`, `StageAction:839`, `Table:842`, `StagePage:846`, `LoadsField:1015`, `LoadsVectors:1017`, `LoadsMesh:1021`, `LoadsView:1025`
+  fn `check:160`, `register:187`, `writeTrack:559`, `withGuides:622`, `useNumerics:773`, `applyNumerics:778`, `writeSpecs:791`, `writeStagePage:876`, `beginResult:997`, `writeLoads:1052`, `writePlot:1110`, `endResult:1144`
 - `core/src/analysis/exemplo.zig` — O exemplo do README de `manager/`: o envelope de voo do avião de exemplo, pedido pelo nome da análise.
   fn `main:8`
 - `core/src/analysis/flightplots.zig` — Gráficos de um voo simulado em Zig (o par de `flightplots.py`), no estilo do simulador original em C: uma cor por
@@ -162,11 +162,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
   fn `label:287`, `unit:292`, `help:297`, `choices:302`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
-  tipos `Event:31`, `Listener:34`, `MaterialKind:118`, `Material:131`, `Materials:156`, `Shape:218`, `Support:233`, `Component:249`, `Components:307`
-  fn `subscribe:43`, `sync:65`, `cases:81`, `editableCases:86`, `touched:91`, `publish:96`, `caseTitles:102`, `findCase:110`, `materialTitles:204`, `materialsTouched:211`, `componentTitles:338`, `componentsTouched:345`, `cellNumber:352`, `fromLabel:357`, `labels:363`
+  tipos `Event:32`, `Listener:35`, `Store:42`, `MaterialKind:144`, `Material:157`, `Materials:182`, `Shape:230`, `Support:245`, `Component:261`, `Components:319`
+  fn `cellNumber:350`, `fromLabel:355`, `labels:361`
 - `core/src/analysis/manager.zig` — O manager das análises em Zig (o par de `manager.py`): a lista das análises, na ordem das subabas, e a busca pelo
-  tipos `TabKind:67`, `Tab:70`, `Area:73`
-  fn `find:121`
+  tipos `TabKind:68`, `Tab:71`, `Area:74`
+  fn `find:125`
 - `core/src/analysis/performance_sheet.zig` — A planilha de desempenho que o programa gera depois de simular, no formato das planilhas de desempenho das
   fn `workbook:41`
 - `core/src/analysis/runner.zig` — Corrida orientada em Zig (o par de `runner.py`): o avião voa no núcleo (`core/src/sim/runner.zig`) até uma
@@ -180,12 +180,12 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/contrato/exemplo.zig` — O exemplo do README de `interfaces/`: quem implementa o contrato das análises hoje, e em que aba cada uma entra.
   fn `main:6`
 - `core/src/analysis/simulations/aerodynamics.zig` — A aerodinâmica do avião inteiro em Zig (o par de `aerodynamics.py`, a parte "avião completo" do Analisar): as
-  tipos `Solver:23`, `Derivative:57`, `Case:60`, `Polar:71`, `Reference:89`, `SurfacePolar:192`, `StabilitySheet:229`, `Metrics:282`, `Output:411`
-  fn `reference:92`, `solve:150`, `surfacePolar:203`, `stabilitySheet:239`, `metrics:297`, `cruise:353`, `ready:362`, `appendFields:367`, `analyze:419`
+  tipos `Solver:23`, `Derivative:57`, `Case:60`, `Polar:71`, `Reference:89`, `SurfacePolar:191`, `StabilitySheet:228`, `Metrics:281`, `Output:410`
+  fn `reference:92`, `solve:149`, `surfacePolar:202`, `stabilitySheet:238`, `metrics:296`, `cruise:352`, `ready:361`, `appendFields:366`, `analyze:418`
 - `core/src/analysis/simulations/aeroelasticity.zig` — Cargas → Aeroelasticidade: divergência em torção, eficiência e reversão do aileron (`core/src/loads/aeroelastic.zig`)
   tipos `Aeroelasticity:16`
 - `core/src/analysis/simulations/dynamic_loads.zig` — Cargas → Voo dinâmico: as manobras da norma (profundor, aileron, leme) e as rajadas voadas no 6GDL do núcleo
-  tipos `DynamicLoads:23`
+  tipos `DynamicLoads:23`, `Tables:54`
 - `core/src/analysis/simulations/envelope.zig` — Voo nivelado e envelopes em Zig (o par de `envelope.py`): por altitude, V_min e V_max onde a potência disponível
   tipos `Envelope:18`
 - `core/src/analysis/simulations/ground_loads.zig` — Cargas → Solo: as reações de cada roda nos casos de pouso e de rolagem (`core/src/loads/ground.zig`) e o fator de
@@ -200,26 +200,26 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/simulations/mdo.zig` — Mini-MDO em Zig (o par de `design/mdo.py`): o dimensionamento inicial como otimização. A geometria da asa
   tipos `Mdo:25`
 - `core/src/analysis/simulations/mission.zig` — Missão em Zig (o par de `mission.py`): o voo simulado (6GDL) por etapa, a corrida no chão, cada perna do percurso
-  tipos `Mission:28`, `Loading:568`, `SavedMtow:588`
-  fn `savedMtows:600`
+  tipos `Mission:28`, `Tables:363`, `Loading:575`, `SavedMtow:595`
+  fn `savedMtows:606`
 - `core/src/analysis/simulations/performance.zig` — Desempenho do avião montado em Zig (o par de `performance.py`): os cálculos da planilha de desempenho, sem
   tipos `Performance:19`, `PolarSweep:56`, `Altitude:108`, `Envelope:115`, `Polar:126`, `RunState:129`
-  fn `corePolar:173`, `sheetState:324`
+  fn `corePolar:174`, `sheetState:325`
 - `core/src/analysis/simulations/sizing.zig` — Diagrama de restrições em Zig (o par de `sizing.py`): a tração por peso T/W (e a potência por massa P/m, para a
   tipos `Sizing:22`, `RunState:53`
-  fn `sheetState:145`
+  fn `sheetState:146`
 - `core/src/analysis/simulations/stability.zig` — As análises da Estabilidade em Zig (o par de `stability.py`). Por enquanto, a Estabilidade dinâmica: o avião em voo nivelado recebe uma raja
-  tipos `DynamicStability:27`, `Stability:790`, `ControlRef:843`, `Configuration:847`, `TailVolumes:1063`
-  fn `detectConfiguration:885`, `configurationSummary:951`, `general:987`, `tailVolumes:1067`
+  tipos `DynamicStability:27`, `Tables:154`, `Stability:792`, `ControlRef:845`, `Configuration:849`, `TailVolumes:1065`
+  fn `detectConfiguration:887`, `configurationSummary:953`, `general:989`, `tailVolumes:1069`
 - `core/src/analysis/simulations/structures.zig` — Estruturas: as quatro subabas (Materiais, Componentes, Verificação e Trem de pouso). Os materiais e os componentes
-  tipos `Materials:35`, `Components:218`, `Verification:382`, `LandingGear:615`
+  tipos `Materials:35`, `Components:221`, `Verification:388`, `LandingGear:624`
 - `core/src/analysis/simulations/thrust.zig` — Tração em Zig (o par de `thrust.py`): a tração, a potência elétrica, a corrente e a eficiência da hélice de cada
   tipos `Thrust:12`
 - `core/src/analysis/simulations/vn_loads.zig` — Cargas → V-n: o diagrama de manobra e de rajada do avião aberto pelo núcleo (`core/src/loads/vn.zig`), com o fator
   tipos `VnLoads:15`
 - `core/src/analysis/simulations/wings.zig` — Analisar em Zig (o par de `wings.py`): a aerodinâmica só das superfícies escolhidas do avião aberto (uma asa, um
-  tipos `Wings:28`, `LoadMethod:56`, `SurfaceSheet:546`, `ExternalReply:901`, `ExternalSurface:940`, `ExternalPoint:955`
-  fn `refined:331`, `fits:386`, `fitted:393`, `configure:410`, `surfaceSheet:562`, `askExternal:905`, `aircraftJson:916`, `numbers:921`, `numberOf:930`, `externalLoads:966`
+  tipos `Wings:28`, `LoadMethod:56`, `SurfaceSheet:547`, `ExternalReply:902`, `ExternalSurface:941`, `ExternalPoint:956`
+  fn `refined:332`, `fits:387`, `fitted:394`, `configure:411`, `surfaceSheet:563`, `askExternal:906`, `aircraftJson:917`, `numbers:922`, `numberOf:931`, `externalLoads:967`
 
 **core/src/collision/**
 
@@ -279,8 +279,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Shape:119`
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
-  tipos `Context:35`, `Request:226`, `Stage:240`
-  fn `writeIntoDocument:123`, `projectPart:136`, `projectDocument:146`, `projectFileStem:160`, `openDocument:198`, `closeProject:206`, `adoptDocument:214`, `find:261`, `projectsRoot:273`, `openProject:365`, `isProject:373`, `projectName:467`, `connect:472`, `projectAircraft:484`, `use:560`, `handle:595`, `fieldParam:672`, `applyFields:682`, `nextName:713`, `put:731`, `clone:741`, `within:759`
+  tipos `Context:35`, `Request:226`, `Stage:240`, `Session:271`
+  fn `writeIntoDocument:123`, `projectPart:136`, `projectDocument:146`, `projectFileStem:160`, `openDocument:198`, `closeProject:206`, `adoptDocument:214`, `find:261`, `projectsRoot:298`, `openProject:390`, `isProject:398`, `projectName:496`, `connect:501`, `projectAircraft:513`, `use:593`, `handle:628`, `fieldParam:704`, `applyFields:714`, `nextName:745`, `put:763`, `clone:773`, `within:791`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`

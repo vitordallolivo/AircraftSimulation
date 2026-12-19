@@ -121,7 +121,6 @@ fn evaluate(params: *const core.types.Params, solver: Solver, airspeed: f64, ref
 /// um ponto de voo (`FlightPoint`): α e β em rad, as taxas adimensionais (p̂ = p b/2V...) e os comandos em rad
 const Point = struct { alpha: f64, beta: f64 = 0, roll: f64 = 0, pitch: f64 = 0, yaw: f64 = 0, elevator: f64 = 0, aileron: f64 = 0, rudder: f64 = 0 };
 
-
 /// a variável de uma derivada por diferença central, o passo e as saídas (`_PLAN` de `aerosim/aero/base.py`)
 const Variation = struct { field: []const u8, rate: bool = false, outputs: []const Derivative };
 const plan = [_]Variation{
@@ -784,7 +783,9 @@ test "Avião completo: as métricas do modelo interno e o C_nβ batem com o Pyth
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     const memory = run.memory();
     var summary: std.ArrayList([2][]const u8) = .empty;

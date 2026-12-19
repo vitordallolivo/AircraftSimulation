@@ -85,15 +85,15 @@ fn comparisonOf(op: []const u8) sizing_types.Comparison {
 }
 
 /// as restrições ligadas de "Condições e restrições" (sem projeto: as de partida)
-fn projectConstraints(memory: std.mem.Allocator) ![]const simulation.SprintConstraint {
-    const sprint = simulation.sprint orelse return &default_constraints;
-    return sprint.constraints(memory);
+fn projectConstraints(workspace: *const simulation.Workspace, memory: std.mem.Allocator) ![]const simulation.SprintConstraint {
+    const sprint = workspace.sprint orelse return &default_constraints;
+    return sprint.constraints(sprint.context, memory);
 }
 
 /// as condições e as regras de "Condições e restrições" (sem projeto: as de partida)
-fn projectConditions() simulation.SprintConditions {
-    const sprint = simulation.sprint orelse return .{};
-    return sprint.conditions();
+fn projectConditions(workspace: *const simulation.Workspace) simulation.SprintConditions {
+    const sprint = workspace.sprint orelse return .{};
+    return sprint.conditions(sprint.context);
 }
 
 /// uma variável contínua da busca: a entrada do projeto (Condições e restrições → Variáveis) e a faixa de partida
@@ -108,9 +108,9 @@ const range_variables = [_]RangeVariable{
 };
 
 /// as variáveis do projeto (sem projeto: nenhuma, e a busca usa as faixas de partida)
-fn projectVariables(memory: std.mem.Allocator) ![]const simulation.SprintVariable {
-    const sprint = simulation.sprint orelse return &.{};
-    return sprint.variables(memory);
+fn projectVariables(workspace: *const simulation.Workspace, memory: std.mem.Allocator) ![]const simulation.SprintVariable {
+    const sprint = workspace.sprint orelse return &.{};
+    return sprint.variables(sprint.context, memory);
 }
 
 fn findVariable(variables: []const simulation.SprintVariable, name: []const u8) ?simulation.SprintVariable {
@@ -144,8 +144,8 @@ fn listOf(memory: std.mem.Allocator, variables: []const simulation.SprintVariabl
 }
 
 /// um perfil pelo nome: o do projeto ou da biblioteca; sem ele, o NACA pelo nome
-fn airfoilNamed(memory: std.mem.Allocator, name: []const u8) !aircraft_model.aircraft.Airfoil {
-    if (simulation.sprint) |sprint| if (try sprint.airfoil(memory, name)) |found| return found;
+fn airfoilNamed(workspace: *const simulation.Workspace, memory: std.mem.Allocator, name: []const u8) !aircraft_model.aircraft.Airfoil {
+    if (workspace.sprint) |sprint| if (try sprint.airfoil(sprint.context, memory, name)) |found| return found;
     return .{ .name = name };
 }
 
@@ -186,7 +186,8 @@ fn wingAirfoil(aircraft: ?*const simulation.Aircraft) []const u8 {
     return wing.airfoil.name;
 }
 
-fn writeFields(out: *simulation.Writer, _: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, _: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    _ = workspace;
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
@@ -232,14 +233,14 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     const aircraft = run.aircraft;
     const cfg = &state.cfg;
     // as variáveis e as listas são as de "Condições e restrições → Variáveis" (as mesmas das etapas)
-    const variables = try projectVariables(memory);
+    const variables = try projectVariables(run.workspace, memory);
     var skipped: std.ArrayList(u8) = .empty;
 
     const kind = choiceIndex(&kinds, values.text("kind", kinds[0]));
     const wing_count: i32 = if (kind == 0) @intFromFloat(@max(1, @round(values.number("wings", 1)))) else 1;
     state.wing_count = @floatFromInt(wing_count);
     // as condições e as regras de massa são as de "Condições e restrições" (as mesmas das etapas)
-    const conditions = projectConditions();
+    const conditions = projectConditions(run.workspace);
     const cruise_speed = if (conditions.V_cruise > 0) conditions.V_cruise else aerodynamics.cruise(aircraft);
     cfg.* = .{
         .kind = @enumFromInt(@as(i32, @intCast(kind))),
@@ -277,7 +278,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     var names: std.ArrayList([]const u8) = .empty;
     for (airfoil_list.items) |airfoil_name| {
         if (names.items.len >= sizing_types.max_airfoils) break;
-        const numbers = params_mod.props2d(try airfoilNamed(memory, airfoil_name)) catch {
+        const numbers = params_mod.props2d(try airfoilNamed(run.workspace, memory, airfoil_name)) catch {
             try skipped.print(memory, "perfil {s} (sem contorno válido); ", .{airfoil_name});
             continue;
         };
@@ -296,7 +297,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     cfg.tip_same = if (tip_varies) 0 else 1;
 
     // conjuntos de tração: cada motor × cada hélice das listas do projeto, com a bateria do rascunho
-    const battery_name = if (simulation.sprint) |sprint| try sprint.field_text(memory, "power_draft.battery") else "";
+    const battery_name = if (run.workspace.sprint) |sprint| try sprint.field_text(sprint.context, memory, "power_draft.battery") else "";
     const battery = catalog.findBattery(battery_name) orelse catalog.batteries[0];
     var motors: std.ArrayList(catalog.Motor) = .empty;
     for (try listOf(memory, variables, "power.motor", try catalog.motorNames(memory))) |motor_name| {
@@ -351,7 +352,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     // etapas
     var count: usize = 0;
     var used: std.ArrayList(simulation.SprintConstraint) = .empty;
-    for (try projectConstraints(memory)) |constraint| {
+    for (try projectConstraints(run.workspace, memory)) |constraint| {
         const which = quantityOf(constraint.key) orelse {
             try skipped.print(memory, "restrição {s} (as etapas conferem); ", .{constraint.label});
             continue;
@@ -593,7 +594,9 @@ test "Mini-MDO: roda o otimizador e sai um indivíduo viável" {
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Mdo);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"particles\": 8, \"iterations\": 5}"));
     try testing.expect(try registered.advance(&run));

@@ -42,6 +42,11 @@ pub const Screen = struct {
     scroll: f32 = 0, // rolagem inicial (prints), passada à página aberta
     io: ?std.Io = null, // a `Io` do processo (o programa a passa em `ui/app.zig`): a ponte abre o Python com ela
     bridge: python_bridge.Bridge = .{},
+    /// o projeto aberto das etapas (o Dimensionamento): um só desta janela, passado às páginas
+    design_session: design.stages.Session = .{},
+    /// o que as análises guardam entre uma rodada e outra (as tabelas da Missão, dos tanques, das cargas...): fica
+    /// com esta janela, e cada análise acerta o dela quando o avião muda
+    workspace: manager.Workspace = .init(std.heap.page_allocator),
     layout_memory: std.heap.ArenaAllocator = std.heap.ArenaAllocator.init(std.heap.page_allocator), // as áreas e os títulos
     areas: []Area = &.{},
     area_labels: []const [:0]const u8 = &waiting_labels,
@@ -121,11 +126,13 @@ pub const Screen = struct {
     /// "Abrir" traz um avião ou um projeto da sprint
     pub fn start(screen: *Screen) void {
         screen.requirements.bridge = &screen.bridge;
-        design.stages.connect(io());
+        screen.requirements.workspace = &screen.workspace;
+        screen.requirements.session = &screen.design_session;
+        design.stages.connect(&screen.design_session, &screen.workspace, io());
         // o avião do projeto (o último aberto), se ele já tiver um: a Montagem e as análises começam com ele
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        if (design.stages.projectAircraft(io(), arena.allocator())) |path| screen.openAircraft(path);
+        if (design.stages.projectAircraft(&screen.design_session, io(), arena.allocator())) |path| screen.openAircraft(path);
     }
 
     /// um comando pelo nome (`acao=` da linha de comando, para os prints): "abrir", "salvar", "rodar" (roda a análise
@@ -265,7 +272,7 @@ pub const Screen = struct {
 
     /// abre o projeto da sprint em `path` no lugar do aberto; as etapas pedem a página de novo
     fn openProject(screen: *Screen, path: []const u8) void {
-        design.stages.openProject(io(), path) catch |err| {
+        design.stages.openProject(&screen.design_session, io(), path) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.message, "não abriu o projeto '{s}': {s}", .{ std.fs.path.basename(path), @errorName(err) }) catch {};
             return;
         };
@@ -275,7 +282,7 @@ pub const Screen = struct {
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "projeto aberto: {s}", .{path}) catch {};
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        if (design.stages.projectAircraft(io(), arena.allocator())) |aircraft_path| {
+        if (design.stages.projectAircraft(&screen.design_session, io(), arena.allocator())) |aircraft_path| {
             // o avião que o projeto montou: abre sem trocar o projeto
             screen.fresh_open = true;
             screen.openAircraft(aircraft_path);
@@ -680,10 +687,10 @@ pub const Screen = struct {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        const stem = design.stages.projectFileStem() orelse std.fs.path.stem(std.fs.path.basename(opened.path));
+        const stem = design.stages.projectFileStem(&screen.design_session) orelse std.fs.path.stem(std.fs.path.basename(opened.path));
         const name = std.fmt.allocPrint(memory, "{s}.aero", .{if (stem.len > 0) stem else "aviao"}) catch return;
         const variants = screen.variantParts(memory) catch &.{};
-        const bytes = aeroBytes(memory, name, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(memory), variants) catch |err|
+        const bytes = aeroBytes(memory, name, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err|
             return roomSay("não montou o avião para enviar: {s}", .{@errorName(err)});
         room_panel.session.room.sendFile(name, bytes, to) catch |err| return roomSay("não enviou o avião: {s}", .{@errorName(err)});
         if (to == null) roomSay("{s} enviado à sala", .{name});
@@ -1010,7 +1017,7 @@ pub const Screen = struct {
         defer arena.deinit();
         const memory = arena.allocator();
         const variants = screen.variantParts(memory) catch &.{};
-        const data = aeroBytes(memory, path, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(memory), variants) catch |err| {
+        const data = aeroBytes(memory, path, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "não salvou '{s}': {s}", .{ std.fs.path.basename(path), @errorName(err) }) catch {};
             return;
         };
@@ -1021,7 +1028,7 @@ pub const Screen = struct {
         ui_kit.system.offerDownload(path);
         // o arquivo salvo é o aberto daqui em diante: o projeto passa a gravar nele, e ele volta na próxima vez
         if (data_sources.Format.fromPath(path) == .aero) {
-            design.stages.adoptDocument(io(), path);
+            design.stages.adoptDocument(&screen.design_session, io(), path);
             opened.path = opened.document_arena.allocator().dupe(u8, path) catch opened.path;
             for (screen.fleet[0..screen.fleet_count]) |*slot| if (slot.*) |*other| {
                 other.path = other.document_arena.allocator().dupe(u8, path) catch other.path;
@@ -1038,7 +1045,7 @@ pub const Screen = struct {
         std.Io.Dir.cwd().createDirPath(io(), folder) catch {};
         var path_buffer: [512]u8 = undefined;
         // o nome é o do projeto (o arquivo de onde ele veio); um avião aberto sem projeto fica com o nome dele
-        const project_stem = design.stages.projectFileStem();
+        const project_stem = design.stages.projectFileStem(&screen.design_session);
         if (screen.assembly) |*opened| {
             const stem = project_stem orelse std.fs.path.stem(std.fs.path.basename(opened.path));
             const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}.aero", .{ folder, if (stem.len > 0) stem else "aviao" }) catch return;
@@ -1168,9 +1175,9 @@ pub const Screen = struct {
     fn openAircraftFresh(screen: *Screen, path: []const u8) void {
         // uma coisa aberta por vez: o `.aero` traz o projeto dele (ou nenhum), e o projeto de antes fecha
         if (data_sources.Format.fromPath(path) == .aero) {
-            design.stages.openDocument(io(), path) catch {};
+            design.stages.openDocument(&screen.design_session, io(), path) catch {};
         } else {
-            design.stages.closeProject(io()) catch {};
+            design.stages.closeProject(&screen.design_session, io()) catch {};
         }
         screen.markStagesStale();
         screen.fresh_open = true;
@@ -1281,7 +1288,7 @@ pub const Screen = struct {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "o avião novo não abriu: {s}", .{if (diagnosis.len > 0) diagnosis.text() else @errorName(err)}) catch {};
             return;
         };
-        design.stages.closeProject(io()) catch {};
+        design.stages.closeProject(&screen.design_session, io()) catch {};
         screen.markStagesStale();
         screen.fresh_open = true;
         screen.adoptAircraft(loaded);
@@ -1327,7 +1334,7 @@ pub const Screen = struct {
     fn noteInUse(screen: *Screen) void {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        const project = design.stages.projectName(arena.allocator());
+        const project = design.stages.projectName(&screen.design_session, arena.allocator());
         const opened = &(screen.assembly orelse return);
         _ = std.fmt.bufPrintZ(&screen.in_use_name, "{s}", .{opened.loaded.ac.name}) catch {};
         _ = (if (project.len > 0)
@@ -1423,6 +1430,8 @@ pub const Screen = struct {
             .name = tab.name,
             .title = tab.title,
             .bridge = &screen.bridge,
+            .workspace = &screen.workspace,
+            .session = &screen.design_session,
             .analysis = in_zig, // já portada para o Zig: roda sem o Python
             .grids_beside = grids_beside,
         };

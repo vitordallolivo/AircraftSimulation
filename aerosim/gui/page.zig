@@ -402,6 +402,10 @@ pub const Page = struct {
     name: []const u8 = "", // a análise ou a etapa no Python
     title: [:0]const u8 = "",
     bridge: *python_bridge.Bridge = undefined,
+    /// o que as análises guardam do documento aberto (da tela: `Screen.workspace`)
+    workspace: *manager.Workspace = undefined,
+    /// o projeto aberto das etapas (da tela: `Screen.design_session`)
+    session: *design.stages.Session = undefined,
     analysis: ?*const manager.Simulation = null, // análise em Zig (`manager/manager.zig`): sem Python no caminho
     analysis_run: ?*AnalysisRun = null, // a rodada em Zig que anda em fatias, um pouco a cada quadro
     analysis_specs: ?[]u8 = null, // o pedido de campos em Zig, feito no começo do quadro seguinte (a memória do formulário de agora ainda está na tela)
@@ -817,7 +821,7 @@ pub const Page = struct {
             setText(&waiter.failure, "esta página não tem conta", .{});
             return;
         }
-        page.reply = design.stages.handle(waiter.memory, clockIo(), page.request_text) catch |err| {
+        page.reply = design.stages.handle(page.session, waiter.memory, clockIo(), page.request_text) catch |err| {
             setText(&waiter.failure, "a etapa falhou: {s}", .{@errorName(err)});
             return;
         };
@@ -919,11 +923,11 @@ pub const Page = struct {
         const values = manager.Values.fromRequest(memory, request);
         var owned: ?*Arena = arena;
         if (simulation.edit) |edit| if (manager.GridEdit.fromRequest(memory, request)) |change| {
-            edit(if (loaded) |*plane| &plane.ac else null, change) catch setText(&page.message, "a tabela não aceitou a edição", .{});
+            edit(page.workspace, if (loaded) |*plane| &plane.ac else null, change) catch setText(&page.message, "a tabela não aceitou a edição", .{});
         };
         // o arquivo do avião traz o refino gravado: ele entra como o valor de todas as telas na primeira vez
         if (loaded) |*plane| page.seedNumerics(plane);
-        simulation.specs(&text.writer, if (loaded) |*plane| &plane.ac else null, values) catch {
+        simulation.specs(page.workspace, &text.writer, if (loaded) |*plane| &plane.ac else null, values) catch {
             dropArena(&owned);
             return setText(&page.message, "os campos da análise em Zig não saíram", .{});
         };
@@ -984,7 +988,7 @@ pub const Page = struct {
         };
         const job = std.heap.page_allocator.create(AnalysisRun) catch return;
         job.* = .{ .loaded = loaded, .run = undefined };
-        job.run = .{ .arena = .init(std.heap.page_allocator), .aircraft = &job.loaded.ac, .stop = &job.stop, .io = clockIo(), .external = .{ .context = page, .call = externalCall } };
+        job.run = .{ .arena = .init(std.heap.page_allocator), .aircraft = &job.loaded.ac, .workspace = page.workspace, .stop = &job.stop, .io = clockIo(), .external = .{ .context = page, .call = externalCall } };
         page.analysis_run = job;
         page.operation = .run;
         page.started_at = std.Io.Clock.awake.now(clockIo()).nanoseconds;
@@ -1317,89 +1321,89 @@ pub const Page = struct {
         var first_group: usize = 0;
         var refine_start: usize = 0;
         for ([2]bool{ false, true }) |refine_pass| {
-        if (refine_pass) {
-            first_group = groups.items.len;
-            refine_start = fields.items.len;
-        }
-        for (items) |item| {
-            const kind = stringField(item, "kind");
-            const value_kind = std.meta.stringToEnum(enum { float, int, bool, choice, str, file, floats }, kind) orelse {
-                if (!refine_pass and !std.mem.eql(u8, kind, "table")) skipped += 1; // as tabelas vêm à parte, em "grids"
-                continue;
-            };
-            const whole_group = if (stringField(item, "group").len > 0) stringField(item, "group") else "Geral";
-            const refined = std.mem.startsWith(u8, whole_group, manager.refine_group);
-            if (refined != refine_pass) continue;
-            const group_name = if (!refined) whole_group else if (whole_group.len > manager.refine_group.len + 2) whole_group[manager.refine_group.len + 2 ..] else "desta análise";
-            var group_index: usize = groups.items.len;
-            for (groups.items[first_group..], first_group..) |group, g| if (std.mem.eql(u8, group.title, group_name)) {
-                group_index = g;
-            };
-            if (group_index == groups.items.len) {
-                const was_open = page.groupOpen(group_name);
-                try groups.append(memory, .{ .title = try memory.dupeZ(u8, group_name), .open = was_open });
+            if (refine_pass) {
+                first_group = groups.items.len;
+                refine_start = fields.items.len;
             }
-            var field: form_mod.Field = .{
-                .label = try memory.dupeZ(u8, stringField(item, "label")),
-                .unit = try memory.dupeZ(u8, stringField(item, "unit")),
-                .help = try memory.dupeZ(u8, stringField(item, "help")),
-                .group = group_index - first_group,
-                .minimum = number(item.object.get("minimum")) orelse -std.math.inf(f64),
-                .maximum = number(item.object.get("maximum")) orelse std.math.inf(f64),
-                .enabled = if (item.object.get("enabled")) |on| on != .bool or on.bool else true,
-            };
-            var param: Param = .{ .key = stringField(item, "key"), .kind = .real, .rebuild = flag(item, "rebuild") };
-            const default = item.object.get("default") orelse .null;
-            switch (value_kind) {
-                .float => field.number = number(default) orelse 0,
-                .int => {
-                    param.kind = .integer;
-                    field.number = number(default) orelse 0;
-                },
-                .bool => {
-                    param.kind = .toggle;
-                    field.kind = .toggle;
-                    field.checked = default == .bool and default.bool;
-                },
-                .str => {
-                    param.kind = .text;
-                    field.kind = .text;
-                    field.setText(if (default == .string) default.string else "");
-                },
-                .file => {
-                    param.kind = .file;
-                    field.kind = .file;
-                    field.setText(if (default == .string) default.string else "");
-                },
-                .floats => { // uma lista de números: "a, b, c" num campo de texto
-                    param.kind = .list;
-                    field.kind = .text;
-                    field.setText(try valueText(memory, default));
-                },
-                .choice => {
-                    param.kind = .choice;
-                    field.kind = .choice;
-                    const options_json = (item.object.get("choices") orelse return error.BadReply).array.items;
-                    const options = try memory.alloc([]const u8, options_json.len);
-                    var choices: std.ArrayList(u8) = .empty;
-                    for (options_json, 0..) |option, k| {
-                        options[k] = if (option == .string) option.string else "";
-                        if (k > 0) try choices.append(memory, ';');
-                        try appendChoice(memory, &choices, options[k]);
-                        if (default == .string and std.mem.eql(u8, default.string, options[k])) field.choice = @intCast(k);
-                    }
-                    param.options = options;
-                    field.choices = try choices.toOwnedSliceSentinel(memory, 0);
-                },
+            for (items) |item| {
+                const kind = stringField(item, "kind");
+                const value_kind = std.meta.stringToEnum(enum { float, int, bool, choice, str, file, floats }, kind) orelse {
+                    if (!refine_pass and !std.mem.eql(u8, kind, "table")) skipped += 1; // as tabelas vêm à parte, em "grids"
+                    continue;
+                };
+                const whole_group = if (stringField(item, "group").len > 0) stringField(item, "group") else "Geral";
+                const refined = std.mem.startsWith(u8, whole_group, manager.refine_group);
+                if (refined != refine_pass) continue;
+                const group_name = if (!refined) whole_group else if (whole_group.len > manager.refine_group.len + 2) whole_group[manager.refine_group.len + 2 ..] else "desta análise";
+                var group_index: usize = groups.items.len;
+                for (groups.items[first_group..], first_group..) |group, g| if (std.mem.eql(u8, group.title, group_name)) {
+                    group_index = g;
+                };
+                if (group_index == groups.items.len) {
+                    const was_open = page.groupOpen(group_name);
+                    try groups.append(memory, .{ .title = try memory.dupeZ(u8, group_name), .open = was_open });
+                }
+                var field: form_mod.Field = .{
+                    .label = try memory.dupeZ(u8, stringField(item, "label")),
+                    .unit = try memory.dupeZ(u8, stringField(item, "unit")),
+                    .help = try memory.dupeZ(u8, stringField(item, "help")),
+                    .group = group_index - first_group,
+                    .minimum = number(item.object.get("minimum")) orelse -std.math.inf(f64),
+                    .maximum = number(item.object.get("maximum")) orelse std.math.inf(f64),
+                    .enabled = if (item.object.get("enabled")) |on| on != .bool or on.bool else true,
+                };
+                var param: Param = .{ .key = stringField(item, "key"), .kind = .real, .rebuild = flag(item, "rebuild") };
+                const default = item.object.get("default") orelse .null;
+                switch (value_kind) {
+                    .float => field.number = number(default) orelse 0,
+                    .int => {
+                        param.kind = .integer;
+                        field.number = number(default) orelse 0;
+                    },
+                    .bool => {
+                        param.kind = .toggle;
+                        field.kind = .toggle;
+                        field.checked = default == .bool and default.bool;
+                    },
+                    .str => {
+                        param.kind = .text;
+                        field.kind = .text;
+                        field.setText(if (default == .string) default.string else "");
+                    },
+                    .file => {
+                        param.kind = .file;
+                        field.kind = .file;
+                        field.setText(if (default == .string) default.string else "");
+                    },
+                    .floats => { // uma lista de números: "a, b, c" num campo de texto
+                        param.kind = .list;
+                        field.kind = .text;
+                        field.setText(try valueText(memory, default));
+                    },
+                    .choice => {
+                        param.kind = .choice;
+                        field.kind = .choice;
+                        const options_json = (item.object.get("choices") orelse return error.BadReply).array.items;
+                        const options = try memory.alloc([]const u8, options_json.len);
+                        var choices: std.ArrayList(u8) = .empty;
+                        for (options_json, 0..) |option, k| {
+                            options[k] = if (option == .string) option.string else "";
+                            if (k > 0) try choices.append(memory, ';');
+                            try appendChoice(memory, &choices, options[k]);
+                            if (default == .string and std.mem.eql(u8, default.string, options[k])) field.choice = @intCast(k);
+                        }
+                        param.options = options;
+                        field.choices = try choices.toOwnedSliceSentinel(memory, 0);
+                    },
+                }
+                if (keep) page.keepValue(param, &field);
+                if (refined) {
+                    // o valor de todas as telas ganha; o campo que ninguém mexeu ainda entra com o que veio
+                    if (shared.find(param.key)) |entry| shared.into(entry, &field) else _ = shared.put(param.key, &field);
+                }
+                try fields.append(memory, field);
+                try params.append(memory, param);
             }
-            if (keep) page.keepValue(param, &field);
-            if (refined) {
-                // o valor de todas as telas ganha; o campo que ninguém mexeu ainda entra com o que veio
-                if (shared.find(param.key)) |entry| shared.into(entry, &field) else _ = shared.put(param.key, &field);
-            }
-            try fields.append(memory, field);
-            try params.append(memory, param);
-        }
         }
         const same_shape = fields.items.len == page.fields.len;
         page.groups = groups.items;
@@ -1719,7 +1723,7 @@ pub const Page = struct {
     /// a pasta escolhida na janela do projeto
     fn projectChosen(page: *Page, what: @FieldType(Page, "pending_project"), path: []const u8) void {
         if (what == .open) {
-            design.stages.openProject(clockIo(), path) catch |err| {
+            design.stages.openProject(page.session, clockIo(), path) catch |err| {
                 var text: [160]u8 = undefined;
                 return page.reportFailure(widgets.format(&text, "não abriu o projeto ({s})", .{@errorName(err)}));
             };

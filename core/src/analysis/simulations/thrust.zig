@@ -46,7 +46,8 @@ const RunState = struct {
     sweeps: []Sweep = &.{},
 };
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    _ = workspace;
     _ = values;
     const params = [_]simulation.Param{
         .{ .key = "V_max", .label = "V máxima", .default = .{ .number = 30 }, .minimum = 5, .maximum = 120, .unit = "m/s" },
@@ -146,7 +147,9 @@ test "Tração: as curvas de cada motor e a tração estática no maior acelerad
     var loaded = try aircraft_model.aircraft.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
     const registered = simulation.register(Thrust);
-    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac };
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
     defer run.arena.deinit();
     try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"V_max\": 20, \"dV\": 1, \"thr\": [1, 0.5]}"));
     try testing.expect(try registered.advance(&run));

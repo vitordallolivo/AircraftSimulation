@@ -4,7 +4,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
-const store = @import("../load_store.zig");
+const load_store = @import("../load_store.zig");
 
 const deg = 180.0 / std.math.pi;
 const rad = std.math.pi / 180.0;
@@ -23,7 +23,7 @@ pub const LoadCases = struct {
 };
 
 const RunState = struct {
-    list: []const store.Case = &.{},
+    list: []const load_store.Case = &.{},
 };
 
 const Column = enum { name, source, enabled, speed, load_factor, ultimate, alpha, beta, elevator, aileron, rudder, roll_rate, yaw_rate, gust_up, gust_side, mass, density };
@@ -47,7 +47,7 @@ const columns = [_]simulation.Column{
     .{ .key = "mass", .label = "massa (kg)", .help = "0: a do avião" },
 };
 
-fn caseGrid(memory: std.mem.Allocator) !simulation.Grid {
+fn caseGrid(store: *const load_store.Store, memory: std.mem.Allocator) !simulation.Grid {
     const list = store.cases();
     const rows = try memory.alloc([]const simulation.Cell, list.len);
     for (list, rows) |*case, *row| {
@@ -83,20 +83,21 @@ fn caseGrid(memory: std.mem.Allocator) !simulation.Grid {
     };
 }
 
-fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    const grids = [_]simulation.Grid{try caseGrid(memory)};
+    const grids = [_]simulation.Grid{try caseGrid(store, memory)};
     const plots = [_]simulation.Plot{
         .{ .key = "cases", .title = "Casos de carga", .xlabel = "$V$ (m/s)", .ylabel = "$n$" },
     };
     try simulation.writeSpecs(out, &.{}, &plots, LoadCases.description, .{ .grids = &grids, .aircraft = aircraft });
 }
 
-fn setCell(case: *store.Case, key: []const u8, change: simulation.GridEdit) void {
+fn setCell(case: *load_store.Case, key: []const u8, change: simulation.GridEdit) void {
     const column = std.meta.stringToEnum(Column, key) orelse return;
     if (column == .name) return case.rename(change.text());
     if (column == .enabled) {
@@ -129,7 +130,8 @@ fn setCell(case: *store.Case, key: []const u8, change: simulation.GridEdit) void
     }
 }
 
-fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+fn editGrid(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
+    const store = try workspace.tables(load_store.Store);
     store.sync(aircraft);
     if (!std.mem.eql(u8, change.grid, "cases")) return;
     const list = store.editableCases();
@@ -153,9 +155,10 @@ fn editGrid(aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) 
 }
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
+    const store = try run.workspace.tables(load_store.Store);
     _ = values;
     store.sync(run.aircraft);
-    state.list = try run.memory().dupe(store.Case, store.cases());
+    state.list = try run.memory().dupe(load_store.Case, store.cases());
     run.progress = 1;
 }
 
@@ -171,7 +174,7 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     const memory = run.memory();
     const plots = [_]simulation.Plot{.{ .key = "cases", .title = "Casos de carga", .xlabel = "$V$ (m/s)", .ylabel = "$n$" }};
     const figures = try simulation.Figures.init(memory, &plots);
-    for (std.enums.values(store.Source), 0..) |source, k| {
+    for (std.enums.values(load_store.Source), 0..) |source, k| {
         var xs: std.ArrayList(f64) = .empty;
         var ys: std.ArrayList(f64) = .empty;
         for (state.list) |case| if (case.source == source and case.enabled != 0) {
@@ -202,7 +205,7 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     try simulation.endResult(out);
 }
 
-fn countEnabled(list: []const store.Case) usize {
+fn countEnabled(list: []const load_store.Case) usize {
     var count: usize = 0;
     for (list) |case| count += @intFromBool(case.enabled != 0);
     return count;

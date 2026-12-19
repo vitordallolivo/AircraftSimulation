@@ -76,7 +76,10 @@ fn portrait(gpa: std.mem.Allocator, io: std.Io, folder: std.Io.Dir, name: []cons
             try out.print("{s}\t{s}\t{{\"erro\": \"análise não existe nesta versão\"}}\n", .{ name, analysis_name });
             continue;
         };
-        var run: simulation.Run = .{ .arena = .init(gpa), .aircraft = &loaded.ac, .io = io };
+        // cada análise num documento novo: o retrato não leva nada de uma análise para a outra
+        var workspace = simulation.Workspace.init(gpa);
+        defer workspace.deinit();
+        var run: simulation.Run = .{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace, .io = io };
         defer run.arena.deinit();
         const result = runOne(registered, &run) catch |err| {
             try out.print("{s}\t{s}\t{{\"erro\": \"{s}: {s}\"}}\n", .{ name, analysis_name, @errorName(err), std.mem.sliceTo(&run.failure, 0) });
