@@ -76,8 +76,10 @@ zig build run                                                   # abre o último
 zig build run -- ../data/aircraft/Asa_voadora.aero              # ou um avião salvo pela GUI
 ```
 
-No **menu inicial**: Voar, Aeronave (arquivo, sloshing, LAPES, vento) e **Opções** (Controle, Câmera,
-Som, Voos gravados, tela cheia, painel F3). Na **pausa** do voo (Start) estão todos eles também, menos
+No **menu inicial**: Voar, Aeronave (arquivo, sloshing, LAPES, vento) e **Opções** (Teclado e controle,
+Câmera, Som, Voos gravados, tela cheia, modo escuro, painel F3). Teclado e controle desenha o controle e o
+teclado com o que cada botão e cada tecla faz (o que está apertado acende); o Avançado, dentro dela, muda o
+esquema, as curvas e os botões. Na **pausa** do voo (Start) estão todos eles também, menos
 Voar e Aeronave. Mouse, teclado ou controle: passar o mouse destaca, ↑↓ / direcional escolhe, Enter / A
 abre, Esc / B volta, e cada tela mostra os símbolos dos botões do Xbox (ou as teclas, sem controle).
 Os menus fazem um clique ao apertar.
@@ -99,7 +101,7 @@ esteira da hélice, interferência entre as asas, momento do comando) vêm do ar
 caber em 120 passos de física por segundo: o AeroDrive voa sempre pelas faixas, com o refino padrão do núcleo. Essas
 escolhas ficam num arquivo só, `src/sim/methods.zig`; trocar um método do AeroDrive é mudar ali.
 
-Comandos (menu Controle → Comandos: escolha o esquema, ou "Personalizado" para pôr cada canal em
+Comandos (Teclado e controle → Avançado → Comandos: escolha o esquema, ou "Personalizado" para pôr cada canal em
 qualquer eixo, gatilho ou LB/RB):
 
 | | Controle (Xbox) — padrão | Rádio modo 2 | Rádio modo 1 | teclado |
@@ -109,7 +111,7 @@ qualquer eixo, gatilho ou LB/RB):
 | leme | LB / RB (em rampa) | esquerdo ← → | esquerdo ← → | A / D |
 | motor | gatilho RT | esquerdo ↑↓ | direito ↑↓ | W / S |
 
-Botões do voo (menu Controle → Botões: escolha a ação e aperte o botão novo; se ele já era de outra
+Botões do voo (Teclado e controle → Avançado → Botões: escolha a ação e aperte o botão novo; se ele já era de outra
 ação, as duas trocam):
 
 | ação | botão (padrão) | teclado |

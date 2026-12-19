@@ -20,6 +20,7 @@ const touch = @import("../input/touch.zig");
 const dm_mod = @import("../sim/drive_manager.zig");
 const types = @import("aerosim").types;
 const ch = @import("../input/channels.zig");
+const gamepad = @import("../input/gamepad.zig");
 const glyphs = @import("../ui/glyphs.zig");
 const attitude = @import("../ui/attitude.zig");
 
@@ -351,7 +352,7 @@ pub const Flight = struct {
         // dicas: os botões configurados (símbolo do controle, ou a tecla)
         const b = app.profile().buttons;
         var items: [ch.Action.all.len]glyphs.Hint = undefined;
-        for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = a.key(), .label = short(a) };
+        for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = gamepad.actionKey(a), .label = short(a) };
         // centradas, logo abaixo do horizonte
         if (!touched) _ = glyphs.hints(ft, W / 2 - glyphs.hintsWidth(ft, &items) / 2, H - hud_hints_height + 4, &items, theme.text());
     }

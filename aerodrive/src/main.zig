@@ -3,7 +3,7 @@
 //!   aerodrive [avião.aero] [fps=30|60]
 //!   aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=NOME] [voo=SEG] [modo=manual|auto]
 //!             [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle] [tema=escuro]
-//!     tela: inicio, aeronave, voar, opcoes, controle, camera, som, voos, dados, video, voo, pausa
+//!     tela: inicio, aeronave, voar, opcoes, teclas, controle, camera, som, voos, dados, video, voo, pausa
 //!
 //! No modo --shot nada é lido nem gravado nas configurações (fotos sempre iguais).
 //!
@@ -54,7 +54,7 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
             if (i >= argv.len) return error.BadArgs;
             a.shot = argv[i];
         } else if (std.mem.startsWith(u8, s, "tela=")) {
-            const names = .{ .{ "inicio", .main }, .{ "aeronave", .aircraft }, .{ "voar", .fly }, .{ "controle", .control }, .{ "camera", .camera }, .{ "som", .sound }, .{ "voos", .recordings }, .{ "dados", .viewer }, .{ "video", .video }, .{ "opcoes", .options }, .{ "voo", .flight }, .{ "pausa", .pause } };
+            const names = .{ .{ "inicio", .main }, .{ "aeronave", .aircraft }, .{ "voar", .fly }, .{ "teclas", .keys }, .{ "controle", .control }, .{ "camera", .camera }, .{ "som", .sound }, .{ "voos", .recordings }, .{ "dados", .viewer }, .{ "video", .video }, .{ "opcoes", .options }, .{ "voo", .flight }, .{ "pausa", .pause } };
             var ok = false;
             inline for (names) |n| if (std.mem.eql(u8, s[5..], n[0])) {
                 a.screen = n[1];

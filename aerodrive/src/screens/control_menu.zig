@@ -1,4 +1,4 @@
-//! Controle, em duas abas:
+//! Controle avançado (dentro de Teclado e controle), em duas abas:
 //!   Comandos  esquema (Xbox, rádio modo 2/1, personalizado), de onde cada canal lê (eixo,
 //!             gatilho ou LB/RB) e a curva de cada canal que o avião tem (detectados pelas
 //!             superfícies): zona morta, expo, curso, trim, inverter, deflexão máxima. O gráfico
@@ -53,7 +53,7 @@ pub const ControlMenu = struct {
     }
 
     pub fn frame(m: *ControlMenu, app: *App, dt: f64) Next {
-        widgets.header(&app.fonts, "Controle", "de onde vem cada comando, a curva de cada um e os botões do voo");
+        widgets.header(&app.fonts, "Controle: avançado", "de onde vem cada comando, a curva de cada um e os botões do voo");
         const W: f32 = @floatFromInt(display.width());
         const lw = @min(540, W * 0.4);
         var col: widgets.Column = .{ .x = 40, .y = 108, .w = lw, .gap = 6 };
@@ -196,7 +196,7 @@ pub const ControlMenu = struct {
         for (ch.Action.all) |a| {
             const r = col.next(46);
             const pb = b.get(a);
-            if (app.ui.menuItemKey(r, a.label(), .{ .btn = glyphs.fromPad(pb), .key = a.key(), .label = "" })) {
+            if (app.ui.menuItemKey(r, a.label(), .{ .btn = glyphs.fromPad(pb), .key = gamepad.actionKey(a), .label = "" })) {
                 m.capturing = a;
                 m.capture_t = 0;
             }

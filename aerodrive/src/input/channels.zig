@@ -83,18 +83,6 @@ pub const Action = enum {
             .restart => "Recomeçar",
         };
     }
-
-    /// a tecla equivalente (fixa)
-    pub fn key(a: Action) [:0]const u8 {
-        return switch (a) {
-            .pause => "Esc",
-            .mode => "M",
-            .drop => "L",
-            .record => "G",
-            .camera => "C",
-            .restart => "R",
-        };
-    }
 };
 
 pub const Bindings = struct {

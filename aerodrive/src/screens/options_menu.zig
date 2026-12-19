@@ -1,4 +1,4 @@
-//! Opções (do menu inicial): Controle, Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
+//! Opções (do menu inicial): Teclado e controle (e, dentro dele, o Avançado), Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
 //! painel de desempenho). Na pausa do voo os mesmos itens aparecem direto.
 const std = @import("std");
 const rl = @import("raylib");
@@ -16,7 +16,7 @@ pub const OptionsMenu = struct {
         widgets.header(&app.fonts, "Opções", null);
         var col: widgets.Column = .{ .x = 28, .y = 100, .w = @min(560, W - 56), .gap = 4 };
         var next: Next = .stay;
-        if (app.ui.menuItem(col.next(48), "Controle", "comandos, curvas e botões")) next = .{ .open = .control };
+        if (app.ui.menuItem(col.next(48), "Teclado e controle", "o que cada tecla e botão faz")) next = .{ .open = .keys };
         if (app.ui.menuItem(col.next(48), "Câmera", null)) next = .{ .open = .camera };
         if (app.ui.menuItem(col.next(48), "Som", "volume e teste")) next = .{ .open = .sound };
         if (app.ui.menuItem(col.next(48), "Voos gravados", "vídeo e dados")) next = .{ .open = .recordings };

@@ -48,7 +48,7 @@ pub const PauseMenu = struct {
         if (app.ui.menuItem(col.next(row), "Menu inicial", null)) next = .home;
         if (!platform.in_browser and app.ui.menuItem(col.next(row), "Sair do jogo", null)) next = .quit;
         const gp = @import("../input/gamepad.zig");
-        if (app.ui.back() or rl.isGamepadButtonPressed(0, gp.toRaylib(b.pause)) or rl.isKeyPressed(.p)) next = .back;
+        if (app.ui.back() or rl.isGamepadButtonPressed(0, gp.toRaylib(b.pause)) or gp.rolePressed(.pause)) next = .back;
         return next;
     }
 };

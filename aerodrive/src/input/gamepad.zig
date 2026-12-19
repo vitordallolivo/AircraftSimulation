@@ -22,6 +22,101 @@ const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
 const touch = @import("touch.zig");
 
+/// o que uma tecla faz (as teclas são fixas; os botões do controle se remapeiam no Avançado)
+pub const KeyRole = enum {
+    pitch_down,
+    pitch_up,
+    roll_left,
+    roll_right,
+    yaw_left,
+    yaw_right,
+    throttle_up,
+    throttle_down,
+    pause,
+    mode,
+    drop,
+    record,
+    camera,
+    restart,
+    dev_panel,
+    fullscreen,
+
+    /// o que a tecla faz, em palavras (a legenda da tela Teclado e controle)
+    pub fn label(role: KeyRole) [:0]const u8 {
+        return switch (role) {
+            .pitch_down => "Picar",
+            .pitch_up => "Cabrar",
+            .roll_left => "Rolar à esquerda",
+            .roll_right => "Rolar à direita",
+            .yaw_left => "Leme à esquerda",
+            .yaw_right => "Leme à direita",
+            .throttle_up => "Acelerar",
+            .throttle_down => "Desacelerar",
+            .dev_panel => "Painel de desempenho",
+            .fullscreen => "Tela cheia",
+            inline else => |action| @field(ch.Action, @tagName(action)).label(),
+        };
+    }
+};
+
+/// uma tecla, o que ela faz e o que vai escrito nela
+pub const KeyUse = struct { key: rl.KeyboardKey, role: KeyRole, cap: [:0]const u8 };
+
+/// todas as teclas do voo: a leitura (`Reader`) e o desenho do teclado leem daqui
+pub const keyboard = [_]KeyUse{
+    .{ .key = .up, .role = .pitch_down, .cap = "↑" },
+    .{ .key = .down, .role = .pitch_up, .cap = "↓" },
+    .{ .key = .left, .role = .roll_left, .cap = "←" },
+    .{ .key = .right, .role = .roll_right, .cap = "→" },
+    .{ .key = .a, .role = .yaw_left, .cap = "A" },
+    .{ .key = .d, .role = .yaw_right, .cap = "D" },
+    .{ .key = .w, .role = .throttle_up, .cap = "W" },
+    .{ .key = .s, .role = .throttle_down, .cap = "S" },
+    .{ .key = .escape, .role = .pause, .cap = "Esc" },
+    .{ .key = .p, .role = .pause, .cap = "P" },
+    .{ .key = .m, .role = .mode, .cap = "M" },
+    .{ .key = .l, .role = .drop, .cap = "L" },
+    .{ .key = .g, .role = .record, .cap = "G" },
+    .{ .key = .c, .role = .camera, .cap = "C" },
+    .{ .key = .r, .role = .restart, .cap = "R" },
+    .{ .key = .f3, .role = .dev_panel, .cap = "F3" },
+    .{ .key = .f11, .role = .fullscreen, .cap = "F11" },
+};
+
+/// a combinação do painel de desempenho para o teclado de notebook em que o F3 é tecla de mídia (`devToggle`)
+pub const dev_combo: [:0]const u8 = "Ctrl+Shift+D";
+
+/// alguma tecla de `role` está apertada
+pub fn roleDown(role: KeyRole) bool {
+    for (keyboard) |use| if (use.role == role and rl.isKeyDown(use.key)) return true;
+    return false;
+}
+
+/// alguma tecla de `role` desceu neste quadro
+pub fn rolePressed(role: KeyRole) bool {
+    for (keyboard) |use| if (use.role == role and rl.isKeyPressed(use.key)) return true;
+    return false;
+}
+
+/// o que `key` faz no voo, se fizer algo
+pub fn roleOf(key: rl.KeyboardKey) ?KeyRole {
+    for (keyboard) |use| if (use.key == key) return use.role;
+    return null;
+}
+
+/// o que vai escrito na primeira tecla de `role` (a dica das telas)
+pub fn roleCap(role: KeyRole) [:0]const u8 {
+    for (keyboard) |use| if (use.role == role) return use.cap;
+    return "";
+}
+
+/// a tecla de uma ação do voo (a mesma ação tem um botão remapeável no controle)
+pub fn actionKey(action: ch.Action) [:0]const u8 {
+    return switch (action) {
+        inline else => |tag| roleCap(@field(KeyRole, @tagName(tag))),
+    };
+}
+
 pub const Actions = struct {
     pause: bool = false,
     toggle_mode: bool = false,
@@ -83,15 +178,15 @@ pub const Reader = struct {
             out.rb = rl.isGamepadButtonDown(0, .right_trigger_1);
         }
         if (r.touchActive()) r.readTouch(&out);
-        if (rl.isKeyDown(.down)) out.key_elev = 1;
-        if (rl.isKeyDown(.up)) out.key_elev = -1;
-        if (rl.isKeyDown(.left)) out.key_ail = -1;
-        if (rl.isKeyDown(.right)) out.key_ail = 1;
-        if (rl.isKeyDown(.a)) out.key_rud = -1;
-        if (rl.isKeyDown(.d)) out.key_rud = 1;
-        if (rl.isKeyDown(.w)) r.thr_key = @min(1, (r.thr_key orelse 0) + 0.6 * dt);
-        if (rl.isKeyDown(.s)) r.thr_key = @max(0, (r.thr_key orelse 0) - 0.6 * dt);
-        if (r.thr_key) |keyboard| out.key_thr = @max(keyboard, out.key_thr orelse 0);
+        if (roleDown(.pitch_up)) out.key_elev = 1;
+        if (roleDown(.pitch_down)) out.key_elev = -1;
+        if (roleDown(.roll_left)) out.key_ail = -1;
+        if (roleDown(.roll_right)) out.key_ail = 1;
+        if (roleDown(.yaw_left)) out.key_rud = -1;
+        if (roleDown(.yaw_right)) out.key_rud = 1;
+        if (roleDown(.throttle_up)) r.thr_key = @min(1, (r.thr_key orelse 0) + 0.6 * dt);
+        if (roleDown(.throttle_down)) r.thr_key = @max(0, (r.thr_key orelse 0) - 0.6 * dt);
+        if (r.thr_key) |from_keys| out.key_thr = @max(from_keys, out.key_thr orelse 0);
         return out;
     }
 
@@ -105,12 +200,12 @@ pub const Reader = struct {
             }
         }.f;
         return .{
-            .pause = rl.isKeyPressed(.escape) or rl.isKeyPressed(.p) or b(pad, bind.pause) or (touched and r.touch_state.pressed(.pause)),
-            .toggle_mode = rl.isKeyPressed(.m) or b(pad, bind.mode) or (touched and r.touch_state.pressed(.mode)),
-            .drop = rl.isKeyPressed(.l) or b(pad, bind.drop) or (touched and r.touch_state.pressed(.drop)),
-            .record = rl.isKeyPressed(.g) or b(pad, bind.record),
-            .camera = rl.isKeyPressed(.c) or b(pad, bind.camera) or (touched and r.touch_state.pressed(.camera)),
-            .restart = rl.isKeyPressed(.r) or b(pad, bind.restart),
+            .pause = rolePressed(.pause) or b(pad, bind.pause) or (touched and r.touch_state.pressed(.pause)),
+            .toggle_mode = rolePressed(.mode) or b(pad, bind.mode) or (touched and r.touch_state.pressed(.mode)),
+            .drop = rolePressed(.drop) or b(pad, bind.drop) or (touched and r.touch_state.pressed(.drop)),
+            .record = rolePressed(.record) or b(pad, bind.record),
+            .camera = rolePressed(.camera) or b(pad, bind.camera) or (touched and r.touch_state.pressed(.camera)),
+            .restart = rolePressed(.restart) or b(pad, bind.restart),
         };
     }
 };
@@ -126,7 +221,7 @@ pub fn devToggle() bool {
     while (true) {
         const key = rl.getKeyPressed();
         if (key == .null) break;
-        if (key == .f3 or (key == .d and ctrl and shift)) hit = true;
+        if (roleOf(key) == .dev_panel or (key == .d and ctrl and shift)) hit = true;
     }
     return hit;
 }

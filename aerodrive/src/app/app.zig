@@ -33,6 +33,7 @@ const main_menu = @import("../screens/main_menu.zig");
 const aircraft_menu = @import("../screens/aircraft_menu.zig");
 const fly_menu = @import("../screens/fly_menu.zig");
 const control_menu = @import("../screens/control_menu.zig");
+const keys_menu = @import("../screens/keys_menu.zig");
 const camera_menu = @import("../screens/camera_menu.zig");
 const sound_menu = @import("../screens/sound_menu.zig");
 const recordings_menu = @import("../screens/recordings_menu.zig");
@@ -53,7 +54,7 @@ pub const icon_png = gui_theme.Logo.png(.aerodrive, .dark);
 pub const max_plane_bytes = 64 << 20;
 const video_fps = 30;
 
-pub const Id = enum { main, aircraft, fly, options, control, camera, sound, recordings, viewer, video, flight, pause };
+pub const Id = enum { main, aircraft, fly, options, keys, control, camera, sound, recordings, viewer, video, flight, pause };
 
 pub const Next = union(enum) {
     stay,
@@ -88,6 +89,7 @@ pub const Screens = struct {
     aircraft: aircraft_menu.AircraftMenu = .{},
     fly: fly_menu.FlyMenu = .{},
     options: options_menu.OptionsMenu = .{},
+    keys: keys_menu.KeysMenu = .{},
     control: control_menu.ControlMenu = .{},
     camera: camera_menu.CameraMenu = .{},
     sound: sound_menu.SoundMenu = .{},
@@ -513,7 +515,7 @@ pub const App = struct {
         app.time += dt;
         app.sampler.update(app.io, dt);
         if (gamepad.devToggle()) app.settings.dev_overlay = !app.settings.dev_overlay;
-        if (rl.isKeyPressed(.f11)) app.setFullscreen(!app.settings.fullscreen);
+        if (gamepad.rolePressed(.fullscreen)) app.setFullscreen(!app.settings.fullscreen);
         app.keep_awake.tick(app.io, dt);
         app.ui.stick_nav = app.top() != .control; // no menu de controle o analógico mexe o ponto
         app.reader.touch_enabled = app.top() == .flight; // manches por toque só no voo (nos menus, toque = clique)
