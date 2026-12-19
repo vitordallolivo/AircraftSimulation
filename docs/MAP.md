@@ -97,7 +97,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `main:436`
 - `core/src/tests.zig` — Todos os testes do núcleo, por grupo. `zig build test` roda tudo; `-Dgrupo=math` roda só um grupo e
 - `core/src/types.zig` — Estruturas trocadas com o Python (C ABI, `extern struct`).
-  tipos `ThrustModel:22`, `PolyVariable:31`, `AeroModel:47`, `LiftingLineMethod:58`, `Refinement:70`, `Surface:80`, `GroundSettings:131`, `GroundTable:147`, `PropUnit:164`, `GearKind:206`, `Gear:216`, `TankShape:225`, `Tank:238`, `Segment:254`, `EventKind:275`, `Event:284`, `Pad:288`, `Payload:297`, `Environment:308`, `Takeoff:320`, `Pilot:338`, `Autopilot:348`, `AeroTable:397`, `LltCache:430`, `Params:444`, `PanelState:546`, `SweepSummary:566`, `Events:574`, `LogRow:616`, `AeroCoeffs:730`, `PropPoint:745`, `MassProps:757`, `TrimKind:765`, `TrimPoint:776`, `PerfRow:793`
+  tipos `ThrustModel:22`, `PolyVariable:31`, `AeroModel:47`, `LiftingLineMethod:58`, `Refinement:70`, `Surface:80`, `GroundSettings:131`, `GroundTable:147`, `PropUnit:164`, `GearKind:206`, `Gear:216`, `TankShape:225`, `Tank:238`, `Segment:254`, `EventKind:275`, `Event:284`, `Pad:288`, `Payload:297`, `Environment:308`, `Takeoff:320`, `Pilot:338`, `Autopilot:348`, `AeroTable:397`, `LltCache:430`, `Command:445`, `Params:447`, `PanelState:566`, `SweepSummary:586`, `Events:594`, `LogRow:636`, `AeroCoeffs:750`, `PropPoint:765`, `MassProps:777`, `TrimKind:785`, `TrimPoint:796`, `PerfRow:813`
 
 **core/src/aircraft/**
 
@@ -528,7 +528,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `aircraft:18`
 - `core/src/sim/trim.zig` — Equilíbrio (trimagem) e desempenho por velocidade, sem integração no tempo.
   tipos `Ctx:26`
-  fn `solve:133`, `performance:147`
+  fn `solve:137`, `performance:151`
 
 **core/src/sizing/**
 

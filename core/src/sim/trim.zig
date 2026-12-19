@@ -90,9 +90,13 @@ fn nrm(res: [3]f64) f64 {
 fn newton(ctx: Ctx, case: Case, unknowns: *[3]f64, point_out: ?*types.TrimPoint) bool {
     const free = thrFree(case.kind);
     const refine = ctx.p.numerics;
-    const lo = [3]f64{ refine.trim_alpha_min, -refine.trim_elevator_limit, if (free) 0.02 else -0.7 };
-    const hi = [3]f64{ refine.trim_alpha_max, refine.trim_elevator_limit, if (free) 3.0 else 0.7 };
+    // o profundor só procura dentro do curso do avião: fora dele o painel já parou, e o ponto "trimado" com o
+    // profundor além do curso não existe (não converge = não trima)
+    const travel = ctx.p.commandRange(.elevator);
+    const lo = [3]f64{ refine.trim_alpha_min, @max(-refine.trim_elevator_limit, travel[0]), if (free) 0.02 else -0.7 };
+    const hi = [3]f64{ refine.trim_alpha_max, @min(refine.trim_elevator_limit, travel[1]), if (free) 3.0 else 0.7 };
     const step = [3]f64{ refine.trim_alpha_step, refine.trim_elevator_step, refine.trim_throttle_step };
+    unknowns[1] = fmath.lim(unknowns[1], lo[1], hi[1]); // o chute também começa dentro do curso
     for (0..numerics.count(ctx.p.numerics.trim_iterations)) |_| {
         var res: [3]f64 = undefined;
         residual(ctx, case, unknowns.*, &res, null);

@@ -441,6 +441,9 @@ pub const LltCache = extern struct {
     stall: [limits.max_surfaces]f64 = [_]f64{0} ** limits.max_surfaces, // ângulo de estol da seção de cada painel (rad)
 };
 
+/// os três comandos das superfícies, na ordem de `Surface.mix` e dos vetores (δe, δa, δr)
+pub const Command = enum(u2) { elevator = 0, aileron = 1, rudder = 2 };
+
 pub const Params = extern struct {
     // massa seca: inércia no CG dela, posição desse CG
     m_dry: f64 = 1,
@@ -534,6 +537,23 @@ pub const Params = extern struct {
     /// a distância de mistura da linha efetiva (fração da semienvergadura; 0 fora do Goates e Hunsaker)
     pub inline fn lltBlend(self: *const Params) f64 {
         return if (self.llt_method == .goates_hunsaker) self.llt_blend else 0;
+    }
+
+    /// a faixa do comando `channel` (δe, δa ou δr; rad) em que nenhum painel que ele mexe passa do próprio curso
+    /// (`Surface.deflection_down`/`deflection_up`): o curso de cada painel dividido pela mistura dele, o mais apertado.
+    /// Sem curso no arquivo é (−∞, +∞), e quem corta por ela fica bit a bit igual
+    pub fn commandRange(self: *const Params, channel: Command) [2]f64 {
+        var range = [2]f64{ -std.math.inf(f64), std.math.inf(f64) };
+        for (self.surf[0..@intCast(@max(self.n_surf, 0))]) |surface| {
+            const mix = surface.mix[@intFromEnum(channel)];
+            if (mix == 0 or !std.math.isFinite(mix)) continue;
+            // mix·comando ∈ [−up, down]
+            const low = if (mix > 0) -surface.deflection_up / mix else surface.deflection_down / mix;
+            const high = if (mix > 0) surface.deflection_down / mix else -surface.deflection_up / mix;
+            range[0] = @max(range[0], low);
+            range[1] = @min(range[1], high);
+        }
+        return range;
     }
 
     /// a linha sustentadora resolve com o estol de cada seção?
@@ -814,3 +834,24 @@ pub const PerfRow = extern struct {
     R_sust: f64 = 0,
     phi_sust: f64 = 0,
 };
+
+test "faixa do comando: o curso mais apertado entre os painéis, dividido pela mistura" {
+    const testing = std.testing;
+    var params: Params = .{};
+    try testing.expectEqual(-std.math.inf(f64), params.commandRange(.elevator)[0]); // sem painel: sem limite
+    params.n_surf = 2;
+    // profundor: 10° para baixo, 4° para cima
+    params.surf[0].mix = .{ 1, 0, 0 };
+    params.surf[0].deflection_down = std.math.degreesToRadians(10.0);
+    params.surf[0].deflection_up = std.math.degreesToRadians(4.0);
+    // elevon com mistura −0,5 no profundor e curso de 6° para os dois lados
+    params.surf[1].mix = .{ -0.5, 1, 0 };
+    params.surf[1].deflection_down = std.math.degreesToRadians(6.0);
+    params.surf[1].deflection_up = std.math.degreesToRadians(6.0);
+    const range = params.commandRange(.elevator);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(-4.0), range[0], 1e-12);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(10.0), range[1], 1e-12); // o elevon dá 12°
+    const roll = params.commandRange(.aileron);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(6.0), roll[1], 1e-12);
+    try testing.expectEqual(std.math.inf(f64), params.commandRange(.rudder)[1]);
+}

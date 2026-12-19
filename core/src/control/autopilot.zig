@@ -121,7 +121,7 @@ pub fn commands(ctx: state.Ctx, time: f64, state_vector: []const f64, input: Inp
         cmd.thc = state_vector[state.index(.pitch)] + (cmd.alc - input.al);
         cmd.de = gains.Kae * (input.al - cmd.alc) + gains.Kqe * (state_vector[state.index(.rate_q)] - qref) + gains.KIa * state_vector[state.index(.int_alpha)];
     }
-    cmd.de = fmath.sat(cmd.de, gains.de_max);
+    cmd.de = withinTravel(params, .elevator, fmath.sat(cmd.de, gains.de_max));
 
     // ---------------- látero-direcional ----------------
     if (input.on_ground) {
@@ -145,9 +145,9 @@ pub fn commands(ctx: state.Ctx, time: f64, state_vector: []const f64, input: Inp
         cmd.dr = -gains.Kbeta * input.be;
         cmd.dw = 0.0;
     }
-    cmd.da = fmath.sat(cmd.da, gains.da_max);
-    cmd.dr = fmath.sat(cmd.dr, gains.dr_max);
-    cmd.dw = fmath.sat(cmd.dw, 20.0 * std.math.rad_per_deg);
+    cmd.da = withinTravel(params, .aileron, fmath.sat(cmd.da, gains.da_max));
+    cmd.dr = withinTravel(params, .rudder, fmath.sat(cmd.dr, gains.dr_max));
+    cmd.dw = fmath.sat(cmd.dw, params.steer_max);
 
     // ---------------- integradores ----------------
     const active = autop and noar and flags.flare == 0;
@@ -158,4 +158,11 @@ pub fn commands(ctx: state.Ctx, time: f64, state_vector: []const f64, input: Inp
     state_rates[state.index(.int_alpha)] = if (active) fmath.sat(input.al - cmd.alc, 5.0 * std.math.rad_per_deg) else 0.0;
     state_rates[state.index(.int_track)] = if (input.on_ground) guide.ect else 0.0;
     return cmd;
+}
+
+/// o comando do piloto automático dentro do curso das superfícies que ele mexe (`Params.commandRange`): o limite
+/// do piloto (de_max...) nunca passa do curso do avião. Sem curso fica igual
+fn withinTravel(params: *const types.Params, channel: types.Command, value: f64) f64 {
+    const range = params.commandRange(channel);
+    return fmath.lim(value, range[0], range[1]);
 }
