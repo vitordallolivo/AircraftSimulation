@@ -136,6 +136,8 @@ pub fn build(b: *std.Build) void {
         // (é o que os exemplos do raylib fazem fora do Windows)
         .use_lld = target.result.os.tag == .windows,
     });
+    // no Windows, sem a janela preta do console atrás do programa (como no launcher)
+    if (target.result.os.tag == .windows) exe.subsystem = .windows;
     exe.root_module.linkLibrary(raylib_zig.artifact("raylib"));
     b.installArtifact(exe);
 
