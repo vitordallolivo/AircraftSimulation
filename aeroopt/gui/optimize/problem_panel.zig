@@ -57,6 +57,8 @@ pub const Panel = struct {
     project: [std.fs.max_path_bytes]u8 = undefined,
     project_len: usize = 0,
     picker: dialogs.FilePicker = .{},
+    /// a prévia do Excel do programa (a tela liga): exportar as variáveis em .xlsx passa por ela, como no aerosim
+    preview: ?*ui_kit.sheet_window.SheetWindow = null,
     pending: enum { none, open_problem, save_problem, export_variables, import_variables, add_library } = .none,
     /// a aba Biblioteca das Variáveis (perfis, motores, hélices, baterias e equipamentos)
     library_tab: LibraryTab = .{},
@@ -163,6 +165,17 @@ pub const Panel = struct {
         @memcpy(panel.path[0..length], path[0..length]);
         panel.path_len = length;
         panel.say("gravado em {s}", .{std.fs.path.basename(path)});
+    }
+
+    /// monta a planilha das variáveis, das restrições e das massas padrão e abre a prévia (de lá se grava)
+    pub fn previewVariables(panel: *Panel) void {
+        const opened = &(panel.problem orelse return);
+        const window = panel.preview orelse return panel.say("{s}", .{"a prévia da planilha não está ligada"});
+        const bytes = variables_io.exportBytes(panel.memory(), ui_kit.system.io(), opened, panel.projectPointer(), .xlsx) catch {
+            panel.say("não deu para montar a planilha das variáveis", .{});
+            return;
+        };
+        window.previewWorkbook("Variáveis", "variaveis.xlsx", bytes);
     }
 
     /// grava as variáveis, as restrições e as massas padrão por ano numa planilha ou num JSON (pela extensão)
@@ -563,9 +576,10 @@ pub const Panel = struct {
                 panel.pending = .import_variables;
                 panel.picker.show("Importar variáveis (.xlsx ou .json)", "data", &.{ ".xlsx", ".json" });
             }
-            if (dialogs.button(ui, .{ .x = box.x + 160, .y = box.y + box.height - 46, .width = 130, .height = 32 }, "Exportar…")) {
+            if (dialogs.button(ui, .{ .x = box.x + 160, .y = box.y + box.height - 46, .width = 150, .height = 32 }, "Exportar Excel…")) panel.previewVariables();
+            if (dialogs.button(ui, .{ .x = box.x + 320, .y = box.y + box.height - 46, .width = 150, .height = 32 }, "Exportar JSON…")) {
                 panel.pending = .export_variables;
-                panel.picker.showSave("Exportar variáveis, restrições e massas (.xlsx ou .json)", "data", &.{ ".xlsx", ".json" }, "variaveis.xlsx");
+                panel.picker.showSave("Exportar variáveis, restrições e massas (.json)", "data", &.{".json"}, "variaveis.json");
             }
         }
         if (part != .variables) _ = panel.menu_form.drawOpen(ui);

@@ -20,6 +20,9 @@ pub const system = @import("system.zig");
 pub const tex = @import("tex.zig");
 pub const undo = @import("undo.zig");
 pub const toast = @import("toast.zig");
+/// a janela "Planilha…" (importar blocos de um .xlsx) e a prévia de "Exportar → Dados em Excel"; precisa do módulo
+/// "design" do núcleo
+pub const sheet_window = @import("sheet_window.zig");
 /// a regra dos popups: título, gravidade, linhas (texto ou antes → depois), botões e uma fila de um por vez
 pub const popup = @import("popup.zig");
 pub const phone = @import("phone.zig");

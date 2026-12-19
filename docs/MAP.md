@@ -815,9 +815,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
   tipos `Screen:40`
-- `aerosim/gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
-  tipos `Place:31`, `SheetWindow:40`, `Choice:926`
-  fn `saveWhenReady:960`, `previewData:990`, `previewWorkbook:996`, `previewWorkbookWithChoices:1010`
 - `aerosim/gui/tests.zig` — Os testes sem janela da interface do aerosim: escalas dos gráficos, exportar, o toque (mouse e dedo) e a leitura
 
 **aerosim/gui/tabs/**
@@ -983,8 +980,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Symbol:76`, `Mark:89`, `Chips:265`, `Level:326`, `Sheet:342`
   fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
 - `gui/plot.zig` — Gráfico de linhas dentro de um cartão: eixos com marcas redondas, grade fraca, as curvas na paleta do tema
-  tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:405`, `DataExport:413`
-  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:472`, `clearPick:478`, `overlayActive:626`, `overlay:631`, `drawMarker:987`, `cloud:1041`, `ramp:1060`, `colorBar:1076`, `drawFrame:1096`
+  tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:405`, `DataExport:413`, `Exporter:426`
+  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:481`, `clearPick:487`, `overlayActive:635`, `overlay:640`, `drawMarker:996`, `cloud:1050`, `ramp:1069`, `colorBar:1085`, `drawFrame:1105`
 - `gui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
 - `gui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
@@ -992,6 +989,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `show:123`, `current:132`, `count:137`, `active:142`, `choose:147`, `dismiss:156`, `clear:167`, `draw:173`
 - `gui/scroll.zig` — A área rolável: tudo o que não cabe na altura (a barra lateral, a coluna dos gráficos) rola pela roda do mouse ou
   tipos `ScrollArea:13`
+- `gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
+  tipos `Place:31`, `SheetWindow:37`, `Choice:1006`
+  fn `previewWindow:1041`
 - `gui/stage.zig` — As peças que toda etapa do dimensionamento repete, como o `StagePage` da GUI em Python: a barra de requisitos
   tipos `KeptAction:44`, `KeptBox:47`, `TabbedDialog:75`, `ListPicker:113`
   fn `reqBarHeight:18`, `reqBar:25`, `title:37`
@@ -1015,8 +1015,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:65`, `Splitter:359`, `HeightGrip:392`, `Status:743`
-  fn `restoreDisplayScale:242`, `paragraph:256`, `paragraphHeight:261`, `fitted:334`, `caretToEnd:347`, `replaceOnType:439`, `helpMark:464`, `checkBox:473`, `disclosure:489`, `glow:534`, `rounded:544`, `roundedLines:549`, `header:555`, `programName:578`, `clock:595`, `shimmer:601`, `switchMark:635`, `modeButton:643`, `tabBar:655`, `primaryButton:697`, `progressBar:708`, `card:719`, `labeledCard:727`, `statusColor:733`, `tableRow:746`, `format:753`, `qrCode:762`
+  tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:745`
+  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `switchMark:637`, `modeButton:645`, `tabBar:657`, `primaryButton:699`, `progressBar:710`, `card:721`, `labeledCard:729`, `statusColor:735`, `tableRow:748`, `format:755`, `qrCode:764`
 
 
 ## Ferramentas (`tools/`)

@@ -60,6 +60,8 @@ pub const Screen = struct {
     job: jobs.Job = .{},
     help_thread: ?std.Thread = null, // esta máquina ajudando a sala de outra (Entrar, na janela Sala…)
     room_window: room_window_mod.Window = .{},
+    /// a prévia de "Exportar → Dados em Excel" (botão direito dos gráficos e tabelas) e das variáveis, a mesma do aerosim
+    sheet_preview: ui_kit.sheet_window.SheetWindow = ui_kit.sheet_window.previewWindow(),
     scroll: f32 = 0,
     plots: ui_kit.scroll.ScrollArea = .{}, // a coluna dos gráficos
     generations_override: usize = 0, // gerações pedidas na linha de comando (prints curtos)
@@ -157,6 +159,11 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "biblioteca")) screen.panel.openLibrary(); // a aba Biblioteca das Variáveis
         if (std.mem.startsWith(u8, action, "exportar=")) screen.panel.exportVariables(action[9..]); // a planilha das variáveis
         if (std.mem.startsWith(u8, action, "importar=")) screen.panel.importVariables(action[9..]);
+        if (std.mem.eql(u8, action, "previa_variaveis")) { // a prévia do Excel das variáveis
+            screen.panel.preview = &screen.sheet_preview;
+            screen.panel.previewVariables();
+        }
+        if (std.mem.startsWith(u8, action, "salvar_dados=")) screen.sheet_preview.saveWhenReady(action[13..]); // grava a prévia aberta
         if (std.mem.startsWith(u8, action, "lista:")) screen.panel.openListByKey(action[6..]); // a lista marcável de uma variável
         if (std.mem.startsWith(u8, action, "geracoes=")) screen.generations_override = std.fmt.parseInt(usize, action[9..], 10) catch 0;
         if (std.mem.startsWith(u8, action, "problema=")) screen.panel.openFile(action[9..]); // o .opt.json, com o projeto já aberto
@@ -470,7 +477,9 @@ pub const Screen = struct {
         screen.follow();
         rl.clearBackground(theme.colors.background);
         // com um submenu, um popup ou a janela de arquivo aberta, a tela de baixo não recebe o clique nem a roda
-        const modal = screen.panel.modal() or screen.room_window.open or popup.active() or screen.asking_folder;
+        ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
+        screen.panel.preview = &screen.sheet_preview;
+        const modal = screen.panel.modal() or screen.room_window.open or screen.sheet_preview.open or popup.active() or screen.asking_folder;
         const clicked = ui.clicked;
         const wheel = ui.wheel;
         if (modal) {
@@ -513,8 +522,19 @@ pub const Screen = struct {
             ui.clicked = clicked;
             ui.wheel = wheel;
         }
+        // a prévia fica por cima de tudo (ela abre de dentro das Variáveis): com ela aberta, o de baixo não recebe o clique
+        const covered = screen.sheet_preview.open;
+        if (covered) {
+            ui.clicked = false;
+            ui.wheel = 0;
+        }
         screen.panel.drawModal(ui, .{ .x = 0, .y = 0, .width = width, .height = height });
         if (screen.room_window.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |action| screen.roomAction(action);
+        if (covered) {
+            ui.clicked = clicked;
+            ui.wheel = wheel;
+        }
+        screen.sheet_preview.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height });
         screen.drawFolderPicker(ui, width, height);
         if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |_| {}
     }

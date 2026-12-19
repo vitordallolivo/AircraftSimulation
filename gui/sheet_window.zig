@@ -8,7 +8,7 @@
 //!     Ctrl + roda   aproxima e afasta               Esc             fecha
 const std = @import("std");
 const rl = @import("raylib");
-const ui_kit = @import("ui");
+const ui_kit = @import("ui.zig");
 const design = @import("design");
 
 const widgets = ui_kit.widgets;
@@ -34,15 +34,14 @@ pub const Place = struct { row: u32 = 1, column: u32 = 1 };
 const Bar = enum { none, horizontal, vertical };
 const bar_thickness = 12;
 
-/// a prévia de "Exportar → Dados em Excel" (gráficos e tabelas): a mesma grade, mostrando o arquivo antes de gravar
-pub var preview: SheetWindow = .{ .is_preview = true };
-
 pub const SheetWindow = struct {
     open: bool = false,
     /// a planilha lida e o rascunho do que se marca nela (é desta janela, não do programa)
     importer: sheets.Importer = .{},
     /// a janela é a prévia de uma exportação: só mostra e grava, não marca blocos
     is_preview: bool = false,
+    /// os conjuntos que a próxima prévia já abre desmarcados (prints: `desmarcar:N`)
+    pending_unchecked: [max_choices]bool = @splat(false),
     export_data: ExportData = .{},
     /// gravar a prévia neste caminho assim que ela estiver montada (prints)
     pending_save: [600]u8 = undefined,
@@ -836,6 +835,87 @@ pub const SheetWindow = struct {
         };
         plot.lines(ui, rect, .{ .title = title, .x_label = x_label, .y_label = y_label }, series.items);
     }
+    /// a capacidade "exportar dados" ligada a esta prévia: o botão direito de um gráfico ou tabela monta a planilha e
+    /// abre esta janela
+    pub fn exporter(window: *SheetWindow) plot.Exporter {
+        return .{ .context = window, .data = struct {
+            fn data(context: *anyopaque, exported: plot.DataExport) void {
+                const self: *SheetWindow = @ptrCast(@alignCast(context));
+                self.previewData(exported);
+            }
+        }.data };
+    }
+
+    /// grava a prévia em `path` assim que ela estiver montada (prints)
+    pub fn saveWhenReady(window: *SheetWindow, path: []const u8) void {
+        window.pending_save_len = @min(path.len, window.pending_save.len);
+        @memcpy(window.pending_save[0..window.pending_save_len], path[0..window.pending_save_len]);
+    }
+
+    /// a memória da prévia, limpa para uma exportação nova (a anterior sai)
+    fn freshExport(window: *SheetWindow) ?std.mem.Allocator {
+        if (window.export_data.arena) |old| {
+            old.deinit();
+            std.heap.page_allocator.destroy(old);
+        }
+        window.export_data = .{};
+        const arena = std.heap.page_allocator.create(std.heap.ArenaAllocator) catch return null;
+        arena.* = .init(std.heap.page_allocator);
+        window.export_data.arena = arena;
+        return arena.allocator();
+    }
+
+    /// abre a prévia já montada (ou o problema, se não montou)
+    fn showPreview(window: *SheetWindow, built: anyerror!void) void {
+        built catch |err| window.say("não deu para montar a planilha: {s}", .{@errorName(err)});
+        window.first_row = 1;
+        window.first_column = 1;
+        window.open = true;
+        if (window.export_data.bytes.len > 0) window.say("{s}", .{"confira as abas e aperte \"Salvar .xlsx…\" para escolher onde gravar"});
+    }
+
+    /// recebe os dados de um gráfico ou de uma tabela (o "Exportar" do botão direito), monta a planilha e abre a prévia
+    pub fn previewData(window: *SheetWindow, data: plot.DataExport) void {
+        const memory = window.freshExport() orelse return;
+        window.showPreview(buildExport(memory, &window.export_data, data));
+    }
+
+    /// abre a prévia de uma planilha já gravada em memória (o "Exportar…" de uma área): `bytes` é o arquivo inteiro
+    pub fn previewWorkbook(window: *SheetWindow, title: []const u8, file_name: []const u8, bytes: []const u8) void {
+        const memory = window.freshExport() orelse return;
+        const out = &window.export_data;
+        window.showPreview(blk: {
+            out.title = memory.dupe(u8, title) catch |err| break :blk err;
+            out.name_len = @min(file_name.len, out.name_buffer.len);
+            @memcpy(out.name_buffer[0..out.name_len], file_name[0..out.name_len]);
+            out.bytes = memory.dupe(u8, bytes) catch |err| break :blk err;
+            out.book = xlsx.Workbook.parse(memory, out.bytes) catch |err| break :blk err;
+        });
+    }
+
+    /// como `previewWorkbook`, com a lista de conjuntos (`labels`) para o usuário escolher o que entra; `build_sheet` monta a
+    /// planilha de novo com os marcados (devolve os bytes, ou null se não deu)
+    pub fn previewWorkbookWithChoices(window: *SheetWindow, title: []const u8, file_name: []const u8, labels: []const []const u8, build_sheet: *const fn (chosen: []const bool) ?[]const u8) void {
+        var all: [max_choices]bool = @splat(true);
+        const count = @min(labels.len, max_choices);
+        const bytes = build_sheet(all[0..count]) orelse return;
+        window.previewWorkbook(title, file_name, bytes);
+        const out = &window.export_data;
+        out.rebuild = build_sheet;
+        out.choice_count = count;
+        for (labels[0..count], out.choices[0..count]) |label, *choice| {
+            choice.* = .{};
+            choice.label_len = @min(label.len, choice.label.len);
+            @memcpy(choice.label[0..choice.label_len], label[0..choice.label_len]);
+        }
+        var any_unchecked = false;
+        for (out.choices[0..count], window.pending_unchecked[0..count]) |*choice, unchecked| if (unchecked) {
+            choice.chosen = false;
+            any_unchecked = true;
+        };
+        window.pending_unchecked = @splat(false);
+        if (any_unchecked) window.applyChoices();
+    }
 };
 
 /// as abas do tipo do bloco, quebrando em linhas quando não cabem numa só; devolve a altura usada, ou null se o
@@ -956,81 +1036,11 @@ const ExportData = struct {
     }
 };
 
-/// grava a prévia em `path` assim que ela estiver montada (prints)
-pub fn saveWhenReady(path: []const u8) void {
-    preview.pending_save_len = @min(path.len, preview.pending_save.len);
-    @memcpy(preview.pending_save[0..preview.pending_save_len], path[0..preview.pending_save_len]);
+/// a prévia de "Exportar → Dados em Excel" (gráficos e tabelas) de um programa: a mesma grade, mostrando o arquivo
+/// antes de gravar. Cada programa tem a sua e a liga na janela (`widgets.Ui.exporter = preview.exporter()`)
+pub fn previewWindow() SheetWindow {
+    return .{ .is_preview = true };
 }
-
-/// a memória da prévia, limpa para uma exportação nova (a anterior sai)
-fn freshExport() ?std.mem.Allocator {
-    const window = &preview;
-    if (window.export_data.arena) |old| {
-        old.deinit();
-        std.heap.page_allocator.destroy(old);
-    }
-    window.export_data = .{};
-    const arena = std.heap.page_allocator.create(std.heap.ArenaAllocator) catch return null;
-    arena.* = .init(std.heap.page_allocator);
-    window.export_data.arena = arena;
-    return arena.allocator();
-}
-
-/// abre a prévia já montada (ou o problema, se não montou)
-fn showPreview(built: anyerror!void) void {
-    const window = &preview;
-    built catch |err| window.say("não deu para montar a planilha: {s}", .{@errorName(err)});
-    window.first_row = 1;
-    window.first_column = 1;
-    window.open = true;
-    if (window.export_data.bytes.len > 0) window.say("{s}", .{"confira as abas e aperte \"Salvar .xlsx…\" para escolher onde gravar"});
-}
-
-/// recebe os dados de um gráfico ou de uma tabela (o "Exportar" do botão direito), monta a planilha e abre a prévia
-pub fn previewData(data: plot.DataExport) void {
-    const memory = freshExport() orelse return;
-    showPreview(buildExport(memory, &preview.export_data, data));
-}
-
-/// abre a prévia de uma planilha já gravada em memória (o "Exportar…" de uma área): `bytes` é o arquivo inteiro
-pub fn previewWorkbook(title: []const u8, file_name: []const u8, bytes: []const u8) void {
-    const memory = freshExport() orelse return;
-    const out = &preview.export_data;
-    showPreview(blk: {
-        out.title = memory.dupe(u8, title) catch |err| break :blk err;
-        out.name_len = @min(file_name.len, out.name_buffer.len);
-        @memcpy(out.name_buffer[0..out.name_len], file_name[0..out.name_len]);
-        out.bytes = memory.dupe(u8, bytes) catch |err| break :blk err;
-        out.book = xlsx.Workbook.parse(memory, out.bytes) catch |err| break :blk err;
-    });
-}
-
-/// como `previewWorkbook`, com a lista de conjuntos (`labels`) para o usuário escolher o que entra; `rebuild` monta a
-/// planilha de novo com os marcados (devolve os bytes, ou null se não deu)
-pub fn previewWorkbookWithChoices(title: []const u8, file_name: []const u8, labels: []const []const u8, rebuild: *const fn (chosen: []const bool) ?[]const u8) void {
-    var all: [max_choices]bool = @splat(true);
-    const count = @min(labels.len, max_choices);
-    const bytes = rebuild(all[0..count]) orelse return;
-    previewWorkbook(title, file_name, bytes);
-    const out = &preview.export_data;
-    out.rebuild = rebuild;
-    out.choice_count = count;
-    for (labels[0..count], out.choices[0..count]) |label, *choice| {
-        choice.* = .{};
-        choice.label_len = @min(label.len, choice.label.len);
-        @memcpy(choice.label[0..choice.label_len], label[0..choice.label_len]);
-    }
-    var any_unchecked = false;
-    for (out.choices[0..count], pending_unchecked[0..count]) |*choice, unchecked| if (unchecked) {
-        choice.chosen = false;
-        any_unchecked = true;
-    };
-    pending_unchecked = @splat(false);
-    if (any_unchecked) preview.applyChoices();
-}
-
-/// os conjuntos que a próxima prévia já abre desmarcados (prints: `desmarcar:N`)
-pub var pending_unchecked: [max_choices]bool = @splat(false);
 
 /// a planilha dos dados: o título no alto; num gráfico, um par de colunas (x, y) por curva e o gráfico ao lado;
 /// numa tabela, o cabeçalho e as linhas (número onde a célula tem valor)

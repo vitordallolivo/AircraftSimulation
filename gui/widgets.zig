@@ -64,6 +64,8 @@ const quick_clicks = struct {
 /// o que todo widget precisa: fontes, logo e o estado do mouse neste quadro
 pub const Ui = struct {
     fonts: theme.Fonts,
+    /// quem recebe "Exportar → Dados em Excel" desta janela (o programa liga a prévia dele); sem ninguém, CSV
+    exporter: ?@import("plot.zig").Exporter = null,
     logo: theme.Logo,
     mouse: rl.Vector2 = .{ .x = 0, .y = 0 },
     clicked: bool = false,

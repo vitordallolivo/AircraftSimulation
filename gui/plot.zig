@@ -330,7 +330,7 @@ pub fn table(ui: *widgets.Ui, rect: rl.Rectangle, title: [:0]const u8, headers: 
     if (state.pending) |kind| {
         state.pending = null;
         if (kind == .xlsx) {
-            if (data_export) |hand_over| hand_over(.{ .title = title, .headers = headers, .rows = rows });
+            if (ui.exporter) |exporter| exporter.handOver(.{ .title = title, .headers = headers, .rows = rows });
         } else exportTable(state, headers, rows);
     }
     const inner = widgets.labeledCard(ui, rect, title);
@@ -420,9 +420,18 @@ pub const DataExport = struct {
     axes: ?Axes = null,
 };
 
-/// quem monta a planilha dos dados e mostra a prévia antes de gravar (o programa liga; sem ninguém, sai em CSV).
-/// Os dados valem só durante a chamada: quem recebe copia o que precisa.
-pub var data_export: ?*const fn (data: DataExport) void = null;
+/// a capacidade "exportar dados": quem monta a planilha dos dados e mostra a prévia antes de gravar. Cada janela
+/// (`widgets.Ui.exporter`) recebe a sua do programa; sem nenhuma, os dados saem em CSV. Os dados valem só durante a
+/// chamada: quem recebe copia o que precisa
+pub const Exporter = struct {
+    context: *anyopaque,
+    data: *const fn (context: *anyopaque, data: DataExport) void,
+
+    /// entrega os dados de um gráfico ou de uma tabela
+    pub fn handOver(exporter: Exporter, data: DataExport) void {
+        exporter.data(exporter.context, data);
+    }
+};
 
 const max_hidden = 16;
 
@@ -579,12 +588,12 @@ const table_actions = [_][:0]const u8{"Exportar a tabela em CSV..."};
 const table_excel_actions = [_][:0]const u8{"Exportar a tabela em Excel (.xlsx)..."};
 
 /// os dados saem em Excel (com prévia) quando o programa sabe montar a planilha; senão, em CSV
-fn dataKind() ExportKind {
-    return if (data_export != null) .xlsx else .csv;
+fn dataKind(ui: *const widgets.Ui) ExportKind {
+    return if (ui.exporter != null) .xlsx else .csv;
 }
 
-fn menuActions() []const [:0]const u8 {
-    if (menu.is_table) return if (data_export != null) &table_excel_actions else &table_actions;
+fn menuActions(ui: *const widgets.Ui) []const [:0]const u8 {
+    if (menu.is_table) return if (ui.exporter != null) &table_excel_actions else &table_actions;
     const selected = selectedCount();
     const this = findState(menu.key);
     for (std.enums.values(Action)) |action| {
@@ -607,8 +616,8 @@ fn selectedCount() usize {
     return count;
 }
 
-fn menuRect(screen: rl.Rectangle) rl.Rectangle {
-    const rows: f32 = @floatFromInt(menuActions().len + menu.count);
+fn menuRect(ui: *const widgets.Ui, screen: rl.Rectangle) rl.Rectangle {
+    const rows: f32 = @floatFromInt(menuActions(ui).len + menu.count);
     const label_height: f32 = if (menu.is_table) 0 else 26;
     const height = 12 + menu_row * rows + label_height;
     return .{ .x = @min(menu.at.x, screen.width - menu_width - 4), .y = @min(menu.at.y, screen.height - height - 4), .width = menu_width, .height = height };
@@ -654,7 +663,7 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
         return;
     }
     if (!menu.open) return;
-    const area = menuRect(screen);
+    const area = menuRect(ui, screen);
     const submenu = submenuRect(screen, area);
     const in_submenu = menu.export_open and rl.checkCollisionPointRec(ui.mouse, submenu);
     if ((ui.clicked or ui.right_clicked) and !rl.checkCollisionPointRec(ui.mouse, area) and !in_submenu) {
@@ -670,7 +679,7 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
     widgets.rounded(area, 6, theme.colors.field);
     widgets.roundedLines(area, 6, theme.colors.line);
     var y = area.y + 6;
-    for (menuActions(), 0..) |caption, k| {
+    for (menuActions(ui), 0..) |caption, k| {
         const row: rl.Rectangle = .{ .x = area.x + 4, .y = y, .width = area.width - 8, .height = menu_row };
         const over = rl.checkCollisionPointRec(ui.mouse, row);
         const is_export = !menu.is_table and @as(Action, @enumFromInt(k)) == .export_menu;
@@ -679,7 +688,7 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
         if (over or (is_export and menu.export_open)) widgets.rounded(row, 4, theme.colors.hover);
         theme.text(ui.fonts.regular, caption, row.x + 10, row.y + 6, 14, theme.colors.accent);
         if (ui.clicked and over) {
-            if (menu.is_table) chooseExport(dataKind()) else if (is_export) menu.export_open = true else chooseAction(@enumFromInt(k));
+            if (menu.is_table) chooseExport(dataKind(ui)) else if (is_export) menu.export_open = true else chooseAction(@enumFromInt(k));
         }
         y += menu_row;
     }
@@ -706,7 +715,7 @@ pub fn overlay(ui: *widgets.Ui, width: f32, height: f32) void {
         widgets.roundedLines(submenu, 6, theme.colors.line);
         var row_y = submenu.y + 6;
         for (export_kinds, export_captions) |listed, listed_caption| {
-            const kind = if (listed == .csv) dataKind() else listed;
+            const kind = if (listed == .csv) dataKind(ui) else listed;
             const caption = if (kind == .xlsx) excel_caption else listed_caption;
             const row: rl.Rectangle = .{ .x = submenu.x + 4, .y = row_y, .width = submenu.width - 8, .height = menu_row };
             const over = rl.checkCollisionPointRec(ui.mouse, row);
@@ -835,7 +844,7 @@ fn exportPlot(ui: *widgets.Ui, rect: rl.Rectangle, axes: Axes, series: []const S
             visible[count] = s;
             count += 1;
         }
-        if (data_export) |hand_over| hand_over(.{ .title = axes.title, .curves = visible[0..count], .axes = axes });
+        if (ui.exporter) |exporter| exporter.handOver(.{ .title = axes.title, .curves = visible[0..count], .axes = axes });
         return;
     }
     if (kind == .csv) {

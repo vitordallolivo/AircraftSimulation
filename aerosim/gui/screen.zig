@@ -17,7 +17,7 @@ const config_tab = @import("tabs/config_tab.zig");
 const aircraft_model = @import("aircraft_model");
 const manager = @import("analysis");
 const design = @import("design");
-const sheet_window = @import("sheet_window.zig");
+const sheet_window = ui_kit.sheet_window;
 const zon_json = @import("aerosim").zon_json;
 const core_room = @import("aerosim").room;
 const room_panel = @import("room_panel.zig");
@@ -54,6 +54,8 @@ pub const Screen = struct {
     requirements: Page = .{ .kind = .stage, .name = "requisitos", .title = "Condições e restrições", .grids_beside = true },
     requirements_open: bool = false,
     sheet_window: sheet_window.SheetWindow = .{}, // a janela "Planilha…" da área aberta
+    /// a prévia de "Exportar → Dados em Excel" e do "Exportar…" das áreas (desta janela)
+    sheet_preview: sheet_window.SheetWindow = sheet_window.previewWindow(),
     // o jeito celular (janela estreita, `ui/phone.zig`): as fichas das subabas e a lista do "Mais" da barra de baixo
     area_chips: ui_kit.phone.Chips = .{},
     more_open: bool = false,
@@ -183,7 +185,7 @@ pub const Screen = struct {
             screen.pending_export = true;
         } else if (std.mem.startsWith(u8, name, "exportar_em:")) { // a prévia, gravada no caminho assim que montar (prints)
             screen.pending_export = true;
-            sheet_window.saveWhenReady(name["exportar_em:".len..]);
+            screen.sheet_preview.saveWhenReady(name["exportar_em:".len..]);
         } else if (std.mem.eql(u8, name, "fechar_planilha")) {
             screen.sheet_window.open = false;
         } else if (std.mem.eql(u8, name, "usar_polinomio")) { // "Usar no motor do avião" (prints)
@@ -193,12 +195,12 @@ pub const Screen = struct {
         } else if (std.mem.startsWith(u8, name, "dados_excel:")) { // "Exportar → Dados em Excel" do gráfico com esse título (prints)
             ui_kit.plot.requestExport(name["dados_excel:".len..], .xlsx);
         } else if (std.mem.startsWith(u8, name, "salvar_dados:")) { // grava a prévia dos dados no caminho (prints)
-            sheet_window.saveWhenReady(name["salvar_dados:".len..]);
+            screen.sheet_preview.saveWhenReady(name["salvar_dados:".len..]);
         } else if (std.mem.startsWith(u8, name, "desmarcar:")) { // tira o conjunto N (de 0) da prévia da exportação (prints)
             const index = std.fmt.parseInt(usize, name["desmarcar:".len..], 10) catch 0;
-            if (index < sheet_window.max_choices) sheet_window.pending_unchecked[index] = true;
+            if (index < sheet_window.max_choices) screen.sheet_preview.pending_unchecked[index] = true;
         } else if (std.mem.startsWith(u8, name, "aba_previa:")) { // a aba mostrada na prévia da exportação, de 0 (prints)
-            sheet_window.preview.export_data.sheet = std.fmt.parseInt(usize, name["aba_previa:".len..], 10) catch 0;
+            screen.sheet_preview.export_data.sheet = std.fmt.parseInt(usize, name["aba_previa:".len..], 10) catch 0;
         } else if (std.mem.startsWith(u8, name, "rolar:")) { // a primeira linha e coluna à vista na planilha: rolar:linha.coluna (prints)
             var parts = std.mem.splitScalar(u8, name["rolar:".len..], '.');
             const row = std.fmt.parseInt(u32, parts.next() orelse "1", 10) catch 1;
@@ -244,7 +246,7 @@ pub const Screen = struct {
         };
         var name_buffer: [256]u8 = undefined;
         const file_name = std.fmt.bufPrint(&name_buffer, "{s}_desempenho.xlsx", .{std.fs.path.stem(opened.path)}) catch "desempenho.xlsx";
-        sheet_window.previewWorkbook("Desempenho", file_name, bytes);
+        screen.sheet_preview.previewWorkbook("Desempenho", file_name, bytes);
     }
 
     /// a planilha de aerodinâmica (um bloco por asa) na prévia, com a lista das superfícies para escolher
@@ -253,7 +255,7 @@ pub const Screen = struct {
         var name_buffer: [256]u8 = undefined;
         const file_name = std.fmt.bufPrint(&name_buffer, "{s}_aerodinamica.xlsx", .{std.fs.path.stem(opened.path)}) catch "aerodinamica.xlsx";
         sheet_export.start(&opened.loaded.ac, .aerodynamics);
-        sheet_window.previewWorkbookWithChoices("Aerodinâmica", file_name, sheet_export.labels(), sheet_export.rebuild);
+        screen.sheet_preview.previewWorkbookWithChoices("Aerodinâmica", file_name, sheet_export.labels(), sheet_export.rebuild);
     }
 
     /// a prévia da planilha de estabilidade e controle (no formato da Outputs), com a lista das superfícies
@@ -262,7 +264,7 @@ pub const Screen = struct {
         var name_buffer: [256]u8 = undefined;
         const file_name = std.fmt.bufPrint(&name_buffer, "{s}_estabilidade.xlsx", .{std.fs.path.stem(opened.path)}) catch "estabilidade.xlsx";
         sheet_export.start(&opened.loaded.ac, .stability);
-        sheet_window.previewWorkbookWithChoices("Estabilidade", file_name, sheet_export.labels(), sheet_export.rebuild);
+        screen.sheet_preview.previewWorkbookWithChoices("Estabilidade", file_name, sheet_export.labels(), sheet_export.rebuild);
     }
 
     /// a janela "Planilha…" para a área aberta
@@ -1054,7 +1056,7 @@ pub const Screen = struct {
         }
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        const bytes = (design.stages.projectDocument(arena.allocator()) catch null) orelse return ui_kit.toast.show("nada para salvar");
+        const bytes = (design.stages.projectDocument(&screen.design_session, arena.allocator()) catch null) orelse return ui_kit.toast.show("nada para salvar");
         const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}.aero", .{ folder, project_stem orelse "projeto" }) catch return;
         std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = bytes }) catch |err| {
             var text: [160]u8 = undefined;
@@ -1524,8 +1526,8 @@ pub const Screen = struct {
         // com uma janela aberta (seletor de arquivo, pergunta, condições), a tela de baixo não recebe o clique nem a roda
         const page_modal = if (page) |p| p.modalOpen() else false;
         // "Exportar → Dados em Excel" dos gráficos e tabelas: a prévia monta a planilha antes de gravar
-        ui_kit.plot.data_export = sheet_window.previewData;
-        const modal = screen.files.open or screen.requirements_open or screen.sheet_window.open or sheet_window.preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
+        ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
+        const modal = screen.files.open or screen.requirements_open or screen.sheet_window.open or screen.sheet_preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
         const wheel = ui.wheel;
         if (modal) {
             ui.click_taken = true;
@@ -1643,7 +1645,7 @@ pub const Screen = struct {
             if (screen.requirements_open) screen.drawRequirements(ui, whole);
             if (screen.areas.len > 0) screen.sheet_window.follow(screen.areas[screen.area].title);
             screen.sheet_window.draw(ui, whole);
-            sheet_window.preview.draw(ui, whole);
+            screen.sheet_preview.draw(ui, whole);
             if (screen.sheet_window.wants_aircraft) {
                 screen.sheet_window.wants_aircraft = false;
                 screen.usePolynomial();
