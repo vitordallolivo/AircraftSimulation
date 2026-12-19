@@ -12,6 +12,9 @@
 //!   zig build docs                 -> zig-out/docs: a documentação do Zig gerada dos `///` (abrir por um servidor)
 const std = @import("std");
 
+/// o `build_info` dos programas (versão, tag e `fontes_sha256`), a mesma conta para todos
+pub const build_info = @import("build_info.zig");
+
 /// as otimizações de `-Dopt`: o enum (nome = bit) fica em `src/opt.zig`, o mesmo que o código consulta
 const Opt = @import("src/opt.zig").Opt;
 /// "noinline, floatmode, ..." (os nomes do enum, para a ajuda e a mensagem de erro)

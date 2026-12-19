@@ -66,6 +66,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft", .module = aircraft },
             .{ .name = "ui", .module = ui },
+            .{ .name = "build_info", .module = @import("aerosim").build_info.module(b) }, // a mesma conta dos outros programas
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);

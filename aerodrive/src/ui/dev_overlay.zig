@@ -5,6 +5,7 @@ const rl = @import("raylib");
 const display = @import("display.zig");
 const app_mod = @import("../app/app.zig");
 const theme = @import("theme.zig");
+const build_info = @import("build_info");
 
 pub fn draw(app: *app_mod.App) void {
     const f = &app.fonts;
@@ -19,7 +20,8 @@ pub fn draw(app: *app_mod.App) void {
             k.* += 1;
         }
     }.a;
-    add(&lines, &bufs, &n, "AeroDrive · {d} fps · quadro {d:.1} ms", .{ rl.getFPS(), 1000 * rl.getFrameTime() });
+    add(&lines, &bufs, &n, "AeroDrive {s} · {d} fps · quadro {d:.1} ms", .{ build_info.versao, rl.getFPS(), 1000 * rl.getFrameTime() });
+    add(&lines, &bufs, &n, "código {s} · fontes {s}", .{ build_info.tag, build_info.fontes_sha256[0..12] });
     if (s.ram_bytes) |b| add(&lines, &bufs, &n, "RAM {d:.1} MB", .{@as(f64, @floatFromInt(b)) / (1024 * 1024)}) else add(&lines, &bufs, &n, "RAM —", .{});
     if (s.cpu_percent) |c| add(&lines, &bufs, &n, "CPU {d:.0} % (de um núcleo)", .{c}) else add(&lines, &bufs, &n, "CPU —", .{});
     add(&lines, &bufs, &n, "tela {d}×{d} · fps livre", .{ display.width(), display.height() });
