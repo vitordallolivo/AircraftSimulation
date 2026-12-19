@@ -166,14 +166,21 @@ function iniciar(json) {
     .on('tick', desenhar);
   reiniciar();
 
-  const zoom = d3.zoom().scaleExtent([0.08, 8]).on('zoom', e => { transform = e.transform; desenhar(); });
+  // a roda aproxima em volta do mouse, em passos menores que os do d3 (um dente da roda ≈ ×1,1), e o arrasto de um
+  // ponto não vira zoom
+  const zoom = d3.zoom().scaleExtent([0.08, 8])
+    .wheelDelta(e => -e.deltaY * (e.deltaMode === 1 ? 0.04 : e.deltaMode ? 0.8 : 0.0015) * (e.ctrlKey ? 10 : 1))
+    .filter(e => (!e.ctrlKey || e.type === 'wheel') && !e.button && !(e.type === 'mousedown' && achar(e.offsetX, e.offsetY)))
+    .on('zoom', e => { transform = e.transform; desenhar(); });
   d3.select(canvas)
     .call(d3.drag().container(canvas).subject(e => achar(e.x, e.y))
       // um clique não esquenta o grafo: só quando o ponto sai do lugar a física volta, e fraca (só os vizinhos acompanham)
       .on('start', e => { e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; e.subject.arrastou = false; })
       .on('drag', e => {
         if (!e.subject.arrastou) { e.subject.arrastou = true; if (!e.active) sim.alphaTarget(0.06).restart(); }
-        const [x, y] = transform.invert([e.x, e.y]); e.subject.fx = x; e.subject.fy = y; desenhar();
+        // a posição do mouse no canvas (o e.x do d3 já vem somado à posição do ponto, que está nas coordenadas do
+        // grafo, e converter de novo deixava o ponto longe do mouse)
+        const [x, y] = transform.invert(d3.pointer(e.sourceEvent, canvas)); e.subject.fx = x; e.subject.fy = y; desenhar();
       })
       .on('end', e => { if (e.subject.arrastou && !e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; }))
     .call(zoom)
