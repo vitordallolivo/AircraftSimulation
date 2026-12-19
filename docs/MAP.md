@@ -648,7 +648,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `PlaneSettings:14`
 - `aerodrive/src/app/settings.zig` — Configurações do jogador, guardadas entre uma vez e outra: avião escolhido, sessão (cenário,
   tipos `CameraKind:12`, `CameraSettings:14`, `Settings:29`
-  fn `sanitizeProfile:113`
+  fn `sanitizeProfile:115`
 - `aerodrive/src/app/storage.zig` — Interface de armazenamento por caminho: ler, gravar, listar e apagar. Configurações, biblioteca
   tipos `Kind:28`, `Entry:30`, `Listing:36`, `Storage:52`, `DiskStorage:85`, `BrowserStorage:140`
   fn `parseListing:174`
@@ -769,7 +769,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `scale:13`, `width:18`, `height:23`, `setScale:33`, `restoreScale:40`, `beginScissor:46`, `touchPosition:57`
 - `aerodrive/src/ui/glyphs.zig` — Símbolos dos botões nas dicas da tela: com controle ligado, o botão do Xbox (símbolo branco
   tipos `Btn:13`, `Hint:19`
-  fn `fromPad:15`, `padShown:28`, `button:33`, `key:91`, `hints:102`, `hintsWidth:116`
+  fn `fromPad:15`, `padShown:28`, `button:33`, `key:91`, `hints:103`, `hintsWidth:117`
 - `aerodrive/src/ui/minimap_view.zig` — Desenha o minimapa (plano XY, norte para cima): pista, percurso planejado, rastro, carga solta,
   tipos `Input:11`
   fn `draw:21`
@@ -781,8 +781,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/ui/showcase.zig` — A aeronave em exposição num retângulo do menu: gira devagar sozinha, arrastar gira, a roda
   tipos `Showcase:14`
 - `aerodrive/src/ui/theme.zig` — Aparência das telas do jogo: as cores comuns e a fonte vêm da capacidade gui (`gui/theme.zig`); aqui ficam só as
-  tipos `Fonts:30`, `BarColors:55`
-  fn `commandBar:67`, `commandBarColored:72`
+  tipos `Fonts:66`, `BarColors:91`
+  fn `bg:10`, `panel:13`, `hover:16`, `selected:19`, `text:22`, `muted:25`, `danger:28`, `ok:31`, `title:35`, `title_hi:38`, `panel_alt:41`, `muted_light:44`, `isDark:49`, `setDark:54`, `commandBar:113`, `commandBarColored:118`
 - `aerodrive/src/ui/touch_view.zig` — Desenha os controles por toque (`input/touch.zig`) sobre o voo: os dois manches com a bolinha
   fn `draw:15`
 - `aerodrive/src/ui/widgets.zig` — Widgets dos menus (modo imediato): cada quadro a tela chama `begin`, os widgets na ordem em que

@@ -56,17 +56,17 @@ pub const RecordingView = struct {
     pub fn frame(v: *RecordingView, app: *App, _: f64) Next {
         const W: f32 = @floatFromInt(display.width());
         const H: f32 = @floatFromInt(display.height());
-        rl.clearBackground(theme.panel);
+        rl.clearBackground(theme.panel());
         var buf: [256]u8 = undefined;
         const dir = app.viewer_dir[0..app.viewer_dir_len];
         widgets.header(&app.fonts, "Dados do voo", std.fmt.bufPrintZ(&buf, "{s}", .{std.fs.path.basename(dir)}) catch null);
         if (v.err) |e| {
-            app.fonts.draw(std.fmt.bufPrintZ(&buf, "{s}", .{e}) catch "", 40, 130, 18, theme.danger);
+            app.fonts.draw(std.fmt.bufPrintZ(&buf, "{s}", .{e}) catch "", 40, 130, 18, theme.danger());
             return if (app.ui.back()) .back else .stay;
         }
         const t = &(v.table orelse return if (app.ui.back()) .back else .stay);
         if (v.n == 0) {
-            app.fonts.draw("o arquivo não tem nenhuma grandeza conhecida", 40, 130, 18, theme.muted);
+            app.fonts.draw("o arquivo não tem nenhuma grandeza conhecida", 40, 130, 18, theme.muted());
             return if (app.ui.back()) .back else .stay;
         }
         const lw: f32 = 280;
@@ -84,7 +84,7 @@ pub const RecordingView = struct {
         plot.draw(&app.chart, r, &pages.all[v.avail[v.page]], curves);
         widgets.footer(&app.fonts, &.{ .{ .btn = .dpad, .key = "↑↓", .label = "gráfico" }, .{ .btn = .rs, .key = "mouse", .label = "valores sob o mouse" }, widgets.back_hint });
         const nr = std.fmt.bufPrintZ(&buf, "{d} linhas", .{t.rows()}) catch "";
-        app.fonts.draw(nr, W - app.fonts.width(nr, 15) - 30, H - 34, 15, theme.muted);
+        app.fonts.draw(nr, W - app.fonts.width(nr, 15) - 30, H - 34, 15, theme.muted());
         // o menu do botão direito do gráfico (exportar) e a dica sob o mouse, por cima de tudo
         gui.plot.overlay(&app.chart, W, H);
         app.chart.drawTip(W, H);

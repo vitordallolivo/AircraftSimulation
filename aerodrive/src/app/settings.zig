@@ -35,6 +35,7 @@ pub const Settings = struct {
     volume: f64 = 0.7, // 0..1
     dev_overlay: bool = false,
     fullscreen: bool = false,
+    dark_mode: bool = false, // o modo escuro das telas (o mesmo da gui)
 
     pub fn aircraft(s: *const Settings) []const u8 {
         return s.aircraft_buf[0..s.aircraft_len];
@@ -59,7 +60,7 @@ pub const Settings = struct {
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const d = store_mod.decode(Disk, arena.allocator(), bytes) catch return error.BadSettings;
-        var s: Settings = .{ .session = d.session, .profile = d.profile, .camera = d.camera, .volume = d.volume, .dev_overlay = d.dev_overlay, .fullscreen = d.fullscreen };
+        var s: Settings = .{ .session = d.session, .profile = d.profile, .camera = d.camera, .volume = d.volume, .dev_overlay = d.dev_overlay, .fullscreen = d.fullscreen, .dark_mode = d.dark_mode };
         s.setAircraft(d.aircraft);
         s.sanitize();
         return s;
@@ -67,7 +68,7 @@ pub const Settings = struct {
 
     /// configurações → o texto do arquivo, em ZON (o chamador libera)
     pub fn toText(s: *const Settings, gpa: std.mem.Allocator) ![]u8 {
-        const d: Disk = .{ .aircraft = s.aircraft(), .session = s.session, .profile = s.profile, .camera = s.camera, .volume = s.volume, .dev_overlay = s.dev_overlay, .fullscreen = s.fullscreen };
+        const d: Disk = .{ .aircraft = s.aircraft(), .session = s.session, .profile = s.profile, .camera = s.camera, .volume = s.volume, .dev_overlay = s.dev_overlay, .fullscreen = s.fullscreen, .dark_mode = s.dark_mode };
         return store_mod.encode(gpa, d);
     }
 
@@ -97,6 +98,7 @@ const Disk = struct {
     volume: f64 = 0.7,
     dev_overlay: bool = false,
     fullscreen: bool = false,
+    dark_mode: bool = false, // o modo escuro das telas (o mesmo da gui)
 };
 
 fn fix(v: f64, lo: f64, hi: f64, d: f64) f64 {

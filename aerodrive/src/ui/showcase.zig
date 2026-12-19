@@ -82,7 +82,7 @@ pub const Showcase = struct {
 
     pub fn draw(s: *Showcase, r: rl.Rectangle, scene: *const render.Scene, st: pose.DriveState) void {
         const Ctx = struct { s: *Showcase, scene: *const render.Scene, st: pose.DriveState };
-        s.preview.render(r, theme.bg, s.orbit.view(), Ctx{ .s = s, .scene = scene, .st = st }, struct {
+        s.preview.render(r, theme.bg(), s.orbit.view(), Ctx{ .s = s, .scene = scene, .st = st }, struct {
             fn f(c: Ctx) void {
                 render.hangarGrid(c.s.center, c.s.below);
                 c.scene.draw(.{}, c.st, null);

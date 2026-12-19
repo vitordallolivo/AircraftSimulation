@@ -53,7 +53,7 @@ pub const ControlMenu = struct {
     }
 
     pub fn frame(m: *ControlMenu, app: *App, dt: f64) Next {
-        rl.clearBackground(theme.panel);
+        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Controle", "de onde vem cada comando, a curva de cada um e os botões do voo");
         const W: f32 = @floatFromInt(display.width());
         const lw = @min(540, W * 0.4);
@@ -77,7 +77,7 @@ pub const ControlMenu = struct {
         var buf: [4]features.Channel = undefined;
         const chans = feats.channels(&buf);
         if (chans.len == 0) {
-            app.fonts.draw("este avião não tem comandos", col.x + 14, col.next(30).y, 18, theme.muted);
+            app.fonts.draw("este avião não tem comandos", col.x + 14, col.next(30).y, 18, theme.muted());
             return if (app.ui.back()) .back else .stay;
         }
         m.channel = @min(m.channel, chans.len - 1);
@@ -139,7 +139,7 @@ pub const ControlMenu = struct {
         };
         if (by.len > 0) {
             var b2: [64]u8 = undefined;
-            app.fonts.draw(std.fmt.bufPrintZ(&b2, "neste avião: {s}", .{by}) catch "", col.x + 14, col.next(22).y, 15, theme.muted);
+            app.fonts.draw(std.fmt.bufPrintZ(&b2, "neste avião: {s}", .{by}) catch "", col.x + 14, col.next(22).y, 15, theme.muted());
         }
 
         // entrada ao vivo
@@ -187,13 +187,13 @@ pub const ControlMenu = struct {
             if (rl.isKeyPressed(.escape) or m.capture_t > 8) m.capturing = null;
             rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = W, .height = H }, theme.shade);
             const box: rl.Rectangle = .{ .x = W / 2 - 260, .y = H / 2 - 80, .width = 520, .height = 160 };
-            rl.drawRectangleRounded(box, 0.08, 8, theme.panel);
-            app.fonts.draw(a.label(), box.x + 28, box.y + 24, 26, theme.title);
-            app.fonts.draw(if (rl.isGamepadAvailable(0)) "aperte o botão novo no controle" else "ligue um controle para remapear", box.x + 28, box.y + 70, 19, theme.text);
-            app.fonts.draw("Esc cancela", box.x + 28, box.y + 108, 15, theme.muted);
+            rl.drawRectangleRounded(box, 0.08, 8, theme.panel());
+            app.fonts.draw(a.label(), box.x + 28, box.y + 24, 26, theme.title());
+            app.fonts.draw(if (rl.isGamepadAvailable(0)) "aperte o botão novo no controle" else "ligue um controle para remapear", box.x + 28, box.y + 70, 19, theme.text());
+            app.fonts.draw("Esc cancela", box.x + 28, box.y + 108, 15, theme.muted());
             return .stay;
         }
-        app.fonts.draw("Escolha a ação e aperte o botão novo. As teclas do teclado não mudam.", col.x + 14, col.next(26).y, 15, theme.muted);
+        app.fonts.draw("Escolha a ação e aperte o botão novo. As teclas do teclado não mudam.", col.x + 14, col.next(26).y, 15, theme.muted());
         for (ch.Action.all) |a| {
             const r = col.next(46);
             const pb = b.get(a);
@@ -217,7 +217,7 @@ const Defl = struct { max: f64, stall: f64 };
 /// a curva (entrada −1..1 → saída) e o ponto atual. Superfície: o eixo vertical vai em graus até o
 /// estol (linhas vermelhas suaves), com o máximo escolhido tracejado; motor: 0..100 %.
 fn curveGraph(f: *const theme.Fonts, r: rl.Rectangle, k: ch.Curve, x_in: f64, defl: ?Defl) void {
-    rl.drawRectangleRec(r, theme.bg);
+    rl.drawRectangleRec(r, theme.bg());
     const cx = r.x + r.width / 2;
     const cy = r.y + r.height / 2;
     const red_soft: rl.Color = .{ .r = 214, .g = 39, .b = 40, .a = 110 };
@@ -238,22 +238,22 @@ fn curveGraph(f: *const theme.Fonts, r: rl.Rectangle, k: ch.Curve, x_in: f64, de
         if (d.max < d.stall - 1e-6) {
             var x: f32 = r.x;
             while (x < r.x + r.width) : (x += 12) { // tracejado no máximo escolhido
-                rl.drawLineEx(.{ .x = x, .y = cy - yl }, .{ .x = @min(x + 6, r.x + r.width), .y = cy - yl }, 1.5, theme.muted);
-                rl.drawLineEx(.{ .x = x, .y = cy + yl }, .{ .x = @min(x + 6, r.x + r.width), .y = cy + yl }, 1.5, theme.muted);
+                rl.drawLineEx(.{ .x = x, .y = cy - yl }, .{ .x = @min(x + 6, r.x + r.width), .y = cy - yl }, 1.5, theme.muted());
+                rl.drawLineEx(.{ .x = x, .y = cy + yl }, .{ .x = @min(x + 6, r.x + r.width), .y = cy + yl }, 1.5, theme.muted());
             }
             const tm = std.fmt.bufPrintZ(&buf, "máx ±{d:.0}°", .{std.math.radiansToDegrees(d.max)}) catch "";
-            f.draw(tm, r.x + 10, cy - yl + 4, 14, theme.muted);
+            f.draw(tm, r.x + 10, cy - yl + 4, 14, theme.muted());
         }
     }
-    rl.drawLineEx(.{ .x = r.x, .y = cy }, .{ .x = r.x + r.width, .y = cy }, 1, theme.muted_light);
-    rl.drawLineEx(.{ .x = cx, .y = r.y }, .{ .x = cx, .y = r.y + r.height }, 1, theme.muted_light);
+    rl.drawLineEx(.{ .x = r.x, .y = cy }, .{ .x = r.x + r.width, .y = cy }, 1, theme.muted_light());
+    rl.drawLineEx(.{ .x = cx, .y = r.y }, .{ .x = cx, .y = r.y + r.height }, 1, theme.muted_light());
     var prev: ?rl.Vector2 = null;
     var i: usize = 0;
     while (i <= 120) : (i += 1) {
         const x = -1 + 2 * @as(f64, @floatFromInt(i)) / 120;
         const v = k.apply(x) * ys;
         const pt: rl.Vector2 = .{ .x = cx + @as(f32, @floatCast(x)) * r.width / 2, .y = cy - @as(f32, @floatCast(v)) * r.height / 2 };
-        if (prev) |q| rl.drawLineEx(q, pt, 3, theme.title);
+        if (prev) |q| rl.drawLineEx(q, pt, 3, theme.title());
         prev = pt;
     }
     const xi = if (std.math.isFinite(x_in)) std.math.clamp(x_in, -1, 1) else 0;
@@ -262,6 +262,6 @@ fn curveGraph(f: *const theme.Fonts, r: rl.Rectangle, k: ch.Curve, x_in: f64, de
     rl.drawCircleV(dot, 9, theme.accent);
     rl.drawRing(dot, 9, 11, 0, 360, 24, .white);
     const out = if (defl) |d| std.fmt.bufPrintZ(&buf, "saída {d:.1}°", .{std.math.radiansToDegrees(v * d.max)}) catch "" else std.fmt.bufPrintZ(&buf, "saída {d:.0} %", .{50 * (v + 1)}) catch "";
-    f.draw(out, r.x + 10, r.y + 8, 17, theme.text);
-    f.draw("entrada", r.x + r.width - 70, cy + 6, 14, theme.muted);
+    f.draw(out, r.x + 10, r.y + 8, 17, theme.text());
+    f.draw("entrada", r.x + r.width - 70, cy + 6, 14, theme.muted());
 }

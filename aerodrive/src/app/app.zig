@@ -547,6 +547,7 @@ pub const App = struct {
 
     /// abre o último avião (ou o Convencional) e o menu inicial: o que vem antes do laço
     pub fn begin(app: *App) void {
+        theme.setDark(app.settings.dark_mode);
         if (app.settings.aircraft().len > 0) _ = app.loadPlane(app.settings.aircraft());
         if (app.plane == null and app.lib.entries.len > 0) {
             // o Convencional, se existir; senão o primeiro da lista

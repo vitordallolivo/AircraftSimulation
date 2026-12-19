@@ -92,9 +92,10 @@ pub fn key(f: *const theme.Fonts, t: [:0]const u8, x: f32, y: f32, h: f32) f32 {
     const s = h * 0.55;
     const w = @max(h, f.width(t, s) + h * 0.6);
     const r: rl.Rectangle = .{ .x = x, .y = y, .width = w, .height = h };
-    rl.drawRectangleRounded(r, 0.3, 6, .{ .r = 250, .g = 250, .b = 252, .a = 240 });
-    rl.drawRectangleRoundedLinesEx(r, 0.3, 6, 1.2, theme.muted);
-    f.draw(t, x + (w - f.width(t, s)) / 2, y + (h - s) / 2, s, theme.text);
+    // a tecla: clara no modo claro, cinza-escura no escuro (o texto é o do modo)
+    rl.drawRectangleRounded(r, 0.3, 6, if (theme.isDark()) theme.panel_alt() else .{ .r = 250, .g = 250, .b = 252, .a = 240 });
+    rl.drawRectangleRoundedLinesEx(r, 0.3, 6, 1.2, theme.muted());
+    f.draw(t, x + (w - f.width(t, s)) / 2, y + (h - s) / 2, s, theme.text());
     return w;
 }
 

@@ -2,7 +2,7 @@
 //!
 //!   aerodrive [avião.aero] [fps=30|60]
 //!   aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=NOME] [voo=SEG] [modo=manual|auto]
-//!             [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle]
+//!             [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle] [tema=escuro]
 //!     tela: inicio, aeronave, voar, opcoes, controle, camera, som, voos, dados, video, voo, pausa
 //!
 //! No modo --shot nada é lido nem gravado nas configurações (fotos sempre iguais).
@@ -40,6 +40,7 @@ const Args = struct {
     data_dir: ?[]const u8 = null,
     record: bool = false,
     dev: bool = false,
+    dark: bool = false, // tema=escuro: o print no modo escuro
     channel: usize = 0, // tela=controle: qual canal mostrar
 };
 
@@ -74,6 +75,8 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
             @import("ui/glyphs.zig").force_pad = true;
         } else if (std.mem.eql(u8, s, "f3")) {
             a.dev = true;
+        } else if (std.mem.eql(u8, s, "tema=escuro")) {
+            a.dark = true;
         } else if (std.mem.eql(u8, s, "gravar")) {
             a.record = true;
         } else if (std.mem.eql(u8, s, "mesa")) {
@@ -98,7 +101,7 @@ fn nativeMain(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const argv = try init.minimal.args.toSlice(arena);
     const args = parseArgs(argv) catch {
-        std.debug.print("uso: aerodrive [avião.aero]\n     aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=inicio|aeronave|voar|opcoes|controle|camera|som|voos|dados|video|voo|pausa] [voo=SEG] [modo=manual|auto] [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle]\n", .{});
+        std.debug.print("uso: aerodrive [avião.aero]\n     aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=inicio|aeronave|voar|opcoes|controle|camera|som|voos|dados|video|voo|pausa] [voo=SEG] [modo=manual|auto] [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle] [tema=escuro]\n", .{});
         std.process.exit(2);
     };
     var paths = try paths_mod.resolve(arena, init.environ_map);
@@ -137,6 +140,8 @@ fn nativeMain(init: std.process.Init) !void {
     app.physics.threaded = false; // a foto precisa do mesmo voo sempre: a física no laço da tela
     if (args.table) app.session().scenario = .table;
     app.settings.dev_overlay = args.dev;
+    app.settings.dark_mode = args.dark;
+    @import("ui/theme.zig").setDark(args.dark);
     app.screens.control.channel = args.channel;
     app.session().start_mode = if (args.mode_auto) .autopilot else .manual;
     if (args.cam) |c| app.camera().start = c;

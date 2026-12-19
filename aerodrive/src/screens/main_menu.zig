@@ -45,7 +45,7 @@ pub const MainMenu = struct {
         const H: f32 = @floatFromInt(display.height());
         const left = @max(360, W * 0.34);
         const r3: rl.Rectangle = .{ .x = left, .y = 0, .width = W - left, .height = H };
-        rl.clearBackground(theme.panel);
+        rl.clearBackground(theme.panel());
 
         // aeronave viva à direita
         const cmd = m.input.step(app.effectiveProfile(), app.reader.raw(dt), dt);
@@ -67,14 +67,14 @@ pub const MainMenu = struct {
             y += lh + 10;
         }
         // o nome como na logo: "Aero" no azul dos títulos, "Drive" na cor do texto
-        app.fonts.draw("Aero", x, y, 46, theme.title);
-        app.fonts.draw("Drive", x + app.fonts.width("Aero", 46), y, 46, theme.text);
+        app.fonts.draw("Aero", x, y, 46, theme.title());
+        app.fonts.draw("Drive", x + app.fonts.width("Aero", 46), y, 46, theme.text());
         y += 54;
         if (app.plane) |p| {
             var size: f32 = 20;
             while (size > 12 and app.fonts.width(p.name, size) > left - 2 * x) size -= 1;
-            app.fonts.draw(p.name, x, y, size, theme.text);
-        } else app.fonts.draw("nenhum avião aberto", x, y, 20, theme.danger);
+            app.fonts.draw(p.name, x, y, size, theme.text());
+        } else app.fonts.draw("nenhum avião aberto", x, y, 20, theme.danger());
         y += 40;
 
         var col: widgets.Column = .{ .x = x - 12, .y = y, .w = left - 2 * x + 24, .gap = 4 };
@@ -86,7 +86,7 @@ pub const MainMenu = struct {
         }
         if (app.planeError()) |e| {
             var buf: [300]u8 = undefined;
-            app.fonts.draw(std.fmt.bufPrintZ(&buf, "{s}", .{e[0..@min(e.len, 280)]}) catch "", x, H - 56, 15, theme.danger);
+            app.fonts.draw(std.fmt.bufPrintZ(&buf, "{s}", .{e[0..@min(e.len, 280)]}) catch "", x, H - 56, 15, theme.danger());
         }
         widgets.footer(&app.fonts, &.{ widgets.nav, widgets.accept, .{ .btn = .rs, .key = "mouse", .label = "girar o avião" } });
         if (platform.in_browser and app.ui.back()) next = .quit; // Esc no menu inicial: volta à tela inicial do site

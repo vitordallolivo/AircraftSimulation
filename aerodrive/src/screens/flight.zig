@@ -302,13 +302,13 @@ pub const Flight = struct {
             // a física descartou atraso há pouco (a máquina não deu conta dos tiques): o único recado do HUD
             if (fl.behind_at) |at| if (f.t - at < late_notice_seconds) {
                 const notice: [:0]const u8 = "simulação atrasada";
-                ft.draw(notice, W / 2 - ft.width(notice, 16) / 2, dial.y - 24, 16, theme.danger);
+                ft.draw(notice, W / 2 - ft.width(notice, 16) / 2, dial.y - 24, 16, theme.danger());
             };
             const bars: rl.Rectangle = .{ .x = hud_edge, .y = H - hud_edge - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
             rl.drawRectangleRounded(bars, 0.3, 12, theme.panel_dark);
             // quem pilota, no alto do painel dos comandos
             const badge: rl.Rectangle = .{ .x = bars.x + 14, .y = bars.y + 12, .width = if (manual) 110 else 160, .height = 28 };
-            rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title);
+            rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title());
             ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 12, badge.y + 4, 17, .white);
             var y = badge.y + badge.height + 12;
             if (feats.has(.elevator)) {
@@ -335,24 +335,24 @@ pub const Flight = struct {
         var ry = 14 + ms + 12;
         if (app.rec) |r| {
             const blink = @mod(app.time, 1.0) < 0.6;
-            if (blink) rl.drawCircleV(.{ .x = W - ms, .y = ry + 10 }, 7, theme.danger);
+            if (blink) rl.drawCircleV(.{ .x = W - ms, .y = ry + 10 }, 7, theme.danger());
             const dur = r.t_last - (r.t0 orelse r.t_last);
-            ft.draw(std.fmt.bufPrintZ(&buf, "gravando {d:.0} s{s}", .{ dur, if (r.video == null and !app.browser_video) " (só dados)" else "" }) catch "", W - ms + 14, ry, 17, theme.danger);
+            ft.draw(std.fmt.bufPrintZ(&buf, "gravando {d:.0} s{s}", .{ dur, if (r.video == null and !app.browser_video) " (só dados)" else "" }) catch "", W - ms + 14, ry, 17, theme.danger());
             ry += 26;
         }
         if (can_drop and !touched) {
-            _ = glyphs.hints(ft, W - ms - 14, ry, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.drop), .key = "L", .label = "soltar o LAPES" }}, theme.text);
+            _ = glyphs.hints(ft, W - ms - 14, ry, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.drop), .key = "L", .label = "soltar o LAPES" }}, theme.text());
             ry += 22;
         }
         if (app.message()) |msg| {
             const s = std.fmt.bufPrintZ(&buf, "{s}", .{msg[0..@min(msg.len, 120)]}) catch "";
-            ft.draw(s, W - ft.width(s, 15) - 16, H - 52, 15, theme.text);
+            ft.draw(s, W - ft.width(s, 15) - 16, H - 52, 15, theme.text());
         }
         // dicas: os botões configurados (símbolo do controle, ou a tecla)
         const b = app.profile().buttons;
         var items: [ch.Action.all.len]glyphs.Hint = undefined;
         for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = a.key(), .label = short(a) };
         // centradas, logo abaixo do horizonte
-        if (!touched) _ = glyphs.hints(ft, W / 2 - glyphs.hintsWidth(ft, &items) / 2, H - hud_hints_height + 4, &items, theme.text);
+        if (!touched) _ = glyphs.hints(ft, W / 2 - glyphs.hintsWidth(ft, &items) / 2, H - hud_hints_height + 4, &items, theme.text());
     }
 };

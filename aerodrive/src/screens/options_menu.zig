@@ -13,7 +13,7 @@ const Next = app_mod.Next;
 pub const OptionsMenu = struct {
     pub fn frame(_: *OptionsMenu, app: *App, _: f64) Next {
         const W: f32 = @floatFromInt(display.width());
-        rl.clearBackground(theme.panel);
+        rl.clearBackground(theme.panel());
         widgets.header(&app.fonts, "Opções", null);
         var col: widgets.Column = .{ .x = 28, .y = 100, .w = @min(560, W - 56), .gap = 4 };
         var next: Next = .stay;
@@ -24,9 +24,13 @@ pub const OptionsMenu = struct {
         col.space(12);
         var fs = app.settings.fullscreen;
         if (app.ui.toggle(col.next(44), "Tela cheia (F11)", &fs)) app.setFullscreen(fs);
+        if (app.ui.toggle(col.next(44), "Modo escuro", &app.settings.dark_mode)) {
+            theme.setDark(app.settings.dark_mode);
+            app.saveSettings();
+        }
         _ = app.ui.toggle(col.next(44), "Painel de desempenho (F3 ou Ctrl+Shift+D)", &app.settings.dev_overlay);
         if (app.keep_awake.active()) {
-            app.fonts.draw("a tela não escurece enquanto o jogo estiver aberto", col.x + 14, col.next(24).y, 15, theme.muted);
+            app.fonts.draw("a tela não escurece enquanto o jogo estiver aberto", col.x + 14, col.next(24).y, 15, theme.muted());
         }
         widgets.footer(&app.fonts, &.{ widgets.nav, widgets.accept, widgets.back_hint });
         if (app.ui.back()) return .back;
