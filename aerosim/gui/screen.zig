@@ -1979,6 +1979,7 @@ fn areaMarks(labels: []const [:0]const u8, marks: *[16]ui_kit.phone.Mark) []cons
         .{ .title = "Estabilidade", .mark = .{ .symbol = .stability, .color = theme.hex(0x2b8a3e) } },
         .{ .title = "Desempenho", .mark = .{ .symbol = .performance, .color = theme.hex(0xe67700) } },
         .{ .title = "Cargas", .mark = .{ .symbol = .loads, .color = theme.hex(0xc92a2a) } },
+        .{ .title = "Estruturas", .mark = .{ .symbol = .generic, .color = theme.hex(0x5f3dc4) } },
         .{ .title = "Montagem", .mark = .{ .symbol = .assembly, .color = theme.hex(0xa61e4d) } },
     };
     const count = @min(labels.len, marks.len);

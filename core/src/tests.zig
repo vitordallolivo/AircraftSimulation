@@ -113,6 +113,12 @@ comptime {
         _ = @import("loads/aeroelastic.zig");
         _ = @import("loads/flutter.zig");
         _ = @import("loads/stall.zig");
+        _ = @import("loads/cases.zig");
+        _ = @import("loads/maneuver.zig");
+        _ = @import("loads/ground.zig");
+        _ = @import("structures/beam.zig");
+        _ = @import("structures/failure.zig");
+        _ = @import("structures/laminate.zig");
     }
 }
 

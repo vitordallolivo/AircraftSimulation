@@ -34,6 +34,11 @@ pub const vn = @import("loads/vn.zig");
 pub const internal_loads = @import("loads/internal.zig");
 pub const aeroelastic = @import("loads/aeroelastic.zig");
 pub const flutter = @import("loads/flutter.zig");
+/// casos de carga (lista fixa), manobras da norma e picos do voo 6GDL
+pub const load_cases = @import("loads/cases.zig");
+pub const maneuver = @import("loads/maneuver.zig");
+/// cargas no solo: as reações de cada roda nos casos de pouso e rolagem
+pub const ground_loads = @import("loads/ground.zig");
 /// estol por estação: o VLM com a polar 2D de cada estação no seu Reynolds (correção de α)
 pub const stall = @import("loads/stall.zig");
 pub const vec = @import("math/vec.zig");
@@ -76,6 +81,12 @@ pub const structures = struct {
     pub const section = @import("structures/section.zig");
     pub const buckling = @import("structures/buckling.zig");
     pub const gear = @import("structures/gear.zig");
+    /// viga de elementos finitos (flexão e torção) com apoios quaisquer
+    pub const beam = @import("structures/beam.zig");
+    /// critérios de falha (von Mises, Rankine, Tsai-Hill, Tsai-Wu) e a margem
+    pub const failure = @import("structures/failure.zig");
+    /// laminado de compósito (A, B, D e a tensão de cada camada)
+    pub const laminate = @import("structures/laminate.zig");
 };
 /// as buscas do núcleo: as do aeroopt e as de uma variável que os managers usam (bisseção, seção áurea, secante)
 pub const optim = struct {

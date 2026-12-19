@@ -66,7 +66,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `core/src/abi.zig` — Esquema das estruturas exportadas, gerado em comptime por reflexão.
 - `core/src/aerosim.zig` — Documentação do núcleo do aerosim (`zig build docs`): todas as pastas de `core/src`, uma por seção.
-  tipos `math:16`, `physics:24`, `modifiers:37`, `collision:47`, `control:52`, `sim:59`, `loads:73`, `structures:85`, `sizing:92`, `optim:106`, `geometry:122`, `util:127`
+  tipos `math:16`, `physics:24`, `modifiers:37`, `collision:47`, `control:52`, `sim:59`, `loads:73`, `structures:88`, `sizing:98`, `optim:112`, `geometry:128`, `util:133`
 - `core/src/bench.zig` — Benchmarks exportados (o Python cronometra): funções matemáticas isoladas com tabelas
   tipos `Kind:9`
   fn `math:80`, `dynamics:98`
@@ -76,7 +76,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:75`, `optim:81`
+  tipos `structures:80`, `optim:92`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -130,16 +130,25 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/loads/aeroelastic.zig` — Aeroelasticidade estática de uma semiasa em faixas: divergência em torção e reversão do aileron.
   tipos `Station:25`, `Aeroelastic:37`
   fn `flapDerivatives:49`, `divergencePressure:74`, `rollEffectiveness:94`, `analyze:128`
+- `core/src/loads/cases.zig` — Casos de carga: a lista única que a aba Cargas monta e que Estruturas lê. Cada caso diz o ponto de voo (ou de
+  tipos `Source:26`, `Alleviation:48`, `Case:63`, `List:105`, `NormInputs:212`, `ManeuverKind:228`, `Maneuver:251`, `Peaks:313`, `Sample:331`, `Measure:413`
+  fn `alleviationFactor:167`, `gustIncrementWith:175`, `fromVn:181`, `normManeuvers:281`, `scaledRollAmplitude:306`, `peaks:346`, `fromPeaks:378`, `critical:416`
 - `core/src/loads/exemplo.zig` — O exemplo do README de `loads/`: o mesmo avião a 14 m/s e α = 4° pelas faixas e pela linha sustentadora.
   fn `main:8`
 - `core/src/loads/flutter.zig` — Flutter de uma semiasa: viga de elementos finitos (flexão e torção acopladas pela massa), reduzida aos primeiros
   tipos `Element:42`, `ModePoint:55`, `FlutterResult:61`, `Modes:74`
   fn `modes:154`, `theodorsen:203`, `pk:270`, `flutter:312`
+- `core/src/loads/ground.zig` — Cargas no solo: as reações de cada roda nos casos de pouso e de rolagem, para Cargas mandar à lista de casos e para
+  tipos `Wheel:27`, `Kind:34`, `Contact:56`, `Case:64`, `WheelLoad:77`, `Result:84`
+  fn `dropHeight:94`, `sinkSpeed:100`, `solve:121`, `toCase:181`
 - `core/src/loads/internal.zig` — Esforços internos ao longo da envergadura de uma semiasa (ou de um tubo de cauda), da ponta para a raiz: cortante,
-  fn `shareByArea:27`, `efforts:35`, `deflection:56`, `twist:70`
+  fn `shareByArea:27`, `efforts:35`, `deflection:56`, `twist:70`, `ribLoads:85`
 - `core/src/loads/llt.zig` — Linha sustentadora numérica (vórtices em ferradura) para a distribuição de carga ao longo da envergadura.
   tipos `Curve:79`, `Node:265`, `Warm:470`, `Applied:478`
   fn `sectionSlope:67`, `sectionLift:83`, `stallAngle:116`, `segment:128`, `horseshoe:145`, `surfaceNodes:176`, `prepare:347`, `apply:464`, `applyFrom:482`, `compute:636`, `coeffs:668`
+- `core/src/loads/maneuver.zig` — Manobras no voo 6GDL para os casos de carga: o avião sai equilibrado em voo reto, a entrada da manobra
+  tipos `Trim:22`
+  fn `begin:25`, `fraction:44`, `advance:75`, `fly:92`, `samples:100`, `toCases:120`
 - `core/src/loads/stall.zig` — Estol por estação: o VLM (`vlm.zig`) acoplado à polar 2D de cada estação no seu Reynolds, pela correção de α
   tipos `Family:34`, `Settings:40`, `Sections:48`, `Station:55`, `Work:68`, `Point:79`, `Sweep:87`
   fn `stationCount:99`, `point:330`, `next:342`, `sweep:366`
@@ -150,8 +159,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Segment:24`, `Kind:27`, `Workspace:47`, `Loading:56`, `Study:211`, `StudyPoint:223`
   fn `trace:91`, `optimal:127`, `efficiency:196`, `raymerOswald:206`, `studyPoint:232`
 - `core/src/loads/vlm.zig` — Método dos vórtices em malha (VLM) do avião: cada faixa sustentadora do núcleo (`Params.surf`) vira uma malha de
-  tipos `Grid:41`, `Panel:44`, `Buffers:63`, `Loads:73`, `Coefficients:80`, `Derivatives:92`
-  fn `panelCount:112`, `lattice:160`, `factor:231`, `solve:269`, `substitute:281`, `loads:296`, `stationLift:321`, `stationWidth:332`, `velocityAt:338`, `coefficients:345`, `derivatives:366`, `groundCoefficients:406`, `groundCoefficientsWith:411`
+  tipos `Grid:41`, `Panel:44`, `Buffers:63`, `Loads:73`, `Coefficients:80`, `Derivatives:92`, `Hinge:297`
+  fn `panelCount:112`, `lattice:160`, `factor:231`, `solve:269`, `substitute:281`, `behindHinge:304`, `solveHinged:316`, `hingeMoments:331`, `loads:364`, `stationLift:389`, `stationWidth:400`, `velocityAt:406`, `coefficients:413`, `derivatives:434`, `groundCoefficients:474`, `groundCoefficientsWith:479`
 - `core/src/loads/vn.zig` — Diagrama V-n: o envelope de manobra e o de rajada, e os casos de carga que saem dele.
   tipos `VnNorm:20`, `VnAircraft:31`, `LoadCase:41`, `CaseKind:50`, `VnResult:55`
   fn `gustAlleviation:76`, `gustIncrement:82`, `maneuverLimits:88`, `envelope:95`, `diagram:111`
@@ -371,14 +380,23 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **core/src/structures/**
 
+- `core/src/structures/beam.zig` — Viga de elementos finitos para longarinas e tubos (asa, cauda, tubos de ligação): flexão de Euler–Bernoulli e torção
+  tipos `Restraint:25`, `Node:41`, `Element:51`, `NodeResult:57`, `ElementResult:67`
+  fn `solve:139`
 - `core/src/structures/buckling.zig` — Flambagem do chapeado e da alma, e quantas nervuras um vão precisa para o chapeado não flambar.
   tipos `Orthotropic:24`
   fn `flatPlate:44`, `curvedPanel:56`, `arcRadius:79`, `webShear:84`, `ribsNeeded:95`
 - `core/src/structures/exemplo.zig` — O exemplo do README de `structures/`: uma longarina com alma de balsa e dois tubos de carbono sob 60 N·m.
   fn `main:6`
+- `core/src/structures/failure.zig` — Critérios de falha num ponto em estado plano de tensão (σ1, σ2 ao longo da fibra e na transversal, τ12), com a
+  tipos `Stress:19`, `Strength:26`, `Criterion:36`
+  fn `vonMises:54`, `principal:61`, `strengthRatio:69`, `margin:117`
 - `core/src/structures/gear.zig` — Trem de pouso: a treliça de tubos como pórtico 3D de elementos finitos (6 graus por nó), as margens de cada tubo e o
   tipos `Node:28`, `Member:37`, `MemberResult:48`, `Drop:243`, `DropResult:257`
   fn `solveFrame:143`, `landing:275`
+- `core/src/structures/laminate.zig` — Laminado de compósito pela teoria clássica de laminados (CLT): cada lâmina ortotrópica dá a matriz reduzida Q nos
+  tipos `Ply:19`, `Layer:30`, `Stiffness:40`, `LayerStress:49`
+  fn `reduced:58`, `rotated:68`, `stiffness:94`, `strains:115`, `layerStresses:146`
 - `core/src/structures/section.zig` — Seção composta de uma viga (longarina, tubo de cauda): a seção é uma soma de partes (alma, mesas, tubos, chapeado),
   tipos `Material:23`, `SectionPart:35`, `SectionProperties:63`, `PartStress:71`, `Wall:150`
   fn `properties:88`, `bendingStress:112`, `normalMargin:117`, `stresses:124`, `webShear:134`, `shearMargin:139`, `closedCellTorsion:158`, `openTorsion:171`, `tubeTorsion:181`

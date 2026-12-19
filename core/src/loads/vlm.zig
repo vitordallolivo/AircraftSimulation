@@ -292,6 +292,74 @@ pub fn substitute(matrix: []const f64, pivots: []const usize, gamma: []f64) void
     }
 }
 
+/// a superfície móvel de cada faixa para `solveHinged` e `hingeMoments`: a fração da corda atrás da dobradiça
+/// (c_f/c, 0 = sem superfície móvel) e a mistura dos comandos (graus de δe, δa, δr por grau de comando, como `mix`)
+pub const Hinge = struct {
+    chord_fraction: f64 = 0,
+    mix: [3]f64 = .{ 0, 0, 0 },
+};
+
+/// o painel `index` (na ordem de `lattice`, com `chordwise` painéis por estação) fica atrás da dobradiça?
+/// Conta o painel inteiro se o ponto de controle dele (a 3/4) passa da linha da dobradiça
+pub fn behindHinge(index: usize, chordwise: usize, chord_fraction: f64) bool {
+    if (chord_fraction <= 0) return false;
+    const per_station = @max(chordwise, 1);
+    const row = index % per_station;
+    const check_point = (@as(f64, @floatFromInt(row)) + 0.75) / @as(f64, @floatFromInt(per_station));
+    return check_point > 1 - chord_fraction;
+}
+
+/// `solve` com o comando dobrando só os painéis atrás da dobradiça, pelo ângulo de verdade (sem τ): a normal desses
+/// painéis gira por δ e a dos da frente não (Katz e Plotkin, seção 12.3, superfície de comando na malha; a conferir
+/// no PDF). Precisa de uma malha com vários painéis na corda para a dobradiça cair entre eles. `hinges` tem uma
+/// entrada por faixa de `params.surf` (vazio: igual a `solve`)
+pub fn solveHinged(params: *const types.Params, panels: []const Panel, chordwise: usize, hinges: []const Hinge, matrix: []const f64, pivots: []const usize, velocity: V3, deflections: V3, gamma: []f64) void {
+    if (hinges.len == 0) return solve(params, panels, matrix, pivots, velocity, deflections, gamma);
+    for (panels, 0..) |*panel, i| {
+        const hinge = if (panel.strip < hinges.len) hinges[panel.strip] else Hinge{};
+        const control = if (behindHinge(i, chordwise, hinge.chord_fraction)) vec.dot(vec.v3(hinge.mix), deflections) else 0;
+        gamma[i] = vec.dot(velocity, panel.normal(control));
+    }
+    substitute(matrix, pivots, gamma[0..panels.len]);
+}
+
+/// o momento de dobradiça de cada faixa (ρ = 1, |V| = 1; multiplicar por q = ρV²/2 · 2 = ρV² para N·m) e o C_h
+/// dela: H = Σ (força normal do painel) × (distância da dobradiça até o segmento ligado), só nos painéis atrás da
+/// dobradiça; positivo quando a força puxa o bordo de fuga para baixo (convenção de Etkin, C_h = H/(q S_f c_f); a
+/// conferir no PDF). Só com a velocidade do voo no segmento ligado, como `stationLift`. `moments` e `coefficients`
+/// têm uma entrada por faixa (as faixas sem superfície móvel ficam com 0)
+pub fn hingeMoments(panels: []const Panel, gamma: []const f64, velocity: V3, chordwise: usize, hinges: []const Hinge, moments: []f64, hinge_coefficients: []f64) void {
+    @memset(moments, 0);
+    @memset(hinge_coefficients, 0);
+    const per_station = @max(chordwise, 1);
+    var areas: [limits.max_surfaces]f64 = [_]f64{0} ** limits.max_surfaces;
+    var chords: [limits.max_surfaces]f64 = [_]f64{0} ** limits.max_surfaces;
+    for (panels, 0..) |*panel, i| {
+        if (panel.strip >= hinges.len or panel.strip >= moments.len) continue;
+        const fraction = hinges[panel.strip].chord_fraction;
+        if (!behindHinge(i, per_station, fraction)) continue;
+        const force = vec.cross(-velocity, panel.b - panel.a) * vec.splat(gamma[i]);
+        const normal_force = vec.dot(force, panel.up);
+        // a dobradiça fica a (1 − c_f/c) da corda a partir do bordo de ataque; o segmento ligado do painel da fila k está
+        // a (k + 1/4)/n da corda; o braço vai da dobradiça para trás
+        const row = i % per_station;
+        const bound = (@as(f64, @floatFromInt(row)) + 0.25) / @as(f64, @floatFromInt(per_station));
+        const arm = (bound - (1 - fraction)) * panel.chord;
+        moments[panel.strip] += -normal_force * arm;
+        if (panel.strip < areas.len and row == per_station - 1) {
+            const flap_chord = fraction * panel.chord;
+            areas[panel.strip] += flap_chord * stationWidth(panel);
+            chords[panel.strip] = flap_chord;
+        }
+    }
+    for (moments, hinge_coefficients, 0..) |moment, *coefficient, strip| {
+        if (strip >= areas.len) break;
+        // H foi feito com ρ = 1 e |V| = 1, ou seja q = 1/2
+        const reference = 0.5 * areas[strip] * chords[strip];
+        coefficient.* = if (reference > 0) moment / reference else 0;
+    }
+}
+
 /// Kutta–Joukowski em cada segmento ligado, com a velocidade local (a do voo mais a induzida no meio do segmento)
 pub fn loads(panels: []const Panel, gamma: []const f64, velocity: V3) Loads {
     return loadsWith(panels, gamma, velocity, null);

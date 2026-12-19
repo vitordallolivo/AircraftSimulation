@@ -12,6 +12,7 @@ const aircraft_model = @import("aircraft_model");
 const simulation = @import("simulation");
 const alert_rules = @import("../alerts.zig");
 const wings = @import("wings.zig");
+const store = @import("../load_store.zig");
 
 const params_mod = aircraft_model.params;
 const model = aircraft_model.aircraft;
@@ -121,11 +122,24 @@ const RunState = struct {
     /// as rodadas de um método de fora, feitas no `advance` (índices em `cases`)
     pending: []const usize = &.{},
     pending_done: usize = 0,
+    /// as nervuras pedidas (m a partir da raiz) e o nome do caso usado
+    ribs: []const f64 = &.{},
+    case_name: []const u8 = "",
 };
+
+const manual_point = "ponto dos campos";
 
 fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
     _ = values;
-    const params = [_]simulation.Param{
+    store.sync(aircraft);
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const case_choices = try store.caseTitles(arena.allocator(), manual_point);
+    const case_params = [_]simulation.Param{
+        .{ .key = "case", .label = "Caso de carga", .kind = .choice, .default = .{ .text = manual_point }, .choices = case_choices, .help = "um caso da lista (Casos de carga) dá V, n e α; ou o ponto dos campos abaixo" },
+        .{ .key = "ribs", .label = "Nervuras", .kind = .floats, .default = .{ .text = "" }, .unit = "m", .help = "posições a partir da raiz de cada semiasa; vazio: sem carga por nervura" },
+    };
+    const params = case_params ++ [_]simulation.Param{
         .{ .key = "V", .label = "Velocidade", .default = .{ .number = 12 }, .minimum = 2, .maximum = 80, .unit = "m/s" },
         .{ .key = "n", .label = "Fator de carga da trimagem", .default = .{ .number = 1 }, .minimum = 0.2, .maximum = 10, .help = "1: voo nivelado; > 1: curva coordenada com esse n" },
         .{ .key = "alpha_mode", .label = "α", .kind = .choice, .default = .{ .text = alpha_choices[0] }, .choices = &alpha_choices },
@@ -141,6 +155,8 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
     var count: usize = 0;
     var keys: [buffer.len][24]u8 = undefined;
     var titles: [buffer.len][64]u8 = undefined;
+    var buffer_extra: [effort_plots.len]simulation.Plot = undefined;
+    var count_extra: usize = 0;
     for (std.enums.values(Role)) |role| {
         if (aircraft) |plane| {
             const present = for (plane.surfaces) |surface| {
@@ -158,8 +174,22 @@ fn writeFields(out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, v
             count += 1;
         }
     }
-    try simulation.writeSpecs(out, &params, buffer[0..count], Loads.description, .{ .solvers = &.{ .trim, .lifting_line, .control_moment, .structures }, .aircraft = aircraft });
+    for (effort_plots) |plot| {
+        buffer_extra[count_extra] = plot;
+        count_extra += 1;
+    }
+    var all_plots: [buffer.len + effort_plots.len]simulation.Plot = undefined;
+    @memcpy(all_plots[0..count], buffer[0..count]);
+    @memcpy(all_plots[count .. count + count_extra], buffer_extra[0..count_extra]);
+    try simulation.writeSpecs(out, &params, all_plots[0 .. count + count_extra], Loads.description, .{ .solvers = &.{ .trim, .lifting_line, .control_moment, .structures }, .aircraft = aircraft });
 }
+
+/// os esforços de cada superfície (metade direita, da raiz para a ponta) e a carga por nervura
+const effort_plots = [_]simulation.Plot{
+    .{ .key = "shear", .title = "Cortante", .xlabel = "$y$ da raiz (m)", .ylabel = "$V$ (N)" },
+    .{ .key = "bending", .title = "Fletor", .xlabel = "$y$ da raiz (m)", .ylabel = "$M$ (N·m)" },
+    .{ .key = "ribs", .title = "Carga por nervura", .xlabel = "$y$ da raiz (m)", .ylabel = "$F$ (N)" },
+};
 
 /// o aviso da linha sustentadora (o método, a comparação) numa asa curta (`alerts.shortWing`)
 fn runAlerts(memory: std.mem.Allocator, aircraft: *const simulation.Aircraft, values: simulation.Values) simulation.Error![]const []const u8 {
@@ -264,6 +294,16 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     state.imposed = std.mem.eql(u8, values.text("alpha_mode", alpha_choices[0]), alpha_choices[1]);
     state.vlm_span = @max(values.number("vlm_span", wings.vlm_span_default), 1);
     state.vlm_chord = @max(values.number("vlm_chord", wings.vlm_chord_default), 1);
+    store.sync(aircraft);
+    var rib_buffer: [64]f64 = undefined;
+    state.ribs = try memory.dupe(f64, values.numbers("ribs", &rib_buffer, &.{}));
+    const chosen = values.text("case", manual_point);
+    if (!std.mem.eql(u8, chosen, manual_point)) if (store.findCase(chosen)) |case| {
+        state.case_name = try memory.dupe(u8, chosen);
+        if (case.speed > 0) state.airspeed = case.speed;
+        state.load_factor = case.load_factor;
+        state.imposed = case.imposedAlpha();
+    };
 
     // o ponto de voo: a trimagem e as hélices (`prepare` do Python)
     const instance = try memory.create(core.runner.Instance);
@@ -282,7 +322,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     state.weight = context.m * g0;
     var throttle: f64 = 1.0;
     if (state.imposed) {
-        state.alpha = values.number("alpha", 4);
+        state.alpha = if (state.case_name.len > 0) (store.findCase(state.case_name).?.alpha * deg) else values.number("alpha", 4);
         state.elevator = 0;
     } else {
         const kind: core.types.TrimKind = if (@abs(state.load_factor - 1) < 1e-9) .level else .turn;
@@ -398,7 +438,9 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
             .ylabel = field.unit(),
         });
     }
+    try plot_list.appendSlice(memory, &effort_plots);
     const figures = try simulation.Figures.init(memory, plot_list.items);
+    if (state.cases.len > 0) try writeEfforts(memory, state, state.cases[0], figures);
     for (state.cases, 0..) |case, k| {
         const color = colors[k % colors.len];
         const prefix = try text(memory, "[{s}] ", .{case.label});
@@ -441,6 +483,43 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
         try simulation.writeLoads(out, .{ .key = "v3d", .title = "Vista 3D da carga", .xlabel = "", .ylabel = "" }, view, plot_list.items.len == 0);
     }
     try simulation.endResult(out);
+}
+
+/// cortante, fletor e carga por nervura de cada superfície do primeiro caso, na metade direita (ou de cima), da raiz
+/// para a ponta, só com a sustentação (sem o alívio de inércia): `core/src/loads/internal.zig`
+fn writeEfforts(memory: std.mem.Allocator, state: *const RunState, case: Case, figures: simulation.Figures) !void {
+    for (case.surfaces, 0..) |surface, k| {
+        if (surface.panels.len == 0) continue;
+        var positions: std.ArrayList(f64) = .empty;
+        var lifts: std.ArrayList(f64) = .empty;
+        const root = blk: {
+            var lowest: f64 = std.math.inf(f64);
+            for (surface.position) |position| if (position >= -1e-9) {
+                lowest = @min(lowest, position);
+            };
+            break :blk lowest;
+        };
+        for (surface.position, surface.panels) |position, panel| if (position >= -1e-9) {
+            try positions.append(memory, position - root);
+            try lifts.append(memory, panel.L);
+        };
+        if (positions.items.len < 2) continue;
+        const count = positions.items.len;
+        const masses = try memory.alloc(f64, count);
+        @memset(masses, 0);
+        const shear = try memory.alloc(f64, count);
+        const bending = try memory.alloc(f64, count);
+        const torsion = try memory.alloc(f64, count);
+        core.internal_loads.efforts(positions.items, lifts.items, masses, &.{}, state.load_factor, shear, bending, torsion) catch continue;
+        const color = colors[k % colors.len];
+        try figures.curve("shear", .{ .name = surface.name, .x = positions.items, .y = shear, .color = color });
+        try figures.curve("bending", .{ .name = surface.name, .x = positions.items, .y = bending, .color = color });
+        if (state.ribs.len > 0) {
+            const rib_loads = try memory.alloc(f64, state.ribs.len);
+            core.internal_loads.ribLoads(positions.items, lifts.items, masses, state.load_factor, state.ribs, rib_loads) catch continue;
+            try figures.curve("ribs", .{ .name = surface.name, .x = state.ribs, .y = rib_loads, .color = color, .marker = "o", .line = true });
+        }
+    }
 }
 
 // ------------------------------------------------------------------ a vista 3D

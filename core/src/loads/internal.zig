@@ -78,6 +78,23 @@ pub fn twist(positions: []const f64, torsion: []const f64, stiffness: []const f6
     }
 }
 
+/// a carga que cada nervura recebe (N): a sustentação líquida das estações (L − n m g) entre a meia distância até a
+/// nervura de dentro e a meia distância até a de fora vai para ela (área de influência; a primeira nervura pega da
+/// raiz até a metade, a última até a ponta). `ribs` em m a partir da raiz, em ordem; `out` com ribs.len itens.
+/// É o que a longarina recebe quando o revestimento só apoia nas nervuras (Megson, cargas nas nervuras; a conferir no PDF)
+pub fn ribLoads(positions: []const f64, lifts: []const f64, masses: []const f64, load_factor: f64, ribs: []const f64, out: []f64) Error!void {
+    try check(positions, &.{ lifts.len, masses.len });
+    if (out.len < ribs.len) return error.SizeMismatch;
+    for (1..ribs.len) |i| if (ribs[i] < ribs[i - 1]) return error.NotOrdered;
+    @memset(out[0..ribs.len], 0);
+    if (ribs.len == 0) return;
+    var rib: usize = 0;
+    for (positions, 0..) |position, i| {
+        while (rib + 1 < ribs.len and position > 0.5 * (ribs[rib] + ribs[rib + 1])) rib += 1;
+        out[rib] += lifts[i] - load_factor * masses[i] * gravity;
+    }
+}
+
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
 const plot = @import("../util/plot.zig");

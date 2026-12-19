@@ -78,6 +78,9 @@ pub const loads = struct {
     pub const internal = @import("loads/internal.zig");
     pub const aeroelastic = @import("loads/aeroelastic.zig");
     pub const flutter = @import("loads/flutter.zig");
+    pub const cases = @import("loads/cases.zig");
+    pub const maneuver = @import("loads/maneuver.zig");
+    pub const ground = @import("loads/ground.zig");
     pub const stall = @import("loads/stall.zig");
 };
 
@@ -86,6 +89,9 @@ pub const structures = struct {
     pub const section = @import("structures/section.zig");
     pub const buckling = @import("structures/buckling.zig");
     pub const gear = @import("structures/gear.zig");
+    pub const beam = @import("structures/beam.zig");
+    pub const failure = @import("structures/failure.zig");
+    pub const laminate = @import("structures/laminate.zig");
 };
 
 /// dimensionamento inicial (mini-MDO)

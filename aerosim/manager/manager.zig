@@ -19,6 +19,14 @@ const sizing = @import("simulations/sizing.zig");
 const mdo = @import("simulations/mdo.zig");
 const wings = @import("simulations/wings.zig");
 const loads = @import("simulations/loads.zig");
+const load_cases = @import("simulations/load_cases.zig");
+const vn_loads = @import("simulations/vn_loads.zig");
+const dynamic_loads = @import("simulations/dynamic_loads.zig");
+const ground_loads = @import("simulations/ground_loads.zig");
+const aeroelasticity = @import("simulations/aeroelasticity.zig");
+const structures = @import("simulations/structures.zig");
+/// o que as subabas de Cargas e de Estruturas dividem: a lista de casos, os materiais e os componentes
+pub const load_store = @import("load_store.zig");
 const combined = @import("combined.zig");
 /// a planilha de desempenho gerada depois de simular ("Exportar…" do Desempenho), no formato das planilhas das equipes
 pub const performance_sheet = @import("performance_sheet.zig");
@@ -46,7 +54,7 @@ pub const refine_key = simulation.refine_key;
 pub const useNumerics = simulation.useNumerics;
 
 /// as análises em Zig, na ordem das subabas: um tipo por análise, com a interface de `simulation.check`
-pub const analyses = .{ mdo.Mdo, sizing.Sizing, wings.Wings, loads.Loads, stability.Stability, stability.DynamicStability, thrust.Thrust, Flight, mission.Mission };
+pub const analyses = .{ mdo.Mdo, sizing.Sizing, wings.Wings, load_cases.LoadCases, vn_loads.VnLoads, dynamic_loads.DynamicLoads, loads.Loads, ground_loads.GroundLoads, aeroelasticity.Aeroelasticity, structures.Materials, structures.Components, structures.Verification, structures.LandingGear, stability.Stability, stability.DynamicStability, thrust.Thrust, Flight, mission.Mission };
 
 /// a tabela que a tela usa, montada das `analyses`
 pub const all = blk: {
@@ -92,7 +100,20 @@ pub const layout = [_]Area{
         // o estudo rápido da sprint (o ponto acoplado, sem 6GDL); o estudo no voo simulado é o modo da Missão
         .{ .title = "Estudo rápido (sprint)", .kind = .stage, .name = "estudo" },
     } },
-    .{ .title = "Cargas", .single = true, .tabs = &.{.{ .title = "Cargas", .kind = .simulation, .name = "loads" }} },
+    .{ .title = "Cargas", .tabs = &.{
+        .{ .title = "Casos de carga", .kind = .simulation, .name = "load_cases" },
+        .{ .title = "V-n", .kind = .simulation, .name = "vn_loads" },
+        .{ .title = "Voo dinâmico", .kind = .simulation, .name = "dynamic_loads" },
+        .{ .title = "Superfícies", .kind = .simulation, .name = "loads" },
+        .{ .title = "Solo", .kind = .simulation, .name = "ground_loads" },
+        .{ .title = "Aeroelasticidade", .kind = .simulation, .name = "aeroelasticity" },
+    } },
+    .{ .title = "Estruturas", .tabs = &.{
+        .{ .title = "Materiais", .kind = .simulation, .name = "materials" },
+        .{ .title = "Componentes", .kind = .simulation, .name = "components" },
+        .{ .title = "Verificação", .kind = .simulation, .name = "verification" },
+        .{ .title = "Trem de pouso", .kind = .simulation, .name = "landing_gear" },
+    } },
     .{ .title = "Montagem", .single = true, .tabs = &.{.{ .title = "Montagem", .kind = .assembly }} },
 };
 
@@ -127,6 +148,12 @@ comptime {
         _ = sizing;
         _ = wings;
         _ = loads;
+        _ = load_cases;
+        _ = vn_loads;
+        _ = dynamic_loads;
+        _ = ground_loads;
+        _ = aeroelasticity;
+        _ = structures;
         _ = form_meta;
         _ = @import("takeoff_opt.zig");
         _ = performance_sheet;
