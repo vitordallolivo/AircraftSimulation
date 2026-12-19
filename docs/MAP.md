@@ -756,7 +756,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/ui/dev_overlay.zig` — Painel de desenvolvedor (F3, como no Minecraft): quadros por segundo, tempo do quadro, memória
   fn `draw:9`
 - `aerodrive/src/ui/display.zig` — As medidas da tela em que o jogo desenha. No PC são os pixels da janela. No navegador o canvas
-  fn `width:14`, `height:19`, `setScale:29`, `restoreScale:36`, `beginScissor:42`, `touchPosition:53`
+  fn `scale:13`, `width:18`, `height:23`, `setScale:33`, `restoreScale:40`, `beginScissor:46`, `touchPosition:57`
 - `aerodrive/src/ui/glyphs.zig` — Símbolos dos botões nas dicas da tela: com controle ligado, o botão do Xbox (símbolo branco
   tipos `Btn:13`, `Hint:19`
   fn `fromPad:15`, `padShown:28`, `button:33`, `key:91`, `hints:102`, `hintsWidth:116`
@@ -769,9 +769,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Preview:13`
 - `aerodrive/src/ui/showcase.zig` — A aeronave em exposição num retângulo do menu: gira devagar sozinha, arrastar gira, a roda
   tipos `Showcase:14`
-- `aerodrive/src/ui/theme.zig` — Aparência das telas (mesma linguagem da GUI: fundo claro, azul nos títulos, pouco texto), a
-  tipos `Fonts:39`
-  fn `commandBar:74`
+- `aerodrive/src/ui/theme.zig` — Aparência das telas do jogo: as cores comuns e a fonte vêm da capacidade gui (`gui/theme.zig`); aqui ficam só as
+  tipos `Fonts:30`
+  fn `commandBar:55`
 - `aerodrive/src/ui/touch_view.zig` — Desenha os controles por toque (`input/touch.zig`) sobre o voo: os dois manches com a bolinha
   fn `draw:15`
 - `aerodrive/src/ui/widgets.zig` — Widgets dos menus (modo imediato): cada quadro a tela chama `begin`, os widgets na ordem em que
@@ -995,8 +995,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `gui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:46`, `Fonts:257`, `Program:307`, `Logo:310`
-  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `exact:204`, `spacing:290`, `text:295`, `textWidth:301`
+  tipos `Palette:19`, `Mode:46`, `Fonts:262`, `Program:312`, `Logo:315`
+  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `exact:209`, `spacing:295`, `text:300`, `textWidth:306`
 - `gui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
   fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
 - `gui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico

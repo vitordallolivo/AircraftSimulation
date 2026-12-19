@@ -128,13 +128,17 @@ pub fn plotColor(index: usize) rl.Color {
 
 
 /// as fontes do sistema que servem (com acentos e letras gregas); sem nenhuma, a do raylib. As de `/fonts` são as que
-/// vão no pacote do navegador (`aerosim/build.zig`, `webFiles`)
+/// vão no pacote do navegador (`aerosim/build.zig`, `webFiles`; `aerodrive/build.zig`, `web_font_candidates`)
 const regular_candidates = [_][:0]const u8{
     "/fonts/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/arial.ttf",
     "/System/Library/Fonts/Supplemental/Arial.ttf",
 };
 const bold_candidates = [_][:0]const u8{
@@ -169,6 +173,7 @@ const extra_symbols = [_]i32{
     0x2605, 0x2191, 0x2193, 0x2708, // ★ (o máximo de uma curva, na legenda) ↑ ↓ (mover a linha de uma tabela) ✈
     0x03B3, 0x03B6, 0x03BA, 0x03BD, 0x03BE, 0x03C0, 0x03C4, 0x03C6, // γ ζ κ ν ξ π τ φ (o TeX dos gráficos)
     0x03C7, 0x03C8, 0x03C9, 0x0393, 0x039B, 0x03A9, 0x2248, 0x2202, // χ ψ ω Γ Λ Ω ≈ ∂
+    0x2190, 0x2039, 0x203A, 0x25CF, 0x2016, 0x21C4, // ← ‹ › ● ‖ ⇄ (as dicas de comando do AeroDrive)
 };
 
 /// tamanho da primeira carga de cada fonte; o texto sai de uma cópia no tamanho exato dele (`exact`)

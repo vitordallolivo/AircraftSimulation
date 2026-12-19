@@ -133,7 +133,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
 }
 
 /// fontes livres (podem ir no site) que o nativo também procura; a primeira que existir na máquina
-/// do build vai no pacote web como /fonts/aerodrive.ttf (ui/theme.zig). Nenhuma: a fonte do raylib.
+/// do build vai no pacote web como /fonts/DejaVuSans.ttf (a primeira que `gui/theme.zig` procura). Nenhuma: a fonte do raylib.
 const web_font_candidates = [_][]const u8{
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -150,7 +150,7 @@ fn packageFiles(b: *std.Build, comptime FilePath: type) []const FilePath {
     var files: std.ArrayList(FilePath) = .empty;
     for (web_font_candidates) |font| {
         std.Io.Dir.cwd().access(io, font, .{}) catch continue;
-        files.append(b.allocator, .{ .src_path = font, .virtual_path = "/fonts/aerodrive.ttf" }) catch @panic("sem memória");
+        files.append(b.allocator, .{ .src_path = font, .virtual_path = "/fonts/DejaVuSans.ttf" }) catch @panic("sem memória");
         break;
     }
     var folder = b.build_root.handle.openDir(io, "../data/aircraft", .{ .iterate = true }) catch return files.items;

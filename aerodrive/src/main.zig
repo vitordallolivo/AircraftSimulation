@@ -219,7 +219,7 @@ fn followViewport() void {
     const size = browser.viewportSize();
     const screen = browser.screenPixels();
     const ratio: f32 = if (screen.height < 1) 1 else @floatCast(std.math.clamp(screen.height / @as(f64, @floatFromInt(size.height)), 0.25, max_display_scale));
-    if (ratio != display.scale) display.setScale(ratio);
+    if (ratio != display.scale()) display.setScale(ratio);
     const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size.width)) * ratio));
     const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size.height)) * ratio));
     if (width != rl.getScreenWidth() or height != rl.getScreenHeight()) rl.setWindowSize(width, height);

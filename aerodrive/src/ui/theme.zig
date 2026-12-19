@@ -1,72 +1,53 @@
-//! Aparência das telas (mesma linguagem da GUI: fundo claro, azul nos títulos, pouco texto), a
-//! fonte com acentos (procura uma do sistema; sem nenhuma, usa a do raylib) e os widgets simples.
+//! Aparência das telas do jogo: as cores comuns e a fonte vêm da capacidade gui (`gui/theme.zig`); aqui ficam só as
+//! cores do voo (céu, vidro, comandos) e a barra de comando.
 const std = @import("std");
 const rl = @import("raylib");
-const display = @import("display.zig");
-const platform = @import("../sys/platform.zig");
+const gui_theme = @import("ui").theme;
 
-pub const bg: rl.Color = .{ .r = 245, .g = 246, .b = 250, .a = 255 }; // fundo do 3D (o da GUI)
+// as cores comuns das telas vêm da capacidade gui (`gui/theme.zig`, modo claro); aqui só os nomes que o jogo usa
+const shared = gui_theme.light;
+pub const bg: rl.Color = shared.background; // fundo do 3D (o da GUI)
+pub const panel: rl.Color = shared.panel;
+pub const hover: rl.Color = shared.hover;
+pub const selected: rl.Color = shared.selected;
+pub const text: rl.Color = shared.ink;
+pub const muted: rl.Color = shared.muted;
+pub const danger: rl.Color = shared.failure;
+pub const ok: rl.Color = shared.ok;
+
+// as cores só do voo (céu, painel de vidro sobre o 3D, barras de comando)
 pub const sky: rl.Color = .{ .r = 112, .g = 172, .b = 236, .a = 255 }; // céu do voo (saturado)
 pub const sky_low: rl.Color = .{ .r = 196, .g = 226, .b = 250, .a = 255 }; // perto do horizonte
-pub const panel: rl.Color = .{ .r = 232, .g = 236, .b = 243, .a = 255 };
 pub const panel_alt: rl.Color = .{ .r = 220, .g = 226, .b = 236, .a = 255 };
-pub const hover: rl.Color = .{ .r = 218, .g = 228, .b = 244, .a = 255 };
 pub const muted_light: rl.Color = .{ .r = 196, .g = 202, .b = 214, .a = 255 };
 pub const title_hi: rl.Color = .{ .r = 46, .g = 110, .b = 196, .a = 255 };
 pub const shade: rl.Color = .{ .r = 10, .g = 20, .b = 40, .a = 150 }; // escurece o fundo (pausa)
 pub const panel_glass: rl.Color = .{ .r = 245, .g = 247, .b = 250, .a = 215 };
 pub const title: rl.Color = .{ .r = 31, .g = 78, .b = 140, .a = 255 }; // #1f4e8c
-pub const text: rl.Color = .{ .r = 40, .g = 40, .b = 46, .a = 255 };
-pub const muted: rl.Color = .{ .r = 120, .g = 124, .b = 134, .a = 255 };
 pub const accent: rl.Color = .{ .r = 242, .g = 166, .b = 38, .a = 255 }; // cor dos comandos
-pub const selected: rl.Color = .{ .r = 200, .g = 214, .b = 236, .a = 255 };
-pub const danger: rl.Color = .{ .r = 214, .g = 39, .b = 40, .a = 255 };
-pub const ok: rl.Color = .{ .r = 44, .g = 160, .b = 44, .a = 255 };
 
-// no navegador, a fonte que o build põe no pacote (build.zig, `web_font_candidates`)
-const candidates = (if (platform.in_browser) [_][:0]const u8{"/fonts/aerodrive.ttf"} else [_][:0]const u8{}) ++ [_][:0]const u8{
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "C:/Windows/Fonts/segoeui.ttf",
-    "C:/Windows/Fonts/arial.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-};
-
+/// a fonte do jogo: a de texto da capacidade gui (a mesma procura, o mesmo tamanho exato na tela)
 pub const Fonts = struct {
-    body: rl.Font,
-    owned: bool,
+    shared: gui_theme.Fonts,
 
+    /// carrega as fontes da gui; precisa da janela aberta
     pub fn load() Fonts {
-        const extra = [_]i32{ 0x2022, 0x2190, 0x2191, 0x2192, 0x2193, 0x03B4, 0x24D8, 0x2039, 0x203A, 0x03B8, 0x03B1, 0x03B3, 0x03C6, 0x03B2, 0x03C8, 0x03C7, 0x25CF, 0x25B6, 0x2016, 0x2605, 0x2014, 0x2013, 0x2082, 0x00B2, 0x21C4 };
-        var cps: [224 + extra.len]i32 = undefined; // ASCII + Latin-1 (acentos) + símbolos usados
-        for (0..224) |i| cps[i] = @intCast(32 + i);
-        @memcpy(cps[224..], &extra);
-        for (candidates) |p| {
-            if (rl.fileExists(p)) {
-                // no celular as letras são ampliadas pelo fator da tela: o atlas já nasce maior
-                const atlas: i32 = @intFromFloat(@round(40 * @max(1, display.scale)));
-                const f = rl.loadFontEx(p, atlas, &cps) catch continue;
-                rl.setTextureFilter(f.texture, .bilinear);
-                return .{ .body = f, .owned = true };
-            }
-        }
-        return .{ .body = rl.getFontDefault() catch unreachable, .owned = false };
+        return .{ .shared = gui_theme.Fonts.load() };
     }
 
-    pub fn deinit(f: *Fonts) void {
-        if (f.owned) rl.unloadFont(f.body);
+    /// libera as fontes
+    pub fn deinit(fonts: *Fonts) void {
+        fonts.shared.deinit();
     }
 
-    pub fn draw(f: *const Fonts, s: [:0]const u8, x: f32, y: f32, size: f32, col: rl.Color) void {
-        rl.drawTextEx(f.body, s, .{ .x = x, .y = y }, size, 0.5, col);
+    /// escreve `content` com o canto de cima à esquerda em (x, y)
+    pub fn draw(fonts: *const Fonts, content: [:0]const u8, x: f32, y: f32, size: f32, color: rl.Color) void {
+        gui_theme.text(fonts.shared.regular, content, x, y, size, color);
     }
 
-    pub fn width(f: *const Fonts, s: [:0]const u8, size: f32) f32 {
-        return rl.measureTextEx(f.body, s, size, 0.5).x;
+    /// largura de `content` em pixels do desenho
+    pub fn width(fonts: *const Fonts, content: [:0]const u8, size: f32) f32 {
+        return gui_theme.textWidth(fonts.shared.regular, content, size);
     }
 };
 

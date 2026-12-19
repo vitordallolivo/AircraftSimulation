@@ -29,7 +29,7 @@ pub const Preview = struct {
     /// desenha o 3D numa textura (chame antes de `rl.beginDrawing`) — depois `blit`
     pub fn render(p: *Preview, r: rl.Rectangle, bg: rl.Color, view: cam.View, ctx: anytype, comptime draw: fn (@TypeOf(ctx)) void) void {
         // a textura tem os pixels da tela (no celular, `display.scale` vezes o retângulo)
-        const rt = p.ensure(@intFromFloat(@max(r.width * display.scale, 0)), @intFromFloat(@max(r.height * display.scale, 0))) orelse return;
+        const rt = p.ensure(@intFromFloat(@max(r.width * display.scale(), 0)), @intFromFloat(@max(r.height * display.scale(), 0))) orelse return;
         rl.beginTextureMode(rt);
         rl.clearBackground(bg);
         rl.beginMode3D(gfx.camera3d(view));
@@ -44,8 +44,8 @@ pub const Preview = struct {
         const rt = p.rt orelse return;
         const t = rt.texture;
         const source: rl.Rectangle = .{ .x = 0, .y = 0, .width = @floatFromInt(t.width), .height = @floatFromInt(-t.height) };
-        if (display.scale == 1) return rl.drawTextureRec(t, source, .{ .x = r.x, .y = r.y }, .white);
-        const shown: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = source.width / display.scale, .height = -source.height / display.scale };
+        if (display.scale() == 1) return rl.drawTextureRec(t, source, .{ .x = r.x, .y = r.y }, .white);
+        const shown: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = source.width / display.scale(), .height = -source.height / display.scale() };
         rl.drawTexturePro(t, source, shown, .{ .x = 0, .y = 0 }, 0, .white);
     }
 };
