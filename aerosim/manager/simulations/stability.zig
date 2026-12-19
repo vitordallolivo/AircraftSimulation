@@ -1034,27 +1034,9 @@ fn signedWhole(memory: std.mem.Allocator, value: f64) ![]const u8 {
 
 // ------------------------------------------------------------------ geometria do modelo (o `AircraftModel` do Python)
 
-/// a CMA de uma superfície: o tamanho, a posição na envergadura e o x do centro aerodinâmico (25 %), como
-/// `SurfaceModel.mac()`
-pub const MeanChord = struct { chord: f64, station: f64, x_leading: f64, x_center: f64 };
-
-pub fn meanChord(aircraft: *const Aircraft, surface: *const model.Surface) MeanChord {
-    var buffer: [model.limits.sections]model.Section = undefined;
-    const sections = model.sortedSections(surface, &buffer);
-    var squares: f64 = 0;
-    var area_sum: f64 = 0;
-    var moment: f64 = 0;
-    if (sections.len > 1) for (sections[0 .. sections.len - 1], sections[1..]) |inner, outer| {
-        const width = outer.y - inner.y;
-        squares += width * (inner.chord * inner.chord + inner.chord * outer.chord + outer.chord * outer.chord) / 3;
-        area_sum += width * (inner.chord + outer.chord) / 2;
-        moment += width * (inner.chord * (2 * inner.y + outer.y) + outer.chord * (inner.y + 2 * outer.y)) / 6;
-    };
-    const chord = if (area_sum > 0) squares / area_sum else 0;
-    const station = if (area_sum > 0) moment / area_sum else 0;
-    const x_leading = model.tailOnBoom(aircraft, surface).x - model.sectionAt(sections, station, "x_offset");
-    return .{ .chord = chord, .station = station, .x_leading = x_leading, .x_center = x_leading - 0.25 * chord };
-}
+/// a CMA de uma superfície (a conta única do avião derivado, `aircraft.derived`)
+pub const MeanChord = aircraft_model.derived.MeanChord;
+pub const meanChord = aircraft_model.derived.meanChord;
 
 /// o ponto neutro pela soma das superfícies horizontais (Etkin e Reid, Dynamics of Flight, cap. 2; Nelson, Flight
 /// Stability and Automatic Control, cap. 2; a conferir no PDF), como `analytic_np`:

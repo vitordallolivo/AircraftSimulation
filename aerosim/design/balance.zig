@@ -50,12 +50,9 @@ pub const Rebalance = struct {
     message: []const u8,
 };
 
-/// a CMA da asa principal (a primeira de papel "wing"), pela planta de `dims.planform`
+/// a corda de referência do avião (`cref`, ou a CMA da primeira asa ligada), pelo avião derivado
 fn meanChord(aircraft: *const Aircraft) f64 {
-    for (aircraft.surfaces) |*surface| {
-        if (std.mem.eql(u8, surface.role, "wing") and surface.sections.len > 0) return dims.planform(surface).chord;
-    }
-    return std.math.nan(f64);
+    return aircraft_model.derived.Model.derive(aircraft).reference_chord;
 }
 
 /// move a bateria (ou o lastro) em x para o CG com a carga voltar ao x de projeto (`rebalance`). Dentro da

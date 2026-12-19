@@ -15,6 +15,7 @@ const v3 = @import("vec3.zig");
 const mission = @import("mission.zig");
 const methods = @import("methods.zig");
 const modifiers = @import("modifiers.zig");
+const derived = @import("derived.zig");
 /// a malha, as alturas e os α da tabela do chão lidos de um modificador (para a GUI mostrar os valores em uso)
 pub const groundSettings = modifiers.groundSettings;
 const fz = @import("fuzz.zig");
@@ -60,34 +61,15 @@ pub fn span(s: *const model.Surface) f64 {
     return model.semispan(s) * sideFactor(s);
 }
 
+/// a CMA (m) da superfície: a conta única de `derived.chordAndStation`
 pub fn mac(s: *const model.Surface) f64 {
-    var buf: [model.limits.sections]model.Section = undefined;
-    const ss = model.sortedSections(s, &buf);
-    var num: f64 = 0;
-    var den: f64 = 0;
-    if (ss.len > 1) for (ss[0 .. ss.len - 1], ss[1..]) |p, q| {
-        const dy = q.y - p.y;
-        num += dy * (p.chord * p.chord + p.chord * q.chord + q.chord * q.chord) / 3;
-        den += dy * (p.chord + q.chord) / 2;
-    };
-    return if (den > 0) num / den else 0;
+    return derived.chordAndStation(s).chord;
 }
 
-/// x (corpo) do bordo de ataque da CMA da asa, onde o CG fica em 0 % da CMA: a CMA está na posição da envergadura
-/// ∫c·y dy / ∫c dy (como `SurfaceModel.mac()["x_le"]` do Python, `aerosim/model/universal.py`)
+/// x (corpo) do bordo de ataque da CMA da asa, onde o CG fica em 0 % da CMA (`derived.meanChord`)
 pub fn macLeadingEdge(ac: *const Aircraft) f64 {
     const w = wing(ac) orelse return 0;
-    var buf: [model.limits.sections]model.Section = undefined;
-    const ss = model.sortedSections(w, &buf);
-    var den: f64 = 0;
-    var moment: f64 = 0;
-    if (ss.len > 1) for (ss[0 .. ss.len - 1], ss[1..]) |p, q| {
-        const dy = q.y - p.y;
-        den += dy * (p.chord + q.chord) / 2;
-        moment += dy * (p.chord * (2 * p.y + q.y) + q.chord * (p.y + 2 * q.y)) / 6;
-    };
-    const y_mac = if (den > 0) moment / den else 0;
-    return model.tailOnBoom(ac, w).x - model.sectionAt(ss, y_mac, "x_offset");
+    return derived.meanChord(ac, w).x_leading;
 }
 
 fn wing(ac: *const Aircraft) ?*const model.Surface {

@@ -5,7 +5,8 @@
 //! - `airfoil`: os perfis;
 //! - `skeleton`: o esqueleto e as malhas de cada peça;
 //! - `features`: o que o avião tem (estol de cada superfície, comandos);
-//! - `params`, `mission`, `modifiers`, `methods`: o tradutor do avião para os `Params` do núcleo.
+//! - `params`, `mission`, `modifiers`, `methods`: o tradutor do avião para os `Params` do núcleo;
+//! - `derived`: o avião derivado uma vez (a CMA, as referências, a massa e o CG), lido por todas as contas.
 //!
 //! O aerosim, o aeroopt e o AeroDrive leem o avião só por aqui (`@import("aircraft")`); nenhum programa importa o
 //! outro para isso.
@@ -20,6 +21,8 @@ pub const params = @import("params.zig");
 pub const mission = @import("mission.zig");
 pub const modifiers = @import("modifiers.zig");
 pub const methods = @import("methods.zig");
+/// o avião derivado uma vez: a CMA de cada superfície, as referências, a massa e o CG
+pub const derived = @import("derived.zig");
 
 test {
     _ = aircraft;
@@ -32,4 +35,5 @@ test {
     _ = mission;
     _ = modifiers;
     _ = methods;
+    _ = derived;
 }
