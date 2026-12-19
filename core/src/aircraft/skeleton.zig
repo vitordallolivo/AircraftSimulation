@@ -15,8 +15,8 @@
 //!   liquid    superfície do líquido do tanque `tank` (inclina com o sloshing)
 //!   payload   carga LAPES (sai da aeronave na soltura)
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
-const v3 = @import("../math/vec3.zig");
+const fz = @import("fuzz.zig");
+const v3 = @import("vec3.zig");
 const model = @import("aircraft.zig");
 const airfoil = @import("airfoil.zig");
 

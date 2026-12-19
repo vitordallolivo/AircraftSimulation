@@ -7,7 +7,7 @@ const session = @import("../sim/session.zig");
 const ch = @import("../input/channels.zig");
 const storage = @import("storage.zig");
 const store_mod = @import("store.zig");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const CameraKind = enum { chase, ground, orbit };
 

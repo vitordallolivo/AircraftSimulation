@@ -5,8 +5,8 @@ const std = @import("std");
 const model = @import("aircraft.zig");
 const sk = @import("skeleton.zig");
 const airfoil = @import("airfoil.zig");
-const v3 = @import("../math/vec3.zig");
-const fz = @import("../util/fuzz.zig");
+const v3 = @import("vec3.zig");
+const fz = @import("fuzz.zig");
 
 /// os canais de comando que um piloto pode ter
 pub const Channel = enum {

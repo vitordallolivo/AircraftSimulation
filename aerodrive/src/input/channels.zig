@@ -9,7 +9,7 @@
 //!   radio1   rádio modo 1: esquerdo = profundor (y) e leme (x) · direito = motor (y) e aileron (x)
 //! O teclado vale em qualquer esquema (setas, A/D, W/S).
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 /// de onde um canal lê
 pub const Source = enum {

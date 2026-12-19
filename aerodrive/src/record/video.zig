@@ -60,7 +60,7 @@ pub fn accepts(vw: u32, vh: u32, len: usize, w: u32, h: u32) bool {
 
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 fn fuzzAccepts(_: void, src: *fz.Src) anyerror!void {
     const w = src.int(u32, 0, 9000);

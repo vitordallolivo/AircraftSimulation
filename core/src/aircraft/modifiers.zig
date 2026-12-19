@@ -6,7 +6,7 @@
 //! versão não conhece é ignorado, como na GUI.
 const std = @import("std");
 const core = @import("aerosim");
-const model = @import("../model/aircraft.zig");
+const model = @import("aircraft.zig");
 
 const types = core.types;
 const limits = core.limits;

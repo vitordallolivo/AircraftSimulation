@@ -3,7 +3,7 @@
 //! (testáveis); quem toca é `audio/player.zig`. Mais motor = som mais agudo e mais alto, e a
 //! mudança é suave (o motor não muda de rotação num quadro).
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const Tuning = struct {
     pitch_idle: f64 = 0.55, // altura com motor parado/lento

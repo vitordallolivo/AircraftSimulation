@@ -10,7 +10,7 @@
 //!   const v = st.loadValue(T, gpa, chave) orelse padrão;
 const std = @import("std");
 const storage = @import("storage.zig");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const Store = struct {
     ptr: *anyopaque,

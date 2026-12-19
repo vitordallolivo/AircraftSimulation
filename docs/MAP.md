@@ -99,6 +99,38 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/types.zig` — Estruturas trocadas com o Python (C ABI, `extern struct`).
   tipos `ThrustModel:21`, `PolyVariable:30`, `AeroModel:46`, `LiftingLineMethod:57`, `Refinement:69`, `Surface:79`, `GroundSettings:117`, `GroundTable:133`, `PropUnit:150`, `GearKind:192`, `Gear:202`, `TankShape:211`, `Tank:224`, `Segment:240`, `EventKind:261`, `Event:270`, `Pad:274`, `Payload:283`, `Environment:294`, `Takeoff:306`, `Pilot:324`, `Autopilot:334`, `AeroTable:383`, `LltCache:416`, `Params:430`, `PanelState:531`, `SweepSummary:551`, `Events:559`, `LogRow:601`, `AeroCoeffs:715`, `PropPoint:730`, `MassProps:742`, `TrimKind:750`, `TrimPoint:761`, `PerfRow:778`
 
+**core/src/aircraft/**
+
+- `core/src/aircraft/aero_file.zig` — O arquivo `.aero`: um avião inteiro num arquivo só, no lugar dos vários `.json`. Por dentro é um zip (como o
+  tipos `Manifest:31`, `Part:41`, `Stamp:44`, `Loaded:49`, `Document:133`
+  fn `looksLike:69`, `isoNow:74`, `createdOf:85`, `write:93`, `writeDocument:100`, `rewrite:120`, `readDocument:136`, `canonicalJson:176`, `read:181`
+- `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
+  tipos `Section:13`, `Control:21`, `Device:60`, `Airfoil:77`, `Surface:88`, `Fuselage:120`, `Boom:137`, `Propeller:166`, `Motor:167`, `Battery:168`, `ThrustPoly:179`, `Propulsion:192`, `GearLeg:209`, `Gear:210`, `Tank:233`, `Payload:253`, `PointMass:267`, `Mass:268`, `Environment:279`, `Takeoff:298`, `SimSettings:299`, `Autopilot:301`, `Leg:346`, `MissionEvent:359`, `Mission:360`, `Ballast:370`, `Airfield:371`, `Modifier:389`, `Performance:404`, `Aircraft:415`, `limits:451`, `Diag:480`, `Loaded:494`
+  fn `mixedAirfoils:16`, `kindGains:50`, `parse:504`, `validate:565`, `semispan:652`, `sortedSections:659`, `sectionAt:671`, `tailOnBoom:684`, `mountPoint:702`, `applyMounts:736`
+- `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
+  tipos `Profile:13`
+  fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
+- `core/src/aircraft/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
+  tipos `Channel:12`, `Features:28`, `Focus:128`
+  fn `detect:64`, `stallLimit:103`, `focus:130`
+- `core/src/aircraft/fuzz.zig` — Fuzzing dos módulos.
+  tipos `Src:15`
+  fn `check:56`, `checkScaled:65`
+- `core/src/aircraft/methods.zig` — Os métodos fixos do AeroDrive, num lugar só.
+- `core/src/aircraft/mission.zig` — Percurso -> segmentos, eventos e mesas/plataformas do núcleo (`aerosim/model/mission.py` e
+  fn `autoRadius:13`, `segments:20`, `events:76`, `pads:92`
+- `core/src/aircraft/modifiers.zig` — Os modificadores do arquivo do avião -> os campos do núcleo (`Params.ground`, `Params.mods`), em Zig.
+  fn `fill:39`, `groundSettings:66`
+- `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
+  tipos `Info:32`, `Coeffs:120`, `DryMass:356`
+  fn `area:49`, `span:59`, `mac:63`, `macLeadingEdge:78`, `firstSurface:98`, `references:104`, `props2d:126`, `coeffs:182`, `wingDownwash:204`, `dryMass:383`, `fill:453`, `setup:606`, `setupWith:612`, `calibrate:625`, `staticCharacteristics:650`
+- `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
+- `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
+  tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
+  fn `rgba:30`, `controlMix:94`, `build:124`, `stations:141`, `controlAt:171`, `frame:180`, `thrustAxis:380`, `gearLegs:389`
+- `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
+  fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
+
 **core/src/collision/**
 
 - `core/src/collision/collision.zig` — Colisão geométrica: o que fica dentro do tubo de uma hélice (cilindro do raio dela ou o tubo que contrai da
@@ -444,7 +476,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **aerodrive/src/**
 
-- `aerodrive/src/aircraft_model.zig` — O modelo do avião do AeroDrive como módulo para quem só quer ler e desenhar o avião (a interface do aerosim
 - `aerodrive/src/main.zig` — AeroDrive: abre o menu inicial com o avião (o último escolhido, ou o do argumento).
 - `aerodrive/src/tests.zig` — Todos os testes do aerodrive que não precisam de janela (`zig build test`).
 
@@ -503,29 +534,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Point:16`, `Stick:18`, `Button:23`, `ButtonArea:25`, `Layout:30`, `State:58`, `Controls:74`
   fn `layout:38`
 
-**aerodrive/src/math/**
-
-- `aerodrive/src/math/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
-  fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
-
-**aerodrive/src/model/**
-
-- `aerodrive/src/model/aero_file.zig` — O arquivo `.aero`: um avião inteiro num arquivo só, no lugar dos vários `.json`. Por dentro é um zip (como o
-  tipos `Manifest:31`, `Part:41`, `Stamp:44`, `Loaded:49`, `Document:133`
-  fn `looksLike:69`, `isoNow:74`, `createdOf:85`, `write:93`, `writeDocument:100`, `rewrite:120`, `readDocument:136`, `canonicalJson:176`, `read:181`
-- `aerodrive/src/model/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:60`, `Airfoil:77`, `Surface:88`, `Fuselage:120`, `Boom:137`, `Propeller:166`, `Motor:167`, `Battery:168`, `ThrustPoly:179`, `Propulsion:192`, `GearLeg:209`, `Gear:210`, `Tank:233`, `Payload:253`, `PointMass:267`, `Mass:268`, `Environment:279`, `Takeoff:298`, `SimSettings:299`, `Autopilot:301`, `Leg:346`, `MissionEvent:359`, `Mission:360`, `Ballast:370`, `Airfield:371`, `Modifier:389`, `Performance:404`, `Aircraft:415`, `limits:451`, `Diag:480`, `Loaded:494`
-  fn `mixedAirfoils:16`, `kindGains:50`, `parse:504`, `validate:565`, `semispan:652`, `sortedSections:659`, `sectionAt:671`, `tailOnBoom:684`, `mountPoint:702`, `applyMounts:736`
-- `aerodrive/src/model/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
-  tipos `Profile:13`
-  fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
-- `aerodrive/src/model/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
-  tipos `Channel:12`, `Features:28`, `Focus:128`
-  fn `detect:64`, `stallLimit:103`, `focus:130`
-- `aerodrive/src/model/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
-  tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
-  fn `rgba:30`, `controlMix:94`, `build:124`, `stations:141`, `controlAt:171`, `frame:180`, `thrustAxis:380`, `gearLegs:389`
-
 **aerodrive/src/record/**
 
 - `aerodrive/src/record/datalog.zig` — Dados de um voo gravado: as linhas do núcleo (todas as grandezas escalares do `LogRow`, mais
@@ -575,14 +583,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `aerodrive/src/sim/drive_manager.zig` — drive_manager: dono da simulação durante o voo. A cada quadro avança o núcleo até o tempo do
   tipos `Commands:25`, `Phase:27`, `Frame:30`, `DriveManager:51`
-- `aerodrive/src/sim/methods.zig` — Os métodos fixos do AeroDrive, num lugar só.
-- `aerodrive/src/sim/mission.zig` — Percurso -> segmentos, eventos e mesas/plataformas do núcleo (`aerosim/model/mission.py` e
-  fn `autoRadius:13`, `segments:20`, `events:76`, `pads:92`
-- `aerodrive/src/sim/modifiers.zig` — Os modificadores do arquivo do avião -> os campos do núcleo (`Params.ground`, `Params.mods`), em Zig.
-  fn `fill:39`, `groundSettings:66`
-- `aerodrive/src/sim/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
-  tipos `Info:32`, `Coeffs:120`, `DryMass:356`
-  fn `area:49`, `span:59`, `mac:63`, `macLeadingEdge:78`, `firstSurface:98`, `references:104`, `props2d:126`, `coeffs:182`, `wingDownwash:204`, `dryMass:383`, `fill:453`, `setup:606`, `setupWith:612`, `calibrate:625`, `staticCharacteristics:650`
 - `aerodrive/src/sim/session.zig` — Sessão de voo: o que o jogador escolhe nos menus antes de voar (cenário, modo, vento, sloshing,
   tipos `Scenario:7`, `Landing:19`, `Mode:31`, `Session:43`
   fn `gearExtent:98`
@@ -627,12 +627,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Nav:33`, `Ui:42`, `Row:281`, `ScrollList:284`, `Column:341`
   fn `touchMode:20`, `header:359`, `footer:365`
 
-**aerodrive/src/util/**
-
-- `aerodrive/src/util/fuzz.zig` — Fuzzing dos módulos.
-  tipos `Src:15`
-  fn `check:56`, `checkScaled:65`
-
 **aerodrive/src/world/**
 
 - `aerodrive/src/world/field.zig` — O campo de voo como formas simples (sem modelos 3D): chão com grade, pista com marcas a cada
@@ -646,7 +640,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **aerosim/gui/**
 
-- `aerosim/gui/assembly.zig` — O avião da Montagem: lê o `.json` pelo modelo do AeroDrive (`aerodrive/src/model`, o mesmo que o simulador
+- `aerosim/gui/assembly.zig` — O avião da Montagem: lê o `.json` pela capacidade "aircraft" do núcleo (`core/src/aircraft`, a mesma que o simulador
   tipos `Triangle:17`, `Mesh:26`, `Assembly:191`, `Balance:238`
   fn `buildMesh:150`, `balance:248`, `loadAircraft:260`, `loadAircraftText:268`, `readAircraftText:277`, `load:299`, `fromBytes:307`, `fillAirfoilFiles:325`, `parseDat:360`, `findExample:392`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.

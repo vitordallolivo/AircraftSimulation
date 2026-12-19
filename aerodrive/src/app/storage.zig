@@ -14,7 +14,7 @@
 //!   defer listing.deinit();
 const std = @import("std");
 const browser = @import("../sys/browser.zig");
-const fuzz = @import("../util/fuzz.zig");
+const fuzz = @import("aircraft").fuzz;
 
 pub const Error = error{
     NotFound,

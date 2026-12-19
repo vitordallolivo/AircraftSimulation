@@ -15,18 +15,22 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
-    // ---- o núcleo de física (core/) como módulo Zig
-    const core = b.dependency("aerosim", .{ .target = target, .release = true }).module("aerosim"); // física sempre otimizada
+    // ---- o núcleo de física (core/) e a capacidade "aircraft" (o avião e o tradutor) como módulos Zig
+    const fuzz_count = b.option(usize, "fuzz", "entradas aleatórias por teste de fuzzing (padrão 2000)") orelse 2000;
+    const fuzz_seed = b.option(u64, "seed", "semente do fuzzing (padrão 1)") orelse 1;
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true, .fuzz = fuzz_count, .seed = fuzz_seed }); // física sempre otimizada
+    const core = core_package.module("aerosim");
+    const aircraft = core_package.module("aircraft");
 
     // ---- testes: só os módulos sem janela (modelo, esqueleto, poses, câmeras)
     const fopts = b.addOptions();
-    fopts.addOption(usize, "fuzz_iterations", b.option(usize, "fuzz", "entradas aleatórias por teste de fuzzing (padrão 2000)") orelse 2000);
-    fopts.addOption(u64, "fuzz_seed", b.option(u64, "seed", "semente do fuzzing (padrão 1)") orelse 1);
+    fopts.addOption(usize, "fuzz_iterations", fuzz_count);
+    fopts.addOption(u64, "fuzz_seed", fuzz_seed);
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "aerosim", .module = core }},
+        .imports = &.{ .{ .name = "aerosim", .module = core }, .{ .name = "aircraft", .module = aircraft } },
     }) });
     tests.root_module.addOptions("build_options", fopts);
     const run_tests = b.addRunArtifact(tests);
@@ -49,6 +53,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib_zig.module("raylib") },
             .{ .name = "raygui", .module = raylib_zig.module("raygui") },
             .{ .name = "aerosim", .module = core },
+            .{ .name = "aircraft", .module = aircraft },
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);

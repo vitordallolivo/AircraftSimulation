@@ -3,7 +3,7 @@
 //! funções puras (testadas com lixo); `Sampler` mede a cada meio segundo.
 const std = @import("std");
 const builtin = @import("builtin");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 /// /proc/self/statm: "tamanho residente compartilhado ..." (em páginas) → bytes residentes
 pub fn parseStatm(text: []const u8, page: u64) ?u64 {

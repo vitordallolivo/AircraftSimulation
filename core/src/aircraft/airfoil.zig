@@ -2,7 +2,7 @@
 //! Mesmas contas da GUI (`aerosim/model/airfoil.py: naca4` e o reamostrar para 80 pontos de
 //! `geometry.surface_mesh`), para o desenho sair igual.
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("fuzz.zig");
 
 pub const max_points = 80; // pontos usados no desenho (como na GUI)
 pub const max_input = 1024; // mais que isso no arquivo: erro (arquivo estragado)

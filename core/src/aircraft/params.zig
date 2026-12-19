@@ -8,16 +8,16 @@
 //! de equilíbrio pela trimagem (igual a `manager/calibration.py`).
 const std = @import("std");
 const core = @import("aerosim");
-const model = @import("../model/aircraft.zig");
-const airfoil = @import("../model/airfoil.zig");
-const sk = @import("../model/skeleton.zig");
-const v3 = @import("../math/vec3.zig");
+const model = @import("aircraft.zig");
+const airfoil = @import("airfoil.zig");
+const sk = @import("skeleton.zig");
+const v3 = @import("vec3.zig");
 const mission = @import("mission.zig");
 const methods = @import("methods.zig");
 const modifiers = @import("modifiers.zig");
 /// a malha, as alturas e os α da tabela do chão lidos de um modificador (para a GUI mostrar os valores em uso)
 pub const groundSettings = modifiers.groundSettings;
-const fz = @import("../util/fuzz.zig");
+const fz = @import("fuzz.zig");
 
 const types = core.types;
 const limits = core.limits;

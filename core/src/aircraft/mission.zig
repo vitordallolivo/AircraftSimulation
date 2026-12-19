@@ -2,8 +2,8 @@
 //! `Airfield.pads` portados). Cada perna começa onde a anterior terminou.
 const std = @import("std");
 const core = @import("aerosim");
-const model = @import("../model/aircraft.zig");
-const fz = @import("../util/fuzz.zig");
+const model = @import("aircraft.zig");
+const fz = @import("fuzz.zig");
 
 const types = core.types;
 const limits = core.limits;

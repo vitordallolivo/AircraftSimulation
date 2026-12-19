@@ -3,8 +3,8 @@
 //!
 //! `orbit` (livre e menus), `chase` (perseguição) e `ground` (piloto parado no chão, zoom automático).
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
-const v3 = @import("../math/vec3.zig");
+const fz = @import("aircraft").fuzz;
+const v3 = @import("aircraft").vec3;
 
 const V3 = v3.V3;
 

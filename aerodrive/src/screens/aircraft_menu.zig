@@ -120,7 +120,7 @@ pub const AircraftMenu = struct {
 
         var col: widgets.Column = .{ .x = x, .y = r3.y + r3.height + 16, .w = rw - 190, .gap = 6 };
         const s = app.session();
-        const feats = if (app.plane) |p| p.feats else @import("../model/features.zig").Features{};
+        const feats = if (app.plane) |p| p.feats else @import("aircraft").features.Features{};
         if (feats.tanks > 0) {
             _ = app.ui.toggle(col.next(40), "Sloshing (líquido mexendo nos tanques)", &s.slosh);
         } else app.fonts.draw("Sloshing: este avião não tem tanques", col.x + 14, col.next(40).y + 10, 17, theme.muted);

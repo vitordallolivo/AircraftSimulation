@@ -9,11 +9,11 @@
 //! `dropPayload` solta a carga LAPES agora (se houver).
 const std = @import("std");
 const core = @import("aerosim");
-const model = @import("../model/aircraft.zig");
-const params = @import("params.zig");
+const model = @import("aircraft").aircraft;
+const params = @import("aircraft").params;
 const pose = @import("../gfx/pose.zig");
-const v3 = @import("../math/vec3.zig");
-const fz = @import("../util/fuzz.zig");
+const v3 = @import("aircraft").vec3;
+const fz = @import("aircraft").fuzz;
 const session = @import("session.zig");
 
 const types = core.types;

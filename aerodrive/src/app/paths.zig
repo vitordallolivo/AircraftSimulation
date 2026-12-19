@@ -7,7 +7,7 @@
 //! No navegador os caminhos são fixos (`browser`): o que o jogo grava fica em /aerodrive (guardado no
 //! IndexedDB) e os exemplos vêm no pacote, em /data/aircraft.
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const Paths = struct {
     config: []const u8,

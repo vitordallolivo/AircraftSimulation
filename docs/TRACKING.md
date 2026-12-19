@@ -208,7 +208,7 @@ O núcleo físico em Zig (`core/`): dinâmica, aerodinâmica, cargas, estruturas
 
 ### aerodrive
 
-O simulador de voo em tempo real (Zig + raylib) que pilota o avião projetado. Usa o núcleo com o modelo de faixas e tem o próprio modelo de massas (`aerodrive/src/sim/params.zig`).
+O simulador de voo em tempo real (Zig + raylib) que pilota o avião projetado. Usa o núcleo com o modelo de faixas e tem o próprio modelo de massas (`core/src/aircraft/params.zig`).
 
 | ID | Tarefa | Nível | Depende de | Prioridade | Estado |
 |---|---|---|---|---|---|

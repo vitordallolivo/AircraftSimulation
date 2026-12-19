@@ -4,7 +4,7 @@ Aqui o avião é descrito: as superfícies (asa, empenagem, quantas houver) com 
 motores com hélice e bateria, o trem de pouso, os tanques, as massas e a missão que ele vai voar. É o mesmo avião que a
 tela edita, que os arquivos `.json` guardam e que todas as análises recebem.
 
-Na tela, o avião é lido pelo modelo do AeroDrive (`aerodrive/src/aircraft_model.zig`), o mesmo que o AeroDrive pilota.
+Na tela, o avião é lido pela capacidade "aircraft" do núcleo (`core/src/aircraft`), a mesma que o AeroDrive pilota.
 Ficam aqui os modelos padrão do "Restaurar" da Montagem (`templates.zig`) e o catálogo de motores, hélices e baterias
 (`catalog.zig`). Os arquivos em Python são do adaptador dos métodos de fora (`../bridge.py`): a configuração
 (`Aircraft`, como o usuário pensa, em graus e por seções) e o modelo universal (`AircraftModel`), construído uma vez

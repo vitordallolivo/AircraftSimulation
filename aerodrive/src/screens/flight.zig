@@ -6,7 +6,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const display = @import("../ui/display.zig");
-const v3 = @import("../math/vec3.zig");
+const v3 = @import("aircraft").vec3;
 const app_mod = @import("../app/app.zig");
 const settings = @import("../app/settings.zig");
 const pose = @import("../gfx/pose.zig");
@@ -202,7 +202,7 @@ pub const Flight = struct {
         // com toque (celular): painel e minimapa menores, os manches no lugar do painel de comandos e
         // das dicas de teclas, e o modo e o LAPES viram botões
         const touched = app.reader.touchActive();
-        const feats = if (app.plane) |p| p.feats else @import("../model/features.zig").Features{};
+        const feats = if (app.plane) |p| p.feats else @import("aircraft").features.Features{};
         const can_drop = feats.payload and dm.hasPayload() and f.payload_ned == null;
 
         // canto superior esquerdo: quem pilota, etapa, t, V, h

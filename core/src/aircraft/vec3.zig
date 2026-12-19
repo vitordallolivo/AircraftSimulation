@@ -1,7 +1,7 @@
 //! Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
 //! Sem dependência de gráficos: dá para testar (e fazer fuzzing) sem janela.
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("fuzz.zig");
 
 pub const V3 = [3]f64;
 

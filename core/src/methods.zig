@@ -2,7 +2,7 @@
 //!
 //! Cada um destes é uma escolha exclusiva (um por vez) que já existe solta em `types.Params`. Juntos numa struct,
 //! viram uma coisa só para escolher e para gravar: a interface deixa o usuário escolher (os nomes saem dos próprios
-//! `enum`, `choices`), e o AeroDrive fixa os seus num arquivo (`aerodrive/src/sim/methods.zig`), porque o voo em tempo
+//! `enum`, `choices`), e o AeroDrive fixa os seus num arquivo (`core/src/aircraft/methods.zig`), porque o voo em tempo
 //! real precisa caber em 120 passos por segundo. O efeito solo não está aqui: ele vem da lista de modificadores do avião
 //! (`modifiers/`), como na GUI.
 const std = @import("std");

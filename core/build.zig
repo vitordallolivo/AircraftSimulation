@@ -82,7 +82,17 @@ pub fn build(b: *std.Build) void {
 
     // o mesmo núcleo como módulo Zig (`@import("aerosim")`): usado pelo aerodrive
     const zmod = b.addModule("aerosim", .{ .root_source_file = b.path("src/lib.zig"), .target = target, .optimize = optimize });
-    zmod.addOptions("build_options", opts);
+    const options_module = opts.createModule(); // um módulo só das opções, para o núcleo e as capacidades
+    zmod.addImport("build_options", options_module);
+    // a capacidade "aircraft" (`@import("aircraft")`): o formato do avião, o modelo derivado e o tradutor para os
+    // `Params` do núcleo; aerosim, aeroopt e AeroDrive leem o avião só por ela
+    const aircraft_mod = b.addModule("aircraft", .{
+        .root_source_file = b.path("src/aircraft/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "aerosim", .module = zmod }},
+    });
+    aircraft_mod.addImport("build_options", options_module);
     b.installArtifact(lib);
 
     // documentação (o autodoc do Zig): src/aerosim.zig reexporta todas as pastas (o autodoc toma como raiz o arquivo com o nome do módulo)

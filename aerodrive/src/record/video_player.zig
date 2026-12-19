@@ -7,7 +7,7 @@
 //!   while (try d.next(io)) { usar d.frame (d.w × d.h × 4) }
 //!   d.stop(io);
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const Info = struct { w: u32, h: u32, fps: f64, duration: f64 };
 

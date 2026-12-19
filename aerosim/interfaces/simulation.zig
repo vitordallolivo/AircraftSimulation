@@ -9,7 +9,7 @@
 //!
 //! Os métodos de cálculo (modelo do voo, linha sustentadora, refino; `core.methods`) são campos prontos
 //! (`method_params`, lidos com `Values.methods`): uma análise que voa o avião põe esses campos e o usuário escolhe.
-//! O AeroDrive usa os mesmos `core.methods`, fixos (`aerodrive/src/sim/methods.zig`).
+//! O AeroDrive usa os mesmos `core.methods`, fixos (`core/src/aircraft/methods.zig`).
 //!
 //! O contrato é o JSON da ponte. Os campos saem como `{"params": [...], "plots": [...], "description": ...}` e o
 //! resultado como `{"summary": {...}, "checks": [...], "plots": [...]}`, com os mesmos nomes da `ISimulation`

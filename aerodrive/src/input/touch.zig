@@ -11,7 +11,7 @@
 //!   const state = controls.update(touch.layout(largura, altura), dedos);   // dedos: []const Point
 //!   raw.key_elev = state.elevator;  ...;  if (state.pressed(.pause)) ...
 const std = @import("std");
-const fuzz = @import("../util/fuzz.zig");
+const fuzz = @import("aircraft").fuzz;
 
 pub const Point = struct { x: f32, y: f32 };
 

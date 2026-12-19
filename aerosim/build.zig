@@ -16,19 +16,11 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
     // ---- o núcleo de física (core/) como módulo Zig, sempre otimizado
-    const core = b.dependency("aerosim", .{ .target = target, .release = true }).module("aerosim");
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true });
+    const core = core_package.module("aerosim");
 
-    // ---- o modelo do avião do AeroDrive (leitura do .json e as malhas das peças), para a Montagem
-    const fuzz_options = b.addOptions(); // o módulo de fuzzing do AeroDrive pede estas opções
-    fuzz_options.addOption(usize, "fuzz_iterations", 2000);
-    fuzz_options.addOption(u64, "fuzz_seed", 1);
-    const aircraft_model = b.createModule(.{
-        .root_source_file = b.path("../aerodrive/src/aircraft_model.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    aircraft_model.addOptions("build_options", fuzz_options);
-    aircraft_model.addImport("aerosim", core);
+    // ---- a capacidade "aircraft" do núcleo (o formato do avião, as malhas das peças e o tradutor)
+    const aircraft_model = core_package.module("aircraft");
 
     // ---- o contrato das análises em Zig (interfaces/simulation.zig) e o manager com as análises (manager/manager.zig)
     const simulation = b.createModule(.{

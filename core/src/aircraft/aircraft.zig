@@ -5,7 +5,7 @@
 //! quebrar o desenho e devolve um erro com o nome do componente em `Diag` (nunca trava).
 const std = @import("std");
 const core = @import("aerosim");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("fuzz.zig");
 const aero_file = @import("aero_file.zig");
 
 // ------------------------------------------------------------------ esquema (nomes iguais aos do JSON)
