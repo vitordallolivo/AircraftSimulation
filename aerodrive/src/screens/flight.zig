@@ -21,6 +21,7 @@ const dm_mod = @import("../sim/drive_manager.zig");
 const types = @import("aerosim").types;
 const ch = @import("../input/channels.zig");
 const glyphs = @import("../ui/glyphs.zig");
+const attitude = @import("../ui/attitude.zig");
 
 fn short(a: ch.Action) [:0]const u8 {
     return switch (a) {
@@ -39,6 +40,12 @@ const Next = app_mod.Next;
 const max_trail = 6000;
 /// por quanto tempo (s do voo) o aviso de simulação atrasada fica na tela depois do último atraso descartado
 const late_notice_seconds = 2.0;
+/// o painel de baixo do HUD (pixels da tela): altura, a coluna do estado e a dos comandos; o horizonte é um quadrado
+/// da altura do painel
+const hud_panel_height: f32 = 166;
+const hud_info_width: f32 = 244;
+const hud_bars_width: f32 = 246;
+const hud_panel_width: f32 = 10 + (hud_panel_height - 20) + 14 + hud_info_width + hud_bars_width + 10;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -286,18 +293,6 @@ pub const Flight = struct {
             ft.draw(std.fmt.bufPrintZ(&buf, "{s} · {s} · t = {d:.0} s", .{ if (manual) "manual" else "automático", stage, f.t }) catch "", 16, 14, 15, theme.text);
             ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s   h = {d:.1} m", .{ f.Va, -f.pos_ned[2] }) catch "", 16, 36, 15, theme.text);
             ft.draw(ph[0], 16, 58, 15, ph[1]);
-        } else {
-            rl.drawRectangleRounded(.{ .x = 12, .y = 12, .width = 340, .height = 156 }, 0.08, 6, theme.panel_glass);
-            const badge: rl.Rectangle = .{ .x = 24, .y = 22, .width = if (manual) 110 else 190, .height = 30 };
-            rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title);
-            ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 12, badge.y + 5, 19, .white);
-            _ = glyphs.hints(ft, badge.x + badge.width + 10, badge.y + 4, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.mode), .key = "M", .label = "trocar" }}, theme.muted);
-            ft.draw(std.fmt.bufPrintZ(&buf, "{s} · t = {d:.1} s", .{ stage, f.t }) catch "", 26, 60, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s", .{f.Va}) catch "", 26, 86, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "h = {d:.1} m", .{-f.pos_ned[2]}) catch "", 186, 86, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "α = {d:.1}°", .{std.math.radiansToDegrees(f.alpha)}) catch "", 26, 110, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "n = {d:.2}", .{f.nz}) catch "", 186, 110, 18, theme.text);
-            ft.draw(ph[0], 26, 136, 18, ph[1]);
         }
 
         if (touched) {
@@ -306,27 +301,47 @@ pub const Flight = struct {
             touch_view.draw(ft, app.reader.touch_state, shown);
         }
 
-        // canto inferior esquerdo: o que vai para as superfícies
-        if (!touched) rl.drawRectangleRounded(.{ .x = 12, .y = H - 150, .width = 340, .height = 138 }, 0.08, 6, theme.panel_glass);
+        // canto inferior esquerdo, um painel só: o horizonte artificial, quem pilota e o estado do voo, e o que vai
+        // para as superfícies
         const ap = &dm.inst.p.ap;
         const pr = app.effectiveProfile();
         const de_max = if (manual) pr.de_max else ap.de_max;
         const da_max = if (manual) pr.da_max else ap.da_max;
         const dr_max = if (manual) pr.dr_max else ap.dr_max;
-        var y = H - 140;
-        if (!touched and feats.has(.elevator)) {
-            theme.commandBar(ft, "profundor", f.drive.de, de_max, true, 26, y, 310);
-            y += 30;
+        if (!touched) {
+            const panel: rl.Rectangle = .{ .x = 12, .y = H - 12 - hud_panel_height, .width = hud_panel_width, .height = hud_panel_height };
+            rl.drawRectangleRounded(panel, 0.08, 6, theme.panel_glass);
+            const dial = panel.height - 20;
+            attitude.draw(.{ .x = panel.x + 10, .y = panel.y + 10, .width = dial, .height = dial }, f.phi, f.theta);
+            // quem pilota e o estado
+            const info_x = panel.x + 10 + dial + 14;
+            const badge: rl.Rectangle = .{ .x = info_x, .y = panel.y + 12, .width = if (manual) 96 else 150, .height = 26 };
+            rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title);
+            ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 10, badge.y + 4, 16, .white);
+            _ = glyphs.hints(ft, badge.x + badge.width + 8, badge.y + 2, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.mode), .key = "M", .label = "trocar" }}, theme.muted);
+            ft.draw(std.fmt.bufPrintZ(&buf, "{s} · t = {d:.1} s", .{ stage, f.t }) catch "", info_x, panel.y + 48, 16, theme.text);
+            ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s", .{f.Va}) catch "", info_x, panel.y + 72, 16, theme.text);
+            ft.draw(std.fmt.bufPrintZ(&buf, "h = {d:.1} m", .{-f.pos_ned[2]}) catch "", info_x + 124, panel.y + 72, 16, theme.text);
+            ft.draw(std.fmt.bufPrintZ(&buf, "α = {d:.1}°", .{std.math.radiansToDegrees(f.alpha)}) catch "", info_x, panel.y + 96, 16, theme.text);
+            ft.draw(std.fmt.bufPrintZ(&buf, "n = {d:.2}", .{f.nz}) catch "", info_x + 124, panel.y + 96, 16, theme.text);
+            ft.draw(ph[0], info_x, panel.y + 124, 16, ph[1]);
+            // os comandos
+            const bars_x = info_x + hud_info_width;
+            var y = panel.y + 18;
+            if (feats.has(.elevator)) {
+                theme.commandBar(ft, "profundor", f.drive.de, de_max, true, bars_x, y, hud_bars_width);
+                y += 32;
+            }
+            if (feats.has(.aileron)) {
+                theme.commandBar(ft, "aileron", f.drive.da, da_max, true, bars_x, y, hud_bars_width);
+                y += 32;
+            }
+            if (feats.has(.rudder)) {
+                theme.commandBar(ft, "leme", f.drive.dr, dr_max, true, bars_x, y, hud_bars_width);
+                y += 32;
+            }
+            if (feats.has(.throttle)) theme.commandBar(ft, "motor", f.thr, 1, false, bars_x, y, hud_bars_width);
         }
-        if (!touched and feats.has(.aileron)) {
-            theme.commandBar(ft, "aileron", f.drive.da, da_max, true, 26, y, 310);
-            y += 30;
-        }
-        if (!touched and feats.has(.rudder)) {
-            theme.commandBar(ft, "leme", f.drive.dr, dr_max, true, 26, y, 310);
-            y += 30;
-        }
-        if (!touched and feats.has(.throttle)) theme.commandBar(ft, "motor", f.thr, 1, false, 26, y, 310);
 
         // canto superior direito: minimapa
         const ms: f32 = if (touched) @min(W, H) * 0.2 else @min(240, @min(W, H) * 0.32);
@@ -354,6 +369,9 @@ pub const Flight = struct {
         const b = app.profile().buttons;
         var items: [ch.Action.all.len]glyphs.Hint = undefined;
         for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = a.key(), .label = short(a) };
-        if (!touched) _ = glyphs.hints(ft, W - glyphs.hintsWidth(ft, &items) - 4, H - 34, &items, theme.text);
+        // à direita do painel; numa janela estreita, sobem para cima dele
+        const hints_width = glyphs.hintsWidth(ft, &items);
+        const beside = W - hints_width - 4 >= 12 + hud_panel_width + 12;
+        if (!touched) _ = glyphs.hints(ft, if (beside) W - hints_width - 4 else 12, if (beside) H - 34 else H - 12 - hud_panel_height - 30, &items, theme.text);
     }
 };
