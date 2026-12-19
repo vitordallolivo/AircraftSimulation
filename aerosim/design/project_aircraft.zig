@@ -1,11 +1,13 @@
-//! O avião do projeto: um avião só, do Dimensionamento à Montagem e às análises. As etapas não mandam mais um avião
-//! pronto para a Montagem; a cada mudança do projeto o avião é montado de novo com o que as etapas já têm e gravado
-//! na pasta do projeto, e a tela o abre (a Montagem mostra a construção e as análises rodam com ele):
+//! O avião do projeto: um avião só, do Dimensionamento à Montagem e às análises. O arquivo do avião é o dono dele:
+//! abrir o projeto nunca regrava o avião. Quando uma etapa muda, ela contribui só com a parte dela (e com as partes
+//! das etapas seguintes, que dependem dela); o resto, o que a pessoa mexeu na Montagem, fica como está:
 //!
-//!   só Projetar (uma configuração guardada)   as asas, cada uma no lugar dela, sem cauda e sem motor
-//!   com um conjunto da Empenagem               asas, cauda, fuselagem e os motores do rascunho de Motores e montagem
+//!   requisitos                    a densidade do dia, o limite de potência e os avisos da pista
+//!   perfis, asa, empenagem        as superfícies, os tubos e as referências S, c, b
+//!   motores, estudo               os motores, a fuselagem, as massas, o CG de projeto e a calibração do piloto
 //!
-//! Uma peça mexida na Montagem vale até a etapa dona dela rodar de novo (a etapa refaz o avião).
+//! Na primeira vez (o projeto ainda sem arquivo do avião) o avião inteiro sai das etapas. O trem, os tanques, a carga,
+//! o lastro, o percurso, o piloto automático e os ajustes da simulação são da Montagem depois disso.
 const std = @import("std");
 const aircraft_model = @import("aircraft_model");
 const templates = @import("templates");
@@ -77,25 +79,94 @@ pub fn path(context: *stages.Context, memory: std.mem.Allocator) ![]const u8 {
     return std.fs.path.join(memory, &.{ context.project.folder, file_name });
 }
 
-/// monta o avião de novo e grava se mudou; devolve o caminho quando gravou (a tela abre de novo), nulo se nada mudou
-/// ou se ainda não há avião
-pub fn sync(context: *stages.Context, memory: std.mem.Allocator) !?[]const u8 {
+/// a parte do avião que cada etapa monta, na ordem do Dimensionamento: uma etapa muda o avião da parte dela em diante
+pub const Part = enum(u8) {
+    requirements,
+    surfaces,
+    power,
+
+    /// a parte da etapa `stage_name`; nula: a etapa não monta nada do avião (as bibliotecas)
+    pub fn ofStage(stage_name: []const u8) ?Part {
+        const owners = [_]struct { stage: []const u8, part: Part }{
+            .{ .stage = "requisitos", .part = .requirements },
+            .{ .stage = "perfis", .part = .surfaces },
+            .{ .stage = "asa", .part = .surfaces },
+            .{ .stage = "empenagem", .part = .surfaces },
+            .{ .stage = "motores", .part = .power },
+            .{ .stage = "estudo", .part = .power },
+        };
+        for (owners) |owner| if (std.mem.eql(u8, owner.stage, stage_name)) return owner.part;
+        return null;
+    }
+};
+
+/// o que muda o avião gravado: `.create` só monta quando o projeto ainda não tem avião; `.stage` põe a parte de uma
+/// etapa (e das seguintes) por cima do avião gravado; `.all` põe todas as partes das etapas
+pub const Change = union(enum) { create, stage: Part, all };
+
+/// o avião `existing` com as partes das etapas de `from` em diante tiradas de `rebuilt`; o resto fica
+pub fn contribute(existing: *model.Aircraft, rebuilt: *const model.Aircraft, from: Part) void {
+    const start = @intFromEnum(from);
+    if (start <= @intFromEnum(Part.requirements)) {
+        existing.environment.rho = rebuilt.environment.rho;
+        existing.environment.density_altitude = rebuilt.environment.density_altitude;
+        existing.power_limit = rebuilt.power_limit;
+        existing.airfield.x_warning = rebuilt.airfield.x_warning;
+        existing.airfield.z_warning = rebuilt.airfield.z_warning;
+    }
+    if (start <= @intFromEnum(Part.surfaces)) {
+        existing.surfaces = rebuilt.surfaces;
+        existing.booms = rebuilt.booms;
+        existing.boom = rebuilt.boom;
+        existing.Sref = rebuilt.Sref;
+        existing.cref = rebuilt.cref;
+        existing.bref = rebuilt.bref;
+    }
+    if (start <= @intFromEnum(Part.power)) {
+        existing.propulsion = rebuilt.propulsion;
+        existing.fuselage = rebuilt.fuselage;
+        existing.mass = rebuilt.mass;
+        existing.design_cg = rebuilt.design_cg;
+        existing.modifiers = rebuilt.modifiers;
+        existing.autopilot.CL0 = rebuilt.autopilot.CL0;
+        existing.autopilot.CLa = rebuilt.autopilot.CLa;
+        existing.takeoff.VR = rebuilt.takeoff.VR;
+        existing.takeoff.sR = rebuilt.takeoff.sR;
+    }
+}
+
+/// grava o avião do projeto conforme `change` e devolve o caminho quando gravou (a tela abre de novo); nulo se nada
+/// mudou, se ainda não há avião ou se o avião é de um arquivo aberto sem projeto
+pub fn sync(context: *stages.Context, memory: std.mem.Allocator, change: Change) !?[]const u8 {
     // sem projeto (um avião aberto direto), as etapas não tocam no avião
     if (!context.has_project) return null;
-    const plane = (try build(context, memory)) orelse return null;
+    const rebuilt = (try build(context, memory)) orelse return null;
     const target = try path(context, memory);
-    var out: std.Io.Writer.Allocating = .init(memory);
-    try std.json.Stringify.value(plane, .{ .emit_null_optional_fields = false }, &out.writer);
-    const json = out.written();
     var created: []const u8 = "";
+    var saved: ?[]const u8 = null;
     if (std.Io.Dir.cwd().readFileAlloc(context.io, target, memory, .limited(1 << 24))) |bytes| {
-        // o mesmo avião: nada a gravar (compara o avião, não as datas do manifesto)
         var diagnosis: model.Diag = .{};
         if (aero_file.readDocument(memory, bytes, &diagnosis)) |document| {
-            if (std.mem.eql(u8, document.json, try aero_file.canonicalJson(memory, json))) return null;
+            saved = document.json;
             created = document.manifest.criado_em;
         } else |_| {}
     } else |_| {}
+    var plane = rebuilt;
+    if (saved) |json_text| {
+        switch (change) {
+            .create => return null, // o avião já existe: abrir não regrava nada
+            .all => {},
+            .stage => |from| {
+                plane = std.json.parseFromSliceLeaky(model.Aircraft, memory, json_text, .{ .ignore_unknown_fields = true }) catch rebuilt;
+                contribute(&plane, &rebuilt, from);
+            },
+        }
+    }
+    var out: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(plane, .{ .emit_null_optional_fields = false }, &out.writer);
+    const json = out.written();
+    // o mesmo avião: nada a gravar (compara o avião, não as datas do manifesto)
+    if (saved) |json_text| if (std.mem.eql(u8, json_text, try aero_file.canonicalJson(memory, json))) return null;
     // o `.aero` que leva o projeto: o avião remontado entra no lugar do de lá, com o projeto junto
     if (context.project.document.len > 0) {
         const part: aero_file.Part = .{ .name = aero_file.project_part, .data = try zon_json.toZon(memory, context.project.root) };

@@ -489,18 +489,19 @@ pub fn connect(io: std.Io) void {
     _ = opened(io) catch {};
 }
 
-/// o avião do projeto aberto (montado e gravado se mudou); nulo: o projeto ainda não tem avião
+/// o avião do projeto aberto (montado e gravado só se o projeto ainda não tinha avião); nulo: o projeto ainda não tem
+/// avião
 pub fn projectAircraft(io: std.Io, memory: std.mem.Allocator) ?[]const u8 {
     while (!lock.tryLock()) std.atomic.spinLoopHint();
     defer lock.unlock();
     const current = opened(io) catch return null;
-    // o `.aero` aberto da última vez: o avião é ele (com o projeto dentro, remontado se mudou)
+    // o `.aero` aberto da última vez: o avião é ele, como foi gravado
     if (current.project.document.len > 0) {
-        return (project_aircraft.sync(current, memory) catch null) orelse (memory.dupe(u8, current.project.document) catch null);
+        return (project_aircraft.sync(current, memory, .create) catch null) orelse (memory.dupe(u8, current.project.document) catch null);
     }
     if (!current.has_project) return null;
     if ((project_aircraft.build(current, memory) catch null) == null) return null;
-    return (project_aircraft.sync(current, memory) catch null) orelse (project_aircraft.path(current, memory) catch null);
+    return (project_aircraft.sync(current, memory, .create) catch null) orelse (project_aircraft.path(current, memory) catch null);
 }
 
 fn sprintWingNames(memory: std.mem.Allocator) simulation.Error![]const []const u8 {
@@ -627,7 +628,7 @@ pub fn handle(memory: std.mem.Allocator, io: std.Io, fields: []const u8) !Value 
     if (std.mem.eql(u8, request.do, "project")) {
         const said = if (std.mem.eql(u8, request.key, "new")) try nameProject(current, request.arg) else "";
         var page = try stage.page(current, memory);
-        page.reload = (project_aircraft.sync(current, memory) catch null) orelse "";
+        page.reload = (project_aircraft.sync(current, memory, .create) catch null) orelse "";
         page.requirements = try registry.requirementsSummary(memory, &current.project);
         page.project = current.project.folder;
         page.project_named = current.named;
@@ -660,7 +661,9 @@ pub fn handle(memory: std.mem.Allocator, io: std.Io, fields: []const u8) !Value 
     };
     var page = try stage.page(current, memory);
     // o avião do projeto acompanha as etapas: mudou o projeto, a Montagem e as análises recebem o avião de novo
-    if (changed and !stage.program) page.reload = (project_aircraft.sync(current, memory) catch null) orelse "";
+    if (changed and !stage.program) if (project_aircraft.Part.ofStage(stage.name)) |part| {
+        page.reload = (project_aircraft.sync(current, memory, .{ .stage = part }) catch null) orelse "";
+    };
     page.requirements = try registry.requirementsSummary(memory, &current.project);
     page.project = current.project.folder;
     page.project_named = current.named or stage.program;
@@ -903,7 +906,7 @@ test "com o projeto dentro do .aero, a remontagem pelas etapas regrava o avião 
     context.project.root = try clone(context.project.memory(), sample.root);
     try context.project.reserve();
     context.has_project = true;
-    const written = (try project_aircraft.sync(&context, memory)) orelse return error.NadaGravado;
+    const written = (try project_aircraft.sync(&context, memory, .all)) orelse return error.NadaGravado;
     try std.testing.expectEqualStrings(path, written);
     var diagnosis: aircraft_model.aircraft.Diag = .{};
     const document = try aero_file.readDocument(memory, try std.Io.Dir.cwd().readFileAlloc(io, path, memory, .limited(1 << 26)), &diagnosis);

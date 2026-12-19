@@ -360,16 +360,10 @@ const LegTable = struct {
 
 var leg_table: LegTable = .{};
 
-/// o que identifica o avião aberto: o nome e o percurso do arquivo
+/// o que identifica o avião aberto: a revisão do avião inteiro (`aircraft.derived.revision`). Antes eram só o nome e
+/// o percurso, e a massa e os MTOW salvos de um avião continuavam valendo depois de mexer na massa ou trocar de avião
 fn fingerprint(aircraft: *const Aircraft) u64 {
-    var hasher = std.hash.Wyhash.init(0);
-    hasher.update(aircraft.name);
-    for (aircraft.mission.legs) |leg| {
-        hasher.update(leg.name);
-        hasher.update(leg.kind);
-        for ([_]f64{ leg.length, leg.radius, leg.angle, leg.side, leg.h orelse -1e9, leg.V orelse -1e9 }) |value| hasher.update(std.mem.asBytes(&value));
-    }
-    return hasher.final();
+    return aircraft_model.derived.revision(aircraft);
 }
 
 const leg_columns = [_]simulation.Column{

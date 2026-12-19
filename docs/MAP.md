@@ -112,7 +112,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
   tipos `MeanChord:18`, `Model:54`
-  fn `chordAndStation:25`, `meanChord:44`
+  fn `chordAndStation:25`, `meanChord:44`, `revision:95`
 - `core/src/aircraft/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
   tipos `Channel:12`, `Features:28`, `Focus:128`
   fn `detect:64`, `stallLimit:103`, `focus:130`
