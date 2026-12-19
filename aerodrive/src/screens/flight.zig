@@ -48,6 +48,8 @@ const hud_hints_height: f32 = 34;
 const hud_gap: f32 = 12;
 /// a folga do painel dos comandos até a borda da tela
 const hud_edge: f32 = 6;
+/// o desenho do horizonte artificial
+const hud_attitude_style: attitude.Style = .disc;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -276,26 +278,8 @@ pub const Flight = struct {
         const feats = if (app.plane) |p| p.feats else @import("aircraft").features.Features{};
         const can_drop = feats.payload and dm.hasPayload() and f.payload_ned == null;
 
-        // canto superior esquerdo: quem pilota, etapa, t, V, h
         const manual = f.mode == .manual;
-        const legs = app.flight_ac.mission.legs;
-        const stage: []const u8 = if (f.phase == .ground_run) "na pista" else if (manual) "voo livre" else if (f.seg < legs.len) legs[f.seg].name else "rolagem";
-        // a física descartou atraso há pouco (a máquina não deu conta dos tiques): avisa no lugar da fase
-        const late = if (fl.behind_at) |at| f.t - at < late_notice_seconds else false;
-        const phase_text: struct { [:0]const u8, rl.Color } = switch (f.phase) {
-            .ground_run => .{ "na pista", theme.muted },
-            .flying => .{ "voando", theme.ok },
-            .landed => .{ "pousou e parou", theme.ok },
-            .crashed => .{ "caiu — recomece", theme.danger },
-            .timeout => .{ "tempo máximo", theme.muted },
-        };
-        const ph: struct { [:0]const u8, rl.Color } = if (late) .{ "simulação atrasada", theme.danger } else .{ phase_text[0], phase_text[1] };
-        if (touched) {
-            rl.drawRectangleRounded(.{ .x = 8, .y = 8, .width = 236, .height = 74 }, 0.12, 6, theme.panel_glass);
-            ft.draw(std.fmt.bufPrintZ(&buf, "{s} · {s} · t = {d:.0} s", .{ if (manual) "manual" else "automático", stage, f.t }) catch "", 16, 14, 15, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s   h = {d:.1} m", .{ f.Va, -f.pos_ned[2] }) catch "", 16, 36, 15, theme.text);
-            ft.draw(ph[0], 16, 58, 15, ph[1]);
-        }
+        // no celular (com toque) não há painel: a tela fica para o voo e os manches
 
         if (touched) {
             var shown = std.EnumSet(touch.Button).initFull();
@@ -314,7 +298,12 @@ pub const Flight = struct {
             // como a barra de itens de um jogo: o horizonte no meio, embaixo; os comandos no canto de baixo à esquerda, quem
             // pilota no alto deles e as dicas dos botões logo abaixo, centradas
             const dial: rl.Rectangle = .{ .x = W / 2 - hud_dial_size / 2, .y = H - hud_hints_height - hud_dial_size - hud_gap, .width = hud_dial_size, .height = hud_dial_size };
-            attitude.draw(dial, f.phi, f.theta);
+            attitude.draw(dial, f.phi, f.theta, hud_attitude_style);
+            // a física descartou atraso há pouco (a máquina não deu conta dos tiques): o único recado do HUD
+            if (fl.behind_at) |at| if (f.t - at < late_notice_seconds) {
+                const notice: [:0]const u8 = "simulação atrasada";
+                ft.draw(notice, W / 2 - ft.width(notice, 16) / 2, dial.y - 24, 16, theme.danger);
+            };
             const bars: rl.Rectangle = .{ .x = hud_edge, .y = H - hud_edge - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
             rl.drawRectangleRounded(bars, 0.1, 6, theme.panel_glass);
             // quem pilota, no alto do painel dos comandos
