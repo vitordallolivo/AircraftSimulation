@@ -45,6 +45,17 @@ pub fn build(b: *std.Build) void {
         b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .linux_display_backend = display });
     const raylib_zig = rlz orelse return;
 
+    // a capacidade "gui": as peças comuns das telas (../gui/ui.zig), as mesmas do aerosim, do aeroopt e da tela inicial
+    const ui = b.createModule(.{
+        .root_source_file = b.path("../gui/ui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib_zig.module("raylib") },
+            .{ .name = "raygui", .module = raylib_zig.module("raygui") },
+            .{ .name = "aerosim", .module = core },
+        },
+    });
     const program = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -54,6 +65,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raygui", .module = raylib_zig.module("raygui") },
             .{ .name = "aerosim", .module = core },
             .{ .name = "aircraft", .module = aircraft },
+            .{ .name = "ui", .module = ui },
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);

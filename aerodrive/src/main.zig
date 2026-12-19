@@ -17,14 +17,14 @@ const settings = @import("app/settings.zig");
 const storage = @import("app/storage.zig");
 const platform = @import("sys/platform.zig");
 const browser = @import("sys/browser.zig");
-const browser_io = @import("sys/browser_io.zig");
+const system = @import("ui").system;
 const display = @import("ui/display.zig");
 
 pub const main = if (platform.in_browser) browserMain else nativeMain;
 
 // a `Io` do std.debug (print, panes): no navegador a nossa (o `std.Io.Threaded` do Zig 0.16 não
-// compila para emscripten, ver sys/browser_io.zig); no nativo o mesmo padrão de sempre do std
-pub const std_options_debug_io: std.Io = if (platform.in_browser) browser_io.io else std.Io.Threaded.global_single_threaded.io();
+// compila para emscripten, ver gui/browser_io.zig); no nativo o mesmo padrão de sempre do std
+pub const std_options_debug_io: std.Io = system.io();
 pub const std_options_debug_threaded_io: ?*std.Io.Threaded = if (platform.in_browser) null else std.Io.Threaded.global_single_threaded;
 
 const Args = struct {
@@ -199,7 +199,7 @@ fn browserMain() !void {
     setIcon();
     rl.setExitKey(.null); // Esc é "voltar"/pausa
     followViewport(); // o fator da tela antes das fontes: elas já nascem no tamanho ampliado
-    const app = try app_mod.App.init(browser_io.io, gpa, paths_mod.browser, browser_storage.storage());
+    const app = try app_mod.App.init(system.io(), gpa, paths_mod.browser, browser_storage.storage());
     browser_app = app;
     app.begin();
     browser.setFrameRate(app.settings.fps);

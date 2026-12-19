@@ -1,7 +1,8 @@
-//! O `std.Io` das telas no navegador. No Zig 0.16 o `std.Io.Threaded` não compila para emscripten (o mesmo motivo
-//! de `aerodrive/src/sys/browser_io.zig`), então o alvo web usa a `std.Io.failing` da biblioteca (tudo responde
-//! "não dá", sem travar) com as partes que as telas usam feitas pela libc do emscripten, que guarda os arquivos na
-//! memória (o MEMFS: os exemplos empacotados no .data, o que se arrasta para a página e o que se salva):
+//! O `std.Io` dos programas no navegador (aerosim, aeroopt, AeroDrive). No Zig 0.16 o `std.Io.Threaded` não compila
+//! para emscripten (o `W.STOPSIG` de `std/os/emscripten.zig` devolve u32 onde se espera um enum), então o alvo web usa
+//! a `std.Io.failing` da biblioteca (tudo responde "não dá", sem travar) com as partes que as telas usam feitas pela
+//! libc do emscripten, que guarda os arquivos na memória (o MEMFS: os exemplos empacotados no .data, o que se arrasta
+//! para a página e o que se salva):
 //!
 //!   pastas      abrir, listar, criar e fechar (o seletor de arquivos, a biblioteca de perfis, o projeto)
 //!   arquivos    abrir, criar, ler, escrever, tamanho e fechar (abrir e salvar avião, exportar gráfico)
