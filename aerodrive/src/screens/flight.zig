@@ -49,7 +49,7 @@ const hud_gap: f32 = 12;
 /// a folga do painel dos comandos até a borda da tela
 const hud_edge: f32 = 6;
 /// o desenho do horizonte artificial
-const hud_attitude_style: attitude.Style = .glass;
+const hud_attitude_style: attitude.Style = .smoke;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
