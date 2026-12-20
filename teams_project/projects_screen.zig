@@ -1975,13 +1975,15 @@ pub const View = struct {
             const uri = widgets.format(&link, "{s}", .{view.device_uri[0..view.device_uri_len]});
             if (!view.device_opened) {
                 view.device_opened = true;
-                rl.setClipboardText(text);
                 openBrowser(view.io, view.device_uri[0..view.device_uri_len]);
+                rl.setClipboardText(text); // depois do endereço: o que fica copiado é o código, para colar na página
             }
             const uri_width = theme.textWidth(ui.fonts.regular, uri, 15);
             theme.text(ui.fonts.regular, uri, box.x + (box.width - uri_width) / 2, inner.y + 80, 15, theme.colors.accent);
-            if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir no navegador", true))
+            if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir no navegador", true)) {
                 openBrowser(view.io, view.device_uri[0..view.device_uri_len]);
+                rl.setClipboardText(text);
+            }
         }
         if (dialogs.button(ui, .{ .x = box.x + 20, .y = box.y + box.height - 52, .width = 120, .height = 34 }, "Cancelar")) view.cancel_login.store(true, .release);
         ui.click_taken = true;
