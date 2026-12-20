@@ -515,7 +515,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `core/src/sim/dynamics.zig` — Equação mestre f(t, x) (`derivatives`) e integração RK4.
   tipos `Out:26`
-  fn `derivatives:88`, `rk4:249`
+  fn `derivatives:89`, `rk4:250`
 - `core/src/sim/envelope.zig` — Envelope de voo por altitude (sem integrar no tempo).
   tipos `EnvelopeMethod:33`, `Atmosphere:42`, `EnvCfg:51`, `EnvRow:89`
   fn `density:102`, `compute:315`, `curve:348`
