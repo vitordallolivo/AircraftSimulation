@@ -141,7 +141,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:592`, `setupWith:598`, `calibrate:611`, `staticCharacteristics:636`, `fillAeroTable:852`
 - `core/src/aircraft/project_folder.zig` — A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
   tipos `Marker:45`, `File:55`, `Stage:58`
-  fn `readMarker:61`, `markerText:74`, `splitProject:95`, `joinProject:136`, `safePath:151`, `partsToFiles:160`, `filesToParts:182`, `openMarker:228`, `readFiles:238`, `writeFiles:273`, `toAero:284`, `fromAero:309`, `rootOfWorking:340`, `projectRoot:351`, `openWorking:359`, `saveWorking:384`
+  fn `readMarker:61`, `markerText:74`, `splitProject:95`, `joinProject:136`, `safePath:151`, `partsToFiles:160`, `filesToParts:182`, `openMarker:228`, `readFiles:238`, `writeFiles:273`, `toAero:284`, `fromAero:309`, `defaultBase:340`, `newId:352`, `rootOfWorking:364`, `projectRoot:375`, `openWorking:383`, `saveWorking:408`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -158,7 +158,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `findGit:780`, `keyOf:787`, `ownerKeyMatches:796`
+  fn `importAero:788`, `findGit:803`, `keyOf:810`, `ownerKeyMatches:819`
 
 **core/src/analysis/**
 
@@ -850,7 +850,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
-  tipos `Screen:42`
+  tipos `Screen:44`
 - `aerosim/gui/tests.zig` — Os testes sem janela da interface do aerosim: escalas dos gráficos, exportar, o toque (mouse e dedo) e a leitura
 
 **aerosim/gui/tabs/**
@@ -1053,8 +1053,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
 - `gui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
-  tipos `Severity:32`, `LineKind:35`, `Popup:52`, `Answer:113`
-  fn `show:123`, `current:132`, `count:137`, `active:142`, `choose:147`, `dismiss:156`, `clear:167`, `draw:173`
+  tipos `Severity:32`, `LineKind:35`, `Popup:54`, `Answer:125`
+  fn `show:136`, `current:145`, `count:150`, `active:155`, `choose:160`, `dismiss:169`, `clear:180`, `draw:186`
 - `gui/room_lobby.zig` — O que as janelas "Sala…" dos programas têm em comum (fix.md §9): quem você é (o nome e a senha), abrir uma sala com
   tipos `Field:18`, `Choice:21`, `Lobby:34`
   fn `sourcesFromHex:135`

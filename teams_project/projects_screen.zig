@@ -36,7 +36,7 @@ const places = @import("platform").places;
 // as cores das situações (a faixa das áreas, o grafo)
 
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
-pub const folder_env = "AIRCRAFTSIM_PROJETOS";
+pub const folder_env = project_folder.folder_env;
 
 const Tab = enum { visao, areas, massas, variantes, evolucao, cronograma, otimizacao, equipe };
 const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução", "Cronograma", "Otimização", "Equipe" };
@@ -2763,23 +2763,12 @@ pub const View = struct {
     fn importNew(view: *View, path: []const u8) void {
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
-        const memory = arena.allocator();
-        const bytes = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(project_folder.max_file_size)) catch |err|
-            return view.setMessage("não leu o .aero: {s}", .{@errorName(err)});
-        const stem = std.fs.path.stem(path);
-        const root = std.fs.path.join(memory, &.{ view.base, stem }) catch return;
-        std.Io.Dir.cwd().access(view.io, root, .{}) catch {
-            std.Io.Dir.cwd().createDirPath(view.io, root) catch |err| return view.setMessage("não criou a pasta: {s}", .{@errorName(err)});
-            const owner = userName(view);
-            const marker: project_folder.Marker = .{ .id = newId(view), .nome = stem, .dono = owner, .programas = &.{"aerosim"} };
-            _ = project_folder.fromAero(memory, view.io, bytes, root, marker) catch |err| return view.setMessage("não abriu o .aero: {s}", .{@errorName(err)});
-            versioning.GitProcess.initialize(view.io, memory, view.git_program, root, "Projeto criado do .aero") catch |err|
-                return view.setMessage("não criou o repositório: {s}", .{@errorName(err)});
-            view.reloadList();
-            view.openProject(root);
-            return;
+        const root = versioning.importAero(arena.allocator(), view.io, view.git_program, view.base, path, userName(view)) catch |err| switch (err) {
+            error.PathAlreadyExists => return view.setMessage("já existe um projeto chamado {s}", .{std.fs.path.stem(path)}),
+            else => return view.setMessage("não virou projeto: {s}", .{@errorName(err)}),
         };
-        view.setMessage("já existe um projeto em {s}", .{root});
+        view.reloadList();
+        view.openProject(root);
     }
 
     /// "Importar .aero" nas Variantes: o .aero vira uma variante nova (`entrega/<nome>-<data>` não; a variante
@@ -2904,14 +2893,7 @@ pub const View = struct {
 /// a pasta dos projetos: `AIRCRAFTSIM_PROJETOS`, senão `<Documentos>/AircraftSimulation/projetos`
 fn projectsFolder(gpa: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map) ![]const u8 {
     const map = environ orelse return "projetos";
-    if (map.get(folder_env)) |chosen| return gpa.dupe(u8, chosen);
-    const home = map.get("USERPROFILE") orelse map.get("HOME") orelse return "projetos";
-    for ([_][]const u8{ "Documents", "Documentos" }) |documents| {
-        const folder = try std.fs.path.join(gpa, &.{ home, documents });
-        std.Io.Dir.cwd().access(io, folder, .{}) catch continue;
-        return std.fs.path.join(gpa, &.{ folder, "AircraftSimulation", "projetos" });
-    }
-    return std.fs.path.join(gpa, &.{ home, "AircraftSimulation", "projetos" });
+    return project_folder.defaultBase(gpa, io, map.get("USERPROFILE") orelse map.get("HOME"), map.get(folder_env));
 }
 
 fn exists(io: std.Io, path: []const u8) bool {
@@ -2947,11 +2929,7 @@ fn userName(view: *const View) []const u8 {
 }
 
 fn newId(view: *const View) []const u8 {
-    const stamp = std.Io.Clock.real.now(view.io).toNanoseconds();
-    var bytes: [8]u8 = undefined;
-    std.mem.writeInt(u64, &bytes, @truncate(@as(u96, @bitCast(stamp))), .little);
-    const hex = std.fmt.bytesToHex(bytes, .lower);
-    return std.heap.page_allocator.dupe(u8, &hex) catch "projeto";
+    return project_folder.newId(std.heap.page_allocator, view.io) catch "projeto";
 }
 
 fn jobLabel(kind: JobKind) []const u8 {

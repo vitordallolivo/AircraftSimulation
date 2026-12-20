@@ -15,6 +15,8 @@ const data_sources = @import("document");
 const assembly_mod = @import("assembly.zig");
 const config_tab = @import("tabs/config_tab.zig");
 const aircraft_model = @import("aircraft_model");
+/// o popup "Projeto da equipe?" depois de salvar um `.aero` (abaixo dos números da sala)
+const team_question_tag: u32 = 900;
 const manager = @import("analysis");
 const load_store = manager.load_store;
 const design = @import("design");
@@ -119,6 +121,9 @@ pub const Screen = struct {
     // no navegador: o trabalho guardado na página (IndexedDB) que o "Continuar" abre, e o último guardado
     continue_file: [256]u8 = undefined,
     continue_file_len: usize = 0,
+    // o .aero salvo que a pergunta "virar projeto da equipe?" está esperando
+    team_question: [std.fs.max_path_bytes]u8 = undefined,
+    team_question_len: usize = 0,
     kept_hash: u64 = 0,
     kept_at: f64 = 0,
     start_folder_answer: ?ui_kit.native_dialog.State = null,
@@ -1232,6 +1237,75 @@ pub const Screen = struct {
             return;
         }
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo em {s}", .{path}) catch {};
+        if (!ui_kit.system.in_browser and data_sources.Format.fromPath(path) == .aero) screen.askTeamProject(path);
+    }
+
+    /// depois de salvar um `.aero`: pergunta se ele vira um projeto da equipe ou continua como arquivo (a não ser
+    /// que a pessoa já tenha marcado "não perguntar de novo" para este arquivo)
+    fn askTeamProject(screen: *Screen, path: []const u8) void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        if (silencedAero(arena.allocator(), path)) return;
+        screen.team_question_len = @min(path.len, screen.team_question.len);
+        @memcpy(screen.team_question[0..screen.team_question_len], path[0..screen.team_question_len]);
+        var question = ui_kit.popup.Popup.init(.question, "Projeto da equipe?", team_question_tag);
+        question.addText(std.fs.path.basename(path));
+        question.addCheck("não perguntar de novo para este arquivo", false);
+        question.addButton("Continuar no .aero");
+        question.addButton("Virar projeto");
+        _ = ui_kit.popup.show(question);
+    }
+
+    /// a resposta de "Projeto da equipe?": vira projeto (a pasta nova, com o primeiro commit, e o aerosim passa a
+    /// trabalhar nela) ou continua no arquivo; a caixa marcada guarda o arquivo na lista dos que não perguntam
+    fn teamAnswer(screen: *Screen, answer: ui_kit.popup.Answer) void {
+        const path = screen.team_question[0..screen.team_question_len];
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        if (answer.button == 0) {
+            if (answer.checked) silenceAero(memory, path);
+            return;
+        }
+        const project_folder = aircraft_model.project_folder;
+        const home = if (std.c.getenv("HOME") orelse std.c.getenv("USERPROFILE")) |text| std.mem.span(text) else null;
+        const chosen = if (std.c.getenv(project_folder.folder_env)) |text| std.mem.span(text) else null;
+        const base = project_folder.defaultBase(memory, io(), home, chosen) catch return;
+        const owner = if (std.c.getenv("USER") orelse std.c.getenv("USERNAME")) |text| std.mem.span(text) else "dono";
+        const git = aircraft_model.versioning.findGit(memory, io(), std.process.executableDirPathAlloc(io(), memory) catch ".") catch "git";
+        // o git roda num processo: precisa do Io do programa (o padrão não abre processos)
+        const root = aircraft_model.versioning.importAero(memory, screen.io orelse io(), git, base, path, owner) catch |err| {
+            var text: [200]u8 = undefined;
+            return ui_kit.toast.show(if (err == error.PathAlreadyExists)
+                std.fmt.bufPrint(&text, "já existe um projeto chamado {s}", .{std.fs.path.stem(path)}) catch "já existe esse projeto"
+            else
+                std.fmt.bufPrint(&text, "não virou projeto: {s}", .{@errorName(err)}) catch "não virou projeto");
+        };
+        silenceAero(memory, path); // o arquivo já virou projeto: não pergunta mais dele
+        screen.openFile(root);
+        _ = std.fmt.bufPrintZ(&screen.assembly_note, "virou o projeto da equipe {s}", .{root}) catch {};
+    }
+
+    /// o arquivo da lista dos `.aero` que não perguntam se viram projeto (um caminho por linha)
+    fn silencedFile(memory: std.mem.Allocator) ![]const u8 {
+        return std.fs.path.join(memory, &.{ try design.stages.projectsRoot(memory), "aero_sem_projeto.txt" });
+    }
+
+    fn silencedAero(memory: std.mem.Allocator, path: []const u8) bool {
+        const file = silencedFile(memory) catch return false;
+        const text = std.Io.Dir.cwd().readFileAlloc(io(), file, memory, .limited(1 << 20)) catch return false;
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| if (std.mem.eql(u8, std.mem.trim(u8, line, " \r"), path)) return true;
+        return false;
+    }
+
+    fn silenceAero(memory: std.mem.Allocator, path: []const u8) void {
+        if (silencedAero(memory, path)) return;
+        const file = silencedFile(memory) catch return;
+        const old = std.Io.Dir.cwd().readFileAlloc(io(), file, memory, .limited(1 << 20)) catch "";
+        const text = std.fmt.allocPrint(memory, "{s}{s}\n", .{ old, path }) catch return;
+        if (std.fs.path.dirname(file)) |parent| std.Io.Dir.cwd().createDirPath(io(), parent) catch {};
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = file, .data = text }) catch {};
     }
 
     /// "Salvar" no navegador: o arquivo vai para o computador (a página pergunta onde gravar, ou baixa), sem passar
@@ -1574,7 +1648,10 @@ pub const Screen = struct {
         const project = design.stages.projectName(&screen.design_session, arena.allocator());
         const opened = &(screen.assembly orelse return);
         _ = std.fmt.bufPrintZ(&screen.in_use_name, "{s}", .{opened.loaded.ac.name}) catch {};
-        _ = (if (project.len > 0)
+        const team_root = aircraft_model.project_folder.rootOfWorking(opened.path);
+        _ = (if (team_root) |root|
+            std.fmt.bufPrintZ(&screen.in_use, "projeto da equipe: {s}", .{std.fs.path.basename(root)})
+        else if (project.len > 0)
             std.fmt.bufPrintZ(&screen.in_use, "projeto: {s}", .{project})
         else
             std.fmt.bufPrintZ(&screen.in_use, "sem projeto", .{})) catch {};
@@ -1905,7 +1982,9 @@ pub const Screen = struct {
             ui.clicked = clicked_before;
             if (popup_open) {
                 ui.click_taken = false;
-                if (ui_kit.popup.draw(ui, whole)) |answer| screen.roomAnswer(answer);
+                if (ui_kit.popup.draw(ui, whole)) |answer| {
+                    if (answer.tag == team_question_tag) screen.teamAnswer(answer) else screen.roomAnswer(answer);
+                }
             }
             const saving = screen.files.saving;
             if (screen.files.draw(ui, whole)) |path| {

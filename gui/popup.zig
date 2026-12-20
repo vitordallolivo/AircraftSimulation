@@ -39,6 +39,8 @@ pub const LineKind = enum {
     change,
     /// uma diferença em conflito (outra pessoa mudou o mesmo campo antes)
     conflict,
+    /// uma caixa de marcar (a resposta leva `checked`)
+    check,
 };
 
 const Line = struct {
@@ -61,6 +63,8 @@ pub const Popup = struct {
     /// quantas linhas além das que cabem foram descartadas (a tela avisa)
     dropped: usize = 0,
     scroll: usize = 0,
+    /// a caixa de marcar (`addCheck`), se houver
+    checked: bool = false,
 
     /// um popup vazio
     pub fn init(severity: Severity, title: []const u8, tag: u32) Popup {
@@ -86,6 +90,14 @@ pub const Popup = struct {
         copy(&line.after, after);
     }
 
+    /// uma caixa de marcar (ex.: "não perguntar de novo"); a resposta diz se ficou marcada
+    pub fn addCheck(popup: *Popup, label: []const u8, checked: bool) void {
+        const line = popup.nextLine() orelse return;
+        line.* = .{ .kind = .check };
+        copy(&line.label, label);
+        popup.checked = checked;
+    }
+
     /// um botão (o último que entra é o principal)
     pub fn addButton(popup: *Popup, caption: []const u8) void {
         if (popup.button_count == max_buttons) return;
@@ -104,15 +116,16 @@ pub const Popup = struct {
 
     /// verdadeiro se alguma linha é uma diferença
     pub fn hasChanges(popup: *const Popup) bool {
-        for (popup.lines[0..popup.line_count]) |line| if (line.kind != .text) return true;
+        for (popup.lines[0..popup.line_count]) |line| if (line.kind == .change or line.kind == .conflict) return true;
         return false;
     }
 };
 
-/// a resposta: de qual popup (`tag`) e qual botão (da esquerda, a partir de 0)
+/// a resposta: de qual popup (`tag`), qual botão (da esquerda, a partir de 0) e a caixa de marcar
 pub const Answer = struct {
     tag: u32,
     button: u8,
+    checked: bool = false,
 };
 
 var queue: [queue_capacity]Popup = undefined;
@@ -146,7 +159,7 @@ pub fn active() bool {
 /// responde o popup da vez com o botão `button` e passa para o próximo
 pub fn choose(button: u8) ?Answer {
     if (queued == 0) return null;
-    const answer: Answer = .{ .tag = queue[0].tag, .button = @min(button, @as(u8, @intCast(queue[0].button_count - 1))) };
+    const answer: Answer = .{ .tag = queue[0].tag, .button = @min(button, @as(u8, @intCast(queue[0].button_count - 1))), .checked = queue[0].checked };
     std.mem.copyForwards(Popup, queue[0 .. queued - 1], queue[1..queued]);
     queued -= 1;
     return answer;
@@ -206,6 +219,11 @@ pub fn draw(ui: *widgets.Ui, screen: rl.Rectangle) ?Answer {
         y += header;
     }
     for (popup.lines[popup.scroll..][0..shown]) |*line| {
+        if (line.kind == .check) {
+            const row: rl.Rectangle = .{ .x = inner.x + 6, .y = y - 3, .width = inner.width - 12, .height = line_height };
+            if (ui.clickedIn(row)) popup.checked = !popup.checked;
+            widgets.checkBox(.{ .x = inner.x + 10, .y = y - 1, .width = 18, .height = 18 }, popup.checked);
+        }
         drawLine(ui, line, inner, y);
         y += line_height;
     }
@@ -263,10 +281,11 @@ fn changeColumns(inner: rl.Rectangle) Columns {
 fn drawLine(ui: *widgets.Ui, line: *const Line, inner: rl.Rectangle, y: f32) void {
     const columns = changeColumns(inner);
     switch (line.kind) {
-        .text => {
+        .text, .check => {
             const text = std.mem.sliceTo(&line.label, 0);
+            const left: f32 = if (line.kind == .check) 36 else 10;
             ui.pushClip(.{ .x = inner.x, .y = y - 2, .width = inner.width, .height = line_height });
-            theme.text(ui.fonts.regular, line.label[0..text.len :0], inner.x + 10, y, 14, theme.colors.ink);
+            theme.text(ui.fonts.regular, line.label[0..text.len :0], inner.x + left, y, 14, theme.colors.ink);
             ui.popClip();
         },
         .change, .conflict => {

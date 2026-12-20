@@ -359,11 +359,19 @@ pub const GitProcess = struct {
     }
 
     /// faz da pasta `folder` (que já tem a marca) um repositório com a principal e um primeiro commit
+    /// Sem nome no git deste PC (`user.name`), o repositório ganha o dono da marca como nome e um e-mail que não é
+    /// de ninguém (`<dono>@aircraftsim.local`), só para o commit sair
     pub fn initialize(io: std.Io, memory: std.mem.Allocator, program: []const u8, folder: []const u8, message: []const u8) Error!void {
-        _ = project_folder.openMarker(memory, io, folder) catch return error.NotProject;
+        const marker = project_folder.openMarker(memory, io, folder) catch return error.NotProject;
         var git: GitProcess = .{ .io = io, .memory = memory, .root = folder, .program = program };
         _ = try git.run(&.{ "init", "-q", "-b", principal });
         _ = try git.run(&.{ "config", "core.symlinks", "false" });
+        const named = git.runAllowingFailure(&.{ "config", "user.name" }) catch Outcome{ .ok = false, .output = "" };
+        if (!named.ok or std.mem.trim(u8, named.output, " \r\n").len == 0) {
+            const author = if (marker.dono.len > 0) marker.dono else "aircraftsim";
+            _ = try git.run(&.{ "config", "user.name", author });
+            _ = try git.run(&.{ "config", "user.email", std.fmt.allocPrint(memory, "{s}@aircraftsim.local", .{author}) catch return error.OutOfMemory });
+        }
         _ = try git.run(&.{ "add", "-A" });
         _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
@@ -774,6 +782,21 @@ pub const GitProcess = struct {
     }
 };
 
+
+/// "virar projeto da equipe": cria `<base>/<nome do .aero>` com o `.aero` em `aero_path` dentro, a marca (dono
+/// `owner_name`) e o primeiro commit; devolve a pasta. `error.PathAlreadyExists` se já há um projeto com esse nome
+pub fn importAero(memory: std.mem.Allocator, io: std.Io, program: []const u8, base: []const u8, aero_path: []const u8, owner_name: []const u8) ![]const u8 {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, aero_path, memory, .limited(project_folder.max_file_size));
+    const stem = std.fs.path.stem(aero_path);
+    const root = try std.fs.path.join(memory, &.{ base, stem });
+    if (std.Io.Dir.cwd().access(io, root, .{})) |_| return error.PathAlreadyExists else |_| {}
+    try std.Io.Dir.cwd().createDirPath(io, root);
+    errdefer std.Io.Dir.cwd().deleteTree(io, root) catch {}; // sem o repositório, a pasta pela metade não fica
+    const marker: project_folder.Marker = .{ .id = try project_folder.newId(memory, io), .nome = stem, .dono = owner_name, .programas = &.{"aerosim"} };
+    _ = try project_folder.fromAero(memory, io, bytes, root, marker);
+    try GitProcess.initialize(io, memory, program, root, "Projeto criado do .aero");
+    return root;
+}
 
 /// o git a usar: o portátil que vai no instalador do Windows (`<pasta do programa>/app/git/cmd/git.exe`), se tem;
 /// senão o do sistema (`git`, no PATH)

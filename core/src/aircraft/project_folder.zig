@@ -332,6 +332,30 @@ pub fn fromAero(memory: std.mem.Allocator, io: std.Io, bytes: []const u8, root: 
     return marker;
 }
 
+/// a variável de ambiente que troca a pasta dos projetos da equipe
+pub const folder_env = "AIRCRAFTSIM_PROJETOS";
+
+/// a pasta dos projetos da equipe: `chosen` (a variável `AIRCRAFTSIM_PROJETOS`), senão
+/// `<home>/Documentos|Documents/AircraftSimulation/projetos`; sem `home`, `projetos`
+pub fn defaultBase(memory: std.mem.Allocator, io: std.Io, home: ?[]const u8, chosen: ?[]const u8) ![]const u8 {
+    if (chosen) |folder| if (folder.len > 0) return memory.dupe(u8, folder);
+    const user_home = home orelse return memory.dupe(u8, "projetos");
+    for ([_][]const u8{ "Documents", "Documentos" }) |documents| {
+        const folder = try std.fs.path.join(memory, &.{ user_home, documents });
+        std.Io.Dir.cwd().access(io, folder, .{}) catch continue;
+        return std.fs.path.join(memory, &.{ folder, "AircraftSimulation", "projetos" });
+    }
+    return std.fs.path.join(memory, &.{ user_home, "AircraftSimulation", "projetos" });
+}
+
+/// um id novo de projeto (o relógio em hexadecimal)
+pub fn newId(memory: std.mem.Allocator, io: std.Io) ![]const u8 {
+    const stamp = std.Io.Clock.real.now(io).toNanoseconds();
+    var bytes: [8]u8 = undefined;
+    std.mem.writeInt(u64, &bytes, @truncate(@as(u96, @bitCast(stamp))), .little);
+    return memory.dupe(u8, &std.fmt.bytesToHex(bytes, .lower));
+}
+
 /// o `.aero` de trabalho de um projeto da equipe: o aerosim e o aeroopt abrem o projeto por ele, e ao salvar ele volta
 /// para a pasta (fica fora do git)
 pub const working_name = ".aircraftsim/aberto.aero";
