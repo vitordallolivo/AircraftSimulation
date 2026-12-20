@@ -4,6 +4,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 ## v0.3.3 (na `0.3_dev`, em andamento)
 
+- Nova ferramenta de linha de comando para o projeto da equipe virar um repositório git (`tools/aircraftsim_repo.py`, só precisa do Python e do git). Ela cria o projeto já configurado, com a lista de membros e as entregas assinadas pela chave de cada PC, importa um `.aero` (cada variante vira um ramo) e exporta de volta, e hospeda os projetos na rede local: os outros PCs acham o servidor sozinhos, entram com a senha da equipe sem que ela passe aberta pela rede, e o servidor só aceita entregas assinadas por membros aprovados; apagar variantes, passar por cima e mudar os membros é só do dono.
 - Correção: o site não montava, porque o aeroopt no navegador tentava abrir threads, que o navegador de hoje não tem. Agora o mesmo código usa threads no app instalado e roda em série no navegador.
 - Correção: um pull request agora confere se o site, o Windows e o Linux compilam, sem montar os pacotes; antes o erro só aparecia na hora de publicar.
 - A sala de cálculo do aeroopt agora também aceita quem está no navegador: o app que abre a sala serve a página do aeroopt na mesma porta, e quem abre o endereço mostrado na janela "Sala…" entra com a senha e ajuda a avaliar os aviões, sem instalar nada. A janela do mestre mostra também um QR code com esse endereço, para abrir pela câmera do celular.

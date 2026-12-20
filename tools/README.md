@@ -19,6 +19,7 @@ diferença) para quem lê decidir. No GitHub Actions o mesmo `zig build check --
 | `livro.zig` | `zig build site`: monta o site (`livro.html`): todos os `.md` do repositório como capítulos, com equações (KaTeX), diagramas (mermaid) e imagens, mais o mapa do código e o tracking ao lado |
 | `tracking.zig` | `zig build tracking`: gera a página do tracking (`tracking.html`) das tabelas do Quadro do `docs/TRACKING.md` (`-- --check` só confere as tabelas; `--feito`, `--estado` e `--issue` mudam o .md, o `--issue` é o que a Action `tracking.yml` usa) |
 | `pacote.zig` | `zig build pacote`: monta o programa instalável (AppImage do Linux, instalador do Windows; `-- --alvo windows`) ou o site com os programas no navegador (`-- --alvo web`) |
+| `aircraftsim_repo.py` | o projeto da equipe como repositório git (Python só com a biblioteca padrão, mais o git): `iniciar`, `importar`/`exportar` `.aero`, `chave`, `membro`, `estado`, `publicar`, `servir` na rede local, `procurar`, `entrar` e `clonar` |
 
 ```sh
 python -m ziglang build check         # os checks (-- --tudo: a regressão inteira)
