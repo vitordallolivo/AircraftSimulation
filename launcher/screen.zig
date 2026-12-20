@@ -11,6 +11,7 @@ const theme = ui_kit.theme;
 const places = @import("platform").places;
 const updater = @import("updater.zig");
 const versions_screen = @import("versions_screen.zig");
+const projects_screen = @import("projects_screen.zig");
 const build_info = @import("build_info");
 
 // as cores do site (web/index.html)
@@ -19,7 +20,7 @@ const gray = theme.hex(0xc0c0c0);
 const white = theme.hex(0xffffff);
 const faded = theme.hex(0x7f7fd4);
 
-const Action = enum { aerosim, aeroopt, aerodrive, load, versions, docs, quit };
+const Action = enum { aerosim, aeroopt, aerodrive, projects, load, versions, docs, quit };
 
 const Item = struct {
     caption: [:0]const u8,
@@ -31,6 +32,7 @@ const items = [_]Item{
     .{ .caption = "aerosim — projetar", .help = "Projetar o avião: dimensionamento, aerodinâmica, estabilidade, desempenho e cargas.", .action = .aerosim },
     .{ .caption = "aeroopt — otimizar", .help = "Otimização do projeto para a competição.", .action = .aeroopt },
     .{ .caption = "AeroDrive — pilotar o avião", .help = "Simulação em tempo real: escolha um avião e pilote com teclado ou controle.", .action = .aerodrive },
+    .{ .caption = "Projetos da equipe", .help = "Os projetos da equipe: áreas, massas, variantes e evolução.", .action = .projects },
     .{ .caption = "Carregar avião (.aero)", .help = "Escolha o .aero de um avião feito no aerosim; o AeroDrive abre já com ele.", .action = .load },
     .{ .caption = "Versões (atualizar, beta, voltar)", .help = "Escolha o canal (oficial ou beta), baixe uma versão nova ou volte para uma anterior.", .action = .versions },
     .{ .caption = "Documentação", .help = "Abre no navegador o livro com todos os .md, o mapa do código e o tracking.", .action = .docs },
@@ -52,6 +54,8 @@ pub const Screen = struct {
     store: ?updater.Store = null, // onde ficam as versões baixadas
     versions: versions_screen.View = .{},
     showing_versions: bool = false,
+    projects: projects_screen.View = .{},
+    showing_projects: bool = false,
     update_notice: bool = false, // o aviso de versão nova já foi dado
 
     /// acha a pasta do executável e a dos dados
@@ -63,18 +67,25 @@ pub const Screen = struct {
         if (screen.root == null) screen.setMessage("não achei a pasta data/ (os exemplos de avião)", .{});
         if (screen.environ) |environ| screen.store = updater.Store.fromEnvironment(gpa, environ);
         screen.versions.start(screen.io.?, screen.store, screen.environ);
+        screen.projects.start(screen.io.?, screen.environ, screen.exe_dir);
         // procura versão nova em segundo plano; o aviso aparece quando a lista chega
         if (screen.store != null) screen.versions.refresh();
     }
 
-    /// `acao=versoes` (no print): abre a tela "Versões"
+    /// `acao=versoes` (no print): abre a tela "Versões"; `acao=projetos` abre a aba Projetos, e os comandos seguintes
+    /// vão para ela (`abrir`, `variantes`, `menu`...)
     pub fn command(screen: *Screen, name: []const u8) void {
         if (std.mem.eql(u8, name, "versoes")) screen.showing_versions = true;
+        if (std.mem.eql(u8, name, "projetos")) {
+            screen.showing_projects = true;
+            return;
+        }
+        if (screen.showing_projects) screen.projects.command(name);
     }
 
     /// verdadeiro enquanto procura ou baixa uma versão (o print espera a lista chegar)
     pub fn busy(screen: *const Screen) bool {
-        return screen.versions.busy();
+        return screen.versions.busy() or screen.projects.busy();
     }
 
     fn setMessage(screen: *Screen, comptime format: []const u8, args: anytype) void {
@@ -130,6 +141,7 @@ pub const Screen = struct {
                 const folder = if (screen.root) |root| std.fmt.bufPrint(&buffer, "{s}/data/aircraft", .{root}) catch "." else ".";
                 screen.files.show("Carregar avião (.aero)", folder, &.{ ".aero", ".json" });
             },
+            .projects => screen.showing_projects = true,
             .versions => {
                 screen.showing_versions = true;
                 screen.versions.reloadInstalled();
@@ -143,6 +155,10 @@ pub const Screen = struct {
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
         rl.clearBackground(blue);
         const font = ui.fonts.mono;
+        if (screen.showing_projects) {
+            if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
+            return;
+        }
         if (screen.showing_versions) {
             if (screen.versions.draw(ui, width, height)) screen.showing_versions = false;
             return;

@@ -18,6 +18,8 @@ pub fn build(b: *std.Build) void {
     // ---- a capacidade "platform" do núcleo (onde estão os programas e os dados)
     const core_package = b.dependency("aerosim", .{ .target = target, .release = true });
     const platform = core_package.module("platform");
+    // a capacidade "aircraft" (a pasta do projeto da equipe, as entregas e o git): a aba Projetos
+    const aircraft = core_package.module("aircraft");
 
     // ---- testes: só o que não abre janela (onde estão os programas e os dados)
     const tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -51,6 +53,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib },
             .{ .name = "ui", .module = ui },
             .{ .name = "platform", .module = platform },
+            .{ .name = "aircraft", .module = aircraft },
             .{ .name = "build_info", .module = info },
         },
     });

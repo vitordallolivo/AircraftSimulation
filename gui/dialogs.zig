@@ -260,14 +260,14 @@ pub const TextPrompt = struct {
     open: bool = false,
     title: [96:0]u8 = [_:0]u8{0} ** 96,
     question: [96:0]u8 = [_:0]u8{0} ** 96,
-    text: [64:0]u8 = [_:0]u8{0} ** 64,
+    text: [512:0]u8 = [_:0]u8{0} ** 512,
 
     /// abre a pergunta com o texto inicial `initial`
     pub fn show(prompt: *TextPrompt, title: []const u8, question: []const u8, initial: []const u8) void {
         _ = widgets.format(&prompt.title, "{s}", .{title});
         _ = widgets.format(&prompt.question, "{s}", .{question});
-        prompt.text = [_:0]u8{0} ** 64;
-        const length = @min(initial.len, 63);
+        prompt.text = [_:0]u8{0} ** 512;
+        const length = @min(initial.len, prompt.text.len - 1);
         @memcpy(prompt.text[0..length], initial[0..length]);
         prompt.open = true;
     }

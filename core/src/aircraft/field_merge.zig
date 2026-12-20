@@ -117,6 +117,42 @@ fn number(value: Value) ?f64 {
     };
 }
 
+/// um campo que mudou de uma versão para a outra (o painel de uma variante: "campo · principal · aqui")
+pub const Change = struct { path: []const u8, before: ?Value, after: ?Value };
+
+/// os campos que mudaram de `before` para `after` (textos ZON); nas listas do mesmo tamanho, item por item (com o
+/// `name` do item no caminho, quando ele tem: `surfaces.EH.area`)
+pub fn diffText(memory: std.mem.Allocator, before: []const u8, after: []const u8) ![]const Change {
+    var changes: std.ArrayList(Change) = .empty;
+    try diffValue(memory, "", try zon_json.read(memory, before), try zon_json.read(memory, after), &changes);
+    return changes.items;
+}
+
+fn diffValue(memory: std.mem.Allocator, path: []const u8, before: ?Value, after: ?Value, changes: *std.ArrayList(Change)) error{OutOfMemory}!void {
+    if (same(before, after)) return;
+    if (isObject(before) and isObject(after)) {
+        const before_map = before.?.object;
+        const after_map = after.?.object;
+        for (before_map.keys()) |key| try diffValue(memory, try joinPath(memory, path, key), before_map.get(key), after_map.get(key), changes);
+        for (after_map.keys()) |key| {
+            if (before_map.contains(key)) continue;
+            try diffValue(memory, try joinPath(memory, path, key), null, after_map.get(key), changes);
+        }
+        return;
+    }
+    if (before != null and after != null and before.? == .array and after.? == .array and before.?.array.items.len == after.?.array.items.len) {
+        for (before.?.array.items, after.?.array.items, 0..) |left, right, index| {
+            var label: []const u8 = try std.fmt.allocPrint(memory, "{d}", .{index});
+            if (right == .object) if (right.object.get("name")) |name| if (name == .string) {
+                label = name.string;
+            };
+            try diffValue(memory, try joinPath(memory, path, label), left, right, changes);
+        }
+        return;
+    }
+    try changes.append(memory, .{ .path = path, .before = before, .after = after });
+}
+
 /// escolhe o valor de um campo em conflito (`value` nulo: tira o campo)
 pub fn choose(memory: std.mem.Allocator, root: *Value, path: []const u8, value: ?Value) !void {
     if (path.len == 0) {

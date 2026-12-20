@@ -1,0 +1,1543 @@
+//! A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
+//! repositório git) e o painel de um projeto aberto (Visão, Áreas, Massas, Variantes, Evolução e a janela Juntar).
+//! Só lê e versiona: nunca roda uma análise. Quem lê o projeto e monta o que se mostra é o núcleo
+//! (`aircraft.team_overview`); quem versiona é a interface `aircraft.versioning` (o git por trás).
+//! O que fala com o servidor (Atualizar, Enviar, clonar) roda numa thread (`ui.jobs`); a tela continua respondendo.
+const std = @import("std");
+const rl = @import("raylib");
+const ui_kit = @import("ui");
+const aircraft_model = @import("aircraft");
+const widgets = ui_kit.widgets;
+const theme = ui_kit.theme;
+const dialogs = ui_kit.dialogs;
+const plot = ui_kit.plot;
+const jobs = ui_kit.jobs;
+const versioning = aircraft_model.versioning;
+const team = aircraft_model.team_overview;
+const project_folder = aircraft_model.project_folder;
+const delivery = aircraft_model.delivery;
+const field_merge = aircraft_model.field_merge;
+const aero_file = aircraft_model.aero_file;
+
+// as cores da tela inicial (a lista fica no estilo dela)
+const blue = theme.hex(0x0000aa);
+const gray = theme.hex(0xc0c0c0);
+const white = theme.hex(0xffffff);
+const faded = theme.hex(0x7f7fd4);
+const bios_green = theme.hex(0x7fe08a);
+const bios_yellow = theme.hex(0xffd75e);
+const bios_red = theme.hex(0xff8a7a);
+
+// as cores das situações (a faixa das áreas, o grafo)
+const state_ok = theme.hex(0x2e9b4f);
+const state_old = theme.hex(0xe8a317);
+const state_missing = theme.hex(0xd04437);
+
+/// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
+pub const folder_env = "AIRCRAFTSIM_PROJETOS";
+
+const Tab = enum { visao, areas, massas, variantes, evolucao };
+const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução" };
+
+/// uma linha da lista
+const Entry = struct {
+    root: []const u8,
+    name: []const u8,
+    owner: []const u8,
+    variants: usize,
+    last: []const u8,
+    state: []const u8,
+    state_color: rl.Color,
+    areas: [team.area_count]team.AreaSummary,
+};
+
+/// o que roda na thread
+const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename };
+
+/// o que a pergunta de texto aberta pede
+const PromptKind = enum { none, clone_url, new_variant, rename };
+
+/// o que a janela de arquivo aberta pede
+const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses };
+
+/// o menu do botão direito numa variante
+const menu_items = [_][:0]const u8{ "Trocar para esta", "Comparar com a principal", "Juntar na principal…", "Tornar principal", "Renomear", "Arquivar", "Remover" };
+const menu_owner_only = [_]bool{ false, false, false, true, false, false, true };
+
+/// a janela Juntar: os arquivos em conflito e a escolha de cada campo (falso: o nosso; verdadeiro: o deles)
+const Merge = struct {
+    files: []const versioning.FileMerge,
+    choices: [][]bool,
+    file_choice: []bool,
+    from: []const u8,
+    scroll: f32 = 0,
+};
+
+pub const View = struct {
+    io: std.Io = undefined,
+    environ: ?*const std.process.Environ.Map = null,
+    exe_dir: []const u8 = ".",
+    base: []const u8 = "projetos",
+    git_program: []const u8 = "git",
+    message: [300:0]u8 = [_:0]u8{0} ** 300,
+    started: bool = false,
+
+    // a lista
+    list_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    entries: []const Entry = &.{},
+    selected: usize = 0,
+
+    // o projeto aberto
+    arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    open: bool = false,
+    tab: usize = 0,
+    root: []const u8 = "",
+    git: versioning.GitProcess = undefined,
+    overview: ?team.Overview = null,
+    graph: ?team.Graph = null,
+    points: ?[]const team.EvolutionPoint = null,
+    selected_area: usize = 0,
+    selected_node: ?usize = null,
+    side_changes: []const field_merge.Change = &.{},
+    side_numbers: []const team.Difference = &.{},
+    menu_node: ?usize = null,
+    menu_at: rl.Vector2 = .{ .x = 0, .y = 0 },
+    show_archived: bool = false,
+    variant_menu: bool = false,
+    masses_scroll: f32 = 0,
+    merge: ?Merge = null,
+
+    // as janelas
+    prompt: dialogs.TextPrompt = .{},
+    prompt_kind: PromptKind = .none,
+    files: dialogs.FilePicker = .{},
+    file_kind: FileKind = .none,
+
+    // a thread
+    job: jobs.Job = .{},
+    job_kind: JobKind = .update,
+    job_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    job_name: [256]u8 = undefined,
+    job_name_len: usize = 0,
+    job_extra: [512]u8 = undefined,
+    job_extra_len: usize = 0,
+    job_error: ?anyerror = null,
+    job_failure: [300]u8 = undefined,
+    job_failure_len: usize = 0,
+    job_conflicts: bool = false,
+
+    /// prepara a aba: a pasta dos projetos e o git a usar
+    pub fn start(view: *View, io: std.Io, environ: ?*const std.process.Environ.Map, exe_dir: []const u8) void {
+        view.io = io;
+        view.environ = environ;
+        view.exe_dir = exe_dir;
+        const gpa = std.heap.page_allocator;
+        view.base = projectsFolder(gpa, io, environ) catch "projetos";
+        view.git_program = versioning.findGit(gpa, io, exe_dir) catch "git";
+    }
+
+    fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {
+        _ = std.fmt.bufPrintZ(&view.message, format, args) catch {};
+    }
+
+    /// verdadeiro enquanto a thread trabalha (o print espera)
+    pub fn busy(view: *const View) bool {
+        return view.job.running();
+    }
+
+    // ------------------------------------------------------------------ lista
+
+    /// relê os projetos da pasta (e os abertos de outras pastas, guardados em `lista.txt`)
+    pub fn reloadList(view: *View) void {
+        _ = view.list_arena.reset(.free_all);
+        const memory = view.list_arena.allocator();
+        var roots: std.ArrayList([]const u8) = .empty;
+        if (std.Io.Dir.cwd().openDir(view.io, view.base, .{ .iterate = true })) |dir_const| {
+            var dir = dir_const;
+            defer dir.close(view.io);
+            var walker = dir.iterate();
+            while (walker.next(view.io) catch null) |item| {
+                if (item.kind != .directory) continue;
+                roots.append(memory, std.fs.path.join(memory, &.{ view.base, item.name }) catch continue) catch {};
+            }
+        } else |_| {}
+        const list_path = std.fs.path.join(memory, &.{ view.base, "lista.txt" }) catch "";
+        if (std.Io.Dir.cwd().readFileAlloc(view.io, list_path, memory, .limited(1 << 16))) |text| {
+            var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+            while (lines.next()) |line| {
+                for (roots.items) |known| {
+                    if (std.mem.eql(u8, known, line)) break;
+                } else roots.append(memory, line) catch {};
+            }
+        } else |_| {}
+        std.mem.sort([]const u8, roots.items, {}, struct {
+            fn less(_: void, left: []const u8, right: []const u8) bool {
+                return std.mem.lessThan(u8, left, right);
+            }
+        }.less);
+        var entries: std.ArrayList(Entry) = .empty;
+        for (roots.items) |root| if (view.entryOf(memory, root)) |entry| entries.append(memory, entry) catch {};
+        view.entries = entries.items;
+        if (view.selected >= view.entries.len + action_rows.len) view.selected = 0;
+    }
+
+    fn entryOf(view: *View, memory: std.mem.Allocator, root: []const u8) ?Entry {
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = root, .program = view.git_program, .timeout_seconds = 20 };
+        const overview = team.load(memory, view.io, git.versioning(), root) catch return null;
+        var last: []const u8 = "—";
+        var newest: ?*const delivery.Delivery = null;
+        for (overview.deliveries) |*item| {
+            if (newest == null or std.mem.order(u8, item.quando, newest.?.quando) == .gt) newest = item;
+        }
+        if (newest) |item| {
+            const area = if (item.areaOf()) |known| known.label() else item.area;
+            last = std.fmt.allocPrint(memory, "{s}, {s} ({s})", .{ shortDate(memory, item.quando), item.quem, area }) catch "—";
+        }
+        var outdated: usize = 0;
+        for (overview.areas) |summary| if (summary.state == .desatualizado) {
+            outdated += 1;
+        };
+        const status = overview.status;
+        var state: []const u8 = "em dia";
+        var color = bios_green;
+        if (status.behind > 0) {
+            state = "atrás do servidor";
+            color = bios_yellow;
+        } else if (status.ahead > 0) {
+            state = std.fmt.allocPrint(memory, "{d} para enviar", .{status.ahead}) catch "para enviar";
+            color = bios_yellow;
+        } else if (outdated > 0) {
+            state = std.fmt.allocPrint(memory, "{d} área{s} desatualizada{s}", .{ outdated, plural(outdated), plural(outdated) }) catch "desatualizado";
+            color = gray;
+        } else if (!status.has_remote) {
+            state = "sem servidor";
+            color = gray;
+        }
+        return .{
+            .root = root,
+            .name = overview.marker.nome,
+            .owner = overview.marker.dono,
+            .variants = overview.variants.len,
+            .last = last,
+            .state = state,
+            .state_color = color,
+            .areas = overview.areas,
+        };
+    }
+
+    const action_rows = [_][:0]const u8{ "Abrir de um endereço…", "Importar .aero…", "Abrir pasta…" };
+
+    fn activateRow(view: *View, row: usize) void {
+        if (row < view.entries.len) return view.openProject(view.entries[row].root);
+        switch (row - view.entries.len) {
+            0 => {
+                view.prompt_kind = .clone_url;
+                view.prompt.show("Abrir de um endereço", "endereço do repositório (servidor, GitHub, pasta)", "");
+            },
+            1 => {
+                view.file_kind = .import_new;
+                view.files.show("Importar .aero", homeOr(view), &.{".aero"});
+            },
+            else => {
+                view.file_kind = .open_folder;
+                view.files.show("Abrir pasta (a marca aircraftsim.zon)", homeOr(view), &.{".zon"});
+            },
+        }
+    }
+
+    fn drawList(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
+        rl.clearBackground(blue);
+        const font = ui.fonts.mono;
+        const modal = view.files.open or view.prompt.open;
+        const rows = view.entries.len + action_rows.len;
+        if (!modal) {
+            if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) view.selected = (view.selected + 1) % rows;
+            if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) view.selected = (view.selected + rows - 1) % rows;
+            if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)) view.activateRow(view.selected);
+            if (rl.isKeyPressed(.escape)) return true;
+            if (rl.isKeyPressed(.f5)) view.reloadList();
+        }
+        const row_height: f32 = 34;
+        const box_width = @min(width - 32, 1200);
+        const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70;
+        const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
+        rl.drawRectangleLinesEx(box, 2, white);
+        rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
+        centered(font, "Projetos da equipe", box, box.y + 34, 26, white);
+        var line_buffer: [400:0]u8 = undefined;
+        centered(font, widgets.format(&line_buffer, "{s} · {d} projeto{s}", .{ view.base, view.entries.len, plural(view.entries.len) }), box, box.y + 70, 15, gray);
+        const left = box.x + 30;
+        const usable = box.width - 60;
+        const columns = [_]f32{ 0, 0.26, 0.42, 0.52, 0.80 };
+        const headers = [_][:0]const u8{ "projeto", "dono", "variantes", "última entrega", "estado" };
+        var y = box.y + 112;
+        for (headers, columns) |caption, fraction| theme.text(font, caption, left + 10 + fraction * usable, y, 17, white);
+        y += 30;
+        for (0..rows) |row| {
+            const rect: rl.Rectangle = .{ .x = left, .y = y, .width = usable, .height = row_height };
+            if (!modal and ui.hovering(rect) and (rl.getMouseDelta().x != 0 or rl.getMouseDelta().y != 0)) view.selected = row;
+            const active = row == view.selected;
+            if (active) rl.drawRectangleRec(rect, gray);
+            const ink = if (active) blue else gray;
+            if (row < view.entries.len) {
+                const entry = view.entries[row];
+                var cell: [200:0]u8 = undefined;
+                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", entry.name }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{d}", .{entry.variants}), left + 10 + columns[2] * usable, y + 8, 17, ink);
+                var fitted_buffer: [200]u8 = undefined;
+                theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else entry.state_color);
+            } else {
+                var cell: [120:0]u8 = undefined;
+                if (row == view.entries.len) y += 12;
+                const shifted: rl.Rectangle = .{ .x = rect.x, .y = y, .width = rect.width, .height = row_height };
+                if (active) rl.drawRectangleRec(shifted, gray);
+                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", action_rows[row - view.entries.len] }), left + 10, y + 8, 17, ink);
+            }
+            if (!modal and ui.clickedIn(.{ .x = rect.x, .y = y, .width = rect.width, .height = row_height })) {
+                view.selected = row;
+                view.activateRow(row);
+            }
+            y += row_height;
+        }
+        // as áreas do projeto escolhido
+        if (view.selected < view.entries.len) {
+            const entry = view.entries[view.selected];
+            var x = left;
+            var cell: [120:0]u8 = undefined;
+            x += drawText(font, widgets.format(&cell, "{s}:", .{entry.name}), x, y + 18, 15, gray) + 12;
+            for (entry.areas) |summary| {
+                x += drawText(font, widgets.format(&cell, "{s}", .{summary.area.label()}), x, y + 18, 15, gray) + 8;
+                rl.drawCircleV(.{ .x = x + 4, .y = y + 26 }, 5, biosState(summary.state));
+                x += 22;
+            }
+        }
+        theme.text(font, std.mem.sliceTo(&view.message, 0), left, box.y + box.height - 34, 14, faded);
+        centered(font, "setas: escolher    Enter: abrir o painel    F5: reler    Esc: voltar", .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, gray);
+        view.drawWindows(ui, width, height);
+        return false;
+    }
+
+    // ------------------------------------------------------------------ projeto aberto
+
+    /// abre o painel do projeto da pasta `root`
+    pub fn openProject(view: *View, root: []const u8) void {
+        const gpa = std.heap.page_allocator;
+        const kept = gpa.dupe(u8, root) catch return;
+        if (view.root.len > 0) gpa.free(view.root);
+        view.root = kept;
+        view.open = true;
+        view.selected_node = null;
+        view.menu_node = null;
+        view.merge = null;
+        view.reloadProject();
+    }
+
+    fn reloadProject(view: *View) void {
+        _ = view.arena.reset(.free_all);
+        const memory = view.arena.allocator();
+        view.git = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        view.overview = team.load(memory, view.io, view.git.versioning(), view.root) catch |err| blk: {
+            view.setMessage("não abriu o projeto: {s}", .{@errorName(err)});
+            break :blk null;
+        };
+        view.graph = null;
+        view.points = null;
+        view.side_changes = &.{};
+        view.side_numbers = &.{};
+        view.selected_node = null;
+    }
+
+    fn repo(view: *View) versioning.Versioning {
+        return view.git.versioning();
+    }
+
+    fn graphOf(view: *View) ?team.Graph {
+        if (view.graph == null) if (view.overview) |overview| {
+            view.graph = team.lanes(view.arena.allocator(), overview.history, overview.variants, view.show_archived) catch null;
+        };
+        return view.graph;
+    }
+
+    fn pointsOf(view: *View) []const team.EvolutionPoint {
+        if (view.points == null) if (view.overview) |overview| {
+            view.points = team.evolution(view.arena.allocator(), view.io, view.repo(), overview.history) catch &.{};
+        };
+        return view.points orelse &.{};
+    }
+
+    fn drawPanel(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
+        rl.clearBackground(theme.colors.background);
+        const overview = view.overview orelse {
+            view.open = false;
+            return false;
+        };
+        const status = overview.status;
+        var subtitle_buffer: [200:0]u8 = undefined;
+        const server = if (!status.has_remote)
+            "sem servidor"
+        else if (status.behind > 0)
+            "atrás do servidor"
+        else if (status.ahead > 0)
+            "falta enviar"
+        else
+            "em dia com o servidor";
+        const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running()) "trabalhando… · " else "", server });
+        var name_buffer: [120:0]u8 = undefined;
+        const modal = view.files.open or view.prompt.open or view.merge != null;
+        const pressed = widgets.header(ui, width, "Projetos", &.{ "← Lista", "Atualizar", "Enviar", "Exportar .aero" }, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
+        if (!modal) if (pressed) |button| switch (button) {
+            0 => {
+                view.open = false;
+                view.reloadList();
+                return false;
+            },
+            1 => view.startJob(.update, "", ""),
+            2 => view.startJob(.send, "", ""),
+            else => {
+                view.file_kind = .export_aero;
+                var file_name: [140]u8 = undefined;
+                view.files.showSave("Exportar .aero", homeOr(view), &.{".aero"}, std.fmt.bufPrint(&file_name, "{s}.aero", .{overview.marker.nome}) catch "projeto.aero");
+            },
+        };
+        // a variante aberta, com o menu para trocar
+        const branch = if (status.branch.len > 0) status.branch else "—";
+        var branch_buffer: [140:0]u8 = undefined;
+        const branch_text = widgets.format(&branch_buffer, "variante: {s}", .{shortBranch(branch)});
+        const branch_width = theme.textWidth(ui.fonts.regular, branch_text, 14) + 64;
+        const branch_rect: rl.Rectangle = .{ .x = width - 130 - branch_width, .y = 10, .width = branch_width, .height = widgets.header_height - 20 };
+        _ = dialogs.button(ui, branch_rect, branch_text);
+        const arrow_x = branch_rect.x + branch_rect.width - 18;
+        const arrow_y = branch_rect.y + branch_rect.height / 2;
+        rl.drawTriangle(.{ .x = arrow_x, .y = arrow_y - 3 }, .{ .x = arrow_x + 5, .y = arrow_y + 4 }, .{ .x = arrow_x + 10, .y = arrow_y - 3 }, theme.colors.accent);
+        if (ui.clickedIn(branch_rect) and !modal) view.variant_menu = !view.variant_menu;
+
+        const tabs_rect: rl.Rectangle = .{ .x = 0, .y = widgets.header_height, .width = width, .height = 44 };
+        _ = widgets.tabBar(ui, tabs_rect, &tab_labels, &view.tab, 16);
+        const content: rl.Rectangle = .{ .x = 16, .y = tabs_rect.y + tabs_rect.height + 14, .width = width - 32, .height = height - tabs_rect.y - tabs_rect.height - 54 };
+        switch (@as(Tab, @enumFromInt(view.tab))) {
+            .visao => view.drawOverview(ui, content, &overview),
+            .areas => view.drawAreas(ui, content, &overview),
+            .massas => view.drawMasses(ui, content, &overview),
+            .variantes => view.drawVariants(ui, content, &overview),
+            .evolucao => view.drawEvolution(ui, content),
+        }
+        theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), 18, height - 30, 14, theme.colors.muted);
+        if (view.variant_menu) view.drawVariantMenu(ui, branch_rect, &overview);
+        if (view.merge != null) view.drawMerge(ui, width, height);
+        view.drawWindows(ui, width, height);
+        if (!modal and rl.isKeyPressed(.escape)) {
+            if (view.menu_node != null) view.menu_node = null else if (view.variant_menu) view.variant_menu = false else {
+                view.open = false;
+                view.reloadList();
+            }
+        }
+        return false;
+    }
+
+    fn drawVariantMenu(view: *View, ui: *widgets.Ui, anchor: rl.Rectangle, overview: *const team.Overview) void {
+        const row_height: f32 = 30;
+        var count: usize = 0;
+        for (overview.variants) |variant| if (!variant.archived) {
+            count += 1;
+        };
+        const box: rl.Rectangle = .{ .x = anchor.x + anchor.width - 280, .y = anchor.y + anchor.height + 4, .width = 280, .height = row_height * @as(f32, @floatFromInt(count)) + 8 };
+        widgets.rounded(box, 8, theme.colors.field);
+        widgets.roundedLines(box, 8, theme.colors.line);
+        var y = box.y + 4;
+        for (overview.variants) |variant| {
+            if (variant.archived) continue;
+            const row: rl.Rectangle = .{ .x = box.x + 4, .y = y, .width = box.width - 8, .height = row_height };
+            if (ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
+            var cell: [140:0]u8 = undefined;
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}{s}", .{ if (variant.current) "● " else "   ", variant.shortName() }), row.x + 10, row.y + 7, 15, theme.colors.ink);
+            if (ui.clickedIn(row)) {
+                view.variant_menu = false;
+                if (!variant.current) view.startJob(.switch_to, variant.name, "");
+                return;
+            }
+            y += row_height;
+        }
+        if (ui.clicked and !ui.hovering(box) and !ui.hovering(anchor)) view.variant_menu = false;
+        ui.click_taken = true;
+    }
+
+    // ------------------------------------------------------------------ Visão
+
+    fn drawOverview(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
+        // a faixa das áreas
+        const strip_height: f32 = 54;
+        const gap: f32 = 6;
+        const box_width = (area.width - gap * @as(f32, @floatFromInt(team.area_count - 1))) / @as(f32, @floatFromInt(team.area_count));
+        var cell: [200:0]u8 = undefined;
+        for (overview.areas, 0..) |summary, index| {
+            const box: rl.Rectangle = .{ .x = area.x + @as(f32, @floatFromInt(index)) * (box_width + gap), .y = area.y, .width = box_width, .height = strip_height };
+            rl.drawRectangleRec(box, theme.colors.field);
+            rl.drawRectangleRec(.{ .x = box.x, .y = box.y, .width = 4, .height = box.height }, stateColor(summary.state));
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{summary.area.label()}), box.x + 14, box.y + 8, 16, theme.colors.ink);
+            const who = if (summary.item) |item|
+                widgets.format(&cell, "{s} · {s} · {s}", .{ item.quem, shortDateStatic(item.quando), summary.state.label() })
+            else
+                widgets.format(&cell, "{s}", .{summary.state.label()});
+            theme.text(ui.fonts.regular, who, box.x + 14, box.y + 30, 13, theme.colors.muted);
+        }
+        // os números, com a área de origem e o estado
+        const top = area.y + strip_height + 14;
+        const numbers_width = area.width * 0.58;
+        const card_width: f32 = (numbers_width - 30) / 4;
+        const card_height: f32 = 76;
+        var index: usize = 0;
+        const fixed = [_]struct { name: []const u8, value: f64, unit: []const u8, origin: []const u8 }{
+            .{ .name = "Massa vazia", .value = overview.empty_mass, .unit = "kg", .origin = "Montagem" },
+            .{ .name = "CG (x)", .value = overview.cg_x, .unit = "m", .origin = "Montagem" },
+        };
+        if (overview.plane != null) for (fixed) |number| {
+            numberCard(ui, cardRect(area.x, top, card_width, card_height, index), number.name, number.value, number.unit, number.origin, state_ok);
+            index += 1;
+        };
+        for (overview.areas) |summary| {
+            const item = summary.item orelse continue;
+            for (item.valores) |entry| {
+                if (index >= 16) break;
+                numberCard(ui, cardRect(area.x, top, card_width, card_height, index), entry.name, entry.value, entry.unit, summary.area.label(), stateColor(summary.state));
+                index += 1;
+            }
+        }
+        // as mudanças (o histórico da variante aberta)
+        const changes: rl.Rectangle = .{ .x = area.x + numbers_width + 14, .y = top, .width = area.width - numbers_width - 14, .height = area.y + area.height - top };
+        const inner = widgets.card(ui, changes, "Mudanças");
+        const columns = [_]f32{ inner.x + 6, inner.x + 100, inner.x + 190 };
+        var y = inner.y + 4;
+        theme.text(ui.fonts.regular, "quando", columns[0], y, 13, theme.colors.muted);
+        theme.text(ui.fonts.regular, "quem", columns[1], y, 13, theme.colors.muted);
+        theme.text(ui.fonts.regular, "mudança", columns[2], y, 13, theme.colors.muted);
+        y += 22;
+        const line = team.lineOf(view.arena.allocator(), overview.history, overview.status.branch) catch &.{};
+        var position = line.len;
+        while (position > 0) {
+            position -= 1;
+            const commit = line[position].*;
+            if (y > inner.y + inner.height - 20) break;
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{shortDateStatic(commit.date)}), columns[0], y, 14, theme.colors.ink);
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{commit.author}), columns[1], y, 14, theme.colors.ink);
+            var fitted_buffer: [200]u8 = undefined;
+            const subject = widgets.format(&cell, "{s}", .{commit.subject});
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, subject, 14, inner.x + inner.width - columns[2] - 6, &fitted_buffer), columns[2], y, 14, if (commit.signature == .member) theme.colors.ink else theme.colors.warning);
+            y += 24;
+        }
+    }
+
+    // ------------------------------------------------------------------ Áreas
+
+    fn drawAreas(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
+        const graph_width = area.width * 0.6;
+        const graph_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = graph_width, .height = area.height };
+        const inner = widgets.card(ui, graph_card, "Dependências");
+        // a posição de cada área: a coluna é a profundidade no fluxo (quem ela usa vem antes)
+        var depth: [team.area_count]usize = @splat(0);
+        for (0..team.area_count) |_| for (delivery.requirements) |requirement| {
+            const area_id = requirement.delivers orelse continue;
+            for (requirement.uses) |used| depth[@intFromEnum(area_id)] = @max(depth[@intFromEnum(area_id)], depth[@intFromEnum(used)] + 1);
+        };
+        var per_column: [team.area_count]usize = @splat(0);
+        var slot: [team.area_count]usize = undefined;
+        for (0..team.area_count) |index| {
+            slot[index] = per_column[depth[index]];
+            per_column[depth[index]] += 1;
+        }
+        var max_depth: usize = 0;
+        for (depth) |value| max_depth = @max(max_depth, value);
+        const node_width: f32 = 190;
+        const node_height: f32 = 58;
+        var centers: [team.area_count]rl.Vector2 = undefined;
+        for (0..team.area_count) |index| {
+            const column_x = inner.x + 30 + @as(f32, @floatFromInt(depth[index])) * ((inner.width - 60 - node_width) / @as(f32, @floatFromInt(@max(max_depth, 1))));
+            const count: f32 = @floatFromInt(per_column[depth[index]]);
+            const row_y = inner.y + inner.height * (@as(f32, @floatFromInt(slot[index])) + 0.5) / count;
+            centers[index] = .{ .x = column_x + node_width / 2, .y = row_y };
+        }
+        // as setas: de quem entrega para quem usa
+        for (delivery.requirements) |requirement| {
+            const area_id = requirement.delivers orelse continue;
+            for (requirement.uses) |used| {
+                const from = centers[@intFromEnum(used)];
+                const to = centers[@intFromEnum(area_id)];
+                const origin: rl.Vector2 = .{ .x = from.x + node_width / 2, .y = from.y };
+                const finish: rl.Vector2 = .{ .x = to.x - node_width / 2, .y = to.y };
+                const middle = (origin.x + finish.x) / 2;
+                rl.drawSplineSegmentBezierCubic(origin, .{ .x = middle, .y = origin.y }, .{ .x = middle, .y = finish.y }, finish, 2.5, theme.colors.line);
+                rl.drawTriangle(finish, .{ .x = finish.x - 10, .y = finish.y - 5 }, .{ .x = finish.x - 10, .y = finish.y + 5 }, theme.colors.muted);
+            }
+        }
+        var cell: [160:0]u8 = undefined;
+        for (overview.areas, 0..) |summary, index| {
+            const rect: rl.Rectangle = .{ .x = centers[index].x - node_width / 2, .y = centers[index].y - node_height / 2, .width = node_width, .height = node_height };
+            const chosen = index == view.selected_area;
+            widgets.rounded(rect, 10, if (chosen) theme.colors.selected else theme.colors.field);
+            widgets.roundedLines(rect, 10, stateColor(summary.state));
+            rl.drawRectangleRec(.{ .x = rect.x, .y = rect.y + 8, .width = 4, .height = rect.height - 16 }, stateColor(summary.state));
+            theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{summary.area.label()}), rect.x + 14, rect.y + 9, 16, theme.colors.ink);
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{summary.state.label()}), rect.x + 14, rect.y + 33, 13, stateColor(summary.state));
+            if (ui.clickedIn(rect)) view.selected_area = index;
+        }
+        // a área escolhida e os próximos
+        const side: rl.Rectangle = .{ .x = area.x + graph_width + 14, .y = area.y, .width = area.width - graph_width - 14, .height = area.height * 0.6 };
+        const summary = overview.areas[view.selected_area];
+        const detail = widgets.card(ui, side, widgets.format(&cell, "{s}", .{summary.area.label()}));
+        var y = detail.y + 6;
+        if (summary.item) |item| {
+            y = textLine(ui, detail.x + 6, y, widgets.format(&cell, "{s} · {s}", .{ item.quem, shortDateStatic(item.quando) }), theme.colors.ink);
+            if (item.mensagem.len > 0) y = textLine(ui, detail.x + 6, y, widgets.format(&cell, "\"{s}\"", .{item.mensagem}), theme.colors.muted);
+            if (item.metodo.len > 0) y = textLine(ui, detail.x + 6, y, widgets.format(&cell, "método: {s}", .{item.metodo}), theme.colors.muted);
+            y += 8;
+            for (item.usa) |used| {
+                const used_area = std.meta.stringToEnum(delivery.Area, used.area);
+                var stale = false;
+                for (summary.stale_uses) |changed| stale = stale or (used_area != null and changed == used_area.?);
+                const label = if (used_area) |known| known.label() else used.area;
+                y = textLine(ui, detail.x + 6, y, widgets.format(&cell, "usa {s} · {s}", .{ label, if (stale) "refeita depois" else "a mesma" }), if (stale) theme.colors.warning else theme.colors.ok);
+            }
+            if (summary.state == .desatualizado and summary.stale_uses.len == 0)
+                y = textLine(ui, detail.x + 6, y, "o avião mudou no que ela leu", theme.colors.warning);
+            y += 8;
+            for (item.valores) |entry| {
+                if (y > detail.y + detail.height - 20) break;
+                var digits: [40]u8 = undefined;
+                y = textLine(ui, detail.x + 6, y, widgets.format(&cell, "{s}: {s} {s}", .{ entry.name, ui_kit.numbers.significant(&digits, entry.value, 4), entry.unit }), theme.colors.ink);
+            }
+        } else y = textLine(ui, detail.x + 6, y, "sem entrega", theme.colors.failure);
+        const next_card: rl.Rectangle = .{ .x = side.x, .y = side.y + side.height + 14, .width = side.width, .height = area.height - side.height - 14 };
+        const next = widgets.card(ui, next_card, "Próximos");
+        y = next.y + 6;
+        var order: usize = 1;
+        for (std.enums.values(delivery.Area)) |area_id| {
+            const state = overview.areas[@intFromEnum(area_id)];
+            if (state.state == .definido) continue;
+            const who = if (state.item) |item| item.quem else "—";
+            y = textLine(ui, next.x + 6, y, widgets.format(&cell, "{d}. {s} ({s}) · {s}", .{ order, area_id.label(), state.state.label(), who }), stateColor(state.state));
+            order += 1;
+        }
+    }
+
+    // ------------------------------------------------------------------ Massas
+
+    fn drawMasses(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
+        var cell: [200:0]u8 = undefined;
+        const table_width = area.width * 0.58;
+        const table_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = table_width, .height = area.height };
+        const inner = widgets.card(ui, table_card, "Massas");
+        if (dialogs.button(ui, .{ .x = table_card.x + table_card.width - 130, .y = table_card.y + 6, .width = 118, .height = 26 }, "Exportar CSV")) {
+            view.file_kind = .export_masses;
+            view.files.showSave("Exportar massas", homeOr(view), &.{".csv"}, "massas.csv");
+        }
+        if (overview.plane == null) {
+            theme.text(ui.fonts.regular, "sem avião na pasta", inner.x + 6, inner.y + 6, 15, theme.colors.muted);
+            return;
+        }
+        const columns = [_]f32{ 0, 0.42, 0.66, 0.82, 0.92 };
+        const headers = [_][:0]const u8{ "item", "área", "massa (kg)", "x (m)", "%" };
+        for (headers, columns) |caption, fraction| theme.text(ui.fonts.regular, caption, inner.x + 6 + fraction * inner.width, inner.y + 4, 14, theme.colors.muted);
+        var total: f64 = 0;
+        for (overview.masses) |row| total += row.mass;
+        if (ui.hovering(inner)) view.masses_scroll = @max(0, view.masses_scroll - ui.wheel * 30);
+        const body: rl.Rectangle = .{ .x = inner.x, .y = inner.y + 28, .width = inner.width, .height = inner.height - 62 };
+        ui.pushClip(body);
+        var y = body.y - view.masses_scroll;
+        for (overview.masses) |row| {
+            const percent = if (total > 0) 100 * row.mass / total else 0;
+            const cells = [_][:0]const u8{
+                widgets.format(cell[0..60], "{s}", .{row.item}),
+                widgets.format(cell[60..100], "{s}", .{row.area}),
+                widgets.format(cell[100..130], "{d:.3}", .{row.mass}),
+                widgets.format(cell[130..160], "{d:.3}", .{row.x}),
+                widgets.format(cell[160..190], "{d:.1}", .{percent}),
+            };
+            for (cells, columns) |text, fraction| theme.text(ui.fonts.regular, text, inner.x + 6 + fraction * inner.width, y, 14, theme.colors.ink);
+            y += 24;
+        }
+        ui.popClip();
+        rl.drawRectangleRec(.{ .x = inner.x, .y = inner.y + inner.height - 30, .width = inner.width, .height = 1 }, theme.colors.line);
+        theme.text(ui.fonts.bold, widgets.format(&cell, "massa vazia: {d:.3} kg · CG x = {d:.3} m", .{ overview.empty_mass, overview.cg_x }), inner.x + 6, inner.y + inner.height - 22, 15, theme.colors.ink);
+        // a pizza por área
+        const pie_card: rl.Rectangle = .{ .x = area.x + table_width + 14, .y = area.y, .width = area.width - table_width - 14, .height = area.height };
+        const pie_inner = widgets.card(ui, pie_card, "Por área");
+        const sums = team.massByArea(view.arena.allocator(), overview.masses) catch &.{};
+        const radius = @min(pie_inner.width * 0.32, pie_inner.height * 0.32);
+        const center: rl.Vector2 = .{ .x = pie_inner.x + pie_inner.width / 2, .y = pie_inner.y + radius + 20 };
+        var angle: f32 = -90;
+        for (sums, 0..) |sum, index| {
+            const sweep: f32 = if (total > 0) @floatCast(360 * sum.mass / total) else 0;
+            rl.drawCircleSector(center, radius, angle, angle + sweep, 48, theme.plotColor(index));
+            angle += sweep;
+        }
+        rl.drawCircleV(center, radius * 0.45, theme.colors.field);
+        var legend_y = center.y + radius + 24;
+        for (sums, 0..) |sum, index| {
+            rl.drawRectangleRec(.{ .x = pie_inner.x + 20, .y = legend_y + 3, .width = 12, .height = 12 }, theme.plotColor(index));
+            const percent = if (total > 0) 100 * sum.mass / total else 0;
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}: {d:.3} kg ({d:.1} %)", .{ sum.area, sum.mass, percent }), pie_inner.x + 40, legend_y, 15, theme.colors.ink);
+            legend_y += 24;
+        }
+    }
+
+    fn exportMasses(view: *View, path: []const u8) void {
+        const overview = view.overview orelse return;
+        var out: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
+        defer out.deinit();
+        out.writer.print("item;área;massa_kg;x_m\n", .{}) catch return;
+        for (overview.masses) |row| out.writer.print("{s};{s};{d};{d}\n", .{ row.item, row.area, row.mass, row.x }) catch return;
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = path, .data = out.written() }) catch |err|
+            return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        view.setMessage("massas gravadas em {s}", .{path});
+    }
+
+    // ------------------------------------------------------------------ Variantes
+
+    fn drawVariants(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
+        const side_width: f32 = 420;
+        const graph_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = area.width - side_width - 14, .height = area.height };
+        const inner = widgets.card(ui, graph_card, "Variantes");
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.variant_menu;
+        // os botões de cima
+        var button_x = graph_card.x + graph_card.width - 12;
+        const captions = [_][:0]const u8{ if (view.show_archived) "Esconder arquivadas" else "Mostrar arquivadas", "Importar .aero", "Nova variante" };
+        for (captions, 0..) |caption, index| {
+            const button_width = theme.textWidth(ui.fonts.regular, caption, 14) + 30;
+            button_x -= button_width;
+            if (dialogs.button(ui, .{ .x = button_x, .y = graph_card.y + 6, .width = button_width, .height = 26 }, caption) and !modal) switch (index) {
+                0 => {
+                    view.show_archived = !view.show_archived;
+                    view.graph = null;
+                },
+                1 => {
+                    view.file_kind = .import_variant;
+                    view.files.show("Importar .aero como variante", homeOr(view), &.{".aero"});
+                },
+                else => {
+                    view.prompt_kind = .new_variant;
+                    view.prompt.show("Nova variante", "nome (a partir da variante aberta)", "");
+                },
+            };
+            button_x -= 8;
+        }
+        const graph = view.graphOf() orelse return;
+        if (graph.lanes.len == 0) return;
+        const label_width: f32 = 230;
+        const row_height = @min(@as(f32, 90), (inner.height - 50) / @as(f32, @floatFromInt(graph.lanes.len)));
+        const plot_left = inner.x + label_width + 30;
+        const plot_right = inner.x + inner.width - 30;
+        const step = if (graph.columns > 1) (plot_right - plot_left) / @as(f32, @floatFromInt(graph.columns - 1)) else 0;
+        const top = inner.y + 30;
+        var cell: [200:0]u8 = undefined;
+        // as linhas: o nome à esquerda e a faixa tracejada
+        for (graph.lanes, 0..) |lane, row| {
+            const y = top + row_height * (@as(f32, @floatFromInt(row)) + 0.5);
+            const color = laneColor(row);
+            const label: rl.Rectangle = .{ .x = inner.x + 6, .y = y - 22, .width = label_width, .height = 44 };
+            rl.drawRectangleRec(label, theme.withAlpha(color, 0.12));
+            rl.drawRectangleRec(.{ .x = label.x, .y = label.y, .width = 4, .height = label.height }, color);
+            const variant = lane.variant;
+            const name = if (variant) |known| known.shortName() else lane.branch;
+            theme.text(if (row == 0) ui.fonts.bold else ui.fonts.regular, widgets.format(&cell, "{s}", .{name}), label.x + 14, label.y + 4, 16, theme.colors.ink);
+            const note = if (variant) |known|
+                (if (row == 0 and known.current) widgets.format(&cell, "★ principal · você está aqui", .{}) else if (row == 0) widgets.format(&cell, "★ principal", .{}) else if (known.current) widgets.format(&cell, "{s} · você está aqui", .{known.author}) else widgets.format(&cell, "{s}{s}", .{ known.author, if (known.archived) " · arquivada" else "" }))
+            else
+                widgets.format(&cell, "", .{});
+            theme.text(ui.fonts.regular, note, label.x + 14, label.y + 25, 12, if (row == 0) theme.colors.accent else theme.colors.muted);
+            var x = plot_left;
+            while (x < plot_right) : (x += 14) rl.drawLineEx(.{ .x = x, .y = y }, .{ .x = @min(x + 6, plot_right), .y = y }, 1, theme.colors.grid);
+            if (!modal and ui.right_clicked and ui.hovering(label)) {
+                // o botão direito no nome: o menu da ponta da variante
+                for (graph.nodes, 0..) |node, index| if (node.row == row and (variant == null or std.mem.startsWith(u8, node.commit.hash, variant.?.commit))) {
+                    view.menu_node = index;
+                    view.menu_at = rl.getMousePosition();
+                };
+            }
+        }
+        // as ligações (do pai ao filho) e as bolinhas
+        const positionOf = struct {
+            fn at(node: team.Node, left: f32, column_step: f32, first: f32, height: f32) rl.Vector2 {
+                return .{ .x = left + column_step * @as(f32, @floatFromInt(node.column)), .y = first + height * (@as(f32, @floatFromInt(node.row)) + 0.5) };
+            }
+        }.at;
+        for (graph.nodes) |node| {
+            const child = positionOf(node, plot_left, step, top, row_height);
+            for (node.commit.parents, 0..) |parent_hash, parent_index| {
+                const parent = graph.nodeOf(parent_hash) orelse continue;
+                const from = positionOf(parent.*, plot_left, step, top, row_height);
+                const color = laneColor(if (parent_index == 0) node.row else parent.row);
+                if (parent.row == node.row) {
+                    rl.drawLineEx(from, child, 6, color);
+                } else if (parent_index == 0) {
+                    // ramificação: desce da linha do pai e segue na da variante
+                    const bend: rl.Vector2 = .{ .x = from.x + @min(step * 0.6, 40), .y = child.y };
+                    rl.drawSplineSegmentBezierCubic(from, .{ .x = from.x, .y = child.y }, .{ .x = from.x, .y = child.y }, bend, 5, color);
+                    rl.drawLineEx(bend, child, 6, color);
+                } else {
+                    // junção: sobe da variante para a linha que recebeu (tracejada)
+                    dashedCurve(from, child, laneColor(parent.row));
+                }
+            }
+        }
+        for (graph.nodes, 0..) |node, index| {
+            const at = positionOf(node, plot_left, step, top, row_height);
+            const color = laneColor(node.row);
+            rl.drawCircleV(at, 11, color);
+            rl.drawCircleV(at, 7, theme.colors.field);
+            if (view.selected_node == index) {
+                rl.drawRing(at, 15, 17.5, 0, 360, 40, theme.colors.accent);
+            }
+            // os marcos (tags) em etiqueta
+            for (node.commit.refs) |ref| if (std.mem.startsWith(u8, ref, "tag: ")) {
+                const tag = widgets.format(&cell, "{s}", .{ref["tag: ".len..]});
+                const tag_width = theme.textWidth(ui.fonts.regular, tag, 13) + 18;
+                const tag_rect: rl.Rectangle = .{ .x = at.x - 10, .y = at.y - 52, .width = tag_width, .height = 24 };
+                widgets.rounded(tag_rect, 5, theme.withAlpha(state_ok, 0.15));
+                widgets.roundedLines(tag_rect, 5, state_ok);
+                rl.drawLineEx(.{ .x = at.x, .y = at.y - 12 }, .{ .x = at.x + 4, .y = at.y - 28 }, 1, state_ok);
+                theme.text(ui.fonts.regular, tag, tag_rect.x + 9, tag_rect.y + 5, 13, theme.colors.ink);
+            };
+            const hit: rl.Rectangle = .{ .x = at.x - 14, .y = at.y - 14, .width = 28, .height = 28 };
+            if (!modal and ui.hovering(hit)) {
+                var tip: [200:0]u8 = undefined;
+                ui.tooltip(hit, widgets.format(&tip, "{s} · {s} · {s}", .{ node.commit.author, shortDateStatic(node.commit.date), node.commit.subject }));
+                if (ui.right_clicked) {
+                    view.menu_node = index;
+                    view.menu_at = rl.getMousePosition();
+                }
+            }
+            if (!modal and view.menu_node == null and ui.clickedIn(hit)) view.selectNode(index);
+        }
+        // as datas embaixo
+        var last_label: f32 = -1000;
+        for (graph.nodes) |node| {
+            const at = positionOf(node, plot_left, step, top, row_height);
+            if (at.x - last_label < 70) continue;
+            last_label = at.x;
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{shortDay(node.commit.date)}), at.x - 18, top + row_height * @as(f32, @floatFromInt(graph.lanes.len)) + 8, 13, theme.colors.muted);
+        }
+        view.drawSide(ui, .{ .x = area.x + area.width - side_width, .y = area.y, .width = side_width, .height = area.height }, overview, graph);
+        if (view.menu_node) |index| view.drawContextMenu(ui, graph, index, overview.owner);
+    }
+
+    fn selectNode(view: *View, index: usize) void {
+        view.selected_node = index;
+        const graph = view.graph orelse return;
+        const node = graph.nodes[index];
+        const memory = view.arena.allocator();
+        view.side_changes = team.aircraftChanges(memory, view.repo(), versioning.principal, node.commit.hash) catch &.{};
+        view.side_numbers = team.compareNumbers(memory, view.io, view.repo(), versioning.principal, node.commit.hash) catch &.{};
+    }
+
+    /// o nome da variante dona da bolinha (a ponta dela ou a linha)
+    fn branchOf(graph: team.Graph, node: team.Node) []const u8 {
+        return graph.lanes[node.row].branch;
+    }
+
+    fn drawSide(view: *View, ui: *widgets.Ui, rect: rl.Rectangle, overview: *const team.Overview, graph: team.Graph) void {
+        const index = view.selected_node orelse {
+            _ = widgets.card(ui, rect, "Escolha uma bolinha");
+            return;
+        };
+        const node = graph.nodes[index];
+        const lane = graph.lanes[node.row];
+        var title: [200:0]u8 = undefined;
+        const name = if (lane.variant) |variant| variant.shortName() else lane.branch;
+        const inner = widgets.card(ui, rect, widgets.format(&title, "{s} · {s}", .{ name, shortDateStatic(node.commit.date) }));
+        var cell: [220:0]u8 = undefined;
+        var y = inner.y + 4;
+        rl.drawCircleV(.{ .x = inner.x + 12, .y = y + 9 }, 6, laneColor(node.row));
+        y = textLine(ui, inner.x + 24, y, widgets.format(&cell, "{s} · {s}", .{ node.commit.author, node.commit.signature.label() }), if (node.commit.signature == .member) theme.colors.ok else theme.colors.warning);
+        var fitted_buffer: [220]u8 = undefined;
+        y = textLine(ui, inner.x + 6, y, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{node.commit.subject}), 14, inner.width - 12, &fitted_buffer), theme.colors.ink);
+        y += 8;
+        // os campos do avião que mudaram em relação à principal
+        if (view.side_changes.len > 0) {
+            const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.48, inner.x + inner.width * 0.74 };
+            rl.drawRectangleRec(.{ .x = inner.x, .y = y, .width = inner.width, .height = 24 }, theme.colors.panel);
+            theme.text(ui.fonts.regular, "campo", columns[0], y + 4, 14, theme.colors.muted);
+            theme.text(ui.fonts.regular, "principal", columns[1], y + 4, 14, theme.colors.muted);
+            theme.text(ui.fonts.regular, "aqui", columns[2], y + 4, 14, theme.colors.muted);
+            y += 28;
+            const memory = view.arena.allocator();
+            for (view.side_changes, 0..) |change, count| {
+                if (count >= 6) break;
+                const width = columns[1] - columns[0] - 6;
+                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{change.path}), 14, width, &fitted_buffer), columns[0], y, 14, theme.colors.ink);
+                const before = field_merge.valueText(memory, change.before) catch "?";
+                const after = field_merge.valueText(memory, change.after) catch "?";
+                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{before}), 14, columns[2] - columns[1] - 6, &fitted_buffer), columns[1], y, 14, theme.colors.ink);
+                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{after}), 14, inner.x + inner.width - columns[2], &fitted_buffer), columns[2], y, 14, theme.colors.accent);
+                y += 22;
+            }
+            if (view.side_changes.len > 6) y = textLine(ui, inner.x + 6, y, widgets.format(&cell, "e mais {d}", .{view.side_changes.len - 6}), theme.colors.muted);
+            y += 8;
+        }
+        // os números
+        if (view.side_numbers.len > 0) {
+            const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.58, inner.x + inner.width * 0.80 };
+            rl.drawRectangleRec(.{ .x = inner.x, .y = y, .width = inner.width, .height = 24 }, theme.colors.panel);
+            theme.text(ui.fonts.regular, "principal", columns[1], y + 4, 14, theme.colors.muted);
+            theme.text(ui.fonts.regular, "aqui", columns[2], y + 4, 14, theme.colors.muted);
+            y += 28;
+            for (view.side_numbers, 0..) |number, count| {
+                if (count >= 6) break;
+                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{number.name}), 14, columns[1] - columns[0] - 6, &fitted_buffer), columns[0], y, 14, theme.colors.ink);
+                theme.text(ui.fonts.regular, optionalNumber(cell[0..40], number.before), columns[1], y, 14, theme.colors.ink);
+                const changed = number.before == null or number.after == null or @abs(number.before.? - number.after.?) > 1e-12;
+                theme.text(ui.fonts.regular, optionalNumber(cell[40..80], number.after), columns[2], y, 14, if (changed) theme.colors.accent else theme.colors.ink);
+                y += 22;
+            }
+        }
+        // as ações
+        const button_height: f32 = 32;
+        var bottom = rect.y + rect.height - 14 - 4 * (button_height + 10) - 20;
+        const branch = branchOf(graph, node);
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.menu_node != null or view.variant_menu;
+        if (widgets.primaryButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Trocar para esta", !view.job.running()) and !modal)
+            view.startJob(.switch_to, branch, "");
+        bottom += button_height + 10;
+        if (dialogs.button(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Juntar na principal…") and !modal)
+            view.startJob(.merge_into_principal, branch, "");
+        bottom += button_height + 10;
+        if (lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Tornar principal", overview.owner, theme.colors.accent) and !modal)
+            view.startJob(.make_principal, branch, "");
+        bottom += button_height + 10;
+        if (lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Remover", overview.owner, theme.colors.failure) and !modal)
+            view.startJob(.remove, branch, "");
+        bottom += button_height + 8;
+        drawLock(inner.x + 4, bottom + 2, theme.colors.muted);
+        theme.text(ui.fonts.regular, "só o dono do repositório", inner.x + 20, bottom, 13, theme.colors.muted);
+    }
+
+    fn drawContextMenu(view: *View, ui: *widgets.Ui, graph: team.Graph, index: usize, owner: bool) void {
+        const row_height: f32 = 32;
+        const box: rl.Rectangle = .{ .x = view.menu_at.x, .y = view.menu_at.y, .width = 280, .height = row_height * menu_items.len + 8 };
+        widgets.glow(box, 8);
+        widgets.rounded(box, 8, theme.colors.field);
+        widgets.roundedLines(box, 8, theme.colors.line);
+        var y = box.y + 4;
+        const node = graph.nodes[index];
+        const branch = branchOf(graph, node);
+        for (menu_items, menu_owner_only, 0..) |caption, owner_only, item| {
+            const row: rl.Rectangle = .{ .x = box.x + 4, .y = y, .width = box.width - 8, .height = row_height };
+            const enabled = !owner_only or owner;
+            if (enabled and ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
+            const color = if (!enabled) theme.colors.line else if (item == menu_items.len - 1) theme.colors.failure else theme.colors.ink;
+            const text_width = drawText(ui.fonts.regular, caption, row.x + 12, row.y + 8, 15, color);
+            if (owner_only) drawLock(row.x + 20 + text_width, row.y + 9, color);
+            if (enabled and ui.clickedIn(row)) {
+                view.menu_node = null;
+                switch (item) {
+                    0 => view.startJob(.switch_to, branch, ""),
+                    1 => {
+                        view.tab = @intFromEnum(Tab.variantes);
+                        view.selectNode(index);
+                    },
+                    2 => view.startJob(.merge_into_principal, branch, ""),
+                    3 => view.startJob(.make_principal, branch, ""),
+                    4 => {
+                        view.prompt_kind = .rename;
+                        view.setJobName(branch);
+                        view.prompt.show("Renomear variante", "nome novo", shortBranch(branch));
+                    },
+                    5 => view.startJob(.archive, branch, ""),
+                    else => view.startJob(.remove, branch, ""),
+                }
+                ui.click_taken = true;
+                return;
+            }
+            y += row_height;
+        }
+        if ((ui.clicked or ui.right_clicked) and !ui.hovering(box)) view.menu_node = null;
+        ui.click_taken = true;
+    }
+
+    // ------------------------------------------------------------------ Evolução
+
+    fn drawEvolution(view: *View, ui: *widgets.Ui, area: rl.Rectangle) void {
+        const points = view.pointsOf();
+        const memory = view.arena.allocator();
+        if (points.len == 0) {
+            _ = widgets.card(ui, area, "Evolução");
+            return;
+        }
+        const xs = memory.alloc(f64, points.len) catch return;
+        for (xs, 0..) |*x, index| x.* = @floatFromInt(index + 1);
+        const charts = [_]struct { title: [:0]const u8, label: [:0]const u8, keyword: ?[]const u8 }{
+            .{ .title = "Massa vazia", .label = "massa (kg)", .keyword = null },
+            .{ .title = "Margem estática", .label = "margem", .keyword = "margem" },
+            .{ .title = "C_L máximo", .label = "C_L", .keyword = "máx" },
+            .{ .title = "Pontuação", .label = "pontos", .keyword = "pontua" },
+        };
+        const gap: f32 = 14;
+        const width = (area.width - gap) / 2;
+        const height = (area.height - gap) / 2;
+        for (charts, 0..) |chart, index| {
+            const rect: rl.Rectangle = .{ .x = area.x + @as(f32, @floatFromInt(index % 2)) * (width + gap), .y = area.y + @as(f32, @floatFromInt(index / 2)) * (height + gap), .width = width, .height = height };
+            const values: []const ?f64 = if (chart.keyword) |keyword| team.seriesOf(memory, points, keyword) catch &.{} else blk: {
+                const out = memory.alloc(?f64, points.len) catch return;
+                for (points, out) |point, *slot| slot.* = point.empty_mass;
+                break :blk out;
+            };
+            // só os commits que têm o número
+            var chart_xs: std.ArrayList(f64) = .empty;
+            var chart_ys: std.ArrayList(f64) = .empty;
+            for (values, xs) |value, x| if (value) |number| {
+                chart_xs.append(memory, x) catch {};
+                chart_ys.append(memory, number) catch {};
+            };
+            if (chart_xs.items.len == 0) {
+                const inner = widgets.card(ui, rect, chart.title);
+                theme.text(ui.fonts.regular, "sem entregas com esse número", inner.x + 6, inner.y + 6, 14, theme.colors.muted);
+                continue;
+            }
+            const series = [_]plot.Series{.{ .name = chart.title, .xs = chart_xs.items, .ys = chart_ys.items, .marker = .circle, .marker_line = true, .in_legend = false }};
+            plot.lines(ui, rect, .{ .title = chart.title, .x_label = "entrega na principal", .y_label = chart.label }, &series);
+        }
+    }
+
+    // ------------------------------------------------------------------ Juntar
+
+    fn openMerge(view: *View, from: []const u8) void {
+        const memory = view.arena.allocator();
+        const files = view.repo().resolveConflicts() catch |err| return view.setMessage("não leu os conflitos: {s}", .{@errorName(err)});
+        const choices = memory.alloc([]bool, files.len) catch return;
+        const file_choice = memory.alloc(bool, files.len) catch return;
+        for (files, choices, file_choice) |file, *slot, *whole| {
+            const count = if (file.fields) |result| result.conflicts.len else 0;
+            slot.* = memory.alloc(bool, count) catch return;
+            @memset(slot.*, false);
+            whole.* = false;
+        }
+        view.merge = .{ .files = files, .choices = choices, .file_choice = file_choice, .from = memory.dupe(u8, from) catch from };
+    }
+
+    fn drawMerge(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
+        var merge = &(view.merge.?);
+        const overview = view.overview orelse return;
+        rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const box: rl.Rectangle = .{ .x = width * 0.12, .y = height * 0.08, .width = width * 0.76, .height = height * 0.84 };
+        var title: [200:0]u8 = undefined;
+        const inner = widgets.card(ui, box, widgets.format(&title, "Juntar {s} na principal", .{shortBranch(merge.from)}));
+        const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.40, inner.x + inner.width * 0.58, inner.x + inner.width * 0.76 };
+        var y = inner.y + 4;
+        theme.text(ui.fonts.regular, "campo", columns[0], y, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, "antes", columns[1], y, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, "principal", columns[2], y, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, "variante", columns[3], y, 14, theme.colors.muted);
+        y += 26;
+        const body: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = inner.height - (y - inner.y) - 60 };
+        if (ui.hovering(body)) merge.scroll = @max(0, merge.scroll - ui.wheel * 30);
+        ui.pushClip(body);
+        y -= merge.scroll;
+        const memory = view.arena.allocator();
+        var cell: [220:0]u8 = undefined;
+        var fitted_buffer: [220]u8 = undefined;
+        for (merge.files, 0..) |file, file_index| {
+            theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{file.path}), columns[0], y, 15, theme.colors.accent);
+            y += 24;
+            if (file.fields) |result| {
+                for (result.conflicts, 0..) |conflict, index| {
+                    const texts = [_][]const u8{
+                        conflict.path,
+                        field_merge.valueText(memory, conflict.base) catch "?",
+                        field_merge.valueText(memory, conflict.ours) catch "?",
+                        field_merge.valueText(memory, conflict.theirs) catch "?",
+                    };
+                    for (texts, 0..) |text, column| {
+                        const right = if (column + 1 < columns.len) columns[column + 1] else inner.x + inner.width;
+                        const cell_rect: rl.Rectangle = .{ .x = columns[column] - 4, .y = y - 3, .width = right - columns[column] - 4, .height = 24 };
+                        const chosen = (column == 2 and !merge.choices[file_index][index]) or (column == 3 and merge.choices[file_index][index]);
+                        if (chosen) widgets.rounded(cell_rect, 5, theme.colors.selected);
+                        if (column >= 2 and ui.clickedIn(cell_rect)) merge.choices[file_index][index] = column == 3;
+                        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{text}), 14, cell_rect.width - 8, &fitted_buffer), columns[column], y, 14, if (chosen) theme.colors.accent else theme.colors.ink);
+                    }
+                    y += 26;
+                }
+                if (result.conflicts.len == 0) {
+                    theme.text(ui.fonts.regular, "juntou sozinho", columns[0], y, 14, theme.colors.ok);
+                    y += 26;
+                }
+            } else {
+                // um arquivo que não é ZON: o arquivo inteiro de um lado
+                for ([_]bool{ false, true }, 0..) |side, column| {
+                    const rect: rl.Rectangle = .{ .x = columns[2 + column] - 4, .y = y - 3, .width = 120, .height = 24 };
+                    const chosen = merge.file_choice[file_index] == side;
+                    if (chosen) widgets.rounded(rect, 5, theme.colors.selected);
+                    theme.text(ui.fonts.regular, if (side) "o da variante" else "o da principal", columns[2 + column], y, 14, if (chosen) theme.colors.accent else theme.colors.ink);
+                    if (ui.clickedIn(rect)) merge.file_choice[file_index] = side;
+                }
+                y += 26;
+            }
+            y += 6;
+        }
+        ui.popClip();
+        const button_y = box.y + box.height - 48;
+        if (dialogs.button(ui, .{ .x = inner.x, .y = button_y, .width = 120, .height = 34 }, "Cancelar")) {
+            view.repo().abortMerge() catch |err| view.setMessage("não desfez: {s}", .{@errorName(err)});
+            view.merge = null;
+            view.reloadProject();
+            return;
+        }
+        if (lockedButton(ui, .{ .x = inner.x + 132, .y = button_y, .width = 230, .height = 34 }, "Passar por cima", overview.owner, theme.colors.failure)) {
+            view.repo().override(.theirs) catch |err| view.setMessage("não passou por cima: {s}", .{@errorName(err)});
+            view.merge = null;
+            view.reloadProject();
+            return;
+        }
+        if (dialogs.button(ui, .{ .x = inner.x + 374, .y = button_y, .width = 220, .height = 34 }, "Mandar para o dono aprovar")) {
+            if (view.repo().requestApproval()) |name| view.setMessage("enviado como {s}", .{name}) else |err| view.setMessage("não enviou: {s}", .{@errorName(err)});
+            view.merge = null;
+            view.reloadProject();
+            return;
+        }
+        if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 170, .y = button_y, .width = 150, .height = 34 }, "Juntar", true)) {
+            view.finishMerge();
+            return;
+        }
+        ui.click_taken = true;
+    }
+
+    fn finishMerge(view: *View) void {
+        const merge = view.merge orelse return;
+        const repository = view.repo();
+        const memory = view.arena.allocator();
+        for (merge.files, 0..) |file, file_index| {
+            if (file.fields) |result| {
+                var merged = result.merged;
+                for (result.conflicts, 0..) |conflict, index| if (merge.choices[file_index][index]) {
+                    field_merge.choose(memory, &merged, conflict.path, conflict.theirs) catch {};
+                };
+                repository.writeResolved(file.path, merged) catch |err| return view.setMessage("não gravou {s}: {s}", .{ file.path, @errorName(err) });
+            } else {
+                repository.takeSide(file.path, if (merge.file_choice[file_index]) .theirs else .ours) catch |err| return view.setMessage("não escolheu {s}: {s}", .{ file.path, @errorName(err) });
+            }
+        }
+        var message: [300]u8 = undefined;
+        repository.finishMerge(std.fmt.bufPrint(&message, "Juntar {s} na principal", .{shortBranch(merge.from)}) catch "Juntar") catch |err|
+            return view.setMessage("não fechou a junção: {s}", .{@errorName(err)});
+        view.merge = null;
+        view.reloadProject();
+        view.setMessage("juntou", .{});
+    }
+
+    // ------------------------------------------------------------------ a thread
+
+    fn setJobName(view: *View, name: []const u8) void {
+        view.job_name_len = @min(name.len, view.job_name.len);
+        @memcpy(view.job_name[0..view.job_name_len], name[0..view.job_name_len]);
+    }
+
+    fn startJob(view: *View, kind: JobKind, name: []const u8, extra: []const u8) void {
+        if (view.job.running()) return view.setMessage("espere a tarefa anterior acabar", .{});
+        view.job_kind = kind;
+        view.setJobName(name);
+        view.job_extra_len = @min(extra.len, view.job_extra.len);
+        @memcpy(view.job_extra[0..view.job_extra_len], extra[0..view.job_extra_len]);
+        view.job_error = null;
+        view.job_failure_len = 0;
+        view.job_conflicts = false;
+        view.setMessage("{s}…", .{jobLabel(kind)});
+        _ = view.job.start(jobThread, .{view});
+    }
+
+    fn jobThread(view: *View) void {
+        _ = view.job_arena.reset(.free_all);
+        const memory = view.job_arena.allocator();
+        const name = view.job_name[0..view.job_name_len];
+        const extra = view.job_extra[0..view.job_extra_len];
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const repository = git.versioning();
+        const outcome: versioning.Error!void = switch (view.job_kind) {
+            .update => if (repository.update()) |result| {
+                view.job_conflicts = result.conflicts.len > 0;
+            } else |err| err,
+            .send => repository.send(),
+            .clone => versioning.GitProcess.clone(view.io, memory, view.git_program, extra, name),
+            .switch_to => repository.switchTo(name),
+            .create => repository.create(name),
+            .merge_into_principal => blk: {
+                repository.switchTo(versioning.principal) catch |err| break :blk err;
+                if (repository.merge(name)) |result| {
+                    view.job_conflicts = result.conflicts.len > 0;
+                } else |err| break :blk err;
+            },
+            .make_principal => repository.makePrincipal(name),
+            .remove => repository.remove(name),
+            .archive => repository.archive(name),
+            .rename => repository.rename(name, extra),
+        };
+        outcome catch |err| {
+            view.job_error = err;
+            const failure = git.failure;
+            view.job_failure_len = @min(failure.len, view.job_failure.len);
+            @memcpy(view.job_failure[0..view.job_failure_len], failure[0..view.job_failure_len]);
+        };
+    }
+
+    /// recolhe o fim da tarefa (a cada quadro)
+    fn poll(view: *View) void {
+        if (!view.job.finished()) return;
+        const kind = view.job_kind;
+        if (view.job_error) |err| {
+            const reason = switch (err) {
+                error.OwnerOnly => "só o dono do repositório pode",
+                error.NoGit => "não achei o git",
+                error.NoRemote => "o projeto não tem servidor",
+                error.NotProject => "a pasta não é um projeto (falta a marca)",
+                else => view.job_failure[0..view.job_failure_len],
+            };
+            view.setMessage("{s}: {s}", .{ jobLabel(kind), if (reason.len > 0) reason else @errorName(err) });
+        } else view.setMessage("{s}: feito", .{jobLabel(kind)});
+        if (kind == .clone) {
+            view.reloadList();
+            if (view.job_error == null) view.openProject(view.job_name[0..view.job_name_len]);
+            return;
+        }
+        if (view.open) view.reloadProject();
+        if (view.job_conflicts) view.openMerge(view.job_name[0..view.job_name_len]);
+    }
+
+    // ------------------------------------------------------------------ janelas
+
+    fn drawWindows(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
+        const screen: rl.Rectangle = .{ .x = 0, .y = 0, .width = width, .height = height };
+        if (view.prompt.draw(ui, screen)) |answer| view.answerPrompt(answer);
+        if (view.files.draw(ui, screen)) |path| view.answerFile(path);
+    }
+
+    fn answerPrompt(view: *View, answer: []const u8) void {
+        const kind = view.prompt_kind;
+        view.prompt_kind = .none;
+        const text = std.mem.trim(u8, answer, " \t");
+        if (text.len == 0) return;
+        switch (kind) {
+            .none => {},
+            .new_variant => view.startJob(.create, text, ""),
+            .rename => view.startJob(.rename, view.job_name[0..view.job_name_len], text),
+            .clone_url => {
+                // a pasta: o último pedaço do endereço, sem o .git
+                var name = text;
+                if (std.mem.lastIndexOfAny(u8, name, "/\\:")) |cut| name = name[cut + 1 ..];
+                if (std.mem.endsWith(u8, name, ".git")) name = name[0 .. name.len - 4];
+                if (name.len == 0) name = "projeto";
+                var folder: [1024]u8 = undefined;
+                const path = std.fmt.bufPrint(&folder, "{s}{c}{s}", .{ view.base, std.fs.path.sep, name }) catch return;
+                std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
+                view.startJob(.clone, path, text);
+            },
+        }
+    }
+
+    fn answerFile(view: *View, path: []const u8) void {
+        const kind = view.file_kind;
+        view.file_kind = .none;
+        switch (kind) {
+            .none => {},
+            .open_folder => {
+                const root = std.fs.path.dirname(path) orelse return;
+                view.remember(root);
+                view.openProject(root);
+            },
+            .import_new => view.importNew(path),
+            .import_variant => view.importVariant(path),
+            .export_aero => view.exportAero(path),
+            .export_masses => view.exportMasses(path),
+        }
+    }
+
+    /// guarda uma pasta de fora da pasta dos projetos na lista
+    fn remember(view: *View, root: []const u8) void {
+        if (std.mem.startsWith(u8, root, view.base)) return;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
+        const list_path = std.fs.path.join(memory, &.{ view.base, "lista.txt" }) catch return;
+        const old = std.Io.Dir.cwd().readFileAlloc(view.io, list_path, memory, .limited(1 << 16)) catch "";
+        var lines = std.mem.tokenizeAny(u8, old, "\r\n");
+        while (lines.next()) |line| if (std.mem.eql(u8, line, root)) return;
+        const text = std.fmt.allocPrint(memory, "{s}{s}\n", .{ old, root }) catch return;
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = list_path, .data = text }) catch {};
+    }
+
+    /// "Importar .aero": um projeto novo na pasta dos projetos, com o .aero dentro e o primeiro commit
+    fn importNew(view: *View, path: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const bytes = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(project_folder.max_file_size)) catch |err|
+            return view.setMessage("não leu o .aero: {s}", .{@errorName(err)});
+        const stem = std.fs.path.stem(path);
+        const root = std.fs.path.join(memory, &.{ view.base, stem }) catch return;
+        std.Io.Dir.cwd().access(view.io, root, .{}) catch {
+            std.Io.Dir.cwd().createDirPath(view.io, root) catch |err| return view.setMessage("não criou a pasta: {s}", .{@errorName(err)});
+            const owner = userName(view);
+            const marker: project_folder.Marker = .{ .id = newId(view), .nome = stem, .dono = owner, .programas = &.{"aerosim"} };
+            _ = project_folder.fromAero(memory, view.io, bytes, root, marker) catch |err| return view.setMessage("não abriu o .aero: {s}", .{@errorName(err)});
+            versioning.GitProcess.initialize(view.io, memory, view.git_program, root, "Projeto criado do .aero") catch |err|
+                return view.setMessage("não criou o repositório: {s}", .{@errorName(err)});
+            view.reloadList();
+            view.openProject(root);
+            return;
+        };
+        view.setMessage("já existe um projeto em {s}", .{root});
+    }
+
+    /// "Importar .aero" nas Variantes: o .aero vira uma variante nova (`entrega/<nome>-<data>` não; a variante
+    /// `variante/<nome>`), com um commit
+    fn importVariant(view: *View, path: []const u8) void {
+        if (view.job.running()) return;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const bytes = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(project_folder.max_file_size)) catch |err|
+            return view.setMessage("não leu o .aero: {s}", .{@errorName(err)});
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const repository = git.versioning();
+        const name = std.fs.path.stem(path);
+        repository.create(name) catch |err| return view.setMessage("não criou a variante: {s} {s}", .{ @errorName(err), git.failure });
+        const overview = view.overview orelse return;
+        _ = project_folder.fromAero(memory, view.io, bytes, view.root, overview.marker) catch |err| return view.setMessage("não abriu o .aero: {s}", .{@errorName(err)});
+        var message: [200]u8 = undefined;
+        repository.deliver(std.fmt.bufPrint(&message, "Importado de {s}", .{std.fs.path.basename(path)}) catch "Importado", &.{}) catch |err|
+            return view.setMessage("não entregou: {s} {s}", .{ @errorName(err), git.failure });
+        view.reloadProject();
+        view.setMessage("variante {s} criada do .aero", .{name});
+    }
+
+    fn exportAero(view: *View, path: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const now = aero_file.isoNow(memory, view.io) catch "";
+        const bytes = project_folder.toAero(memory, view.io, view.root, now) catch |err| return view.setMessage("não montou o .aero: {s}", .{@errorName(err)});
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = path, .data = bytes }) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        view.setMessage(".aero gravado em {s}", .{path});
+    }
+
+    // ------------------------------------------------------------------ desenho
+
+    /// desenha a aba; devolve verdadeiro para voltar ao menu da tela inicial
+    pub fn draw(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
+        if (!view.started) {
+            view.started = true;
+            view.reloadList();
+        }
+        view.poll();
+        if (view.open) return view.drawPanel(ui, width, height);
+        return view.drawList(ui, width, height);
+    }
+
+    /// os comandos do print (`acao=`): `abrir` abre o primeiro projeto; `visao`, `areas`, `massas`, `variantes`,
+    /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela
+    pub fn command(view: *View, name: []const u8) void {
+        if (!view.started) {
+            view.started = true;
+            view.reloadList();
+        }
+        if (std.mem.eql(u8, name, "abrir")) {
+            if (view.entries.len > 0) view.openProject(view.entries[0].root);
+            return;
+        }
+        if (std.meta.stringToEnum(Tab, name)) |tab| {
+            view.tab = @intFromEnum(tab);
+            return;
+        }
+        if (std.mem.eql(u8, name, "bolinha") or std.mem.eql(u8, name, "menu")) {
+            const graph = view.graphOf() orelse return;
+            if (graph.nodes.len == 0) return;
+            var chosen = graph.nodes.len - 1;
+            for (graph.nodes, 0..) |node, index| if (node.row == graph.lanes.len - 1) {
+                chosen = index;
+            };
+            view.selectNode(chosen);
+            if (std.mem.eql(u8, name, "menu")) {
+                view.menu_node = chosen;
+                view.menu_at = .{ .x = 900, .y = 520 };
+            }
+        }
+    }
+};
+
+// ------------------------------------------------------------------ ajudas
+
+/// a pasta dos projetos: `AIRCRAFTSIM_PROJETOS`, senão `<Documentos>/AircraftSimulation/projetos`
+fn projectsFolder(gpa: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map) ![]const u8 {
+    const map = environ orelse return "projetos";
+    if (map.get(folder_env)) |chosen| return gpa.dupe(u8, chosen);
+    const home = map.get("USERPROFILE") orelse map.get("HOME") orelse return "projetos";
+    for ([_][]const u8{ "Documents", "Documentos" }) |documents| {
+        const folder = try std.fs.path.join(gpa, &.{ home, documents });
+        std.Io.Dir.cwd().access(io, folder, .{}) catch continue;
+        return std.fs.path.join(gpa, &.{ folder, "AircraftSimulation", "projetos" });
+    }
+    return std.fs.path.join(gpa, &.{ home, "AircraftSimulation", "projetos" });
+}
+
+fn homeOr(view: *const View) []const u8 {
+    if (view.environ) |map| if (map.get("USERPROFILE") orelse map.get("HOME")) |home| return home;
+    return ".";
+}
+
+fn userName(view: *const View) []const u8 {
+    if (view.environ) |map| if (map.get("USER") orelse map.get("USERNAME")) |name| return name;
+    return "dono";
+}
+
+fn newId(view: *const View) []const u8 {
+    const stamp = std.Io.Clock.real.now(view.io).toNanoseconds();
+    var bytes: [8]u8 = undefined;
+    std.mem.writeInt(u64, &bytes, @truncate(@as(u96, @bitCast(stamp))), .little);
+    const hex = std.fmt.bytesToHex(bytes, .lower);
+    return std.heap.page_allocator.dupe(u8, &hex) catch "projeto";
+}
+
+fn jobLabel(kind: JobKind) []const u8 {
+    return switch (kind) {
+        .update => "Atualizar",
+        .send => "Enviar",
+        .clone => "Abrir do endereço",
+        .switch_to => "Trocar de variante",
+        .create => "Nova variante",
+        .merge_into_principal => "Juntar na principal",
+        .make_principal => "Tornar principal",
+        .remove => "Remover",
+        .archive => "Arquivar",
+        .rename => "Renomear",
+    };
+}
+
+fn plural(count: usize) []const u8 {
+    return if (count == 1) "" else "s";
+}
+
+fn shortBranch(branch: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, branch, versioning.variant_prefix)) return branch[versioning.variant_prefix.len..];
+    if (std.mem.startsWith(u8, branch, versioning.archive_prefix)) return branch[versioning.archive_prefix.len..];
+    return branch;
+}
+
+/// "2026-12-18T16:40:00-03:00" → "18/12 16:40"
+fn shortDate(memory: std.mem.Allocator, stamp: []const u8) []const u8 {
+    if (stamp.len < 16) return stamp;
+    return std.fmt.allocPrint(memory, "{s}/{s} {s}", .{ stamp[8..10], stamp[5..7], stamp[11..16] }) catch stamp;
+}
+
+var date_buffer: [4][16]u8 = undefined;
+var date_slot: usize = 0;
+
+/// o mesmo, num buffer que gira (para usar direto no desenho)
+fn shortDateStatic(stamp: []const u8) []const u8 {
+    if (stamp.len < 16) return stamp;
+    date_slot = (date_slot + 1) % date_buffer.len;
+    return std.fmt.bufPrint(&date_buffer[date_slot], "{s}/{s} {s}", .{ stamp[8..10], stamp[5..7], stamp[11..16] }) catch stamp;
+}
+
+/// "2026-12-18T..." → "18/12"
+fn shortDay(stamp: []const u8) []const u8 {
+    if (stamp.len < 10) return stamp;
+    date_slot = (date_slot + 1) % date_buffer.len;
+    return std.fmt.bufPrint(&date_buffer[date_slot], "{s}/{s}", .{ stamp[8..10], stamp[5..7] }) catch stamp;
+}
+
+fn stateColor(state: team.AreaState) rl.Color {
+    return switch (state) {
+        .definido => state_ok,
+        .desatualizado => state_old,
+        .falta => state_missing,
+    };
+}
+
+fn biosState(state: team.AreaState) rl.Color {
+    return switch (state) {
+        .definido => bios_green,
+        .desatualizado => bios_yellow,
+        .falta => bios_red,
+    };
+}
+
+const lane_colors = [_]u24{ 0x5c9a1e, 0xe8a317, 0x8e4fc4, 0x3c86e0, 0xe0607e, 0x0b7285, 0xd9480f };
+
+fn laneColor(row: usize) rl.Color {
+    return theme.hex(lane_colors[row % lane_colors.len]);
+}
+
+fn cardRect(left: f32, top: f32, width: f32, height: f32, index: usize) rl.Rectangle {
+    return .{ .x = left + @as(f32, @floatFromInt(index % 4)) * (width + 10), .y = top + @as(f32, @floatFromInt(index / 4)) * (height + 10), .width = width, .height = height };
+}
+
+fn numberCard(ui: *widgets.Ui, rect: rl.Rectangle, name: []const u8, value: f64, unit: []const u8, origin: []const u8, color: rl.Color) void {
+    widgets.rounded(rect, 8, theme.colors.field);
+    widgets.roundedLines(rect, 8, theme.colors.line);
+    var cell: [160:0]u8 = undefined;
+    var fitted_buffer: [160]u8 = undefined;
+    theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{name}), 13, rect.width - 16, &fitted_buffer), rect.x + 10, rect.y + 8, 13, theme.colors.muted);
+    var number: [40]u8 = undefined;
+    theme.text(ui.fonts.regular, widgets.format(&cell, "{s} {s}", .{ ui_kit.numbers.significant(&number, value, 4), unit }), rect.x + 10, rect.y + 27, 20, theme.colors.ink);
+    rl.drawCircleV(.{ .x = rect.x + 15, .y = rect.y + 60 }, 4, color);
+    theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{origin}), 12, rect.width - 30, &fitted_buffer), rect.x + 24, rect.y + 53, 12, theme.colors.muted);
+}
+
+fn optionalNumber(buffer: []u8, value: ?f64) [:0]const u8 {
+    const number = value orelse return "—";
+    var digits: [40]u8 = undefined;
+    return widgets.format(buffer, "{s}", .{ui_kit.numbers.significant(&digits, number, 4)});
+}
+
+/// uma linha de texto; devolve o y da próxima
+fn textLine(ui: *widgets.Ui, x: f32, y: f32, content: [:0]const u8, color: rl.Color) f32 {
+    theme.text(ui.fonts.regular, content, x, y, 14, color);
+    return y + 21;
+}
+
+/// texto; devolve a largura
+fn drawText(font: rl.Font, content: [:0]const u8, x: f32, y: f32, size: f32, color: rl.Color) f32 {
+    theme.text(font, content, x, y, size, color);
+    return theme.textWidth(font, content, size);
+}
+
+fn centered(font: rl.Font, text: [:0]const u8, area: rl.Rectangle, y: f32, size: f32, color: rl.Color) void {
+    const w = theme.textWidth(font, text, size);
+    theme.text(font, text, area.x + (area.width - w) / 2, y, size, color);
+}
+
+/// o cadeado das ações só do dono (desenhado: a fonte pode não ter o símbolo)
+fn drawLock(x: f32, y: f32, color: rl.Color) void {
+    rl.drawRing(.{ .x = x + 5, .y = y + 5 }, 2.6, 4.2, 180, 360, 12, color);
+    rl.drawRectangleRec(.{ .x = x, .y = y + 5, .width = 10, .height = 8 }, color);
+}
+
+/// um botão com o cadeado: só responde para o dono
+fn lockedButton(ui: *widgets.Ui, rect: rl.Rectangle, caption: [:0]const u8, owner: bool, color: rl.Color) bool {
+    const hover = owner and ui.hovering(rect);
+    widgets.rounded(rect, 6, if (hover) theme.colors.hover else theme.colors.field);
+    widgets.roundedLines(rect, 6, theme.colors.line);
+    const ink = if (owner) color else theme.colors.line;
+    const width = theme.textWidth(ui.fonts.regular, caption, 14);
+    const left = rect.x + (rect.width - width - 16) / 2;
+    theme.text(ui.fonts.regular, caption, left, rect.y + (rect.height - 15) / 2, 14, ink);
+    drawLock(left + width + 6, rect.y + rect.height / 2 - 7, ink);
+    return owner and ui.clickedIn(rect);
+}
+
+/// a junção (pontilhada), da variante até a linha que recebeu
+fn dashedCurve(from: rl.Vector2, to: rl.Vector2, color: rl.Color) void {
+    const steps = 24;
+    var previous = from;
+    for (1..steps + 1) |step| {
+        const t: f32 = @as(f32, @floatFromInt(step)) / steps;
+        const u = 1 - t;
+        // Bézier cúbica com as alças na vertical do começo e na horizontal do fim
+        const c1: rl.Vector2 = .{ .x = from.x + (to.x - from.x) * 0.5, .y = from.y };
+        const c2: rl.Vector2 = .{ .x = to.x, .y = from.y + (to.y - from.y) * 0.3 };
+        const point: rl.Vector2 = .{
+            .x = u * u * u * from.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * to.x,
+            .y = u * u * u * from.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * to.y,
+        };
+        if (step % 2 == 0) rl.drawLineEx(previous, point, 4, color);
+        previous = point;
+    }
+}

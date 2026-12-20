@@ -137,6 +137,9 @@ pub const Versioning = struct {
         override: *const fn (context: *anyopaque, side: Side) Error!void,
         abortMerge: *const fn (context: *anyopaque) Error!void,
         requestApproval: *const fn (context: *anyopaque) Error![]const u8,
+        rename: *const fn (context: *anyopaque, name: []const u8, new_name: []const u8) Error!void,
+        fileAt: *const fn (context: *anyopaque, revision: []const u8, path: []const u8) Error!?[]const u8,
+        owner: *const fn (context: *anyopaque) Error!bool,
     };
 
     /// os arquivos mudados, a branch aberta e o que falta enviar e receber
@@ -217,6 +220,18 @@ pub const Versioning = struct {
     pub fn requestApproval(repo: Versioning) Error![]const u8 {
         return repo.vtable.requestApproval(repo.context);
     }
+    /// "Renomear": a variante `name` passa a se chamar `new_name`
+    pub fn rename(repo: Versioning, name: []const u8, new_name: []const u8) Error!void {
+        return repo.vtable.rename(repo.context, name, new_name);
+    }
+    /// o arquivo `path` como estava em `revision` (commit ou variante); nulo se não existia lá
+    pub fn fileAt(repo: Versioning, revision: []const u8, path: []const u8) Error!?[]const u8 {
+        return repo.vtable.fileAt(repo.context, revision, path);
+    }
+    /// este PC assina como o dono do projeto? (as ações com cadeado)
+    pub fn owner(repo: Versioning) Error!bool {
+        return repo.vtable.owner(repo.context);
+    }
 };
 
 /// sem git: só o `.aero` (tudo responde `error.NoGit`, menos a situação, que é vazia)
@@ -243,7 +258,19 @@ pub const None = struct {
             .override = override,
             .abortMerge = abortMerge,
             .requestApproval = requestApproval,
+            .rename = rename,
+            .fileAt = fileAt,
+            .owner = owner,
         } };
+    }
+    fn rename(_: *anyopaque, _: []const u8, _: []const u8) Error!void {
+        return error.NoGit;
+    }
+    fn fileAt(_: *anyopaque, _: []const u8, _: []const u8) Error!?[]const u8 {
+        return null;
+    }
+    fn owner(_: *anyopaque) Error!bool {
+        return false;
     }
     fn status(_: *anyopaque) Error!Status {
         return .{};
@@ -325,7 +352,20 @@ pub const GitProcess = struct {
             .override = override,
             .abortMerge = abortMerge,
             .requestApproval = requestApproval,
+            .rename = rename,
+            .fileAt = fileAt,
+            .owner = owner,
         } };
+    }
+
+    /// faz da pasta `folder` (que já tem a marca) um repositório com a principal e um primeiro commit
+    pub fn initialize(io: std.Io, memory: std.mem.Allocator, program: []const u8, folder: []const u8, message: []const u8) Error!void {
+        _ = project_folder.openMarker(memory, io, folder) catch return error.NotProject;
+        var git: GitProcess = .{ .io = io, .memory = memory, .root = folder, .program = program };
+        _ = try git.run(&.{ "init", "-q", "-b", principal });
+        _ = try git.run(&.{ "config", "core.symlinks", "false" });
+        _ = try git.run(&.{ "add", "-A" });
+        _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
 
     /// clona `url` em `folder` (sem submódulos, sem links) e confere a marca; sem marca: `error.NotProject` (a
@@ -493,7 +533,7 @@ pub const GitProcess = struct {
     fn history(context: *anyopaque, count: usize) Error![]const Commit {
         const git = self(context);
         const limit = try std.fmt.allocPrint(git.memory, "-n{d}", .{count});
-        const output = try git.run(&.{ "log", "--branches", "--tags", "--topo-order", limit, "--format=%H%x1f%P%x1f%an%x1f%cI%x1f%G?%x1f%GS%x1f%D%x1f%s%x1e" });
+        const output = try git.run(&.{ "log", "--branches", "--tags", "--date-order", limit, "--format=%H%x1f%P%x1f%an%x1f%cI%x1f%G?%x1f%GS%x1f%D%x1f%s%x1e" });
         var list: std.ArrayList(Commit) = .empty;
         var records = std.mem.splitScalar(u8, output, 0x1e);
         while (records.next()) |raw| {
@@ -661,6 +701,30 @@ pub const GitProcess = struct {
         const target = try std.fmt.allocPrint(git.memory, "pedido/{s}", .{short});
         _ = try git.run(&.{ "push", "-q", "origin", try std.fmt.allocPrint(git.memory, "HEAD:refs/heads/{s}", .{target}) });
         return target;
+    }
+
+    fn rename(context: *anyopaque, name: []const u8, new_name: []const u8) Error!void {
+        const git = self(context);
+        const branch = try git.branchName(name);
+        if (std.mem.eql(u8, branch, principal)) return error.GitFailed;
+        const target = try git.branchName(new_name);
+        _ = try git.run(&.{ "branch", "-q", "-m", branch, target });
+        if (try git.hasRemote()) {
+            _ = try git.runAllowingFailure(&.{ "push", "-q", "origin", target });
+            _ = try git.runAllowingFailure(&.{ "push", "-q", "origin", "--delete", branch });
+        }
+    }
+
+    fn fileAt(context: *anyopaque, revision: []const u8, path: []const u8) Error!?[]const u8 {
+        const git = self(context);
+        if (!project_folder.safePath(path)) return null;
+        const spec = try std.fmt.allocPrint(git.memory, "{s}:{s}", .{ revision, path });
+        const result = try git.runAllowingFailure(&.{ "show", spec });
+        return if (result.ok) result.output else null;
+    }
+
+    fn owner(context: *anyopaque) Error!bool {
+        return self(context).isOwner();
     }
 };
 
