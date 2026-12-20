@@ -57,10 +57,10 @@ const Entry = struct {
 const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password };
+const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password, new_project };
 
 /// as linhas de ação da lista
-const ListAction = enum { clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
+const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
 
 /// um projeto de um servidor da rede local (achado pelo anúncio)
 const LanProject = struct { server: []const u8, address: []const u8, name: []const u8, path: []const u8 };
@@ -70,6 +70,7 @@ const HostInfo = struct { address: []const u8, name: []const u8, password: []con
 
 fn actionCaption(action: ListAction) [:0]const u8 {
     return switch (action) {
+        .new_project => "Novo projeto…",
         .clone_url => "Abrir de um endereço…",
         .import_aero => "Importar .aero…",
         .open_folder => "Abrir pasta…",
@@ -84,6 +85,22 @@ fn actionCaption(action: ListAction) [:0]const u8 {
 
 /// a variável de ambiente com o identificador do aplicativo do GitHub (enquanto o do projeto não está no código)
 pub const client_id_env = "AIRCRAFTSIM_GITHUB_CLIENT_ID";
+
+/// a página do GitHub que cria o token já com o nome e as permissões do projeto (repositórios, conteúdo e chaves de
+/// assinatura); a lista de parâmetros é a da documentação "Managing your personal access tokens" do GitHub
+pub const token_page = "https://github.com/settings/personal-access-tokens/new?name=AircraftSimulation" ++
+    "&description=Projetos+da+equipe+no+AircraftSimulation&expires_in=366" ++
+    "&administration=write&contents=write&metadata=read&git_signing_ssh_public_keys=write";
+
+/// abre um endereço no navegador do sistema (no Windows pelo `rundll32`, porque o `cmd /c start` corta no `&`)
+fn openBrowser(io: std.Io, url: []const u8) void {
+    const argv: []const []const u8 = switch (@import("builtin").os.tag) {
+        .windows => &.{ "rundll32", "url.dll,FileProtocolHandler", url },
+        .macos => &.{ "open", url },
+        else => &.{ "xdg-open", url },
+    };
+    _ = std.process.spawn(io, .{ .argv = argv }) catch {};
+}
 
 /// o que a janela de arquivo aberta pede
 const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses };
@@ -150,6 +167,8 @@ pub const View = struct {
     github_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     github_repos: []const team_account.Repo = &.{},
     device_ready: std.atomic.Value(bool) = .init(false),
+    /// o navegador já foi aberto na página do código desta vez
+    device_opened: bool = false,
     cancel_login: std.atomic.Value(bool) = .init(false),
     device_code: [32]u8 = undefined,
     device_code_len: usize = 0,
@@ -297,10 +316,10 @@ pub const View = struct {
     }
 
     fn listActions(view: *const View) []const ListAction {
-        const in_hosting = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .refresh_github, .logout };
-        const in_alone = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .host, .refresh_github, .logout };
-        const out_hosting = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .login };
-        const out_alone = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .host, .login };
+        const in_hosting = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .refresh_github, .logout };
+        const in_alone = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .host, .refresh_github, .logout };
+        const out_hosting = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .login };
+        const out_alone = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .host, .login };
         const hosting = view.host_child != null;
         if (view.login.len > 0) return if (hosting) &in_hosting else &in_alone;
         return if (hosting) &out_hosting else &out_alone;
@@ -346,9 +365,19 @@ pub const View = struct {
                 view.file_kind = .open_folder;
                 view.files.show("Abrir pasta (a marca aircraftsim.zon)", homeOr(view), &.{".zon"});
             },
-            .login => if (view.client_id.len > 0) view.startJob(.login_device, "", "") else {
+            .new_project => {
+                view.prompt_kind = .new_project;
+                view.prompt.show("Novo projeto", "nome do projeto", "");
+            },
+            // o login é sempre pelo navegador: com o aplicativo do GitHub, a página do código (que já vai copiado);
+            // sem ele, a página que cria o token já preenchido, e o token colado volta aqui
+            .login => if (view.client_id.len > 0) {
+                view.device_opened = false;
+                view.startJob(.login_device, "", "");
+            } else {
+                openBrowser(view.io, token_page);
                 view.prompt_kind = .token;
-                view.prompt.show("Entrar no GitHub", "token do GitHub (fine-grained, só os repositórios do avião)", "");
+                view.prompt.show("Entrar no GitHub", "token criado no navegador (Todos os repositórios)", "");
             },
             .refresh_github => view.startJob(.list_github, "", ""),
             .search_lan => view.startJob(.lan_search, "", ""),
@@ -1679,12 +1708,15 @@ pub const View = struct {
             theme.text(ui.fonts.bold, text, box.x + (box.width - text_width) / 2, inner.y + 20, 40, theme.colors.ink);
             var link: [180:0]u8 = undefined;
             const uri = widgets.format(&link, "{s}", .{view.device_uri[0..view.device_uri_len]});
+            if (!view.device_opened) {
+                view.device_opened = true;
+                rl.setClipboardText(text);
+                openBrowser(view.io, view.device_uri[0..view.device_uri_len]);
+            }
             const uri_width = theme.textWidth(ui.fonts.regular, uri, 15);
             theme.text(ui.fonts.regular, uri, box.x + (box.width - uri_width) / 2, inner.y + 80, 15, theme.colors.accent);
-            if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir no navegador", true)) {
-                const opener = places.opener(view.device_uri[0..view.device_uri_len]);
-                _ = std.process.spawn(view.io, .{ .argv = opener[0..places.opener_len] }) catch {};
-            }
+            if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir no navegador", true))
+                openBrowser(view.io, view.device_uri[0..view.device_uri_len]);
         }
         if (dialogs.button(ui, .{ .x = box.x + 20, .y = box.y + box.height - 52, .width = 120, .height = 34 }, "Cancelar")) view.cancel_login.store(true, .release);
         ui.click_taken = true;
@@ -1710,6 +1742,7 @@ pub const View = struct {
             .rename => view.startJob(.rename, view.job_name[0..view.job_name_len], text),
             .token => view.startJob(.login_token, "", text),
             .publish_name => view.startJob(.publish_github, text, ""),
+            .new_project => view.createProject(text),
             .lan_password => if (view.pending_lan < view.lan_projects.len) view.startJob(.lan_clone, view.lan_projects[view.pending_lan].name, text),
             .clone_url => {
                 // a pasta: o último pedaço do endereço, sem o .git
@@ -1755,6 +1788,36 @@ pub const View = struct {
         while (lines.next()) |line| if (std.mem.eql(u8, line, root)) return;
         const text = std.fmt.allocPrint(memory, "{s}{s}\n", .{ old, root }) catch return;
         std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = list_path, .data = text }) catch {};
+    }
+
+    /// "Novo projeto": a pasta na pasta dos projetos, com a marca, a lista de assinantes vazia e o primeiro commit;
+    /// fica só neste PC até alguém mandar "Enviar" (GitHub ou servidor da rede)
+    fn createProject(view: *View, name: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var slug_buffer: [100]u8 = undefined;
+        const slug = slugOf(&slug_buffer, name);
+        if (slug.len == 0) return view.setMessage("nome sem letras", .{});
+        const root = std.fs.path.join(memory, &.{ view.base, slug }) catch return;
+        if (std.Io.Dir.cwd().access(view.io, root, .{})) |_| return view.setMessage("já existe {s}", .{root}) else |_| {}
+        const marker: project_folder.Marker = .{ .id = newId(view), .nome = name, .dono = userName(view) };
+        const marker_text = project_folder.markerText(memory, marker) catch return;
+        const files = [_]project_folder.File{
+            .{ .path = project_folder.marker_name, .data = marker_text },
+            .{ .path = project_folder.signers_path, .data = "" },
+        };
+        for (files) |file| {
+            const path = std.fs.path.join(memory, &.{ root, file.path }) catch return;
+            if (std.fs.path.dirname(path)) |folder| std.Io.Dir.cwd().createDirPath(view.io, folder) catch |err|
+                return view.setMessage("não criou a pasta: {s}", .{@errorName(err)});
+            std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = path, .data = file.data }) catch |err|
+                return view.setMessage("não gravou {s}: {s}", .{ file.path, @errorName(err) });
+        }
+        versioning.GitProcess.initialize(view.io, memory, view.git_program, root, "Projeto criado") catch |err|
+            return view.setMessage("não criou o repositório: {s}", .{@errorName(err)});
+        view.reloadList();
+        view.openProject(root);
     }
 
     /// "Importar .aero": um projeto novo na pasta dos projetos, com o .aero dentro e o primeiro commit
@@ -1826,7 +1889,8 @@ pub const View = struct {
     }
 
     /// os comandos do print (`acao=`): `abrir` abre o primeiro projeto; `visao`, `areas`, `massas`, `variantes`,
-    /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela
+    /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela;
+    /// `novo:<nome>` cria um projeto novo
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -1836,6 +1900,7 @@ pub const View = struct {
             if (view.entries.len > 0) view.openProject(view.entries[0].root);
             return;
         }
+        if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
         if (std.mem.eql(u8, name, "hospedar")) {
             view.startJob(.host_start, "", "");
             return;
