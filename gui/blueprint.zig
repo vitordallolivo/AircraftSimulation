@@ -133,18 +133,30 @@ pub const Logos = struct {
     }
 };
 
-/// o símbolo dos Projetos da equipe (três nós e os ramos), em traço branco num quadrado de `size` px
+/// o símbolo dos Projetos da equipe no jeito das outras logos: o fundo claro arredondado, os ramos em azul escuro e
+/// uma cor por nó (a principal em azul, as variantes em laranja e verde), num quadrado de `size` px
 pub fn teamSymbol(x: f32, y: f32, size: f32) void {
-    rl.drawRectangleRoundedLinesEx(.{ .x = x, .y = y, .width = size, .height = size }, 0.22, 8, 1.5, ink);
+    const square: rl.Rectangle = .{ .x = x, .y = y, .width = size, .height = size };
+    rl.drawRectangleRounded(square, 0.22, 8, theme.hex(0xeef3fb));
+    rl.drawRectangleRoundedLinesEx(square, 0.22, 8, 1, line);
     const unit = size / 44;
-    const a: rl.Vector2 = .{ .x = x + 12 * unit, .y = y + 14 * unit };
-    const b: rl.Vector2 = .{ .x = x + 30 * unit, .y = y + 14 * unit };
-    const c: rl.Vector2 = .{ .x = x + 32 * unit, .y = y + 31 * unit };
-    rl.drawLineEx(.{ .x = x + 6 * unit, .y = a.y }, .{ .x = x + 38 * unit, .y = a.y }, 1.8, ink);
-    rl.drawSplineSegmentBezierCubic(a, .{ .x = a.x, .y = y + 28 * unit }, .{ .x = x + 18 * unit, .y = c.y }, c, 1.8, ink);
-    for ([_]rl.Vector2{ a, b, c }) |node| {
-        rl.drawCircleV(node, 3.6 * unit, ground);
-        rl.drawCircleLinesV(node, 3.6 * unit, ink);
+    const branch_ink = theme.hex(0x1f4e8c);
+    const start: rl.Vector2 = .{ .x = x + 10 * unit, .y = y + 14 * unit };
+    const middle: rl.Vector2 = .{ .x = x + 22 * unit, .y = y + 14 * unit };
+    const end: rl.Vector2 = .{ .x = x + 34 * unit, .y = y + 14 * unit };
+    const side: rl.Vector2 = .{ .x = x + 30 * unit, .y = y + 31 * unit };
+    const thickness = @max(1.6, 2.2 * unit);
+    rl.drawLineEx(start, end, thickness, branch_ink);
+    rl.drawSplineSegmentBezierCubic(start, .{ .x = start.x, .y = y + 29 * unit }, .{ .x = x + 16 * unit, .y = side.y }, side, thickness, branch_ink);
+    const nodes = [_]struct { at: rl.Vector2, color: rl.Color }{
+        .{ .at = start, .color = theme.hex(0x1a6fd9) },
+        .{ .at = middle, .color = theme.hex(0x1a6fd9) },
+        .{ .at = end, .color = theme.hex(0x2fb36b) },
+        .{ .at = side, .color = theme.hex(0xf08c3a) },
+    };
+    for (nodes) |node| {
+        rl.drawCircleV(node.at, 4.4 * unit, branch_ink);
+        rl.drawCircleV(node.at, 3.2 * unit, node.color);
     }
 }
 
