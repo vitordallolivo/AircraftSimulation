@@ -54,13 +54,19 @@ const Entry = struct {
 };
 
 /// o que roda na thread
-const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github };
+const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name };
+const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password };
 
 /// as linhas de ação da lista
-const ListAction = enum { clone_url, import_aero, open_folder, login, refresh_github, logout };
+const ListAction = enum { clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
+
+/// um projeto de um servidor da rede local (achado pelo anúncio)
+const LanProject = struct { server: []const u8, address: []const u8, name: []const u8, path: []const u8 };
+
+/// o servidor deste PC, quando ele hospeda
+const HostInfo = struct { address: []const u8, name: []const u8, password: []const u8, folder: []const u8 };
 
 fn actionCaption(action: ListAction) [:0]const u8 {
     return switch (action) {
@@ -70,6 +76,9 @@ fn actionCaption(action: ListAction) [:0]const u8 {
         .login => "Entrar no GitHub…",
         .refresh_github => "Procurar projetos no GitHub",
         .logout => "Sair do GitHub",
+        .search_lan => "Procurar na rede local",
+        .host => "Hospedar na rede",
+        .stop_host => "Parar de hospedar",
     };
 }
 
@@ -149,6 +158,16 @@ pub const View = struct {
     job_login: [80]u8 = undefined,
     job_login_len: usize = 0,
 
+    // a rede local (pela linha de comando `aircraftsim_repo.py`, o mesmo formato)
+    python: []const u8 = "python3",
+    cli: []const u8 = "",
+    lan_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    lan_projects: []const LanProject = &.{},
+    pending_lan: usize = 0,
+    host_child: ?std.process.Child = null,
+    host_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    host_info: ?HostInfo = null,
+
     // a thread
     job: jobs.Job = .{},
     job_kind: JobKind = .update,
@@ -163,7 +182,7 @@ pub const View = struct {
     job_conflicts: bool = false,
 
     /// prepara a aba: a pasta dos projetos e o git a usar
-    pub fn start(view: *View, io: std.Io, environ: ?*const std.process.Environ.Map, exe_dir: []const u8) void {
+    pub fn start(view: *View, io: std.Io, environ: ?*const std.process.Environ.Map, exe_dir: []const u8, data_root: ?[]const u8) void {
         view.io = io;
         view.environ = environ;
         view.exe_dir = exe_dir;
@@ -179,15 +198,21 @@ pub const View = struct {
         if (environ) |map| if (map.get(client_id_env)) |chosen| {
             view.client_id = memory.dupe(u8, chosen) catch chosen;
         };
+        // a linha de comando e o Python: os do pacote (`app/`) ou os do repositório
+        const bundled_python = std.fs.path.join(memory, &.{ exe_dir, "app", if (@import("builtin").os.tag == .windows) "python/python.exe" else "python/bin/python3" }) catch "";
+        view.python = if (exists(io, bundled_python)) bundled_python else if (@import("builtin").os.tag == .windows) "python" else "python3";
+        const bundled_cli = std.fs.path.join(memory, &.{ exe_dir, "app", "aircraftsim_repo.py" }) catch "";
+        view.cli = if (exists(io, bundled_cli)) bundled_cli else if (data_root) |root| std.fs.path.join(memory, &.{ root, "tools", "aircraftsim_repo.py" }) catch "" else "";
     }
 
     fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {
         _ = std.fmt.bufPrintZ(&view.message, format, args) catch {};
     }
 
-    /// verdadeiro enquanto a thread trabalha (o print espera)
-    pub fn busy(view: *const View) bool {
-        return view.job.running();
+    /// verdadeiro enquanto a thread trabalha ou o servidor ainda não disse o endereço (o print espera)
+    pub fn busy(view: *View) bool {
+        if (view.host_child != null and view.host_info == null) view.readHostInfo();
+        return view.job.running() or (view.host_child != null and view.host_info == null);
     }
 
     // ------------------------------------------------------------------ lista
@@ -272,14 +297,18 @@ pub const View = struct {
     }
 
     fn listActions(view: *const View) []const ListAction {
-        const signed_in = [_]ListAction{ .clone_url, .import_aero, .open_folder, .refresh_github, .logout };
-        const signed_out = [_]ListAction{ .clone_url, .import_aero, .open_folder, .login };
-        return if (view.login.len > 0) &signed_in else &signed_out;
+        const in_hosting = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .refresh_github, .logout };
+        const in_alone = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .host, .refresh_github, .logout };
+        const out_hosting = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .login };
+        const out_alone = [_]ListAction{ .clone_url, .import_aero, .open_folder, .search_lan, .host, .login };
+        const hosting = view.host_child != null;
+        if (view.login.len > 0) return if (hosting) &in_hosting else &in_alone;
+        return if (hosting) &out_hosting else &out_alone;
     }
 
-    /// os projetos do GitHub que ainda não estão neste PC
+    /// os projetos do GitHub e da rede local que ainda não estão neste PC
     fn remoteRows(view: *const View) usize {
-        return view.github_repos.len;
+        return view.github_repos.len + view.lan_projects.len;
     }
 
     fn rowCount(view: *const View) usize {
@@ -288,6 +317,15 @@ pub const View = struct {
 
     fn activateRow(view: *View, row: usize) void {
         if (row < view.entries.len) return view.openProject(view.entries[row].root);
+        if (row >= view.entries.len + view.github_repos.len and row < view.entries.len + view.remoteRows()) {
+            view.pending_lan = row - view.entries.len - view.github_repos.len;
+            const item = view.lan_projects[view.pending_lan];
+            if (view.knowsServer(item.address)) return view.startJob(.lan_clone, item.name, "");
+            view.prompt_kind = .lan_password;
+            var question: [160]u8 = undefined;
+            view.prompt.show("Entrar no servidor", std.fmt.bufPrint(&question, "senha da equipe de {s}", .{item.server}) catch "senha da equipe", "");
+            return;
+        }
         if (row < view.entries.len + view.remoteRows()) {
             const repo_item = view.github_repos[row - view.entries.len];
             var folder: [1024]u8 = undefined;
@@ -313,6 +351,9 @@ pub const View = struct {
                 view.prompt.show("Entrar no GitHub", "token do GitHub (fine-grained, só os repositórios do avião)", "");
             },
             .refresh_github => view.startJob(.list_github, "", ""),
+            .search_lan => view.startJob(.lan_search, "", ""),
+            .host => view.startJob(.host_start, "", ""),
+            .stop_host => view.stopHosting(),
             .logout => {
                 if (view.account) |where| team_account.forgetToken(view.account_arena.allocator(), view.io, where);
                 view.login = "";
@@ -336,7 +377,9 @@ pub const View = struct {
         }
         const row_height: f32 = 34;
         const box_width = @min(width - 32, 1200);
-        const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70;
+        view.readHostInfo();
+        const host_height: f32 = if (view.host_info != null) 190 else 0;
+        const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70 + host_height;
         const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
         rl.drawRectangleLinesEx(box, 2, white);
         rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
@@ -367,6 +410,12 @@ pub const View = struct {
                 var fitted_buffer: [200]u8 = undefined;
                 theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else entry.state_color);
+            } else if (row >= view.entries.len + view.github_repos.len and row < view.entries.len + view.remoteRows()) {
+                const item = view.lan_projects[row - view.entries.len - view.github_repos.len];
+                var cell: [200:0]u8 = undefined;
+                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", item.name }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{item.server}), left + 10 + columns[1] * usable, y + 8, 17, ink);
+                theme.text(font, "na rede local", left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else faded);
             } else if (row < view.entries.len + view.remoteRows()) {
                 const repo_item = view.github_repos[row - view.entries.len];
                 var cell: [200:0]u8 = undefined;
@@ -398,6 +447,18 @@ pub const View = struct {
                 rl.drawCircleV(.{ .x = x + 4, .y = y + 26 }, 5, biosState(summary.state));
                 x += 22;
             }
+        }
+        if (view.host_info) |host| {
+            var cell: [300:0]u8 = undefined;
+            var url_buffer: [200]u8 = undefined;
+            const url = std.fmt.bufPrint(&url_buffer, "http://{s}", .{host.address}) catch "";
+            const qr_top = y + 50;
+            const qr_size = widgets.qrCode(url, left, qr_top, 4);
+            const text_left = left + qr_size + 24;
+            theme.text(font, widgets.format(&cell, "hospedando: {s}", .{host.name}), text_left, qr_top + 6, 17, white);
+            theme.text(font, widgets.format(&cell, "{s}", .{url}), text_left, qr_top + 36, 17, gray);
+            theme.text(font, widgets.format(&cell, "senha da equipe: {s}", .{host.password}), text_left, qr_top + 66, 17, bios_yellow);
+            theme.text(font, widgets.format(&cell, "{s}", .{host.folder}), text_left, qr_top + 96, 14, faded);
         }
         theme.text(font, std.mem.sliceTo(&view.message, 0), left, box.y + box.height - 34, 14, faded);
         centered(font, "setas: escolher    Enter: abrir o painel    F5: reler    Esc: voltar", .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, gray);
@@ -1261,12 +1322,15 @@ pub const View = struct {
             .rename => repository.rename(name, extra),
             .login_device, .login_token, .list_github => view.accountJob(memory),
             .publish_github => view.publishJob(memory, &git),
+            .lan_search, .lan_clone, .host_start => view.lanJob(memory),
         };
         outcome catch |err| {
             view.job_error = err;
             const failure = git.failure;
-            view.job_failure_len = @min(failure.len, view.job_failure.len);
-            @memcpy(view.job_failure[0..view.job_failure_len], failure[0..view.job_failure_len]);
+            if (failure.len > 0 or view.job_failure_len == 0) {
+                view.job_failure_len = @min(failure.len, view.job_failure.len);
+                @memcpy(view.job_failure[0..view.job_failure_len], failure[0..view.job_failure_len]);
+            }
         };
     }
 
@@ -1294,6 +1358,15 @@ pub const View = struct {
                 }
                 return;
             },
+            .lan_search => {
+                view.dropClonedRepos();
+                if (view.job_error == null) view.setMessage("{d} projeto{s} na rede local", .{ view.lan_projects.len, plural(view.lan_projects.len) });
+                return;
+            },
+            .host_start => {
+                view.reloadList();
+                return;
+            },
             .list_github => {
                 view.dropClonedRepos();
                 if (view.job_error == null) view.setMessage("{d} projeto{s} no GitHub", .{ view.github_repos.len, plural(view.github_repos.len) });
@@ -1301,7 +1374,7 @@ pub const View = struct {
             },
             else => {},
         }
-        if (kind == .clone) {
+        if (kind == .clone or kind == .lan_clone) {
             view.reloadList();
             if (view.job_error == null) view.openProject(view.job_name[0..view.job_name_len]);
             return;
@@ -1353,8 +1426,9 @@ pub const View = struct {
         }
     }
 
-    /// tira da lista do GitHub os que já estão neste PC
+    /// tira da lista do GitHub e da rede os que já estão neste PC
     fn dropClonedRepos(view: *View) void {
+        view.dropClonedLan();
         if (view.github_repos.len == 0) return;
         const memory = view.github_arena.allocator();
         var kept: std.ArrayList(team_account.Repo) = .empty;
@@ -1365,6 +1439,18 @@ pub const View = struct {
             if (!present) kept.append(memory, repo_item) catch {};
         }
         view.github_repos = kept.items;
+    }
+
+    fn dropClonedLan(view: *View) void {
+        const memory = view.lan_arena.allocator();
+        var kept: std.ArrayList(LanProject) = .empty;
+        for (view.lan_projects) |item| {
+            const local = std.fs.path.join(memory, &.{ view.base, item.name }) catch continue;
+            var present = false;
+            for (view.entries) |entry| present = present or std.mem.eql(u8, entry.root, local) or std.mem.eql(u8, entry.name, item.name);
+            if (!present) kept.append(memory, item) catch {};
+        }
+        view.lan_projects = kept.items;
     }
 
     fn httpClient(view: *View, memory: std.mem.Allocator) std.http.Client {
@@ -1440,6 +1526,146 @@ pub const View = struct {
         try git.publish(created.clone_url);
     }
 
+    // ------------------------------------------------------------------ a rede local
+
+    /// roda a linha de comando dos projetos (`aircraftsim_repo.py`); devolve a saída, ou a falha em `job_failure`
+    fn runCli(view: *View, memory: std.mem.Allocator, arguments: []const []const u8, timeout_seconds: i64) ![]const u8 {
+        if (view.cli.len == 0) return error.NoCli;
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(memory, &.{ view.python, view.cli });
+        try argv.appendSlice(memory, arguments);
+        const result = std.process.run(memory, view.io, .{
+            .argv = argv.items,
+            .stdout_limit = .limited(4 << 20),
+            .stderr_limit = .limited(64 << 10),
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(timeout_seconds), .clock = .awake } },
+        }) catch |err| {
+            view.setJobFailure(if (err == error.FileNotFound) "não achei o Python" else @errorName(err));
+            return error.CliFailed;
+        };
+        if (!(result.term == .exited and result.term.exited == 0)) {
+            view.setJobFailure(std.mem.trim(u8, result.stderr, " \r\n"));
+            return error.CliFailed;
+        }
+        return result.stdout;
+    }
+
+    fn setJobFailure(view: *View, text: []const u8) void {
+        view.job_failure_len = @min(text.len, view.job_failure.len);
+        @memcpy(view.job_failure[0..view.job_failure_len], text[0..view.job_failure_len]);
+    }
+
+    /// a senha deste servidor já está guardada neste PC? (o arquivo da linha de comando)
+    fn knowsServer(view: *View, address: []const u8) bool {
+        const where = view.account orelse return false;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const path = std.fs.path.join(memory, &.{ where.dir, "servidores.json" }) catch return false;
+        const text = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(1 << 20)) catch return false;
+        const value = std.json.parseFromSliceLeaky(std.json.Value, memory, text, .{}) catch return false;
+        return value == .object and value.object.contains(address);
+    }
+
+    fn hostStatePath(view: *const View, memory: std.mem.Allocator) ?[]const u8 {
+        const where = view.account orelse return null;
+        return std.fs.path.join(memory, &.{ where.dir, "servidor.json" }) catch null;
+    }
+
+    fn serverFolder(view: *const View, memory: std.mem.Allocator) []const u8 {
+        const parent = std.fs.path.dirname(view.base) orelse ".";
+        return std.fs.path.join(memory, &.{ parent, "servidor" }) catch "servidor";
+    }
+
+    /// procurar, entrar e baixar, hospedar (na thread)
+    fn lanJob(view: *View, memory: std.mem.Allocator) !void {
+        switch (view.job_kind) {
+            .lan_search => {
+                const output = try view.runCli(memory, &.{ "procurar", "--json", "--segundos", "3" }, 30);
+                _ = view.lan_arena.reset(.free_all);
+                const lan_memory = view.lan_arena.allocator();
+                const value = std.json.parseFromSliceLeaky(std.json.Value, lan_memory, output, .{}) catch return error.BadReply;
+                var found: std.ArrayList(LanProject) = .empty;
+                if (value == .array) for (value.array.items) |server| {
+                    if (server != .object) continue;
+                    const server_name = jsonText(server.object, "nome");
+                    const address = jsonText(server.object, "endereco");
+                    const list = server.object.get("projetos") orelse continue;
+                    if (list != .array) continue;
+                    for (list.array.items) |project| if (project == .object) try found.append(lan_memory, .{
+                        .server = server_name,
+                        .address = address,
+                        .name = jsonText(project.object, "nome"),
+                        .path = jsonText(project.object, "caminho"),
+                    });
+                };
+                view.lan_projects = found.items;
+            },
+            .lan_clone => {
+                const item = view.lan_projects[view.pending_lan];
+                const password = view.job_extra[0..view.job_extra_len];
+                if (password.len > 0) _ = try view.runCli(memory, &.{ "entrar", item.address, "--usuario", userName(view), "--senha", password }, 30);
+                const target = try std.fs.path.join(memory, &.{ view.base, item.name });
+                try std.Io.Dir.cwd().createDirPath(view.io, view.base);
+                const origin = try std.fmt.allocPrint(memory, "{s}/{s}", .{ item.address, item.path });
+                _ = try view.runCli(memory, &.{ "clonar", origin, target }, 600);
+                view.setJobName(target);
+            },
+            .host_start => {
+                const folder = view.serverFolder(memory);
+                // os projetos deste PC que ainda não têm servidor vão para a pasta do servidor
+                for (view.entries) |entry| {
+                    var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = entry.root, .program = view.git_program, .timeout_seconds = 60 };
+                    const status = git.versioning().status() catch continue;
+                    if (status.has_remote) continue;
+                    _ = view.runCli(memory, &.{ "publicar", entry.root, folder }, 300) catch continue;
+                    const bare = try std.fmt.allocPrint(memory, "{s}.git", .{bareName(try memory.alloc(u8, entry.name.len), entry.name)});
+                    const remote_path = try std.fs.path.join(memory, &.{ folder, bare });
+                    _ = git.setConfig("remote.origin.url", remote_path) catch {};
+                    _ = git.setConfig("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*") catch {};
+                }
+                const state_path = view.hostStatePath(memory) orelse return error.NotFound;
+                std.Io.Dir.cwd().deleteFile(view.io, state_path) catch {};
+                const name = try std.fmt.allocPrint(memory, "PC de {s}", .{userName(view)});
+                if (view.cli.len == 0) return error.NoCli;
+                view.host_child = try std.process.spawn(view.io, .{
+                    .argv = &.{ view.python, view.cli, "servir", "--pasta", folder, "--nome", name, "--estado", state_path },
+                    .stdin = .ignore,
+                    .stdout = .ignore,
+                    .stderr = .ignore,
+                });
+            },
+            else => unreachable,
+        }
+    }
+
+    /// lê o endereço e a senha que o servidor gravou ao começar
+    fn readHostInfo(view: *View) void {
+        if (view.host_child == null or view.host_info != null) return;
+        _ = view.host_arena.reset(.free_all);
+        const memory = view.host_arena.allocator();
+        const path = view.hostStatePath(memory) orelse return;
+        const text = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(1 << 20)) catch return;
+        const value = std.json.parseFromSliceLeaky(std.json.Value, memory, text, .{}) catch return;
+        if (value != .object) return;
+        view.host_info = .{
+            .address = jsonText(value.object, "endereco"),
+            .name = jsonText(value.object, "nome"),
+            .password = jsonText(value.object, "senha"),
+            .folder = jsonText(value.object, "pasta"),
+        };
+    }
+
+    fn stopHosting(view: *View) void {
+        if (view.host_child) |*child| child.kill(view.io);
+        view.host_child = null;
+        view.host_info = null;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        if (view.hostStatePath(arena.allocator())) |path| std.Io.Dir.cwd().deleteFile(view.io, path) catch {};
+        view.setMessage("parou de hospedar", .{});
+    }
+
     fn drawDevice(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
         rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const box: rl.Rectangle = .{ .x = (width - 520) / 2, .y = height * 0.25, .width = 520, .height = 250 };
@@ -1484,6 +1710,7 @@ pub const View = struct {
             .rename => view.startJob(.rename, view.job_name[0..view.job_name_len], text),
             .token => view.startJob(.login_token, "", text),
             .publish_name => view.startJob(.publish_github, text, ""),
+            .lan_password => if (view.pending_lan < view.lan_projects.len) view.startJob(.lan_clone, view.lan_projects[view.pending_lan].name, text),
             .clone_url => {
                 // a pasta: o último pedaço do endereço, sem o .git
                 var name = text;
@@ -1609,6 +1836,10 @@ pub const View = struct {
             if (view.entries.len > 0) view.openProject(view.entries[0].root);
             return;
         }
+        if (std.mem.eql(u8, name, "hospedar")) {
+            view.startJob(.host_start, "", "");
+            return;
+        }
         if (std.meta.stringToEnum(Tab, name)) |tab| {
             view.tab = @intFromEnum(tab);
             return;
@@ -1644,6 +1875,17 @@ fn projectsFolder(gpa: std.mem.Allocator, io: std.Io, environ: ?*const std.proce
     return std.fs.path.join(gpa, &.{ home, "AircraftSimulation", "projetos" });
 }
 
+fn exists(io: std.Io, path: []const u8) bool {
+    if (path.len == 0) return false;
+    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
+    return true;
+}
+
+fn jsonText(object: std.json.ObjectMap, name: []const u8) []const u8 {
+    const value = object.get(name) orelse return "";
+    return if (value == .string) value.string else "";
+}
+
 fn homeOr(view: *const View) []const u8 {
     if (view.environ) |map| if (map.get("USERPROFILE") orelse map.get("HOME")) |home| return home;
     return ".";
@@ -1664,6 +1906,9 @@ fn newId(view: *const View) []const u8 {
 
 fn jobLabel(kind: JobKind) []const u8 {
     return switch (kind) {
+        .lan_search => "Procurar na rede local",
+        .lan_clone => "Baixar da rede local",
+        .host_start => "Hospedar na rede",
         .login_device, .login_token => "Entrar no GitHub",
         .list_github => "Procurar no GitHub",
         .publish_github => "Enviar para o GitHub",
@@ -1696,6 +1941,32 @@ fn slugOf(buffer: []u8, name: []const u8) []const u8 {
     }
     while (length > 0 and buffer[length - 1] == '-') length -= 1;
     return buffer[0..length];
+}
+
+/// o nome do repositório que a linha de comando dá na pasta do servidor (`publicar`: o que não é letra, número,
+/// ponto, `_` ou `-` vira um `-`, sem `-` nas pontas)
+fn bareName(buffer: []u8, name: []const u8) []const u8 {
+    var length: usize = 0;
+    var index: usize = 0;
+    while (index < name.len) {
+        const char = name[index];
+        if (std.ascii.isAlphanumeric(char) or char == '.' or char == '_' or char == '-') {
+            buffer[length] = char;
+            length += 1;
+            index += 1;
+            continue;
+        }
+        if (length == 0 or buffer[length - 1] != '-') {
+            buffer[length] = '-';
+            length += 1;
+        }
+        index += 1;
+        while (index < name.len and !(std.ascii.isAlphanumeric(name[index]) or name[index] == '.' or name[index] == '_' or name[index] == '-')) index += 1;
+    }
+    var start: usize = 0;
+    while (start < length and buffer[start] == '-') start += 1;
+    while (length > start and buffer[length - 1] == '-') length -= 1;
+    return if (length > start) buffer[start..length] else "projeto";
 }
 
 fn plural(count: usize) []const u8 {

@@ -949,7 +949,8 @@ def ip_local():
         canal.close()
 
 
-def servir(pasta, porta, senha, senha_dono, nome):
+def servir(pasta, porta, senha, senha_dono, nome, estado_arquivo=None):
+    os.makedirs(pasta, exist_ok=True)
     senha = senha or secrets.token_urlsafe(6)
     senha_dono = senha_dono or secrets.token_urlsafe(9)
     servidor = criar_servidor(pasta, porta, senha, senha_dono, nome)
@@ -961,8 +962,13 @@ def servir(pasta, porta, senha, senha_dono, nome):
     print(f"senha da equipe: {senha}")
     print(f"senha do dono:   {senha_dono}  (não passe adiante)")
     print(f"nos outros PCs:  aircraftsim_repo.py entrar {endereco} --usuario <nome> --senha {senha}")
-    for projeto in preparar_repos(pasta):
+    projetos = preparar_repos(pasta)
+    for projeto in projetos:
         print(f"  {projeto['nome']}: http://{endereco}/{projeto['caminho']}")
+    if estado_arquivo:  # para a tela inicial mostrar o endereço e as senhas (arquivo só do usuário)
+        gravar_privado(estado_arquivo, json.dumps({"endereco": endereco, "nome": nome, "senha": senha,
+                                                   "senha_dono": senha_dono, "pasta": os.path.abspath(pasta),
+                                                   "projetos": projetos}, indent=1))
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:
@@ -985,7 +991,7 @@ def publicar(pasta_projeto, pasta_repos):
     print(f"{marca.get('nome')} → {destino}")
 
 
-def procurar(segundos):
+def procurar(segundos, como_json=False):
     canal = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     canal.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     if hasattr(socket, "SO_REUSEPORT"):
@@ -1010,6 +1016,17 @@ def procurar(segundos):
             continue
         achados[f"{origem[0]}:{anuncio.get('porta')}"] = anuncio.get("nome", "")
     canal.close()
+    if como_json:  # para a tela inicial
+        lista = []
+        for endereco, nome in sorted(achados.items()):
+            try:
+                with urllib.request.urlopen(f"http://{endereco}/projetos", timeout=3) as resposta:
+                    projetos = json.load(resposta).get("projetos", [])
+            except (OSError, ValueError):
+                projetos = []
+            lista.append({"nome": nome, "endereco": endereco, "projetos": projetos})
+        print(json.dumps(lista))
+        return achados
     if not achados:
         print("nenhum servidor de projetos na rede")
     for endereco, nome in sorted(achados.items()):
@@ -1082,11 +1099,13 @@ def principal(argv=None):
     c.add_argument("--senha", help="senha da equipe (padrão: sorteada)")
     c.add_argument("--senha-dono", help="senha do dono (padrão: sorteada)")
     c.add_argument("--nome", default=f"PC {socket.gethostname()}")
+    c.add_argument("--estado", help="grava o endereço e as senhas neste arquivo (para a tela inicial)")
     c = comandos.add_parser("publicar", help="põe um projeto na pasta do servidor")
     c.add_argument("pasta")
     c.add_argument("pasta_repos")
     c = comandos.add_parser("procurar", help="lista os servidores da rede")
     c.add_argument("--segundos", type=float, default=3)
+    c.add_argument("--json", action="store_true", help="a lista em JSON (para a tela inicial)")
     c = comandos.add_parser("entrar", help="guarda a senha de um servidor neste PC")
     c.add_argument("servidor")
     c.add_argument("--usuario", required=True)
@@ -1112,11 +1131,12 @@ def principal(argv=None):
         elif argumentos.comando == "estado":
             estado(argumentos.pasta)
         elif argumentos.comando == "servir":
-            servir(argumentos.pasta, argumentos.porta, argumentos.senha, argumentos.senha_dono, argumentos.nome)
+            servir(argumentos.pasta, argumentos.porta, argumentos.senha, argumentos.senha_dono, argumentos.nome,
+                   argumentos.estado)
         elif argumentos.comando == "publicar":
             publicar(argumentos.pasta, argumentos.pasta_repos)
         elif argumentos.comando == "procurar":
-            procurar(argumentos.segundos)
+            procurar(argumentos.segundos, argumentos.json)
         elif argumentos.comando == "entrar":
             entrar(argumentos.servidor, argumentos.usuario, argumentos.senha)
         elif argumentos.comando == "clonar":

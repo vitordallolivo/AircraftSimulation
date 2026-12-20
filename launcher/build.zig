@@ -43,6 +43,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "raylib", .module = raylib },
             .{ .name = "raygui", .module = raygui },
+            .{ .name = "aerosim", .module = core_package.module("aerosim") }, // o QR code do servidor na rede
         },
     });
     const program = b.createModule(.{

@@ -67,7 +67,7 @@ pub const Screen = struct {
         if (screen.root == null) screen.setMessage("não achei a pasta data/ (os exemplos de avião)", .{});
         if (screen.environ) |environ| screen.store = updater.Store.fromEnvironment(gpa, environ);
         screen.versions.start(screen.io.?, screen.store, screen.environ);
-        screen.projects.start(screen.io.?, screen.environ, screen.exe_dir);
+        screen.projects.start(screen.io.?, screen.environ, screen.exe_dir, screen.root);
         // procura versão nova em segundo plano; o aviso aparece quando a lista chega
         if (screen.store != null) screen.versions.refresh();
     }
@@ -84,7 +84,7 @@ pub const Screen = struct {
     }
 
     /// verdadeiro enquanto procura ou baixa uma versão (o print espera a lista chegar)
-    pub fn busy(screen: *const Screen) bool {
+    pub fn busy(screen: *Screen) bool {
         return screen.versions.busy() or screen.projects.busy();
     }
 
