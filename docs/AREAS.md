@@ -117,6 +117,23 @@ Os caminhos desta seção são de `aeroopt/`.
 | Sala de cálculo na rede | ✅ | `gui/room_work.zig`, `core/src/room/work.zig` | O45 |
 | Gráficos do melhor avião e sensibilidade | ✅ | `gui/viewer/`, `gui/sensitivity/` | — |
 
+## 9. Projetos da equipe
+
+Comum a todos os programas. Os caminhos são da raiz do repositório.
+
+| Submódulo | Estado | Onde | Tarefa |
+|---|---|---|---|
+| Pasta do projeto ↔ `.aero`, entregas com SHA-256, junção campo a campo | ✅ | `core/src/aircraft/project_folder.zig`, `deliveries`, `merge` | — |
+| Versionamento pelo git e assinatura (SSHSIG) | ✅ | `core/src/aircraft/` | — |
+| Conta do GitHub (código no navegador) | ✅ | `core/src/aircraft/team_account.zig`, `teams_project/github_app.zon` | T115 |
+| Lista, Visão, Áreas, Massas, Variantes, Evolução, Cronograma, Otimização, Equipe | ✅ | `teams_project/projects_screen.zig`, `team_overview.zig`, `plan_tabs.zig` | T107, T112 |
+| Servidor na rede local e página do anfitrião | ✅ | `teams_project/aircraftsim_repo.py servir --site` | — |
+| Projetos no navegador (GitHub e rede local) | ✅ | `teams_project/web_github.zig`, `teams_project/web/projetos.html` | — |
+| Google (conta só no PC, reunião com Meet, horários livres) | 🟡 | só o link do Google Agenda | T106 |
+| Criar no GitHub com escolha de conta ou organização | ⬜ | — | T109 |
+| aerosim e aeroopt abrindo o projeto da equipe | ⬜ | — | T111 |
+| Aviso de atualização (programa e projetos) | ⬜ | — | T108 |
+
 ## Duplicações encontradas
 
 | # | O quê | Onde aparece | Proposta |

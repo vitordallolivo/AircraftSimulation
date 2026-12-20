@@ -1,7 +1,8 @@
 # A tela inicial (`launcher/`)
 
-Esta é a primeira tela do programa instalado, a mesma do site (`web/index.html`): o menu no estilo de uma BIOS, com
-fundo azul e moldura dupla, que escolhe o que abrir. No site ela abre o AeroDrive no navegador; aqui ela abre os
+Esta é a primeira tela do programa instalado, a mesma do site (o `index` que `web_main.zig` compila para o
+navegador): um desenho de planta, com fundo azul quadriculado, as logos dos programas, os projetos do PC e o carimbo
+com versão, canal e conta. No site ela abre as páginas de cada programa e diz o que muda no navegador; aqui ela abre os
 programas do PC, o aerosim (projetar), o aeroopt (otimizar) e o AeroDrive (pilotar), cada um num processo próprio,
 "Carregar avião (.json)" abre o AeroDrive já com o avião escolhido e "Documentação" abre no navegador o site da
 documentação: o livro com todos os .md do projeto, o mapa do código e o tracking.

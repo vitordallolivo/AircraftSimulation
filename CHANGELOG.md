@@ -14,6 +14,8 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Quem hospeda na rede local também serve a tela inicial: outro PC ou o celular entram pelo navegador com o nome e a senha da equipe, sem instalar nada.
 - A lista de versões do instalado volta a carregar (antes dava "SyntaxError").
 - Antes, as janelas de nome e de token fechavam no mesmo clique que as abria; agora ficam abertas até o OK ou o Enter. O endereço e a senha de quem hospeda se copiam com um clique.
+- Entrar no GitHub ficou como no git: o programa mostra um código, o navegador abre e basta aceitar, sem criar token à mão.
+- A tela Versões ganhou o desenho de planta e mostra o nome da versão em uso em palavras ("0.3.4 em desenvolvimento").
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

@@ -19,8 +19,10 @@ que ela mexe e o progresso.
 
 ---
 
-## Ordem de prioridade (2026-11-21)
+## Ordem de prioridade (2026-11-21; Projetos da equipe em 2026-12-20)
 
+0. **Projetos da equipe (pedidos do dono em 2026-12-20):** as suspeitas T114 e T115; depois T109, T107, T106, T111,
+   T110, T112, T113 e T108.
 1. **Suspeitas de erro primeiro:** o "Profundor de equilíbrio" de Empenagem e comandos numa asa sem cauda sai com δe na
    casa de −10¹⁰ ° (print do vitor, 2026-11-20: achar a divisão por quase zero; sem EH a curva não devia sair, ou usa o
    elevon); depois **T98 (VLM em alongamento baixo, prioridade do vitor em 2026-11-25)**, G31, G34, G35, T90 e T96.
@@ -68,8 +70,8 @@ Uma tarefa nunca depende de um andar acima do dela.
 
 ## Meta da 1.0: tudo no navegador, sem instalar nada
 
-Abrir um endereço no navegador, do PC ou do celular, e ter o projeto inteiro ali: uma tela de seleção (com cara de
-BIOS) invoca o **aerosim** (projetar e analisar), o **aeroopt** (otimizar) e o **AeroDrive** (voar). As três leem e
+Abrir um endereço no navegador, do PC ou do celular, e ter o projeto inteiro ali: uma tela de seleção (com desenho
+de planta) invoca o **aerosim** (projetar e analisar), o **aeroopt** (otimizar) e o **AeroDrive** (voar). As três leem e
 gravam o mesmo avião, que fica guardado no navegador e sai pela pasta de downloads. Toda conta roda no aparelho, em
 WebAssembly, e o mesmo código sai como executável para o PC. Os métodos de bibliotecas Python (lltdrek, ASB, AVL) ou
 vão para o núcleo, ou ficam de fora da web com um aviso; na **1.1**, entram estáticos no WebAssembly (Pyodide, AVL em
@@ -267,7 +269,17 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T102 | Projetos (fase 4–5): versionamento pelo git (Entregar, Variantes, Atualizar, Enviar, Histórico) e junção campo a campo com as permissões do dono | Fundação | T101 | média | Terminado (commit fe680ea) |
 | T103 | Projetos (fase 6): aba Projetos no launcher (Lista, Visão, Áreas, Massas, Variantes em grafo, Evolução) | Interface | T102 | média | Terminado (commit 16145da) |
 | T104 | Projetos (fases 7–10): conta GitHub e assinatura automática, servidor na rede pela tela, Cronograma, Otimização, Equipe, tela de início do aerosim e Continuar no navegador | Interface | T103 | baixa | Terminado (commit 7b58c12) |
-| T105 | Projetos no navegador: ler e gravar o projeto da equipe direto no GitHub (sem instalar) e a página do anfitrião da rede local | Interface | T104 | baixa | Terminado |
+| T105 | Projetos no navegador: ler e gravar o projeto da equipe direto no GitHub (sem instalar) e a página do anfitrião da rede local | Interface | T104 | baixa | Terminado (commit 4148f64) |
+| T106 | Projetos, Google só no PC: cada pessoa entra com a própria conta do Google (que pode não ser a do GitHub), e a conta e os e-mails da equipe ficam só no PC dela, nunca no GitHub nem em repositório. Marcar reunião cria o evento com Meet e convidados e sugere horários livres; sem a conta, continua o link de hoje | Interface | T104 | alta | Em andamento |
+| T107 | Projetos, campos de data humanos: dia, mês, ano e hora em campos separados no padrão brasileiro, com um calendário para escolher (Novo prazo, Marcar reunião e tarefas, estas com início e fim no calendário); a aba Equipe repensada (hoje a tabela de membros fica estranha) | Interface | T104 | alta | Não iniciado |
+| T108 | Atualizações com aviso: popup quando há versão nova do programa (os Releases) e quando um projeto da equipe tem mudanças no servidor ou no GitHub, com o botão para atualizar | Interface | T104 | média | Não iniciado |
+| T109 | Projetos no GitHub com controle do usuário: ao criar, perguntar onde (a conta ou uma organização), o nome e se é privado, e nunca publicar sem perguntar; listar os repositórios das organizações; um projeto apagado no GitHub sai da lista (ou vira "só no PC", à escolha) | Interface | T104 | alta | Não iniciado |
+| T110 | `.aero` ao salvar: perguntar se vira projeto da equipe ou continua no `.aero`, com a caixa "não perguntar de novo para este arquivo" | Interface | T109 | média | Não iniciado |
+| T111 | Ligar os Projetos ao aerosim e ao aeroopt: os dois abrem e gravam o projeto da equipe (a pasta ou a variante), não só o `.aero`. Primeiro pensar como, porque hoje o aerosim tem o `.aero` como base | Fundação | T104 | alta | Não iniciado |
+| T112 | Visão do projeto com o avião em 3D e uma lista clicável dos componentes (asa, empenagem, motor…) que mostra o que já rodou em cada um | Interface | T103 | média | Não iniciado |
+| T113 | Aviões de exemplo completos: rodar todas as análises deles (só rodar, sem criar nada novo), gravar as entregas no `.aero` e criar variantes, para a visão dos Projetos ter o que mostrar. Atenção: a regra 7 proíbe gerar dentro de `data/`; decidir com o dono onde gravar | Ferramenta | T112 | média | Não iniciado |
+| T114 | Suspeita: no carimbo da tela inicial, o texto longo (a versão "0.3.4 em desenvolvimento (…)") passa por cima da coluna do lado; cortar o texto na largura da célula | Interface | — | alta | Não iniciado |
+| T115 | Suspeita: no Debian do dono, "Abrir no navegador" do login do GitHub não abre nada (nem o link). Conferir os abridores (`xdg-open`, `gio`) e o ambiente do processo | Interface | — | alta | Não iniciado |
 
 ---
 
