@@ -2,6 +2,7 @@
 //!
 //! - `aircraft`: o formato do avião (leitura e escrita do `.json`/`.aero`) e as variáveis dele;
 //! - `aero_file`: o arquivo `.aero` (avião e projeto juntos);
+//! - `project_folder`: a pasta do projeto da equipe (repositório git) e a conversão pasta ↔ `.aero`;
 //! - `airfoil`: os perfis;
 //! - `skeleton`: o esqueleto e as malhas de cada peça;
 //! - `features`: o que o avião tem (estol de cada superfície, comandos);
@@ -14,6 +15,8 @@
 //! outro para isso.
 pub const aircraft = @import("aircraft.zig");
 pub const aero_file = @import("aero_file.zig");
+/// a pasta do projeto da equipe (o repositório git do braço Projetos) e a conversão pasta ↔ `.aero`
+pub const project_folder = @import("project_folder.zig");
 pub const airfoil = @import("airfoil.zig");
 pub const skeleton = @import("skeleton.zig");
 pub const features = @import("features.zig");
@@ -33,6 +36,7 @@ pub const templates = @import("templates.zig");
 test {
     _ = aircraft;
     _ = aero_file;
+    _ = project_folder;
     _ = airfoil;
     _ = skeleton;
     _ = features;

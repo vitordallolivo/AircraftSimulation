@@ -22,8 +22,10 @@ pub const extension = ".aero";
 /// a versão do formato que este código grava e lê
 pub const format_version: u32 = 1;
 
-const manifest_name = "manifesto.zon";
-const aircraft_name = "aviao.zon";
+/// a parte com o manifesto
+pub const manifest_name = "manifesto.zon";
+/// a parte com o avião
+pub const aircraft_name = "aviao.zon";
 /// a parte com o projeto (as etapas de projeto do aerosim): o `.aero` leva o avião e, se tiver, o projeto que o gerou
 pub const project_part = "projeto.zon";
 
@@ -127,6 +129,20 @@ pub fn rewrite(memory: std.mem.Allocator, bytes: []const u8, json: ?[]const u8, 
     }
     try parts.appendSlice(memory, set);
     return writeDocument(memory, json orelse document.json, .{ .program = program, .now = now, .created = document.manifest.criado_em }, parts.items);
+}
+
+/// o texto ZON do manifesto (a pasta do projeto refaz o manifesto ao montar o `.aero`)
+pub fn manifestText(memory: std.mem.Allocator, manifest: Manifest) ![]const u8 {
+    return zon(memory, manifest);
+}
+
+/// lê o texto de um manifesto (sem conferir o formato)
+pub fn parseManifest(memory: std.mem.Allocator, text: []const u8, diag: *aircraft.Diag) (Error || std.mem.Allocator.Error)!Manifest {
+    return parseZon(Manifest, memory, text) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        diag.set("o {s} está quebrado", .{manifest_name});
+        return error.BadManifest;
+    };
 }
 
 /// o arquivo aberto sem conferir o avião: o manifesto, o avião em texto JSON e as outras partes (memória de `memory`)
