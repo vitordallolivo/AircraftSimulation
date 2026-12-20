@@ -298,7 +298,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
   tipos `Context:36`, `Request:236`, `Stage:250`, `Session:281`
-  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `openDocument:208`, `closeProject:216`, `adoptDocument:224`, `find:271`, `projectsRoot:317`, `openProject:414`, `isProject:422`, `projectName:520`, `connect:525`, `projectAircraft:538`, `use:618`, `handle:653`, `fieldParam:729`, `applyFields:739`, `nextName:770`, `put:788`, `clone:798`, `within:816`
+  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `openDocument:208`, `closeProject:216`, `adoptDocument:224`, `find:271`, `projectsRoot:317`, `lastProjectPath:389`, `startIn:395`, `openProject:437`, `isProject:445`, `projectName:543`, `connect:548`, `projectAircraft:561`, `use:641`, `handle:676`, `fieldParam:752`, `applyFields:762`, `nextName:793`, `put:811`, `clone:821`, `within:839`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`
@@ -473,7 +473,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `core/src/platform/places.zig` — Onde estão os programas e os dados, vistos da tela inicial. No pacote instalado (o .exe do Windows, o
   tipos `Program:9`
-  fn `dataRoot:15`, `candidates:28`, `find:37`, `docsCandidates:43`, `findDocs:50`, `opener:72`
+  fn `dataRoot:15`, `candidates:28`, `find:37`, `findLauncher:43`, `docsCandidates:53`, `findDocs:60`, `opener:82`
 - `core/src/platform/root.zig` — A capacidade "platform": o que depende do sistema e não do avião. Por enquanto, as pastas do usuário
 
 **core/src/room/**
@@ -984,7 +984,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:15`, `State:29`
   fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:122`
+  tipos `View:113`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -1051,6 +1051,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/stage.zig` — As peças que toda etapa do dimensionamento repete, como o `StagePage` da GUI em Python: a barra de requisitos
   tipos `KeptAction:44`, `KeptBox:47`, `TabbedDialog:75`, `ListPicker:113`
   fn `reqBarHeight:18`, `reqBar:25`, `title:37`
+- `gui/start_window.zig` — A janela de início dos programas: com um projeto para continuar, "Continuar <projeto> (data)", "Abrir…",
+  tipos `Choice:14`, `Window:16`
 - `gui/system.zig` — O que muda entre o programa do PC e o do navegador, num lugar só: a `Io` dos arquivos (a do sistema ou a
   fn `io:17`, `offerDownload:24`, `goHome:34`, `askText:41`, `pickFromDevice:73`, `loadSetting:81`, `saveSetting:98`
 - `gui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
