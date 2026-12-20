@@ -29,6 +29,10 @@ pub const Meeting = struct {
     titulo: []const u8 = "",
     quando: []const u8 = "",
     areas: []const []const u8 = &.{},
+    /// o link do Meet, quando a reunião foi criada na agenda do Google de alguém da equipe
+    meet: []const u8 = "",
+    /// reunião geral: chama a equipe inteira (sem olhar as áreas)
+    geral: bool = false,
 };
 
 /// um prazo (o da competição, o do relatório)
@@ -99,6 +103,72 @@ pub fn readTeam(memory: std.mem.Allocator, io: std.Io, root: []const u8) !Team {
 /// grava a equipe do projeto em `root`
 pub fn writeTeam(memory: std.mem.Allocator, io: std.Io, root: []const u8, team: Team) !void {
     return writeZon(memory, io, root, team_path, team);
+}
+
+/// o e-mail de uma pessoa da equipe, guardado só neste PC
+pub const Contact = struct {
+    nome: []const u8 = "",
+    email: []const u8 = "",
+};
+
+/// os e-mails da equipe neste PC (`<pasta de configuração>/contatos/<projeto>.zon`): nunca vão para o repositório
+/// nem para o GitHub
+pub const Contacts = struct {
+    grupo_email: []const u8 = "",
+    emails: []const Contact = &.{},
+};
+
+/// o arquivo dos contatos do projeto `project_name`, dentro da pasta de configuração
+pub fn contactsPath(memory: std.mem.Allocator, project_name: []const u8) ![]const u8 {
+    var slug: std.ArrayList(u8) = .empty;
+    for (project_name) |char| try slug.append(memory, if (std.ascii.isAlphanumeric(char)) std.ascii.toLower(char) else '_');
+    if (slug.items.len == 0) try slug.appendSlice(memory, "projeto");
+    return std.fmt.allocPrint(memory, "contatos/{s}.zon", .{slug.items});
+}
+
+/// os contatos do projeto neste PC (vazios sem o arquivo)
+pub fn readContacts(memory: std.mem.Allocator, io: std.Io, config_dir: []const u8, project_name: []const u8) !Contacts {
+    return readOptional(Contacts, memory, io, config_dir, try contactsPath(memory, project_name));
+}
+
+/// grava os contatos do projeto neste PC
+pub fn writeContacts(memory: std.mem.Allocator, io: std.Io, config_dir: []const u8, project_name: []const u8, contacts: Contacts) !void {
+    return writeZon(memory, io, config_dir, try contactsPath(memory, project_name), contacts);
+}
+
+/// o e-mail de `name`: o deste PC; sem ele, o que um arquivo antigo da equipe ainda tiver
+pub fn emailOf(contacts: Contacts, team: Team, name: []const u8) []const u8 {
+    for (contacts.emails) |contact| if (std.ascii.eqlIgnoreCase(contact.nome, name) and contact.email.len > 0) return contact.email;
+    for (team.membros) |member| if (std.ascii.eqlIgnoreCase(member.nome, name)) return member.email;
+    return "";
+}
+
+/// os contatos com o e-mail de `name` trocado por `email` (ou acrescentado)
+pub fn withEmail(memory: std.mem.Allocator, contacts: Contacts, name: []const u8, email: []const u8) !Contacts {
+    var list: std.ArrayList(Contact) = .empty;
+    var found = false;
+    for (contacts.emails) |contact| {
+        if (std.ascii.eqlIgnoreCase(contact.nome, name)) {
+            found = true;
+            if (email.len > 0) try list.append(memory, .{ .nome = contact.nome, .email = email });
+        } else try list.append(memory, contact);
+    }
+    if (!found and email.len > 0) try list.append(memory, .{ .nome = name, .email = email });
+    return .{ .grupo_email = contacts.grupo_email, .emails = list.items };
+}
+
+test "os e-mails ficam no PC e o antigo do repositório só vale sem o daqui" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const team: Team = .{ .membros = &.{ .{ .nome = "Ana", .email = "ana@antigo" }, .{ .nome = "Bruno" } } };
+    var contacts: Contacts = .{};
+    try std.testing.expectEqualStrings("ana@antigo", emailOf(contacts, team, "Ana"));
+    contacts = try withEmail(memory, contacts, "Ana", "ana@novo");
+    contacts = try withEmail(memory, contacts, "Bruno", "bruno@x");
+    try std.testing.expectEqualStrings("ana@novo", emailOf(contacts, team, "ana"));
+    try std.testing.expectEqualStrings("bruno@x", emailOf(contacts, team, "Bruno"));
+    try std.testing.expectEqualStrings("contatos/albatroz_2027.zon", try contactsPath(memory, "Albatroz 2027"));
 }
 
 /// os dias desde 1970-01-01 da data `AAAA-MM-DD` (o começo do texto; a hora é ignorada), ou nulo se não é data.

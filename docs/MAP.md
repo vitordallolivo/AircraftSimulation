@@ -128,6 +128,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/aircraft/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:56`, `checkScaled:65`
+- `core/src/aircraft/google_calendar.zig` — A agenda do Google de quem está no PC: entrar com a própria conta do Google (que não precisa ser a do GitHub),
+  tipos `Config:19`, `Pkce:36`, `Loopback:125`, `Tokens:182`, `Primary:269`, `Event:279`, `Created:318`, `Busy:330`, `BusyAnswer:350`
+  fn `authUrl:80`, `parseCallback:99`, `exchange:240`, `refresh:255`, `primary:271`, `eventJson:291`, `createEvent:321`, `minutesOf:333`, `busy:354`, `freeStarts:407`
 - `core/src/aircraft/methods.zig` — Os métodos fixos do AeroDrive, num lugar só.
 - `core/src/aircraft/mission.zig` — Percurso -> segmentos, eventos e mesas/plataformas do núcleo (`aerosim/model/mission.py` e
   fn `autoRadius:13`, `segments:20`, `events:76`, `pads:92`
@@ -147,8 +150,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
-  tipos `Paths:30`, `Reply:183`, `DeviceCode:226`, `Poll:244`, `User:260`, `Repo:271`
-  fn `paths:40`, `ensureKey:62`, `saveToken:79`, `loadToken:91`, `forgetToken:112`, `call:186`, `startDevice:229`, `pollDevice:247`, `user:263`, `projects:277`, `githubName:317`, `organizations:338`, `createRepo:366`, `addSigningKey:380`, `credentialReply:389`
+  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`
+  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `createRepo:405`, `addSigningKey:419`, `credentialReply:428`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
@@ -987,16 +990,16 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/plan_form.zig` — A janela de preencher o Cronograma e a Equipe: nova tarefa, reunião, prazo e convite. Cada coisa tem o seu campo
   tipos `Kind:17`, `Result:20`, `Form:32`
 - `teams_project/plan_tabs.zig` — As abas Cronograma, Otimização e Equipe do painel do projeto. Só desenham o que `team_plan` leu e devolvem o que a
-  tipos `Request:16`, `State:32`
-  fn `markedDays:47`, `today:82`, `drawSchedule:91`, `drawOptimization:232`, `hasKey:281`, `drawTeam:296`, `calendarUrl:392`, `parts:422`, `drawLock:457`, `lockedButton:463`
+  tipos `Request:16`, `State:35`
+  fn `markedDays:55`, `today:90`, `drawSchedule:99`, `drawOptimization:240`, `hasKey:289`, `drawTeam:304`, `calendarUrl:418`, `parts:448`, `drawLock:483`, `lockedButton:489`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:200`
+  tipos `View:209`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
-  tipos `Task:18`, `Meeting:28`, `Deadline:35`, `Schedule:41`, `Member:48`, `Team:57`, `TaskState:136`, `Run:148`
-  fn `readSchedule:85`, `writeSchedule:90`, `readTeam:95`, `writeTeam:100`, `dayOf:106`, `dateOf:122`, `taskState:139`, `parseRun:187`, `readRuns:250`, `convergence:281`
+  tipos `Task:18`, `Meeting:28`, `Deadline:39`, `Schedule:45`, `Member:52`, `Team:61`, `Contact:109`, `Contacts:116`, `TaskState:206`, `Run:218`
+  fn `readSchedule:89`, `writeSchedule:94`, `readTeam:99`, `writeTeam:104`, `contactsPath:122`, `readContacts:130`, `writeContacts:135`, `emailOf:140`, `withEmail:147`, `dayOf:176`, `dateOf:192`, `taskState:209`, `parseRun:257`, `readRuns:320`, `convergence:351`
 - `teams_project/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
   tipos `WebRepo:62`
   fn `request:26`, `openPage:39`, `readFile:44`, `blobSha:286`

@@ -29,6 +29,7 @@ const delivery = aircraft_model.delivery;
 const field_merge = aircraft_model.field_merge;
 const aero_file = aircraft_model.aero_file;
 const team_account = aircraft_model.team_account;
+const google_calendar = aircraft_model.google_calendar;
 const places = @import("platform").places;
 
 
@@ -60,10 +61,10 @@ const Entry = struct {
 const gone_popup_tag: u32 = 0x60e;
 
 /// o que roda na thread
-const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { google_login, google_create, google_free, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
+const PromptKind = enum { member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
 
 /// as linhas de ação da lista
 const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
@@ -94,6 +95,14 @@ pub const client_id_env = "AIRCRAFTSIM_GITHUB_CLIENT_ID";
 
 /// o aplicativo do GitHub do projeto (`github_app.zon`, ao lado): a configuração fica no arquivo, não no código
 const github_app: struct { client_id: []const u8 } = @import("github_app.zon");
+/// o aplicativo do Google (`google_app.zon`, ao lado), para as reuniões na agenda de quem está no PC
+const google_app: google_calendar.Config = @import("google_app.zon");
+const google_id_env = "AIRCRAFTSIM_GOOGLE_CLIENT_ID";
+const google_secret_env = "AIRCRAFTSIM_GOOGLE_CLIENT_SECRET";
+/// a duração das reuniões criadas na agenda e a janela das sugestões de horário (hora local)
+const meeting_minutes = 60;
+const suggest_from_hour = 8;
+const suggest_to_hour = 22;
 
 /// a página do GitHub que cria o token já com o nome e as permissões do projeto (repositórios, conteúdo e chaves de
 /// assinatura); a lista de parâmetros é a da documentação "Managing your personal access tokens" do GitHub
@@ -263,6 +272,27 @@ pub const View = struct {
     github_orgs: []const []const u8 = &.{},
     /// a janela "Enviar para o GitHub": onde (0 = a conta, depois as organizações), o nome e se é privado
     publish_open: bool = false,
+    // a agenda do Google de quem está no PC (a conta e os e-mails ficam só aqui)
+    google: google_calendar.Config = google_app,
+    google_email: []const u8 = "",
+    google_zone: []const u8 = "America/Sao_Paulo",
+    google_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    google_loopback: ?*google_calendar.Loopback = null,
+    google_url: [2048]u8 = undefined,
+    google_url_len: usize = 0,
+    google_url_ready: std.atomic.Value(bool) = .init(false),
+    /// a reunião que o trabalho cria na agenda, e o link do Meet que voltou
+    google_meeting: usize = 0,
+    google_meet: [200]u8 = undefined,
+    google_meet_len: usize = 0,
+    /// o pedido de horários livres: o dia, os convidados e o que voltou (minutos do dia)
+    google_free_day: i64 = 0,
+    google_guests: []const []const u8 = &.{},
+    google_free: [48]i64 = undefined,
+    google_free_count: usize = 0,
+    google_hidden: usize = 0,
+    /// a pessoa cujo e-mail a pergunta pede
+    email_member: usize = 0,
     /// a janela de nova tarefa, reunião, prazo ou convite
     plan_form: plan_form.Form = .{},
     publish_owner: usize = 0,
@@ -322,6 +352,19 @@ pub const View = struct {
         if (environ) |map| if (map.get(client_id_env)) |chosen| {
             view.client_id = memory.dupe(u8, chosen) catch chosen;
         };
+        if (environ) |map| {
+            if (map.get(google_id_env)) |chosen| view.google.client_id = memory.dupe(u8, chosen) catch chosen;
+            if (map.get(google_secret_env)) |chosen| view.google.client_secret = memory.dupe(u8, chosen) catch chosen;
+        }
+        // a conta do Google deste PC (o e-mail e o fuso, ao lado do token no cofre)
+        if (view.account) |where| {
+            const google_file = std.fs.path.join(memory, &.{ where.dir, "google_conta.txt" }) catch "";
+            if (std.Io.Dir.cwd().readFileAlloc(io, google_file, memory, .limited(512))) |text| {
+                var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+                view.google_email = lines.next() orelse "";
+                if (lines.next()) |zone| view.google_zone = zone;
+            } else |_| {}
+        }
         // a linha de comando e o Python: os do pacote (`app/`) ou os do repositório
         const bundled_python = std.fs.path.join(memory, &.{ exe_dir, "app", if (@import("builtin").os.tag == .windows) "python/python.exe" else "python/bin/python3" }) catch "";
         view.python = if (exists(io, bundled_python)) bundled_python else if (@import("builtin").os.tag == .windows) "python" else "python3";
@@ -865,6 +908,9 @@ pub const View = struct {
             view.setMessage("não leu a equipe: {s}", .{@errorName(err)});
             break :blk .{};
         };
+        if (view.account) |where| view.plan.contacts = team_plan.readContacts(memory, view.io, where.dir, view.projectName()) catch .{};
+        view.plan.google_email = view.google_email;
+        view.plan.google_ready = view.google.client_id.len > 0 and !in_browser;
         const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
         view.plan.signers = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
     }
@@ -1760,6 +1806,7 @@ pub const View = struct {
             .archive => repository.archive(name),
             .rename => repository.rename(name, extra),
             .login_device, .login_token, .list_github => view.accountJob(memory),
+            .google_login, .google_create, .google_free => view.googleJob(memory),
             .publish_github => view.publishJob(memory, &git),
             .lan_search, .lan_clone, .host_start => view.lanJob(memory),
         };
@@ -1788,6 +1835,7 @@ pub const View = struct {
             view.setMessage("{s}: {s}", .{ jobLabel(kind), if (reason.len > 0) reason else @errorName(err) });
         } else view.setMessage("{s}: feito", .{jobLabel(kind)});
         switch (kind) {
+            .google_login, .google_create, .google_free => return view.finishGoogle(kind),
             .login_device, .login_token => {
                 view.device_ready.store(false, .release);
                 if (view.job_error == null) {
@@ -2214,6 +2262,21 @@ pub const View = struct {
         view.startJob(.publish_github, name, organization);
     }
 
+    /// enquanto o login do Google espera o navegador
+    fn drawGoogleWait(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
+        rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const box: rl.Rectangle = .{ .x = (width - 520) / 2, .y = height * 0.25, .width = 520, .height = 190 };
+        const inner = widgets.card(ui, box, "Entrar no Google");
+        theme.text(ui.fonts.regular, "escolha a sua conta na página que abriu no navegador", inner.x + 10, inner.y + 14, 15, theme.colors.ink);
+        theme.text(ui.fonts.regular, "a conta fica só neste PC (o endereço também foi copiado)", inner.x + 10, inner.y + 40, 13, theme.colors.muted);
+        if (dialogs.button(ui, .{ .x = box.x + 20, .y = box.y + box.height - 52, .width = 120, .height = 34 }, "Cancelar")) {
+            if (view.google_loopback) |loopback| loopback.cancel();
+        }
+        if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir de novo", true))
+            openBrowser(view, view.google_url[0..view.google_url_len]);
+        ui.click_taken = true;
+    }
+
     fn drawWindows(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
         const screen: rl.Rectangle = .{ .x = 0, .y = 0, .width = width, .height = height };
         if (view.browser.load(.acquire) == .failed and !view.loggingIn()) {
@@ -2223,6 +2286,12 @@ pub const View = struct {
         if (view.prompt.draw(ui, screen)) |answer| view.answerPrompt(answer);
         if (view.files.draw(ui, screen)) |path| view.answerFile(path);
         if (view.publish_open) view.drawPublish(ui, width, height);
+        if (view.google_url_ready.load(.acquire)) {
+            view.google_url_ready.store(false, .release);
+            openBrowser(view, view.google_url[0..view.google_url_len]);
+        }
+        if (view.job.running() and view.job_kind == .google_login) view.drawGoogleWait(ui, width, height);
+        if (view.plan_form.suggest_asked and !view.job.running()) view.askFreeTimes();
         if (view.plan_form.open) {
             var marked: [64]i64 = undefined;
             const marked_count = plan_tabs.markedDays(&view.plan.schedule, &marked);
@@ -2248,6 +2317,7 @@ pub const View = struct {
                 web_github.request(.{ .op = "entrar", .token = text });
             } else view.startJob(.login_token, "", text),
             .publish_name => view.startJob(.publish_github, text, ""),
+            .member_email => view.saveContact(view.email_member, text),
             .new_project => view.createProject(text),
             .new_task, .new_meeting, .new_deadline, .invite, .group_email => view.savePlan(kind, text),
             .web_name => {
@@ -2285,7 +2355,14 @@ pub const View = struct {
             .meeting_on => |day| view.plan_form.show(.meeting, day),
             .new_deadline => view.plan_form.show(.deadline, plan_tabs.today(view.io)),
             .invite => view.plan_form.show(.invite, plan_tabs.today(view.io)),
-            .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo", view.plan.team.grupo_email),
+            .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo (fica só neste PC)", if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email),
+            .member_email => |index| if (index < view.plan.team.membros.len) {
+                view.email_member = index;
+                const member = view.plan.team.membros[index];
+                var question: [160]u8 = undefined;
+                view.askPlan(.member_email, "E-mail", std.fmt.bufPrint(&question, "e-mail de {s} (fica só neste PC)", .{member.nome}) catch "e-mail (fica só neste PC)", team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome));
+            },
+            .google_login => view.startJob(.google_login, "", ""),
             .pick_run => |index| view.plan.selected_run = index,
             .finish_task => |index| view.finishTask(index),
             .calendar => |index| view.openCalendar(index),
@@ -2313,6 +2390,7 @@ pub const View = struct {
             .meeting => |meeting| {
                 schedule.reunioes = std.mem.concat(memory, team_plan.Meeting, &.{ schedule.reunioes, &.{meeting} }) catch return;
                 message = std.fmt.bufPrint(&message_buffer, "Cronograma: reunião {s}", .{meeting.titulo}) catch "Cronograma";
+                if (view.google_email.len > 0) view.google_meeting = schedule.reunioes.len - 1;
             },
             .deadline => |deadline| {
                 schedule.prazos = std.mem.concat(memory, team_plan.Deadline, &.{ schedule.prazos, &.{deadline} }) catch return;
@@ -2330,6 +2408,11 @@ pub const View = struct {
         view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
         view.setMessage("{s}", .{message});
         view.reloadProject();
+        // com a agenda do Google, a reunião nova já vai para ela (com o Meet e os convites)
+        if (result == .meeting and view.google_email.len > 0) {
+            var index_text: [20]u8 = undefined;
+            view.startJob(.google_create, "", std.fmt.bufPrint(&index_text, "{d}", .{view.google_meeting}) catch "0");
+        }
     }
 
     /// grava o cronograma ou a equipe com o que a pessoa escreveu e versiona o arquivo
@@ -2369,10 +2452,7 @@ pub const View = struct {
                 team_file.membros = std.mem.concat(memory, team_plan.Member, &.{ team_file.membros, &.{member} }) catch return;
                 message = std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{member.nome}) catch "Equipe";
             },
-            .group_email => {
-                team_file.grupo_email = text;
-                message = "Equipe: grupo de e-mail";
-            },
+            .group_email => return view.saveContact(null, text),
             else => return,
         }
         const is_team = kind == .invite or kind == .group_email;
@@ -2405,12 +2485,188 @@ pub const View = struct {
     fn openCalendar(view: *View, index: usize) void {
         const memory = view.arena.allocator();
         if (index >= view.plan.schedule.reunioes.len) return;
-        var guests: std.ArrayList([]const u8) = .empty;
-        if (view.plan.team.grupo_email.len > 0) {
-            guests.append(memory, view.plan.team.grupo_email) catch return;
-        } else for (view.plan.team.membros) |member| if (member.email.len > 0) guests.append(memory, member.email) catch return;
-        const url = plan_tabs.calendarUrl(memory, view.plan.schedule.reunioes[index], guests.items) catch return;
+        const meeting = view.plan.schedule.reunioes[index];
+        if (meeting.meet.len > 0) return openBrowser(view, meeting.meet);
+        if (view.google_email.len > 0) {
+            var index_text: [20]u8 = undefined;
+            return view.startJob(.google_create, "", std.fmt.bufPrint(&index_text, "{d}", .{index}) catch "0");
+        }
+        const url = plan_tabs.calendarUrl(memory, meeting, view.guestsOf(memory, meeting.areas, meeting.geral)) catch return;
         openBrowser(view, url);
+    }
+
+    /// os e-mails (deste PC) de quem vai: todos, ou quem é das áreas da reunião; com o grupo, só o grupo
+    fn guestsOf(view: *View, memory: std.mem.Allocator, areas: []const []const u8, everyone: bool) []const []const u8 {
+        var guests: std.ArrayList([]const u8) = .empty;
+        const group = if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email;
+        if (everyone and group.len > 0) {
+            guests.append(memory, group) catch {};
+            return guests.items;
+        }
+        for (view.plan.team.membros) |member| {
+            var invited = everyone or areas.len == 0;
+            for (member.areas) |member_area| for (areas) |area| {
+                invited = invited or std.ascii.eqlIgnoreCase(member_area, area);
+            };
+            if (!invited) continue;
+            const email = team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome);
+            if (email.len > 0 and !std.ascii.eqlIgnoreCase(email, view.google_email)) guests.append(memory, email) catch {};
+        }
+        return guests.items;
+    }
+
+    /// o nome do projeto aberto (o da marca; sem ela, o da pasta)
+    fn projectName(view: *const View) []const u8 {
+        return std.fs.path.basename(view.root);
+    }
+
+    /// grava neste PC o e-mail da pessoa `member` (ou o do grupo, com nulo); nada vai para o repositório
+    fn saveContact(view: *View, member: ?usize, email: []const u8) void {
+        const where = view.account orelse return view.setMessage("sem pasta de configuração neste PC", .{});
+        const memory = view.arena.allocator();
+        var contacts = view.plan.contacts;
+        if (member) |index| {
+            if (index >= view.plan.team.membros.len) return;
+            contacts = team_plan.withEmail(memory, contacts, view.plan.team.membros[index].nome, email) catch return;
+        } else contacts.grupo_email = memory.dupe(u8, email) catch return;
+        team_plan.writeContacts(memory, view.io, where.dir, view.projectName(), contacts) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        view.plan.contacts = contacts;
+        view.setMessage("e-mail guardado só neste PC", .{});
+    }
+
+    /// pede os horários livres do dia `day` de quem vai à reunião (a janela de Marcar reunião pediu)
+    fn askFreeTimes(view: *View) void {
+        const form = &view.plan_form;
+        form.suggest_asked = false;
+        if (view.google_email.len == 0) return form.setSuggestNote(if (view.google.client_id.len == 0) "sem o aplicativo do Google configurado" else "entre no Google na aba Equipe para ver os horários livres");
+        const day = form.start.value() orelse return form.setSuggestNote("escolha o dia");
+        _ = view.google_arena.reset(.free_all);
+        const memory = view.google_arena.allocator();
+        var areas: std.ArrayList([]const u8) = .empty;
+        for (std.enums.values(aircraft_model.delivery.Area), form.chosen_areas) |area, on| if (on) areas.append(memory, area.label()) catch {};
+        view.google_guests = view.guestsOf(memory, areas.items, form.general or areas.items.len == 0);
+        view.google_free_day = day;
+        form.suggest_state = .loading;
+        view.startJob(.google_free, "", "");
+    }
+
+    /// o trabalho do Google na thread: entrar, criar a reunião ou ver os horários livres
+    fn googleJob(view: *View, memory: std.mem.Allocator) !void {
+        const where = view.account orelse return error.NotFound;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        if (view.job_kind == .google_login) {
+            var pkce = google_calendar.Pkce.init(view.io);
+            var loopback = try google_calendar.Loopback.open(view.io);
+            defer loopback.close();
+            view.google_loopback = &loopback;
+            defer view.google_loopback = null;
+            var redirect_buffer: [64]u8 = undefined;
+            const redirect = loopback.redirect(&redirect_buffer);
+            const url = try google_calendar.authUrl(memory, view.google.client_id, redirect, &pkce.challenge, &pkce.state);
+            view.google_url_len = @min(url.len, view.google_url.len);
+            @memcpy(view.google_url[0..view.google_url_len], url[0..view.google_url_len]);
+            view.google_url_ready.store(true, .release); // a tela abre o navegador (o raylib só na thread dela)
+            const code = try loopback.waitCode(memory, &pkce.state);
+            const tokens = try google_calendar.exchange(memory, &client, view.google, code, &pkce.verifier, redirect);
+            if (tokens.refresh.len > 0) try team_account.saveSecret(memory, view.io, where, .google, tokens.refresh);
+            const calendar = try google_calendar.primary(memory, &client, tokens.access);
+            const file = try std.fs.path.join(memory, &.{ where.dir, "google_conta.txt" });
+            try std.Io.Dir.cwd().createDirPath(view.io, where.dir);
+            try std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = file, .data = try std.fmt.allocPrint(memory, "{s}\n{s}\n", .{ calendar.email, calendar.time_zone }) });
+            view.setJobName(calendar.email);
+            view.job_extra_len = @min(calendar.time_zone.len, view.job_extra.len);
+            @memcpy(view.job_extra[0..view.job_extra_len], calendar.time_zone[0..view.job_extra_len]);
+            return;
+        }
+        const refresh_token = team_account.loadSecret(memory, view.io, where, .google) orelse return error.NoToken;
+        const access = try google_calendar.refresh(memory, &client, view.google, refresh_token);
+        if (view.job_kind == .google_create) {
+            const index = std.fmt.parseInt(usize, view.job_extra[0..view.job_extra_len], 10) catch return error.NotFound;
+            if (index >= view.plan.schedule.reunioes.len) return error.NotFound;
+            const meeting = view.plan.schedule.reunioes[index];
+            const day = team_plan.dayOf(meeting.quando) orelse return error.NotFound;
+            const start_minutes: i64 = if (meeting.quando.len >= 16) (std.fmt.parseInt(i64, meeting.quando[11..13], 10) catch 14) * 60 + (std.fmt.parseInt(i64, meeting.quando[14..16], 10) catch 0) else 14 * 60;
+            var start_text: [32]u8 = undefined;
+            var end_text: [32]u8 = undefined;
+            var areas_text: std.Io.Writer.Allocating = .init(memory);
+            for (meeting.areas, 0..) |area, area_index| try areas_text.writer.print("{s}{s}", .{ if (area_index > 0) ", " else "", area });
+            const created = try google_calendar.createEvent(memory, &client, access, .{
+                .title = meeting.titulo,
+                .description = try std.fmt.allocPrint(memory, "Projeto {s}{s}{s}", .{ view.projectName(), if (meeting.areas.len > 0) " · " else "", areas_text.written() }),
+                .start = localTime(&start_text, day, start_minutes),
+                .end = localTime(&end_text, day, start_minutes + meeting_minutes),
+                .time_zone = view.google_zone,
+                .guests = view.guestsOf(memory, meeting.areas, meeting.geral),
+                .request_id = try std.fmt.allocPrint(memory, "aircraftsim-{d}-{d}", .{ day, start_minutes }),
+            });
+            view.google_meet_len = @min(created.meet.len, view.google_meet.len);
+            @memcpy(view.google_meet[0..view.google_meet_len], created.meet[0..view.google_meet_len]);
+            view.google_meeting = index;
+            return;
+        }
+        // os horários livres: um dia antes e um depois em UTC cobrem qualquer fuso; as horas voltam na hora local
+        var ids: std.ArrayList([]const u8) = .empty;
+        try ids.append(memory, "primary");
+        try ids.appendSlice(memory, view.google_guests);
+        var from_text: [32]u8 = undefined;
+        var to_text: [32]u8 = undefined;
+        const day = view.google_free_day;
+        const answer = try google_calendar.busy(memory, &client, access, ids.items, utcTime(&from_text, day - 1), utcTime(&to_text, day + 2), view.google_zone);
+        const midnight = day * 1440;
+        const starts = try google_calendar.freeStarts(memory, answer.taken, midnight + suggest_from_hour * 60, midnight + suggest_to_hour * 60, meeting_minutes, 30);
+        view.google_free_count = @min(starts.len, view.google_free.len);
+        for (starts[0..view.google_free_count], 0..) |free_start, index| view.google_free[index] = free_start - midnight;
+        view.google_hidden = answer.hidden.len;
+    }
+
+    /// recolhe o fim do trabalho do Google (na tela)
+    fn finishGoogle(view: *View, kind: JobKind) void {
+        if (view.job_error) |err| {
+            if (kind == .google_free) view.plan_form.suggest_state = .none;
+            const reason: []const u8 = switch (err) {
+                error.Canceled => "cancelado",
+                error.Refused => "o Google recusou",
+                error.NoToken => "entre no Google de novo (aba Equipe)",
+                else => @errorName(err),
+            };
+            view.setMessage("{s}: {s}", .{ jobLabel(kind), reason });
+            if (kind == .google_free) view.plan_form.setSuggestNote(reason);
+            return;
+        }
+        switch (kind) {
+            .google_login => {
+                const memory = view.account_arena.allocator();
+                view.google_email = memory.dupe(u8, view.job_name[0..view.job_name_len]) catch "";
+                if (view.job_extra_len > 0) view.google_zone = memory.dupe(u8, view.job_extra[0..view.job_extra_len]) catch view.google_zone;
+                view.plan.google_email = view.google_email;
+                view.setMessage("agenda do Google: {s} (só neste PC)", .{view.google_email});
+            },
+            .google_create => {
+                const memory = view.arena.allocator();
+                const index = view.google_meeting;
+                if (index >= view.plan.schedule.reunioes.len) return;
+                const meetings = memory.dupe(team_plan.Meeting, view.plan.schedule.reunioes) catch return;
+                meetings[index].meet = memory.dupe(u8, view.google_meet[0..view.google_meet_len]) catch "";
+                var schedule = view.plan.schedule;
+                schedule.reunioes = meetings;
+                team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+                var message_buffer: [200]u8 = undefined;
+                const message = std.fmt.bufPrint(&message_buffer, "Cronograma: Meet da reunião {s}", .{meetings[index].titulo}) catch "Cronograma";
+                view.repo().deliver(message, &.{team_plan.schedule_path}) catch {};
+                view.setMessage("reunião criada na sua agenda; os convites foram enviados", .{});
+                view.reloadProject();
+            },
+            .google_free => {
+                const form = &view.plan_form;
+                form.suggestion_count = @min(view.google_free_count, form.suggestions.len);
+                @memcpy(form.suggestions[0..form.suggestion_count], view.google_free[0..form.suggestion_count]);
+                form.hidden_count = view.google_hidden;
+                form.suggest_state = .ready;
+                form.suggest_day = view.google_free_day;
+            },
+            else => {},
+        }
     }
 
     /// "Levar o nº X como variante": uma variante nova `aeroopt-<problema>-<nº>` com o melhor avião da rodada em
@@ -2591,6 +2847,18 @@ pub const View = struct {
             return;
         }
         if (std.meta.stringToEnum(plan_form.Kind, name)) |kind| return view.plan_form.show(kind, plan_tabs.today(view.io));
+        if (std.mem.eql(u8, name, "google")) { // finge a conta do Google deste PC e horários livres que voltaram
+            view.google_email = "vitor.exemplo@gmail.com";
+            view.plan.google_email = view.google_email;
+            const form = &view.plan_form;
+            const free = [_]i64{ 8 * 60, 8 * 60 + 30, 10 * 60 + 30, 11 * 60, 14 * 60, 16 * 60 + 30, 19 * 60, 19 * 60 + 30, 20 * 60 };
+            @memcpy(form.suggestions[0..free.len], &free);
+            form.suggestion_count = free.len;
+            form.hidden_count = 1;
+            form.suggest_day = form.start.value() orelse 0;
+            form.suggest_state = .ready;
+            return;
+        }
         if (std.mem.eql(u8, name, "enviar")) {
             _ = widgets.format(&view.publish_name, "albatroz-2027", .{});
             view.publish_open = true;
@@ -2685,6 +2953,9 @@ fn jobLabel(kind: JobKind) []const u8 {
         .lan_clone => "Baixar da rede local",
         .host_start => "Hospedar na rede",
         .login_device, .login_token => "Entrar no GitHub",
+        .google_login => "Entrar no Google",
+        .google_create => "Criar na agenda do Google",
+        .google_free => "Horários livres",
         .list_github => "Procurar no GitHub",
         .publish_github => "Enviar para o GitHub",
         .update => "Atualizar",
@@ -2855,4 +3126,18 @@ fn dashedCurve(from: rl.Vector2, to: rl.Vector2, color: rl.Color) void {
         if (step % 2 == 0) rl.drawLineEx(previous, point, 4, color);
         previous = point;
     }
+}
+
+/// `AAAA-MM-DDTHH:MM:00` do dia `day` e dos minutos `minutes` (hora local, para a agenda com o fuso dela)
+fn localTime(buffer: []u8, day: i64, minutes: i64) []const u8 {
+    var date_text: [16]u8 = undefined;
+    const whole_day = day + @divFloor(minutes, 1440);
+    const in_day = @mod(minutes, 1440);
+    return std.fmt.bufPrint(buffer, "{s}T{d:0>2}:{d:0>2}:00", .{ team_plan.dateOf(&date_text, whole_day), @as(u64, @intCast(@divFloor(in_day, 60))), @as(u64, @intCast(@mod(in_day, 60))) }) catch "";
+}
+
+/// `AAAA-MM-DDT00:00:00Z` do dia `day`
+fn utcTime(buffer: []u8, day: i64) []const u8 {
+    var date_text: [16]u8 = undefined;
+    return std.fmt.bufPrint(buffer, "{s}T00:00:00Z", .{team_plan.dateOf(&date_text, day)}) catch "";
 }

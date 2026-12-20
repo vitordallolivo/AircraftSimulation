@@ -6,6 +6,7 @@
 //! - `versioning`: o versionamento do projeto da equipe (entregar, variantes, atualizar, enviar, juntar);
 //! - `field_merge`: a junção campo a campo de dois ZON;
 //! - `team_account`: a conta no GitHub, o cofre do token e a chave do PC;
+//! - `google_calendar`: a agenda do Google de quem está no PC (a conta e os e-mails nunca vão para o repositório);
 //! - `ssh_signature`: a assinatura SSHSIG das entregas (o git chama o programa como chamaria o `ssh-keygen -Y`);
 //! - `project_folder`: a pasta do projeto da equipe (repositório git) e a conversão pasta ↔ `.aero`;
 //! - `airfoil`: os perfis;
@@ -29,6 +30,8 @@ pub const versioning = @import("versioning.zig");
 /// a junção campo a campo de dois ZON (o "Juntar" das variantes)
 pub const field_merge = @import("field_merge.zig");
 pub const team_account = @import("team_account.zig");
+/// a agenda do Google de quem está no PC (login no navegador, reunião com Meet, horários ocupados)
+pub const google_calendar = @import("google_calendar.zig");
 pub const ssh_signature = @import("ssh_signature.zig");
 pub const airfoil = @import("airfoil.zig");
 pub const skeleton = @import("skeleton.zig");
@@ -54,6 +57,7 @@ test {
     _ = versioning;
     _ = field_merge;
     _ = team_account;
+    _ = google_calendar;
     _ = ssh_signature;
     _ = airfoil;
     _ = skeleton;

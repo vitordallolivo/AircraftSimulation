@@ -20,6 +20,9 @@ pub const Request = union(enum) {
     new_meeting,
     /// marcar reunião no dia escolhido no calendário da Equipe
     meeting_on: i64,
+    /// guardar neste PC o e-mail da pessoa (índice em `team.membros`)
+    member_email: usize,
+    google_login,
     new_deadline,
     invite,
     group_email,
@@ -41,6 +44,11 @@ pub const State = struct {
     /// o calendário das reuniões na aba Equipe e o dia escolhido nele
     team_calendar: date_picker.Calendar = .{},
     team_day: ?i64 = null,
+    /// os e-mails da equipe neste PC (nunca no repositório) e a conta do Google daqui
+    contacts: team_plan.Contacts = .{},
+    google_email: []const u8 = "",
+    /// há aplicativo do Google configurado (sem ele, o botão abre a página de criar evento)
+    google_ready: bool = false,
 };
 
 /// os dias que têm reunião ou prazo (para marcar no calendário); devolve quantos couberam em `out`
@@ -305,7 +313,7 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64
     for (state.team.membros, 0..) |member, index| {
         const column: f32 = @floatFromInt(index % per_row);
         const row: f32 = @floatFromInt(index / per_row);
-        const tile: rl.Rectangle = .{ .x = inner.x + 4 + column * tile_width, .y = inner.y + 6 + row * 100, .width = tile_width - 10, .height = 90 };
+        const tile: rl.Rectangle = .{ .x = inner.x + 4 + column * tile_width, .y = inner.y + 6 + row * 108, .width = tile_width - 10, .height = 98 };
         if (tile.y + tile.height > inner.y + inner.height - 40) break;
         widgets.rounded(tile, 8, theme.colors.field);
         widgets.roundedLines(tile, 8, theme.colors.line);
@@ -334,21 +342,28 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64
             const name_text = widgets.format(&cell, "{s}", .{name});
             const name_width = theme.textWidth(ui.fonts.regular, name_text, 12);
             if (area_x + name_width + 14 > tile.x + tile.width - 100) break;
-            rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 66 }, 4, areaColor(areaIndex(name)));
-            theme.text(ui.fonts.regular, name_text, area_x + 11, tile.y + 59, 12, theme.colors.ink);
+            rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 76 }, 4, areaColor(areaIndex(name)));
+            theme.text(ui.fonts.regular, name_text, area_x + 11, tile.y + 69, 12, theme.colors.ink);
             area_x += name_width + 22;
         }
+        const email = team_plan.emailOf(state.contacts, state.team, member.nome);
+        const email_rect: rl.Rectangle = .{ .x = text_left, .y = tile.y + 44, .width = text_room, .height = 14 };
+        const email_caption = if (email.len > 0) widgets.format(&cell, "{s}", .{email}) else widgets.format(&cell, "pôr o e-mail (só neste PC)", .{});
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, email_caption, 12, text_room, &fitted), text_left, tile.y + 44, 12, if (email.len > 0) theme.colors.muted else theme.colors.accent);
+        if (ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
+        if (ui.clickedIn(email_rect)) request = .{ .member_email = index };
         const approved = hasKey(state.signers, member);
         const pill_caption: [:0]const u8 = if (approved) "chave aprovada" else "sem chave";
         const pill_width = theme.textWidth(ui.fonts.regular, pill_caption, 12) + 16;
-        const pill: rl.Rectangle = .{ .x = tile.x + tile.width - pill_width - 8, .y = tile.y + 56, .width = pill_width, .height = 22 };
+        const pill: rl.Rectangle = .{ .x = tile.x + tile.width - pill_width - 8, .y = tile.y + 66, .width = pill_width, .height = 22 };
         widgets.roundedLines(pill, 11, if (approved) theme.colors.ok else theme.colors.warning);
         theme.text(ui.fonts.regular, pill_caption, pill.x + 8, pill.y + 4, 12, if (approved) theme.colors.ok else theme.colors.warning);
     }
     // o grupo de e-mail
     const group_y = inner.y + inner.height - 30;
     var group_cell: [200:0]u8 = undefined;
-    theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail: {s}", .{if (state.team.grupo_email.len > 0) state.team.grupo_email else "—"}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
+    const group = if (state.contacts.grupo_email.len > 0) state.contacts.grupo_email else if (state.team.grupo_email.len > 0) state.team.grupo_email else "—";
+    theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail (só neste PC): {s}", .{group}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
     if (dialogs.button(ui, .{ .x = inner.x + inner.width - 110, .y = group_y, .width = 104, .height = 26 }, "Trocar…")) request = .group_email;
 
     // as reuniões: o calendário e a lista do dia escolhido (ou as próximas)
@@ -356,6 +371,16 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64
     const meetings = widgets.card(ui, meetings_card, "Reuniões");
     if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 142, .y = meetings_card.y + 6, .width = 130, .height = 26 }, "Marcar reunião"))
         request = if (state.team_day) |day| .{ .meeting_on = day } else .new_meeting;
+    if (state.google_email.len > 0) {
+        var account_cell: [160:0]u8 = undefined;
+        var account_fitted: [160]u8 = undefined;
+        const account_text = widgets.format(&account_cell, "Google: {s}", .{state.google_email});
+        const room = meetings_card.width - 142 - 140;
+        const text_width = @min(theme.textWidth(ui.fonts.regular, account_text, 13), room);
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, account_text, 13, room, &account_fitted), meetings_card.x + meetings_card.width - 152 - text_width, meetings_card.y + 12, 13, theme.colors.muted);
+    } else if (state.google_ready) {
+        if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 290, .y = meetings_card.y + 6, .width = 140, .height = 26 }, "Entrar no Google…")) request = .google_login;
+    }
     var marked: [64]i64 = undefined;
     const marked_count = markedDays(&state.schedule, &marked);
     const calendar_rect: rl.Rectangle = .{ .x = meetings.x + 6, .y = meetings.y + 4, .width = @min(meetings.width - 12, 320), .height = 0 };
@@ -379,7 +404,8 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64
         var when: [80]u8 = undefined;
         theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{meeting.titulo}), meetings.x + 6, meeting_y + 4, 15, theme.colors.ink);
         theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{meetingWhen(&when, meeting.quando)}), meetings.x + 6, meeting_y + 24, 13, theme.colors.muted);
-        if (dialogs.button(ui, .{ .x = meetings.x + meetings.width - 140, .y = meeting_y + 6, .width = 134, .height = 26 }, "Google Agenda")) request = .{ .calendar = index };
+        const action: [:0]const u8 = if (meeting.meet.len > 0) "Abrir o Meet" else if (state.google_email.len > 0) "Criar na agenda" else "Google Agenda";
+        if (dialogs.button(ui, .{ .x = meetings.x + meetings.width - 140, .y = meeting_y + 6, .width = 134, .height = 26 }, action)) request = .{ .calendar = index };
         meeting_y += 52;
         shown += 1;
     }

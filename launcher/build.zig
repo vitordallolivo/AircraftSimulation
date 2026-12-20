@@ -57,6 +57,14 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "aircraft", .module = aircraft }},
     }) });
     test_step.dependOn(&b.addRunArtifact(web_tests).step);
+    // as contas do GitHub e do Google dos Projetos (endereços, PKCE, horários livres), sem rede
+    for ([_][]const u8{ "../core/src/aircraft/team_account.zig", "../core/src/aircraft/google_calendar.zig" }) |path| {
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(path),
+            .target = target,
+            .optimize = optimize,
+        }) })).step);
+    }
 
     // ---- o programa
     const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;

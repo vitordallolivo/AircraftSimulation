@@ -22,7 +22,6 @@ pub const scopes = "repo read:org admin:ssh_signing_key";
 pub const marker_topic = "aircraftsim-projeto";
 /// o nome no cofre
 const vault_service = "aircraftsim";
-const vault_account = "github";
 
 pub const Error = error{ NoToken, Refused, BadReply, NotFound };
 
@@ -75,48 +74,85 @@ pub fn ensureKey(memory: std.mem.Allocator, io: std.Io, where: Paths, comment: [
 
 // ------------------------------------------------------------------ o cofre
 
-/// guarda o token no cofre do sistema (ou no arquivo só do usuário, sem cofre)
+/// onde um segredo fica guardado: a conta do GitHub (o token) ou a do Google (o "refresh token" da agenda)
+pub const Service = enum {
+    github,
+    google,
+
+    fn label(service: Service) []const u8 {
+        return switch (service) {
+            .github => "--label=AircraftSimulation GitHub",
+            .google => "--label=AircraftSimulation Google",
+        };
+    }
+};
+
+/// o arquivo do segredo quando não há cofre (só o usuário lê)
+fn secretFile(memory: std.mem.Allocator, where: Paths, service: Service) []const u8 {
+    return switch (service) {
+        .github => where.token_file,
+        .google => std.fs.path.join(memory, &.{ where.dir, "google_token" }) catch where.token_file,
+    };
+}
+
+/// guarda o token do GitHub no cofre (ou no arquivo só do usuário)
 pub fn saveToken(memory: std.mem.Allocator, io: std.Io, where: Paths, token: []const u8) !void {
+    return saveSecret(memory, io, where, .github, token);
+}
+
+/// o token do GitHub guardado (nulo: ninguém entrou neste PC)
+pub fn loadToken(memory: std.mem.Allocator, io: std.Io, where: Paths) ?[]const u8 {
+    return loadSecret(memory, io, where, .github);
+}
+
+/// tira o token do GitHub do cofre e do arquivo (Sair)
+pub fn forgetToken(memory: std.mem.Allocator, io: std.Io, where: Paths) void {
+    forgetSecret(memory, io, where, .github);
+    std.Io.Dir.cwd().deleteFile(io, where.account_file) catch {};
+}
+
+/// guarda o segredo de `service` no cofre do sistema (no Linux, o `secret-tool`; sem ele, um arquivo só do usuário)
+pub fn saveSecret(memory: std.mem.Allocator, io: std.Io, where: Paths, service: Service, secret: []const u8) !void {
+    const file = secretFile(memory, where, service);
     if (builtin.os.tag == .windows) {
-        if (windowsVault.write(memory, token)) return else |_| {}
-    } else if (secretTool(memory, io, &.{ "secret-tool", "store", "--label=AircraftSimulation GitHub", "service", vault_service, "account", vault_account }, token)) |_| {
-        std.Io.Dir.cwd().deleteFile(io, where.token_file) catch {};
+        if (windowsVault.write(service, secret)) return else |_| {}
+    } else if (secretTool(memory, io, &.{ "secret-tool", "store", service.label(), "service", vault_service, "account", @tagName(service) }, secret)) |_| {
+        std.Io.Dir.cwd().deleteFile(io, file) catch {};
         return;
     } else |_| {}
     try std.Io.Dir.cwd().createDirPath(io, where.dir);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = where.token_file, .data = token, .flags = .{ .permissions = private_permissions } });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = secret, .flags = .{ .permissions = private_permissions } });
 }
 
-/// o token guardado (nulo: ninguém entrou neste PC)
-pub fn loadToken(memory: std.mem.Allocator, io: std.Io, where: Paths) ?[]const u8 {
+/// o segredo guardado de `service` (nulo: ninguém entrou neste PC)
+pub fn loadSecret(memory: std.mem.Allocator, io: std.Io, where: Paths, service: Service) ?[]const u8 {
     if (builtin.os.tag == .windows) {
-        if (windowsVault.read(memory)) |token| return token;
+        if (windowsVault.read(memory, service)) |secret| return secret;
     } else {
         const result = std.process.run(memory, io, .{
-            .argv = &.{ "secret-tool", "lookup", "service", vault_service, "account", vault_account },
+            .argv = &.{ "secret-tool", "lookup", "service", vault_service, "account", @tagName(service) },
             .stdout_limit = .limited(1 << 14),
             .stderr_limit = .limited(1 << 14),
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
         }) catch null;
         if (result) |found| if (found.term == .exited and found.term.exited == 0) {
-            const token = std.mem.trim(u8, found.stdout, " \r\n");
-            if (token.len > 0) return token;
+            const secret = std.mem.trim(u8, found.stdout, " \r\n");
+            if (secret.len > 0) return secret;
         };
     }
-    const text = std.Io.Dir.cwd().readFileAlloc(io, where.token_file, memory, .limited(1 << 14)) catch return null;
-    const token = std.mem.trim(u8, text, " \r\n");
-    return if (token.len > 0) token else null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, secretFile(memory, where, service), memory, .limited(1 << 14)) catch return null;
+    const secret = std.mem.trim(u8, text, " \r\n");
+    return if (secret.len > 0) secret else null;
 }
 
-/// tira o token do cofre e do arquivo (Sair)
-pub fn forgetToken(memory: std.mem.Allocator, io: std.Io, where: Paths) void {
+/// tira o segredo de `service` do cofre e do arquivo
+pub fn forgetSecret(memory: std.mem.Allocator, io: std.Io, where: Paths, service: Service) void {
     if (builtin.os.tag == .windows) {
-        windowsVault.delete(memory);
+        windowsVault.delete(service);
     } else {
-        _ = std.process.run(memory, io, .{ .argv = &.{ "secret-tool", "clear", "service", vault_service, "account", vault_account } }) catch {};
+        _ = std.process.run(memory, io, .{ .argv = &.{ "secret-tool", "clear", "service", vault_service, "account", @tagName(service) } }) catch {};
     }
-    std.Io.Dir.cwd().deleteFile(io, where.token_file) catch {};
-    std.Io.Dir.cwd().deleteFile(io, where.account_file) catch {};
+    std.Io.Dir.cwd().deleteFile(io, secretFile(memory, where, service)) catch {};
 }
 
 fn secretTool(memory: std.mem.Allocator, io: std.Io, argv: []const []const u8, secret: []const u8) !void {
@@ -151,29 +187,32 @@ const windowsVault = struct {
     extern "advapi32" fn CredDeleteW(target: [*:0]const u16, kind: u32, flags: u32) callconv(.winapi) i32;
     extern "advapi32" fn CredFree(buffer: *anyopaque) callconv(.winapi) void;
 
-    const target = std.unicode.utf8ToUtf16LeStringLiteral("aircraftsim:github");
+    fn targetOf(service: Service) [*:0]const u16 {
+        return switch (service) {
+            .github => std.unicode.utf8ToUtf16LeStringLiteral("aircraftsim:github"),
+            .google => std.unicode.utf8ToUtf16LeStringLiteral("aircraftsim:google"),
+        };
+    }
 
-    fn write(memory: std.mem.Allocator, token: []const u8) !void {
+    fn write(service: Service, secret: []const u8) !void {
         if (builtin.os.tag != .windows) return error.Refused;
-        _ = memory;
-        const credential: Credential = .{ .target_name = target, .blob_size = @intCast(token.len), .blob = token.ptr };
+        const credential: Credential = .{ .target_name = targetOf(service), .blob_size = @intCast(secret.len), .blob = secret.ptr };
         if (CredWriteW(&credential, 0) == 0) return error.Refused;
     }
 
-    fn read(memory: std.mem.Allocator) ?[]const u8 {
+    fn read(memory: std.mem.Allocator, service: Service) ?[]const u8 {
         if (builtin.os.tag != .windows) return null;
         var found: ?*Credential = null;
-        if (CredReadW(target, 1, 0, &found) == 0) return null;
+        if (CredReadW(targetOf(service), 1, 0, &found) == 0) return null;
         const credential = found orelse return null;
         defer CredFree(credential);
         const blob = credential.blob orelse return null;
         return memory.dupe(u8, blob[0..credential.blob_size]) catch null;
     }
 
-    fn delete(memory: std.mem.Allocator) void {
-        _ = memory;
+    fn delete(service: Service) void {
         if (builtin.os.tag != .windows) return;
-        _ = CredDeleteW(target, 1, 0);
+        _ = CredDeleteW(targetOf(service), 1, 0);
     }
 };
 

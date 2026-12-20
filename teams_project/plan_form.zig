@@ -46,6 +46,16 @@ pub const Form = struct {
     /// a pessoa da tarefa: índice em `members` (nulo: ninguém ainda)
     person: ?usize = null,
     problem: [120:0]u8 = [_:0]u8{0} ** 120,
+    /// reunião geral: chama a equipe inteira
+    general: bool = false,
+    /// os horários livres sugeridos pela agenda do Google (minutos do dia) e o pedido deles para a tela
+    suggest_asked: bool = false,
+    suggest_state: enum { none, loading, ready } = .none,
+    suggest_day: i64 = 0,
+    suggestions: [48]i64 = undefined,
+    suggestion_count: usize = 0,
+    hidden_count: usize = 0,
+    suggest_note: [120:0]u8 = [_:0]u8{0} ** 120,
 
     /// abre a janela de `kind`; as datas começam em `day` (hoje, ou o dia escolhido no calendário da Equipe)
     pub fn show(form: *Form, kind: Kind, day: i64) void {
@@ -96,6 +106,11 @@ pub const Form = struct {
         return .{ .clicked = clicked, .height = cursor_y - y + 34 };
     }
 
+    /// o recado da caixa de sugestões (sem conta do Google, recusa, ...)
+    pub fn setSuggestNote(form: *Form, text: []const u8) void {
+        _ = widgets.format(&form.suggest_note, "{s}", .{text});
+    }
+
     fn setProblem(form: *Form, text: []const u8) void {
         _ = widgets.format(&form.problem, "{s}", .{text});
     }
@@ -111,7 +126,7 @@ pub const Form = struct {
         rl.drawRectangleRec(screen, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const with_calendar = form.kind != .invite;
         const width: f32 = if (with_calendar) 760 else 520;
-        const box_height: f32 = 470;
+        const box_height: f32 = if (form.kind == .meeting) 560 else 470;
         const box: rl.Rectangle = .{ .x = screen.x + (screen.width - width) / 2, .y = screen.y + @max(20, (screen.height - box_height) / 2), .width = width, .height = box_height };
         const inner = widgets.card(ui, box, titleOf(form.kind));
         const column_width: f32 = if (with_calendar) 420 else inner.width - 20;
@@ -188,7 +203,13 @@ pub const Form = struct {
                 for (areas, 0..) |area, index| names[index] = area.label();
                 const picked = chips(ui, x, y, column_width, &names, &form.chosen_areas);
                 if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
-                y += picked.height;
+                y += picked.height + 4;
+                const check: rl.Rectangle = .{ .x = x, .y = y, .width = 20, .height = 20 };
+                widgets.checkBox(check, form.general);
+                theme.text(ui.fonts.regular, "reunião geral (a equipe inteira)", x + 30, y + 2, 15, theme.colors.ink);
+                if (ui.clickedIn(.{ .x = x, .y = y, .width = 300, .height = 22 })) form.general = !form.general;
+                y += 34;
+                y = form.drawSuggestions(ui, x, y, column_width);
             },
             .deadline => {
                 label(ui, "dia", x, y);
@@ -269,6 +290,60 @@ pub const Form = struct {
         return result;
     }
 
+    /// a caixa "horários livres": pede à agenda do Google de quem vai e mostra os começos livres do dia; um clique
+    /// põe a hora
+    fn drawSuggestions(form: *Form, ui: *widgets.Ui, x: f32, top: f32, width: f32) f32 {
+        var y = top;
+        const box: rl.Rectangle = .{ .x = x, .y = y, .width = width, .height = 112 };
+        widgets.rounded(box, 8, theme.colors.field);
+        widgets.roundedLines(box, 8, theme.colors.line);
+        theme.text(ui.fonts.bold, "horários livres de quem vai", x + 10, y + 8, 14, theme.colors.label);
+        const day = form.start.value();
+        if (form.suggest_state == .ready and (day == null or day.? != form.suggest_day)) form.suggest_state = .none;
+        const ask: rl.Rectangle = .{ .x = x + width - 130, .y = y + 4, .width = 120, .height = 24 };
+        if (dialogs.button(ui, ask, if (form.suggest_state == .loading) "procurando…" else "Sugerir") and form.suggest_state != .loading) {
+            form.setSuggestNote("");
+            form.suggest_asked = true;
+        }
+        y += 36;
+        switch (form.suggest_state) {
+            .ready => {
+                if (form.suggestion_count == 0) theme.text(ui.fonts.regular, "ninguém livre nesse dia entre 8h e 22h", x + 10, y, 13, theme.colors.muted);
+                var chip_x = x + 10;
+                var chip_y = y;
+                for (form.suggestions[0..form.suggestion_count]) |minutes| {
+                    var caption: [8:0]u8 = undefined;
+                    const text = widgets.format(&caption, "{d:0>2}:{d:0>2}", .{ @as(u64, @intCast(@divFloor(minutes, 60))), @as(u64, @intCast(@mod(minutes, 60))) });
+                    const chip: rl.Rectangle = .{ .x = chip_x, .y = chip_y, .width = 58, .height = 24 };
+                    if (chip_x + chip.width > x + width - 8) {
+                        if (chip_y > y + 20) break;
+                        chip_x = x + 10;
+                        chip_y += 30;
+                        continue;
+                    }
+                    const chosen = form.time.value() == minutes;
+                    widgets.rounded(chip, 12, if (chosen) theme.colors.accent else if (ui.hovering(chip)) theme.colors.selected else theme.colors.panel);
+                    theme.text(ui.fonts.mono, text, chip.x + 10, chip.y + 5, 13, if (chosen) theme.colors.on_accent else theme.colors.ink);
+                    if (ui.clickedIn(chip)) {
+                        _ = std.fmt.bufPrint(&form.time.hour, "{d:0>2}", .{@as(u64, @intCast(@divFloor(minutes, 60)))}) catch {};
+                        _ = std.fmt.bufPrint(&form.time.minute, "{d:0>2}", .{@as(u64, @intCast(@mod(minutes, 60)))}) catch {};
+                    }
+                    chip_x += 64;
+                }
+                if (form.hidden_count > 0) {
+                    var note: [80:0]u8 = undefined;
+                    theme.text(ui.fonts.regular, widgets.format(&note, "{d} agenda{s} não visível (não compartilhada)", .{ form.hidden_count, if (form.hidden_count > 1) "s" else "" }), x + 10, top + box.height - 20, 12, theme.colors.warning);
+                }
+            },
+            .loading => theme.text(ui.fonts.regular, "perguntando à agenda do Google…", x + 10, y, 13, theme.colors.muted),
+            .none => {
+                const note = std.mem.sliceTo(&form.suggest_note, 0);
+                theme.text(ui.fonts.regular, if (note.len > 0) note else "pelas agendas do Google de quem vai (o dia escolhido)", x + 10, y, 13, theme.colors.muted);
+            },
+        }
+        return top + box.height + 8;
+    }
+
     /// junta os campos no que vai para o arquivo (datas em AAAA-MM-DD, como sempre)
     fn collect(form: *Form, memory: std.mem.Allocator, members: []const team_plan.Member) !Result {
         const title = try memory.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&form.title, 0), " "));
@@ -289,7 +364,7 @@ pub const Form = struct {
                 const minutes = form.time.value() orelse return error.BadTime;
                 var day_text: [16]u8 = undefined;
                 const when = try std.fmt.allocPrint(memory, "{s} {d:0>2}:{d:0>2}", .{ team_plan.dateOf(&day_text, day), @as(u64, @intCast(@divFloor(minutes, 60))), @as(u64, @intCast(@mod(minutes, 60))) });
-                return .{ .meeting = .{ .titulo = title, .quando = when, .areas = chosen.items } };
+                return .{ .meeting = .{ .titulo = title, .quando = when, .areas = chosen.items, .geral = form.general } };
             },
             .deadline => {
                 const day = form.start.value() orelse return error.BadDate;
