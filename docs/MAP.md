@@ -823,8 +823,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
-  tipos `Tag:61`, `Review:75`, `Action:82`, `Panel:104`
-  fn `status:36`, `active:46`, `pageRoomName:52`, `reviewPopup:293`, `historyPopup:322`, `joinPopup:346`, `versionPopup:357`, `filePopup:375`, `refusedPopup:385`
+  tipos `Tag:44`, `Review:58`, `Action:65`, `Panel:87`
+  fn `pageRoomName:35`, `reviewPopup:311`, `historyPopup:340`, `joinPopup:364`, `versionPopup:375`, `filePopup:393`, `refusedPopup:403`
 - `aerosim/gui/room_share.zig` — O avião do aerosim como elemento da sala: o texto `.json` do avião é visto como uma lista de folhas (cada número,
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
@@ -872,7 +872,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/room_window.zig` — A janela "Sala…" do aeroopt, como a do aerosim: o seu nome e a senha; sem sala, criar uma (com nome) ou entrar
   tipos `Action:17`, `Window:33`
 - `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
-  tipos `Host:51`, `HelperStatus:277`, `Helper:281`, `PageHelper:487`
+  tipos `Host:51`, `HelperStatus:277`, `Helper:281`, `PageHelper:484`, `Rooms:592`
   fn `identity:33`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:54`

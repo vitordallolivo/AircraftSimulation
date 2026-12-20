@@ -36,8 +36,9 @@ pub const Window = struct {
     password: [32:0]u8 = [_:0]u8{0} ** 32,
     room_name: [48:0]u8 = textFrom("Otimização"),
     focus: Field = .none,
-    /// procura as salas da rede enquanto a janela está aberta e ninguém está numa sala
-    finder: if (room_work.available) room.lan.Finder else void = if (room_work.available) .{} else {},
+    /// as salas desta janela (criadas na primeira vez que ela abre); a lista das salas da rede é a da sala de quem
+    /// otimiza (um `Finder` só)
+    rooms_memory: ?*room_work.Rooms = null,
     /// a mensagem da última ação
     note: [160:0]u8 = [_:0]u8{0} ** 160,
 
@@ -45,6 +46,23 @@ pub const Window = struct {
         var buffer: [48:0]u8 = [_:0]u8{0} ** 48;
         @memcpy(buffer[0..text.len], text);
         return buffer;
+    }
+
+    /// as salas, criando na primeira vez; nulas se faltou memória
+    pub fn rooms(window: *Window) ?*room_work.Rooms {
+        if (window.rooms_memory == null) window.rooms_memory = room_work.Rooms.create() catch null;
+        return window.rooms_memory;
+    }
+
+    /// as salas, se já existem
+    pub fn live(window: *const Window) ?*room_work.Rooms {
+        return window.rooms_memory;
+    }
+
+    fn finder(window: *Window) ?*room.lan.Finder {
+        if (comptime !room_work.available) return null;
+        const current = window.live() orelse return null;
+        return &current.own_room.session.finder;
     }
 
     /// guarda uma mensagem na janela
@@ -56,21 +74,21 @@ pub const Window = struct {
     pub fn show(window: *Window, io: std.Io) void {
         window.open = true;
         window.note[0] = 0;
-        if (comptime room_work.available) window.finder.start(io, room.lan.announce_port) catch {};
+        if (comptime room_work.available) if (window.rooms()) |current| current.own_room.session.find(io) catch {};
     }
 
     fn finish(window: *Window) Action {
         window.open = false;
         window.focus = .none;
-        if (comptime room_work.available) window.finder.stop();
+        if (window.finder()) |list| list.stop();
         return .close;
     }
 
     /// a sala achada `index` (para entrar)
-    pub fn found(window: *const Window, index: usize) ?room.lan.FoundRoom {
-        if (comptime !room_work.available) return null;
+    pub fn found(window: *Window, index: usize) ?room.lan.FoundRoom {
+        const finder_list = window.finder() orelse return null;
         var buffer: [16]room.lan.FoundRoom = undefined;
-        const list = window.finder.serving(room_work.services, &buffer);
+        const list = finder_list.serving(room_work.services, &buffer);
         return if (index < list.len) list[index] else null;
     }
 
@@ -80,7 +98,9 @@ pub const Window = struct {
         if (comptime !room_work.available) return null;
         if (!window.open) return null;
         if (rl.isKeyPressed(.escape) and window.focus == .none) return window.finish();
-        window.finder.poll();
+        const current = window.rooms() orelse return window.finish();
+        const finder_list = &current.own_room.session.finder;
+        finder_list.poll();
         rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const width = @min(@as(f32, 640), whole.width - 24);
         const height = @min(@as(f32, 470), whole.height - 24);
@@ -89,8 +109,8 @@ pub const Window = struct {
         var action: ?Action = null;
         var y = inner.y + 6;
 
-        const host = &room_work.own_room;
-        const helper = &room_work.assistant;
+        const host = &current.own_room;
+        const helper = &current.assistant;
         const helping = helper.status.load(.acquire) != .stopped;
         if (!host.open() and !helping) {
             // quem sou e a senha
@@ -106,7 +126,7 @@ pub const Window = struct {
             theme.text(ui.fonts.bold, "Salas na rede local", inner.x + 10, y, 14, theme.colors.accent);
             y += 26;
             var found_buffer: [16]room.lan.FoundRoom = undefined;
-            const list = window.finder.serving(room_work.services, &found_buffer);
+            const list = finder_list.serving(room_work.services, &found_buffer);
             const own_sources = room_work.identity("").sources;
             var shown: usize = 0;
             for (list, 0..) |item, index| {
@@ -129,7 +149,7 @@ pub const Window = struct {
             y += 30;
             // o QR code do endereço da página, à direita, para o celular abrir pela câmera
             var qr_address: [200]u8 = undefined;
-            if (host.pageAddress(&qr_address, window.finder.list(), true)) |link| if (!std.mem.startsWith(u8, link, "http://<")) {
+            if (host.pageAddress(&qr_address, finder_list.list(), true)) |link| if (!std.mem.startsWith(u8, link, "http://<")) {
                 _ = widgets.qrCode(link, inner.x + inner.width - 4 * 45 - 10, y, 4);
             };
             theme.text(ui.fonts.bold, "Quem está", inner.x + 10, y, 14, theme.colors.label);
@@ -150,7 +170,7 @@ pub const Window = struct {
             }
             y += 10;
             var address: [200]u8 = undefined;
-            if (host.pageAddress(&address, window.finder.list(), false)) |link| {
+            if (host.pageAddress(&address, finder_list.list(), false)) |link| {
                 theme.text(ui.fonts.bold, "Pelo navegador", inner.x + 10, y, 14, theme.colors.label);
                 y += 22;
                 theme.text(ui.fonts.regular, link, inner.x + 20, y, 14, theme.colors.ink);
@@ -201,7 +221,8 @@ pub const Window = struct {
         const inner = widgets.card(ui, box, "Sala");
         var action: ?Action = null;
         var y = inner.y + 6;
-        const helper = &room_work.page_helper;
+        const current = window.rooms() orelse return window.finish();
+        const helper = &current.page_helper;
         var name_buffer: [64]u8 = undefined;
         const page_room = room_work.PageHelper.pageRoom(&name_buffer);
         var line: [200]u8 = undefined;

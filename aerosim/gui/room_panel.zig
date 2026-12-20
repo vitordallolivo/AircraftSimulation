@@ -23,30 +23,13 @@ pub const available = true;
 /// verdadeiro na página do navegador
 pub const in_page = room.browser.in_page;
 
-/// a sessão da sala deste programa (memória estática: as filas das conexões são grandes): no PC a da rede local, na
-/// página a do WebSocket de volta ao mestre que a serviu
 /// o que o aerosim oferece numa sala e sabe usar na dos outros: o estado do avião
 pub const services: room.Services = .initOne(.aircraft_state);
 /// uma sala achada na rede
 pub const FoundRoom = room.lan.FoundRoom;
 
-pub var session: if (in_page) room.browser.PageSession else room.Session = .{};
-
-/// em que pé está a sessão (a página "conectando" conta como entrando)
-pub fn status() room.session.Status {
-    if (comptime in_page) return switch (session.status) {
-        .idle => .idle,
-        .connecting, .joining => .joining,
-        .joined => .joined,
-    };
-    return session.status;
-}
-
-/// a sala está aberta ou entrada (a edição vai para a lista "a transmitir")
-pub fn active() bool {
-    const now = status();
-    return now == .hosting or now == .joined;
-}
+/// a sessão da sala: no PC a da rede local, na página a do WebSocket de volta ao mestre que a serviu
+pub const Session = if (in_page) room.browser.PageSession else room.Session;
 
 /// (página) o nome da sala no endereço da página (`#sala=<nome>`); nulo no PC ou no site publicado
 pub fn pageRoomName(buffer: []u8) ?[]const u8 {
@@ -109,6 +92,41 @@ pub const Panel = struct {
     focus: Field = .none,
     /// a mensagem da última ação (erro ao abrir a sala, por exemplo)
     note: [160:0]u8 = [_:0]u8{0} ** 160,
+    /// a sessão da sala desta janela (a da tela que a abriu); criada na primeira vez que se abre ou procura uma sala,
+    /// fora da pilha (as filas das conexões são grandes)
+    session_memory: ?*Session = null,
+
+    /// a sessão, criando na primeira vez; nula se faltou memória
+    pub fn session(panel: *Panel) ?*Session {
+        if (panel.session_memory == null) {
+            const created = std.heap.page_allocator.create(Session) catch return null;
+            created.* = .{};
+            panel.session_memory = created;
+        }
+        return panel.session_memory;
+    }
+
+    /// a sessão, se já existe (nada de sala antes disso)
+    pub fn live(panel: *const Panel) ?*Session {
+        return panel.session_memory;
+    }
+
+    /// em que pé está a sessão (a página "conectando" conta como entrando)
+    pub fn status(panel: *const Panel) room.session.Status {
+        const current = panel.live() orelse return .idle;
+        if (comptime in_page) return switch (current.status) {
+            .idle => .idle,
+            .connecting, .joining => .joining,
+            .joined => .joined,
+        };
+        return current.status;
+    }
+
+    /// a sala está aberta ou entrada (a edição vai para a lista "a transmitir")
+    pub fn active(panel: *const Panel) bool {
+        const now = panel.status();
+        return now == .hosting or now == .joined;
+    }
 
     fn nameFrom(text: []const u8) [32:0]u8 {
         var buffer: [32:0]u8 = [_:0]u8{0} ** 32;
@@ -129,8 +147,8 @@ pub const Panel = struct {
 
     /// as salas achadas que o aerosim sabe usar (as que oferecem o estado do avião), na ordem em que a lista mostra
     pub fn rooms(panel: *const Panel, buffer: []room.lan.FoundRoom) []room.lan.FoundRoom {
-        _ = panel;
-        return session.finder.serving(services, buffer);
+        const current = panel.live() orelse return buffer[0..0];
+        return current.finder.serving(services, buffer);
     }
 
     /// quem você é na sala, com o que o build sabe deste programa
@@ -164,7 +182,7 @@ pub const Panel = struct {
         panel.field(ui, .password, .{ .x = inner.x + 388, .y = y, .width = inner.width - 398, .height = 28 }, &panel.password);
         y += 40;
 
-        const state = status();
+        const state = panel.status();
         if (state == .idle and in_page) {
             var name_buffer: [96]u8 = undefined;
             var line: [160]u8 = undefined;
@@ -213,15 +231,15 @@ pub const Panel = struct {
 
     /// a sala aberta ou entrada: quem está, o endereço para o navegador (no mestre), a lista "a transmitir" e o avião
     fn drawInRoom(panel: *Panel, ui: *widgets.Ui, inner: rl.Rectangle, top: f32, state: room.session.Status, action: *?Action) f32 {
-        _ = panel;
         var y = top;
+        const current = panel.live() orelse return y;
         // (página) o WebSocket ainda abrindo: a sala ainda não foi preparada
-        if (!session.room_ready) {
+        if (!current.room_ready) {
             theme.text(ui.fonts.bold, "Entrando na sala…", inner.x + 10, y, 15, theme.colors.accent);
             if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y + 40, .width = 150, .height = 32 }, "Sair da sala")) action.* = .leave;
             return y + 80;
         }
-        const r = &session.room;
+        const r = &current.room;
         var line: [200]u8 = undefined;
         const headline = switch (state) {
             .hosting => widgets.format(&line, "Sala «{s}»: você é o mestre", .{r.name.slice()}),
@@ -234,12 +252,12 @@ pub const Panel = struct {
         var qr_bottom: f32 = 0;
         if (comptime !in_page) if (state == .hosting) {
             var address: [200]u8 = undefined;
-            if (session.pageAddress(&address, session.finder.list(), page, false)) |link| {
+            if (current.pageAddress(&address, current.finder.list(), page, false)) |link| {
                 theme.text(ui.fonts.regular, link, inner.x + 10, y, 13, theme.colors.ink);
                 y += 22;
             }
             var encoded: [200]u8 = undefined;
-            if (session.pageAddress(&encoded, session.finder.list(), page, true)) |link| if (!std.mem.startsWith(u8, link, "http://<")) {
+            if (current.pageAddress(&encoded, current.finder.list(), page, true)) |link| if (!std.mem.startsWith(u8, link, "http://<")) {
                 qr_bottom = y + widgets.qrCode(link, inner.x + inner.width - 4 * 45 - 10, y, 4);
             };
         };

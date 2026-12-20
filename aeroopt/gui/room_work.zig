@@ -473,9 +473,6 @@ pub const Helper = struct {
     }
 };
 
-/// a sala de quem otimiza e a de quem ajuda (memória estática: as filas da sala são grandes)
-pub var own_room: if (available) Host else void = if (available) .{} else {};
-pub var assistant: if (available) Helper else void = if (available) .{} else {};
 
 // ------------------------------------------------------------------------------------------- ajudar pela página
 
@@ -589,8 +586,21 @@ pub const PageHelper = struct {
     }
 };
 
-/// quem ajuda pela página (só existe no navegador)
-pub var page_helper: if (in_page) PageHelper else void = if (in_page) .{} else {};
+/// as salas de uma janela do aeroopt: a de quem otimiza, a de quem ajuda e, no navegador, a de quem ajuda pela página.
+/// O dono é quem abre a janela (a `Window` da tela, ou o `--ajudar` sem janela); fica fora da pilha (`create`), porque
+/// as filas das salas são grandes
+pub const Rooms = struct {
+    own_room: if (available) Host else void = if (available) .{} else {},
+    assistant: if (available) Helper else void = if (available) .{} else {},
+    page_helper: if (in_page) PageHelper else void = if (in_page) .{} else {},
+
+    /// as salas novas, na memória do programa
+    pub fn create() error{OutOfMemory}!*Rooms {
+        const rooms = try std.heap.page_allocator.create(Rooms);
+        rooms.* = .{};
+        return rooms;
+    }
+};
 
 test "sala de cálculo pela rede local: o ajudante dá o mesmo resultado que fazer tudo aqui" {
     const io = std.testing.io;

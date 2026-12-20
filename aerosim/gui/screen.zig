@@ -446,8 +446,7 @@ pub const Screen = struct {
 
     /// verdadeiro com a sala aberta (ou entrada): a edição vai para a lista "a transmitir"
     fn roomActive(screen: *const Screen) bool {
-        _ = screen;
-        return room_panel.active();
+        return screen.room_window.active();
     }
 
     /// o avião aberto de número `index` (o atual está em `assembly`, os outros em `fleet`)
@@ -538,46 +537,48 @@ pub const Screen = struct {
 
     /// o que mudou entre `before_text` e o avião `opened` entra na lista "a transmitir", com o nome `element` de antes
     fn roomRecord(screen: *Screen, before_text: []const u8, element: []const u8, opened: *const assembly_mod.Assembly) void {
-        _ = screen;
         if (comptime !room_panel.available) return;
+        const session = screen.room_window.live() orelse return;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const before = std.json.parseFromSliceLeaky(Json, arena.allocator(), before_text, .{}) catch return;
         const Sink = struct {
             element: []const u8,
+            room: *core_room.Room,
             full: bool = false,
             fn emit(sink: *@This(), path: []const u8, was: core_room.Value, now: core_room.Value) void {
                 const change = core_room.Change.set(shared_kind, sink.element, path, was, now) catch return;
-                room_panel.session.room.record(change) catch {
+                sink.room.record(change) catch {
                     sink.full = true;
                 };
             }
         };
-        var sink: Sink = .{ .element = element };
+        var sink: Sink = .{ .element = element, .room = &session.room };
         _ = room_share.diff(before, opened.document, &sink, Sink.emit);
         if (sink.full) ui_kit.toast.show("a lista de mudanças da sala está cheia: transmita ou descarte");
     }
 
     /// uma variante nova inteira (o `create` e todas as folhas) entra na lista "a transmitir"
     fn roomShareElement(screen: *Screen, opened: *const assembly_mod.Assembly) void {
-        _ = screen;
         if (comptime !room_panel.available) return;
+        const session = screen.room_window.live() orelse return;
         const name = opened.loaded.ac.name;
         const kind = core_room.changes.KindName.from(shared_kind) catch return;
         const element = core_room.changes.ElementName.from(name) catch {
             ui_kit.toast.show("o nome da variante é grande demais para a sala (até 48 letras)");
             return;
         };
-        room_panel.session.room.record(.{ .action = .create, .kind = kind, .element = element }) catch return;
+        session.room.record(.{ .action = .create, .kind = kind, .element = element }) catch return;
         const Emit = struct {
             kind: core_room.changes.KindName,
             element: core_room.changes.ElementName,
+            room: *core_room.Room,
             fn leaf(emit: @This(), path: []const u8, value: core_room.Value) void {
                 const field = core_room.changes.FieldPath.from(path) catch return;
-                room_panel.session.room.record(.{ .kind = emit.kind, .element = emit.element, .field = field, .after = value }) catch {};
+                emit.room.record(.{ .kind = emit.kind, .element = emit.element, .field = field, .after = value }) catch {};
             }
         };
-        _ = room_share.forEachLeaf(opened.document, Emit{ .kind = kind, .element = element }, Emit.leaf);
+        _ = room_share.forEachLeaf(opened.document, Emit{ .kind = kind, .element = element, .room = &session.room }, Emit.leaf);
     }
 
     /// as folhas que chegaram da sala viram avião de novo: o atual pela Montagem (3D, resumo e formulário), os outros
@@ -611,15 +612,14 @@ pub const Screen = struct {
     /// a cada quadro: recebe o que chegou da sala, reage aos avisos e relê os aviões que mudaram
     fn roomTick(screen: *Screen) void {
         if (comptime !room_panel.available) return;
-        const session = &room_panel.session;
-        session.poll();
-        while (session.nextEvent()) |event| screen.roomEvent(event);
+        if (screen.room_window.live()) |session| {
+            session.poll();
+            while (session.nextEvent()) |event| roomEvent(session, event);
+        }
         screen.refreshShared();
     }
 
-    fn roomEvent(screen: *Screen, event: core_room.Event) void {
-        _ = screen;
-        const session = &room_panel.session;
+    fn roomEvent(session: *room_panel.Session, event: core_room.Event) void {
         const members = &session.room.members;
         switch (event) {
             .join_request => |id| _ = ui_kit.popup.show(room_panel.joinPopup(id, members[id].name.slice(), members[id].program.slice())),
@@ -647,8 +647,8 @@ pub const Screen = struct {
     /// o que a pessoa pediu na janela da sala
     fn roomAction(screen: *Screen, action: room_panel.Action) void {
         if (comptime !room_panel.available) return;
-        const session = &room_panel.session;
         const panel = &screen.room_window;
+        const session = panel.session() orelse return panel.say("sem memória para a sala", .{});
         panel.note = [_:0]u8{0} ** 160;
         switch (action) {
             .open_room => if (comptime !room_panel.in_page) {
@@ -696,14 +696,16 @@ pub const Screen = struct {
         const variants = screen.variantParts(memory) catch &.{};
         const bytes = aeroBytes(memory, name, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err|
             return roomSay("não montou o avião para enviar: {s}", .{@errorName(err)});
-        room_panel.session.room.sendFile(name, bytes, to) catch |err| return roomSay("não enviou o avião: {s}", .{@errorName(err)});
+        const session = screen.room_window.live() orelse return;
+        session.room.sendFile(name, bytes, to) catch |err| return roomSay("não enviou o avião: {s}", .{@errorName(err)});
         if (to == null) roomSay("{s} enviado à sala", .{name});
     }
 
     /// abre o avião que chegou pela sala: ele é gravado na pasta "recebidos" (no navegador, na memória da página) e
     /// aberto como qualquer `.aero`; o "Salvar" grava onde a pessoa quiser
     fn openReceived(screen: *Screen) void {
-        const file = room_panel.session.room.receivedFile() orelse return;
+        const session = screen.room_window.live() orelse return;
+        const file = session.room.receivedFile() orelse return;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
@@ -723,7 +725,7 @@ pub const Screen = struct {
     /// a resposta de um popup da sala
     fn roomAnswer(screen: *Screen, answer: ui_kit.popup.Answer) void {
         if (comptime !room_panel.available) return;
-        const session = &room_panel.session;
+        const session = screen.room_window.live() orelse return;
         if (answer.tag >= room_panel.Tag.join) {
             const member_id: u16 = @intCast(answer.tag - room_panel.Tag.join);
             if (answer.button == 1) {
@@ -1620,7 +1622,7 @@ pub const Screen = struct {
                     2 => screen.command("salvar"),
                     else => if (std.mem.eql(u8, header_buttons[button], "Início")) ui_kit.system.goHome() else {
                         screen.room_window.open = true;
-                        if (comptime !room_panel.in_page) room_panel.session.find(io()) catch {};
+                        if (comptime !room_panel.in_page) if (screen.room_window.session()) |session| session.find(io()) catch {};
                     },
                 }
             }

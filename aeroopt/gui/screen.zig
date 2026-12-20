@@ -283,10 +283,10 @@ pub const Screen = struct {
         _ = widgets.format(&panel.message, "rodando: {d} variáveis, {d} aviões por geração, {d} gerações", .{ run.gene_count, run.population, run.totalGenerations() });
         // com a sala aberta, os computadores dela recebem o contexto desta rodada e ajudam nas contas
         run.remote = null;
-        if (comptime room_work.available) if (room_work.own_room.open()) {
+        if (comptime room_work.available) if (screen.room_window.live()) |rooms| if (rooms.own_room.open()) {
             if (context_mod.write(run.arena.allocator(), ui_kit.system.io(), run, problem, project.root)) |bytes| {
-                room_work.own_room.setContext(bytes);
-                run.remote = room_work.own_room.remote();
+                rooms.own_room.setContext(bytes);
+                run.remote = rooms.own_room.remote();
             } else |_| {}
         };
         _ = screen.job.start(run_mod.execute, .{ run, ui_kit.system.io() });
@@ -297,9 +297,10 @@ pub const Screen = struct {
         const window = &screen.room_window;
         const name = std.mem.sliceTo(&window.name, 0);
         const password = std.mem.sliceTo(&window.password, 0);
+        const rooms = window.rooms() orelse return window.say("sem memória para a sala", .{});
         if (comptime room_work.in_page) switch (action) {
-            .help_page => if (!room_work.page_helper.start(password, name)) window.say("não deu para entrar na sala", .{}),
-            .leave => room_work.page_helper.stop(),
+            .help_page => if (!rooms.page_helper.start(password, name)) window.say("não deu para entrar na sala", .{}),
+            .leave => rooms.page_helper.stop(),
             else => {},
         };
         if (comptime !room_work.available) return;
@@ -308,23 +309,23 @@ pub const Screen = struct {
                 const room_name = std.mem.sliceTo(&window.room_name, 0);
                 if (room_name.len == 0) return window.say("dê um nome à sala", .{});
                 // a procura continua: o anúncio da própria sala diz o endereço desta máquina na rede (para o navegador)
-                room_work.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});
+                rooms.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});
             },
             .help_page => {},
             .join => |index| {
                 const found = window.found(index) orelse return;
-                window.finder.stop();
-                room_work.assistant.choose(found, password, name);
-                screen.help_thread = core.parallel.spawn(room_work.Helper.help, .{ &room_work.assistant, ui_kit.system.io(), null });
+                rooms.own_room.session.finder.stop();
+                rooms.assistant.choose(found, password, name);
+                screen.help_thread = core.parallel.spawn(room_work.Helper.help, .{ &rooms.assistant, ui_kit.system.io(), null });
             },
             .leave => {
-                if (room_work.own_room.open()) room_work.own_room.stop();
+                if (rooms.own_room.open()) rooms.own_room.stop();
                 if (screen.help_thread) |thread| {
-                    room_work.assistant.stop.store(true, .release);
+                    rooms.assistant.stop.store(true, .release);
                     thread.join();
                     screen.help_thread = null;
                 }
-                window.finder.start(ui_kit.system.io(), @import("aerosim").room.lan.announce_port) catch {};
+                rooms.own_room.session.find(ui_kit.system.io()) catch {};
             },
             .close => {},
         }
@@ -334,21 +335,24 @@ pub const Screen = struct {
     fn roomTick(screen: *Screen) void {
         const panel = &screen.panel;
         if (comptime room_work.in_page) {
-            const helper = &room_work.page_helper;
-            helper.step(ui_kit.system.io());
             var name: [64]u8 = undefined;
             panel.room_available = room_work.PageHelper.pageRoom(&name) != null;
+            const rooms = screen.room_window.live() orelse return;
+            const helper = &rooms.page_helper;
+            helper.step(ui_kit.system.io());
             panel.room_helping = helper.status != .stopped and helper.status != .refused;
             panel.room_done = helper.done;
             return;
         }
         if (comptime !room_work.available) return;
-        room_work.own_room.tick();
         panel.room_available = true;
-        panel.room_hosting = room_work.own_room.open();
-        panel.room_helpers = room_work.own_room.helpers().count;
-        panel.room_helping = room_work.assistant.status.load(.acquire) != .stopped;
-        panel.room_done = room_work.assistant.done.load(.monotonic);
+        // as salas só existem depois que a janela Sala… abriu pela primeira vez
+        const rooms = screen.room_window.live() orelse return;
+        rooms.own_room.tick();
+        panel.room_hosting = rooms.own_room.open();
+        panel.room_helpers = rooms.own_room.helpers().count;
+        panel.room_helping = rooms.assistant.status.load(.acquire) != .stopped;
+        panel.room_done = rooms.assistant.done.load(.monotonic);
     }
 
     /// acompanha a rodada: o andamento na esquerda e o fim

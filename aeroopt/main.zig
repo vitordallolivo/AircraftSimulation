@@ -49,6 +49,7 @@ fn helpWithoutWindow(io: std.Io, password: []const u8) void {
         }
     };
     std.debug.print("aeroopt: procurando a sala de cálculo nesta rede\n", .{});
-    room_work.assistant.choose(null, password, "");
-    room_work.assistant.help(io, Print.say);
+    const rooms = room_work.Rooms.create() catch return std.debug.print("aeroopt: sem memória para a sala\n", .{});
+    rooms.assistant.choose(null, password, "");
+    rooms.assistant.help(io, Print.say);
 }
