@@ -111,7 +111,7 @@ fn nativeMain(init: std.process.Init) !void {
         paths.planes = "/dev/null/aerodrive-sem-avioes";
     }
 
-    rl.setTraceLogLevel(.warning);
+    rl.setTraceLogLevel(.err); // como o aerosim e o aeroopt: os avisos de cada tamanho de fonte carregado não vão para o terminal
     rl.setConfigFlags(.{ .msaa_4x_hint = true, .window_resizable = true, .vsync_hint = !shot });
     rl.initWindow(args.w, args.h, "AeroDrive");
     setIcon();
@@ -190,7 +190,7 @@ var browser_storage: storage.BrowserStorage = .{};
 /// carregou /aerodrive antes do `main`), e o laço entregue ao navegador
 fn browserMain() !void {
     const gpa = std.heap.c_allocator;
-    rl.setTraceLogLevel(.warning);
+    rl.setTraceLogLevel(.err); // como o aerosim e o aeroopt: os avisos de cada tamanho de fonte carregado não vão para o terminal
     // sem window_resizable: o raylib poria o canvas no tamanho da página; quem acompanha a página é
     // `followViewport`, com a área lógica de `browser.viewportSize`
     rl.setConfigFlags(.{ .msaa_4x_hint = true });
