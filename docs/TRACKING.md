@@ -22,7 +22,7 @@ que ela mexe e o progresso.
 ## Ordem de prioridade (2026-11-21; Projetos da equipe em 2026-12-20)
 
 0. **Projetos da equipe (pedidos do dono em 2026-12-20):** as suspeitas T114 e T115; depois T109, T107, T106, T111,
-   T110, T112, T113 e T108.
+   T110, T112, T113, T108 e T116.
 1. **Suspeitas de erro primeiro:** o "Profundor de equilíbrio" de Empenagem e comandos numa asa sem cauda sai com δe na
    casa de −10¹⁰ ° (print do vitor, 2026-11-20: achar a divisão por quase zero; sem EH a curva não devia sair, ou usa o
    elevon); depois **T98 (VLM em alongamento baixo, prioridade do vitor em 2026-11-25)**, G31, G34, G35, T90 e T96.
@@ -280,6 +280,7 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T113 | Aviões de exemplo completos: rodar todas as análises deles (só rodar, sem criar nada novo), gravar as entregas no `.aero` e criar variantes, para a visão dos Projetos ter o que mostrar. Ficam em `data/aircraft` mesmo (exceção à regra 7 dada pelo dono em 2026-12-20, por serem os exemplos) | Ferramenta | T112 | média | Não iniciado |
 | T114 | Suspeita: no carimbo da tela inicial, o texto longo (a versão "0.3.4 em desenvolvimento (…)") passa por cima da coluna do lado; cortar o texto na largura da célula | Interface | — | alta | Terminado (commit 6b49ed6) |
 | T115 | Suspeita: no Debian do dono, "Abrir no navegador" do login do GitHub não abre nada (nem o link). Conferir os abridores (`xdg-open`, `gio`) e o ambiente do processo | Interface | — | alta | Em andamento (o log e o aviso estão prontos; falta o navegador.log do PC do dono) |
+| T116 | Projetos em duas partes com barra lateral: "Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua na tela em Zig e "Time" (histórias no jeito do Jira, cronograma, equipe, reuniões) vira página HTML servida pelo programa. Primeiro desenhos para o dono escolher | Interface | T104 | média | Não iniciado |
 
 ---
 
