@@ -96,32 +96,65 @@ pub const token_page = "https://github.com/settings/personal-access-tokens/new?n
 /// endereço também vai para a área de transferência, para colar no navegador se nenhum abrir. No Linux, tenta um
 /// abridor depois do outro, numa thread, até um dar certo (o `xdg-open` falha em alguns sistemas, como com o
 /// navegador em flatpak sem permissão de criar o namespace)
-fn openBrowser(io: std.Io, url: []const u8) void {
+fn openBrowser(view: *View, url: []const u8) void {
     if (in_browser) return web_github.openPage(url);
     var clip: [2048:0]u8 = undefined;
     rl.setClipboardText(widgets.format(&clip, "{s}", .{url}));
-    const kept = std.heap.page_allocator.dupe(u8, url) catch return;
-    const thread = std.Thread.spawn(.{}, tryOpeners, .{ io, kept }) catch return std.heap.page_allocator.free(kept);
+    const memory = std.heap.page_allocator;
+    const kept = memory.dupe(u8, url) catch return;
+    // o que os abridores disserem fica em navegador.log, na pasta de configuração, para achar o porquê quando não abre
+    const log_path: ?[]u8 = if (view.account) |where| std.fs.path.join(memory, &.{ where.dir, "navegador.log" }) catch null else null;
+    view.browser.store(.trying, .release);
+    const thread = std.Thread.spawn(.{}, tryOpeners, .{ view.io, kept, log_path, &view.browser }) catch {
+        memory.free(kept);
+        if (log_path) |path| memory.free(path);
+        view.browser.store(.failed, .release);
+        return;
+    };
     thread.detach();
 }
 
-/// os abridores do sistema, na ordem; o primeiro que termina sem erro encerra
-fn tryOpeners(io: std.Io, url: []const u8) void {
-    defer std.heap.page_allocator.free(url);
+/// o resultado da última tentativa de abrir o navegador
+const BrowserState = enum(u8) { idle, trying, opened, failed };
+
+/// os abridores do sistema, na ordem; o primeiro que termina sem erro encerra. A saída deles vai para `log_path`
+fn tryOpeners(io: std.Io, url: []const u8, log_path: ?[]u8, state: *std.atomic.Value(BrowserState)) void {
+    const memory = std.heap.page_allocator;
+    defer memory.free(url);
+    defer if (log_path) |path| memory.free(path);
     const openers: []const []const []const u8 = switch (@import("builtin").os.tag) {
         .windows => &.{&.{ "rundll32", "url.dll,FileProtocolHandler" }},
         .macos => &.{&.{"open"}},
         else => &.{ &.{"xdg-open"}, &.{ "gio", "open" }, &.{"sensible-browser"}, &.{"x-www-browser"}, &.{"firefox"}, &.{"chromium"}, &.{"google-chrome"} },
     };
+    var log: ?std.Io.File = null;
+    if (log_path) |path| {
+        if (std.fs.path.dirname(path)) |dir| std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+        log = std.Io.Dir.cwd().createFile(io, path, .{}) catch null;
+    }
+    defer if (log) |file| file.close(io);
     for (openers) |opener| {
         var argv: [3][]const u8 = undefined;
         @memcpy(argv[0..opener.len], opener);
         argv[opener.len] = url;
-        // o navegador escreve avisos próprios (dbus, sandbox) que não são do programa: vão para o nada
-        var child = std.process.spawn(io, .{ .argv = argv[0 .. opener.len + 1], .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch continue;
+        if (log) |file| {
+            var line: [600]u8 = undefined;
+            const text = std.fmt.bufPrint(&line, "\n$ {s} {s}\n", .{ opener[0], url }) catch "";
+            file.writeStreamingAll(io, text) catch {};
+        }
+        // o navegador escreve avisos próprios (dbus, sandbox) que não são do programa: vão para o log, não para a tela
+        const output: std.process.SpawnOptions.StdIo = if (log) |file| .{ .file = file } else .ignore;
+        var child = std.process.spawn(io, .{ .argv = argv[0 .. opener.len + 1], .stdin = .ignore, .stdout = output, .stderr = output }) catch |err| {
+            if (log) |file| {
+                var line: [120]u8 = undefined;
+                file.writeStreamingAll(io, std.fmt.bufPrint(&line, "não achei o programa ({s})\n", .{@errorName(err)}) catch "") catch {};
+            }
+            continue;
+        };
         const term = child.wait(io) catch continue;
-        if (term == .exited and term.exited == 0) return;
+        if (term == .exited and term.exited == 0) return state.store(.opened, .release);
     }
+    state.store(.failed, .release);
 }
 
 /// o tom do estado de um projeto na lista; a cor sai do tema na hora de desenhar
@@ -204,6 +237,7 @@ pub const View = struct {
     // a conta do GitHub e a chave do PC
     account_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     account: ?team_account.Paths = null,
+    browser: std.atomic.Value(BrowserState) = .init(.idle), // a última tentativa de abrir o navegador
     login: []const u8 = "",
     /// no navegador pela página de um anfitrião da rede local: o nome dele (vazio: a página fala com o GitHub)
     web_server: []const u8 = "",
@@ -461,7 +495,7 @@ pub const View = struct {
                 view.device_opened = false;
                 view.startJob(.login_device, "", "");
             } else {
-                openBrowser(view.io, token_page);
+                openBrowser(view, token_page);
                 view.setMessage("a página do GitHub abriu no navegador (o link também está copiado: Ctrl+V na barra de endereço)", .{});
                 view.prompt_kind = .token;
                 view.prompt.show("Entrar no GitHub", "cole o token que o GitHub mostrou (começa com github_pat_)", "");
@@ -1975,13 +2009,28 @@ pub const View = struct {
             const uri = widgets.format(&link, "{s}", .{view.device_uri[0..view.device_uri_len]});
             if (!view.device_opened) {
                 view.device_opened = true;
-                openBrowser(view.io, view.device_uri[0..view.device_uri_len]);
+                openBrowser(view, view.device_uri[0..view.device_uri_len]);
                 rl.setClipboardText(text); // depois do endereço: o que fica copiado é o código, para colar na página
             }
+            // o endereço também é um link: o clique tenta abrir de novo
             const uri_width = theme.textWidth(ui.fonts.regular, uri, 15);
-            theme.text(ui.fonts.regular, uri, box.x + (box.width - uri_width) / 2, inner.y + 80, 15, theme.colors.accent);
+            const uri_rect: rl.Rectangle = .{ .x = box.x + (box.width - uri_width) / 2, .y = inner.y + 78, .width = uri_width, .height = 20 };
+            theme.text(ui.fonts.regular, uri, uri_rect.x, uri_rect.y + 2, 15, theme.colors.accent);
+            if (ui.hovering(uri_rect)) {
+                rl.drawLineV(.{ .x = uri_rect.x, .y = uri_rect.y + 19 }, .{ .x = uri_rect.x + uri_width, .y = uri_rect.y + 19 }, theme.colors.accent);
+                rl.setMouseCursor(.pointing_hand);
+            }
+            if (ui.clickedIn(uri_rect)) {
+                openBrowser(view, view.device_uri[0..view.device_uri_len]);
+                rl.setClipboardText(text);
+            }
+            if (view.browser.load(.acquire) == .failed) {
+                const note = "o navegador não abriu: cole o endereço no navegador e digite o código";
+                const note_width = theme.textWidth(ui.fonts.regular, note, 13);
+                theme.text(ui.fonts.regular, note, box.x + (box.width - note_width) / 2, inner.y + 108, 13, theme.colors.warning);
+            }
             if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir no navegador", true)) {
-                openBrowser(view.io, view.device_uri[0..view.device_uri_len]);
+                openBrowser(view, view.device_uri[0..view.device_uri_len]);
                 rl.setClipboardText(text);
             }
         }
@@ -1993,6 +2042,10 @@ pub const View = struct {
 
     fn drawWindows(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
         const screen: rl.Rectangle = .{ .x = 0, .y = 0, .width = width, .height = height };
+        if (view.browser.load(.acquire) == .failed and !view.loggingIn()) {
+            view.browser.store(.idle, .release);
+            view.setMessage("o navegador não abriu; o endereço está copiado (o porquê fica em navegador.log, na pasta de configuração)", .{});
+        }
         if (view.prompt.draw(ui, screen)) |answer| view.answerPrompt(answer);
         if (view.files.draw(ui, screen)) |path| view.answerFile(path);
         if (view.loggingIn()) view.drawDevice(ui, width, height);
@@ -2139,7 +2192,7 @@ pub const View = struct {
             guests.append(memory, view.plan.team.grupo_email) catch return;
         } else for (view.plan.team.membros) |member| if (member.email.len > 0) guests.append(memory, member.email) catch return;
         const url = plan_tabs.calendarUrl(memory, view.plan.schedule.reunioes[index], guests.items) catch return;
-        openBrowser(view.io, url);
+        openBrowser(view, url);
     }
 
     /// "Levar o nº X como variante": uma variante nova `aeroopt-<problema>-<nº>` com o melhor avião da rodada em
@@ -2297,7 +2350,7 @@ pub const View = struct {
 
     /// os comandos do print (`acao=`): `abrir` abre o primeiro projeto; `visao`, `areas`, `massas`, `variantes`,
     /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela;
-    /// `novo:<nome>` cria um projeto novo
+    /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -2308,6 +2361,7 @@ pub const View = struct {
             return;
         }
         if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
+        if (std.mem.eql(u8, name, "navegador")) return openBrowser(view, token_page);
         if (std.mem.eql(u8, name, "hospedar")) {
             view.startJob(.host_start, "", "");
             return;
