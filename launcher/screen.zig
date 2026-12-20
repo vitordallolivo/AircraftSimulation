@@ -1,6 +1,6 @@
 //! A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
 //! carimbo no canto), abrindo os programas do PC e os projetos da equipe. Escolhe-se com as setas ou o
-//! mouse e abre-se com Enter ou clique: o aerosim, o aeroopt, o AeroDrive, o AeroDrive já com um avião (.aero) ou a
+//! mouse e abre-se com Enter ou clique: o aerosim, o aeroopt, o AeroDrive ou a
 //! documentação, no navegador.
 //! Os programas abrem em processos próprios, com a pasta dos dados (`data/`) como pasta de trabalho.
 const std = @import("std");
@@ -21,7 +21,7 @@ const gray = theme.hex(0xc0c0c0);
 const white = theme.hex(0xffffff);
 const faded = theme.hex(0x7f7fd4);
 
-const Action = enum { aerosim, aeroopt, aerodrive, projects, load, versions, docs, quit };
+const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, docs, quit };
 
 /// um dos quatro programas no alto da tela
 const Tile = struct { caption: [:0]const u8, program: ?theme.Program, action: Action };
@@ -38,7 +38,6 @@ const links = [_]struct { caption: [:0]const u8, action: Action }{
     .{ .caption = "SAIR", .action = .quit },
     .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
     .{ .caption = "VERSÕES", .action = .versions },
-    .{ .caption = "ABRIR .AERO NO AERODRIVE", .action = .load },
 };
 
 
@@ -137,11 +136,6 @@ pub const Screen = struct {
             .aerosim => screen.launch(.aerosim, null),
             .aeroopt => screen.launch(.aeroopt, null),
             .aerodrive => screen.launch(.aerodrive, null),
-            .load => {
-                var buffer: [1024]u8 = undefined;
-                const folder = if (screen.root) |root| std.fmt.bufPrint(&buffer, "{s}/data/aircraft", .{root}) catch "." else ".";
-                screen.files.show("Carregar avião (.aero)", folder, &.{ ".aero", ".json" });
-            },
             .projects => screen.showing_projects = true,
             .versions => {
                 screen.showing_versions = true;

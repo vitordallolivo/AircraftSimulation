@@ -44,6 +44,8 @@ const programs = [_]struct { folder: []const u8, name: []const u8 }{
 };
 /// os que vão para o navegador (a tela inicial do site é `web/index.html`)
 const web_programs = [_][]const u8{ "aerodrive", "aerosim", "aeroopt" };
+/// os Projetos da equipe no navegador: o wasm `projetos` sai do build da tela inicial (`launcher`)
+const web_projects = .{ .folder = "launcher", .name = "projetos" };
 const web_extensions = [_][]const u8{ ".html", ".js", ".wasm", ".data" };
 const data_parts = [_][]const u8{ "aircraft", "airfoils" };
 
@@ -99,6 +101,10 @@ pub fn main(init: std.process.Init) !void {
                 std.debug.print("compilando o {s} para o navegador\n", .{folder});
                 try zigBuild(&context, folder, release, &.{"-Dtarget=wasm32-emscripten"});
             };
+            if (compile) {
+                std.debug.print("compilando os Projetos para o navegador\n", .{});
+                try zigBuild(&context, web_projects.folder, &.{"--release=safe"}, &.{"-Dtarget=wasm32-emscripten"});
+            }
             if (only_compile) return;
             const site = "zig-out/site";
             try assembleSite(&context, site);
@@ -238,6 +244,11 @@ fn assembleSite(context: *Context, site: []const u8) !void {
     for (web_programs) |folder| for (web_extensions) |extension| {
         try copy(context, try std.fmt.allocPrint(context.memory, "{s}/zig-out/web/{s}{s}", .{ folder, folder, extension }), try std.fmt.allocPrint(context.memory, "{s}/{s}{s}", .{ site, folder, extension }));
     };
+    for (web_extensions) |extension| {
+        const built = try std.fmt.allocPrint(context.memory, "{s}/zig-out/web/{s}{s}", .{ web_projects.folder, web_projects.name, extension });
+        if (!exists(context, built)) return fail("falta {s} (rode sem --sem-compilar)", .{built});
+        try copy(context, built, try std.fmt.allocPrint(context.memory, "{s}/{s}{s}", .{ site, web_projects.name, extension }));
+    }
     // o livro do projeto (todos os .md), o mapa do código e o tracking
     try shell(context, null, &.{ context.zig, "build", "site", "--", "--saida", site }, null);
     // o GitHub Pages não passa a pasta pelo Jekyll (que esconderia arquivos e atrasaria a publicação)

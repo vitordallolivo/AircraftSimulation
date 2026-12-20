@@ -100,7 +100,7 @@
   // a memória da página (IndexedDB) com o trabalho de cada programa
   function openWork() {
     return new Promise((done, fail) => {
-      const request = indexedDB.open('aircraftsimulation', 1);
+      const request = indexedDB.open('aircraftsimulation_trabalho', 1); // à parte do 'aircraftsimulation' da tela inicial
       request.onupgradeneeded = () => request.result.createObjectStore('trabalho');
       request.onsuccess = () => done(request.result);
       request.onerror = () => fail(request.error);

@@ -288,15 +288,16 @@ pub const Screen = struct {
 
     /// "Projetos da equipe": abre a tela inicial (ao lado do aerosim no pacote, ou a do repositório) já nos Projetos
     fn openTeamProjects(screen: *Screen) void {
-        if (ui_kit.system.in_browser) return ui_kit.system.goHome(); // no site, a tela inicial tem os Projetos
+        if (ui_kit.system.in_browser) return std.os.emscripten.emscripten_run_script("window.location.href = 'projetos.html'"); // os Projetos do site
         const gpa = std.heap.page_allocator;
         const exe_dir = std.process.executableDirPathAlloc(io(), gpa) catch ".";
         const root = places.dataRoot(gpa, io(), exe_dir);
-        const path = places.findLauncher(gpa, io(), exe_dir, root) orelse {
-            _ = std.fmt.bufPrintZ(&screen.assembly_note, "não achei a tela inicial ao lado do aerosim", .{}) catch {};
-            return;
+        const path = places.findLauncher(gpa, io(), exe_dir, root) orelse return ui_kit.toast.show("não achei a tela inicial ao lado do aerosim");
+        _ = std.process.spawn(screen.io orelse io(), .{ .argv = &.{ path, "acao=projetos" }, .cwd = if (root) |where| .{ .path = where } else .inherit }) catch |err| {
+            var text: [160]u8 = undefined;
+            return ui_kit.toast.show(std.fmt.bufPrint(&text, "não abriu os Projetos: {s}", .{@errorName(err)}) catch "não abriu os Projetos");
         };
-        _ = std.process.spawn(screen.io orelse io(), .{ .argv = &.{ path, "acao=projetos" } }) catch {};
+        ui_kit.toast.show("abrindo os Projetos da equipe…");
     }
 
     /// o que a tela de início escolheu
@@ -321,6 +322,8 @@ pub const Screen = struct {
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
             screen.offerContinue(design.stages.lastProjectPath(arena.allocator(), io()) orelse "projeto");
+        } else if (std.mem.eql(u8, name, "projetos_equipe")) { // o botão "Projetos da equipe" da tela de início (prints)
+            screen.openTeamProjects();
         } else if (std.mem.eql(u8, name, "abrir")) {
             var buffer: [256]u8 = undefined;
             var fixed = std.heap.FixedBufferAllocator.init(&buffer);

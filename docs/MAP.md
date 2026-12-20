@@ -967,7 +967,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
-  tipos `Screen:45`
+  tipos `Screen:44`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
   tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:267`, `Store:305`
@@ -984,13 +984,20 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:15`, `State:29`
   fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:113`
+  tipos `View:134`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
   tipos `Task:18`, `Meeting:28`, `Deadline:35`, `Schedule:41`, `Member:48`, `Team:57`, `TaskState:136`, `Run:148`
   fn `readSchedule:85`, `writeSchedule:90`, `readTeam:95`, `writeTeam:100`, `dayOf:106`, `dateOf:122`, `taskState:139`, `parseRun:187`, `readRuns:250`, `convergence:281`
+- `teams_project/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
+  tipos `WebRepo:62`
+  fn `request:26`, `openPage:39`, `readFile:44`, `blobSha:286`
+- `teams_project/web_main.zig` — Os Projetos da equipe no navegador (`projetos.html` do site): a mesma tela do braço Projetos, com o projeto lido
+  tipos `os:12`
+  fn `main:52`
+  **ABI (1 exports)** `projetos_pronto`
 
 
 ## Zig · capacidade gui (`gui`)
@@ -1012,7 +1019,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `statusText:25`
 - `gui/dialogs.zig` — As janelas por cima da tela: o seletor de arquivo (navega pelas pastas e mostra só as extensões pedidas; para
   tipos `FilePicker:18`, `TextPrompt:259`
-  fn `home:301`, `button:322`
+  fn `home:303`, `button:324`
 - `gui/export.zig` — Gravar o que a tela mostra em arquivo: os dados de um gráfico em CSV, a imagem dele em PNG (pelo raylib) e a
   tipos `Column:8`
   fn `writeCsv:15`, `writeText:33`, `saveCsv:47`, `writePdf:56`, `savePdf:107`, `fileName:115`

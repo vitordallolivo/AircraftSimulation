@@ -17,6 +17,10 @@ const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
+const web_github = @import("web_github.zig");
+
+/// no navegador (`projetos.html`): sem git nem processos; o projeto vem e vai pelo GitHub (`web_github.zig`)
+const in_browser = @import("builtin").os.tag == .emscripten;
 const project_folder = aircraft_model.project_folder;
 const delivery = aircraft_model.delivery;
 const field_merge = aircraft_model.field_merge;
@@ -41,7 +45,7 @@ const Entry = struct {
     variants: usize,
     last: []const u8,
     state: []const u8,
-    state_color: rl.Color,
+    state_tone: Tone,
     areas: [team.area_count]team.AreaSummary,
 };
 
@@ -86,13 +90,30 @@ pub const token_page = "https://github.com/settings/personal-access-tokens/new?n
 
 /// abre um endereço no navegador do sistema (no Windows pelo `rundll32`, porque o `cmd /c start` corta no `&`)
 fn openBrowser(io: std.Io, url: []const u8) void {
+    if (in_browser) return web_github.openPage(url);
     const argv: []const []const u8 = switch (@import("builtin").os.tag) {
         .windows => &.{ "rundll32", "url.dll,FileProtocolHandler", url },
         .macos => &.{ "open", url },
         else => &.{ "xdg-open", url },
     };
-    _ = std.process.spawn(io, .{ .argv = argv }) catch {};
+    // o navegador do sistema escreve avisos próprios (dbus, sandbox) que não são do programa: vão para o nada
+    _ = std.process.spawn(io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch {};
 }
+
+/// o tom do estado de um projeto na lista; a cor sai do tema na hora de desenhar
+const Tone = enum {
+    ok,
+    warning,
+    muted,
+
+    fn color(tone: Tone) rl.Color {
+        return switch (tone) {
+            .ok => theme.colors.ok,
+            .warning => theme.colors.warning,
+            .muted => theme.colors.muted,
+        };
+    }
+};
 
 /// o que a janela de arquivo aberta pede
 const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses };
@@ -145,6 +166,8 @@ pub const View = struct {
     merge: ?Merge = null,
     /// o cronograma, a equipe e as rodadas do aeroopt (abas Cronograma, Otimização e Equipe)
     plan: plan_tabs.State = .{},
+    /// no navegador: o versionamento pelo GitHub (a página traz e leva o projeto)
+    web: ?web_github.WebRepo = null,
 
     // as janelas
     prompt: dialogs.TextPrompt = .{},
@@ -259,9 +282,10 @@ pub const View = struct {
             }
         }.less);
         var entries: std.ArrayList(Entry) = .empty;
-        for (roots.items) |root| if (view.entryOf(memory, root)) |entry| entries.append(memory, entry) catch {};
+        // no navegador, a lista é a dos projetos do GitHub (abrir traz o projeto para a memória da página)
+        if (!in_browser) for (roots.items) |root| if (view.entryOf(memory, root)) |entry| entries.append(memory, entry) catch {};
         view.entries = entries.items;
-        view.dropClonedRepos();
+        if (!in_browser) view.dropClonedRepos();
         if (view.selected >= view.rowCount()) view.selected = 0;
     }
 
@@ -283,19 +307,19 @@ pub const View = struct {
         };
         const status = overview.status;
         var state: []const u8 = "em dia";
-        var color = theme.colors.ok;
+        var tone: Tone = .ok;
         if (status.behind > 0) {
             state = "atrás do servidor";
-            color = theme.colors.warning;
+            tone = .warning;
         } else if (status.ahead > 0) {
             state = std.fmt.allocPrint(memory, "{d} para enviar", .{status.ahead}) catch "para enviar";
-            color = theme.colors.warning;
+            tone = .warning;
         } else if (outdated > 0) {
             state = std.fmt.allocPrint(memory, "{d} área{s} desatualizada{s}", .{ outdated, plural(outdated), plural(outdated) }) catch "desatualizado";
-            color = theme.colors.muted;
+            tone = .muted;
         } else if (!status.has_remote) {
             state = "sem servidor";
-            color = theme.colors.muted;
+            tone = .muted;
         }
         return .{
             .root = root,
@@ -304,7 +328,7 @@ pub const View = struct {
             .variants = overview.variants.len,
             .last = last,
             .state = state,
-            .state_color = color,
+            .state_tone = tone,
             .areas = overview.areas,
         };
     }
@@ -314,6 +338,11 @@ pub const View = struct {
         const in_alone = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .host, .refresh_github, .logout };
         const out_hosting = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .login };
         const out_alone = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .host, .login };
+        if (in_browser) {
+            const logged = [_]ListAction{ .refresh_github, .logout };
+            const not_logged = [_]ListAction{.login};
+            return if (view.login.len > 0) &logged else &not_logged;
+        }
         const hosting = view.host_child != null;
         if (view.login.len > 0) return if (hosting) &in_hosting else &in_alone;
         return if (hosting) &out_hosting else &out_alone;
@@ -341,6 +370,12 @@ pub const View = struct {
         }
         if (row < view.entries.len + view.remoteRows()) {
             const repo_item = view.github_repos[row - view.entries.len];
+            if (in_browser) {
+                var root_buffer: [300]u8 = undefined;
+                const root = std.fmt.bufPrint(&root_buffer, "{s}/{s}", .{ web_github.projects_root, repo_item.name }) catch return;
+                view.setMessage("abrindo {s}…", .{repo_item.full_name});
+                return web_github.request(.{ .op = "abrir", .repositorio = repo_item.full_name, .raiz = root, .variante = "" });
+            }
             var folder: [1024]u8 = undefined;
             const path = std.fmt.bufPrint(&folder, "{s}{c}{s}", .{ view.base, std.fs.path.sep, repo_item.name }) catch return;
             std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
@@ -365,7 +400,7 @@ pub const View = struct {
             },
             // o login é sempre pelo navegador: com o aplicativo do GitHub, a página do código (que já vai copiado);
             // sem ele, a página que cria o token já preenchido, e o token colado volta aqui
-            .login => if (view.client_id.len > 0) {
+            .login => if (view.client_id.len > 0 and !in_browser) {
                 view.device_opened = false;
                 view.startJob(.login_device, "", "");
             } else {
@@ -373,11 +408,12 @@ pub const View = struct {
                 view.prompt_kind = .token;
                 view.prompt.show("Entrar no GitHub", "token criado no navegador (Todos os repositórios)", "");
             },
-            .refresh_github => view.startJob(.list_github, "", ""),
+            .refresh_github => if (in_browser) web_github.request(.{ .op = "projetos" }) else view.startJob(.list_github, "", ""),
             .search_lan => view.startJob(.lan_search, "", ""),
             .host => view.startJob(.host_start, "", ""),
             .stop_host => view.stopHosting(),
             .logout => {
+                if (in_browser) web_github.request(.{ .op = "sair" });
                 if (view.account) |where| team_account.forgetToken(view.account_arena.allocator(), view.io, where);
                 view.login = "";
                 view.github_repos = &.{};
@@ -387,7 +423,17 @@ pub const View = struct {
     }
 
     fn drawList(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
-        rl.clearBackground(theme.colors.background);
+        // a lista sai em desenho de planta, como a tela inicial; as janelas (arquivos, nomes) voltam ao tema comum
+        blueprint.background(width, height);
+        const normal_colors = theme.colors;
+        theme.colors = blueprint.palette;
+        const drawn = view.drawListBody(ui, width, height);
+        theme.colors = normal_colors;
+        view.drawWindows(ui, width, height);
+        return drawn;
+    }
+
+    fn drawListBody(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
         const font = ui.fonts.regular;
         const ink_color = theme.colors.ink;
         const muted = theme.colors.muted;
@@ -406,8 +452,9 @@ pub const View = struct {
         const host_height: f32 = if (view.host_info != null) 190 else 0;
         const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70 + host_height;
         const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
-        widgets.rounded(box, 12, theme.colors.panel);
-        widgets.roundedLines(box, 12, theme.colors.line);
+        rl.drawRectangleRec(box, blueprint.rgba(0x1a5596, 200));
+        rl.drawRectangleLinesEx(box, 1.5, blueprint.line);
+        blueprint.teamSymbol(box.x + 20, box.y + 16, 56);
         centered(ui.fonts.bold, "Projetos da equipe", box, box.y + 34, 26, theme.colors.accent);
         var line_buffer: [400:0]u8 = undefined;
         var cell_account: [120:0]u8 = undefined;
@@ -434,7 +481,7 @@ pub const View = struct {
                 theme.text(font, widgets.format(&cell, "{d}", .{entry.variants}), left + 10 + columns[2] * usable, y + 8, 17, ink);
                 var fitted_buffer: [200]u8 = undefined;
                 theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, entry.state_color);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, entry.state_tone.color());
             } else if (row >= view.entries.len + view.github_repos.len and row < view.entries.len + view.remoteRows()) {
                 const item = view.lan_projects[row - view.entries.len - view.github_repos.len];
                 var cell: [200:0]u8 = undefined;
@@ -481,14 +528,29 @@ pub const View = struct {
             const qr_size = widgets.qrCode(url, left, qr_top, 4);
             const text_left = left + qr_size + 24;
             theme.text(font, widgets.format(&cell, "hospedando: {s}", .{host.name}), text_left, qr_top + 6, 17, ink_color);
-            theme.text(font, widgets.format(&cell, "{s}", .{url}), text_left, qr_top + 36, 17, muted);
-            theme.text(font, widgets.format(&cell, "senha da equipe: {s}", .{host.password}), text_left, qr_top + 66, 17, theme.colors.warning);
-            theme.text(font, widgets.format(&cell, "{s}", .{host.folder}), text_left, qr_top + 96, 14, muted);
+            // o endereço e a senha: clicar na linha (ou no "Copiar" ao lado) copia
+            view.copyLine(ui, font, widgets.format(&cell, "{s}", .{url}), url, "endereço", text_left, qr_top + 32, muted, modal);
+            view.copyLine(ui, font, widgets.format(&cell, "senha da equipe: {s}", .{host.password}), host.password, "senha", text_left, qr_top + 64, theme.colors.warning, modal);
+            theme.text(font, widgets.format(&cell, "{s}", .{host.folder}), text_left, qr_top + 100, 14, muted);
         }
         theme.text(font, std.mem.sliceTo(&view.message, 0), left, box.y + box.height - 34, 14, muted);
         centered(font, "setas: escolher    Enter: abrir o painel    F5: reler    Esc: voltar", .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, muted);
-        view.drawWindows(ui, width, height);
         return false;
+    }
+
+    /// uma linha de texto que copia `value` ao clicar nela ou no botão "Copiar" ao lado
+    fn copyLine(view: *View, ui: *widgets.Ui, font: rl.Font, shown: [:0]const u8, value: []const u8, what: []const u8, x: f32, y: f32, color: rl.Color, modal: bool) void {
+        const text_width = theme.textWidth(font, shown, 17);
+        const line_rect: rl.Rectangle = .{ .x = x - 6, .y = y - 4, .width = text_width + 12, .height = 28 };
+        const button_rect: rl.Rectangle = .{ .x = x + text_width + 16, .y = y - 4, .width = 78, .height = 28 };
+        if (!modal and ui.hovering(line_rect)) rl.drawRectangleRec(line_rect, blueprint.hover);
+        theme.text(font, shown, x, y, 17, color);
+        const font_mono = ui.fonts.mono;
+        const pressed = blueprint.button(font_mono, button_rect, "COPIAR", false, !modal and ui.hovering(button_rect), !modal and ui.clickedIn(button_rect));
+        if (modal or !(pressed or ui.clickedIn(line_rect))) return;
+        var copy_buffer: [256:0]u8 = undefined;
+        rl.setClipboardText(widgets.format(&copy_buffer, "{s}", .{value}));
+        view.setMessage("{s} copiado", .{what});
     }
 
     // ------------------------------------------------------------------ projeto aberto
@@ -567,7 +629,8 @@ pub const View = struct {
         _ = view.arena.reset(.free_all);
         const memory = view.arena.allocator();
         view.git = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        view.overview = team.load(memory, view.io, view.git.versioning(), view.root) catch |err| blk: {
+        if (in_browser) view.web = .{ .io = view.io, .memory = memory, .root = view.root };
+        view.overview = team.load(memory, view.io, view.repo(), view.root) catch |err| blk: {
             view.setMessage("não abriu o projeto: {s}", .{@errorName(err)});
             break :blk null;
         };
@@ -617,7 +680,33 @@ pub const View = struct {
     }
 
     fn repo(view: *View) versioning.Versioning {
+        if (view.web) |*web| return web.interface();
         return view.git.versioning();
+    }
+
+    /// a página terminou um pedido (`projetos_pronto`): relê a conta, os projetos do GitHub e o aviso dela, e abre
+    /// (ou relê) o projeto em `root`, se veio um
+    pub fn webReady(view: *View, root: []const u8) void {
+        const memory = view.github_arena.allocator();
+        _ = view.github_arena.reset(.free_all);
+        view.login = std.mem.trim(u8, web_github.readFile(memory, view.io, "conta.txt"), " \r\n");
+        var repos: std.ArrayList(team_account.Repo) = .empty;
+        var lines = std.mem.tokenizeAny(u8, web_github.readFile(memory, view.io, "repos.txt"), "\r\n");
+        while (lines.next()) |line| {
+            var row = std.mem.splitScalar(u8, line, '\t');
+            const full_name = row.next() orelse continue;
+            const name = row.next() orelse continue;
+            const owner = row.next() orelse "";
+            const private = std.mem.eql(u8, row.next() orelse "", "1");
+            const pushed_at = row.next() orelse "";
+            repos.append(memory, .{ .full_name = full_name, .name = name, .owner = owner, .clone_url = full_name, .private = private, .pushed_at = pushed_at }) catch break;
+        }
+        view.github_repos = repos.items;
+        const said = std.mem.trim(u8, web_github.readFile(memory, view.io, "mensagem.txt"), " \r\n");
+        if (said.len > 0) view.setMessage("{s}", .{said});
+        if (view.selected >= view.rowCount()) view.selected = 0;
+        if (root.len == 0) return;
+        if (view.open and std.mem.eql(u8, root, view.root)) view.reloadProject() else view.openProject(root);
     }
 
     fn graphOf(view: *View) ?team.Graph {
@@ -653,9 +742,18 @@ pub const View = struct {
         const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running()) "trabalhando… · " else "", server });
         var name_buffer: [120:0]u8 = undefined;
         const modal = view.files.open or view.prompt.open or view.merge != null;
+        // só a parte de cima (cabeçalho e abas) em desenho de planta; os dados e os gráficos ficam no tema comum
+        const normal_colors = theme.colors;
+        const top_height = widgets.header_height + 44;
+        rl.beginScissorMode(0, 0, @intFromFloat(width), @intFromFloat(top_height));
+        blueprint.background(width, top_height);
+        rl.endScissorMode();
+        theme.colors = blueprint.palette;
+        theme.colors.panel = blueprint.rgba(0x1a5596, 0);
         const pressed = widgets.header(ui, width, "Projetos", &.{ "← Lista", "Atualizar", "Enviar", "Exportar .aero" }, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
         if (!modal) if (pressed) |button| switch (button) {
             0 => {
+                theme.colors = normal_colors;
                 view.open = false;
                 view.reloadList();
                 return false;
@@ -686,6 +784,8 @@ pub const View = struct {
 
         const tabs_rect: rl.Rectangle = .{ .x = 0, .y = widgets.header_height, .width = width, .height = 44 };
         _ = widgets.tabBar(ui, tabs_rect, &tab_labels, &view.tab, 16);
+        theme.colors = normal_colors;
+        rl.drawRectangleRec(.{ .x = 0, .y = top_height - 1, .width = width, .height = 1.5 }, blueprint.line);
         const content: rl.Rectangle = .{ .x = 16, .y = tabs_rect.y + tabs_rect.height + 14, .width = width - 32, .height = height - tabs_rect.y - tabs_rect.height - 54 };
         switch (@as(Tab, @enumFromInt(view.tab))) {
             .visao => view.drawOverview(ui, content, &overview),
@@ -1426,7 +1526,8 @@ pub const View = struct {
         const name = view.job_name[0..view.job_name_len];
         const extra = view.job_extra[0..view.job_extra_len];
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        const repository = git.versioning();
+        var web: web_github.WebRepo = .{ .io = view.io, .memory = memory, .root = view.root };
+        const repository = if (in_browser) web.interface() else git.versioning();
         const outcome: anyerror!void = switch (view.job_kind) {
             .update => if (repository.update()) |result| {
                 view.job_conflicts = result.conflicts.len > 0;
@@ -1534,6 +1635,7 @@ pub const View = struct {
     /// prepara o repositório do projeto aberto: a chave do PC assina as entregas (criada na primeira vez, sem
     /// perguntar) e o git pede a senha do GitHub a este programa
     fn configureProject(view: *View) void {
+        if (in_browser) return; // no navegador a assinatura e a conta são da página
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
@@ -1836,7 +1938,10 @@ pub const View = struct {
             .none => {},
             .new_variant => view.startJob(.create, text, ""),
             .rename => view.startJob(.rename, view.job_name[0..view.job_name_len], text),
-            .token => view.startJob(.login_token, "", text),
+            .token => if (in_browser) {
+                view.setMessage("entrando no GitHub…", .{});
+                web_github.request(.{ .op = "entrar", .token = text });
+            } else view.startJob(.login_token, "", text),
             .publish_name => view.startJob(.publish_github, text, ""),
             .new_project => view.createProject(text),
             .new_task, .new_meeting, .new_deadline, .invite, .group_email => view.savePlan(kind, text),
@@ -2074,7 +2179,8 @@ pub const View = struct {
         const bytes = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(project_folder.max_file_size)) catch |err|
             return view.setMessage("não leu o .aero: {s}", .{@errorName(err)});
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        const repository = git.versioning();
+        var web: web_github.WebRepo = .{ .io = view.io, .memory = memory, .root = view.root };
+        const repository = if (in_browser) web.interface() else git.versioning();
         const name = std.fs.path.stem(path);
         repository.create(name) catch |err| return view.setMessage("não criou a variante: {s} {s}", .{ @errorName(err), git.failure });
         const overview = view.overview orelse return;
@@ -2093,6 +2199,7 @@ pub const View = struct {
         const now = aero_file.isoNow(memory, view.io) catch "";
         const bytes = project_folder.toAero(memory, view.io, view.root, now) catch |err| return view.setMessage("não montou o .aero: {s}", .{@errorName(err)});
         std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = path, .data = bytes }) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        ui_kit.system.offerDownload(path); // no navegador, a página pergunta onde gravar no computador
         view.setMessage(".aero gravado em {s}", .{path});
     }
 

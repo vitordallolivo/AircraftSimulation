@@ -267,7 +267,7 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T102 | Projetos (fase 4–5): versionamento pelo git (Entregar, Variantes, Atualizar, Enviar, Histórico) e junção campo a campo com as permissões do dono | Fundação | T101 | média | Terminado (commit fe680ea) |
 | T103 | Projetos (fase 6): aba Projetos no launcher (Lista, Visão, Áreas, Massas, Variantes em grafo, Evolução) | Interface | T102 | média | Terminado (commit 16145da) |
 | T104 | Projetos (fases 7–10): conta GitHub e assinatura automática, servidor na rede pela tela, Cronograma, Otimização, Equipe, tela de início do aerosim e Continuar no navegador | Interface | T103 | baixa | Terminado (commit 7b58c12) |
-| T105 | Projetos no navegador: ler e gravar o projeto da equipe direto no GitHub (sem instalar) e a página do anfitrião da rede local | Interface | T104 | baixa | A fazer |
+| T105 | Projetos no navegador: ler e gravar o projeto da equipe direto no GitHub (sem instalar) e a página do anfitrião da rede local | Interface | T104 | baixa | Em andamento (GitHub feito; falta a página do anfitrião da rede local) |
 
 ---
 

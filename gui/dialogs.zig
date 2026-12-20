@@ -284,7 +284,9 @@ pub const TextPrompt = struct {
         const inner = widgets.card(ui, box, std.mem.sliceTo(&prompt.title, 0));
         theme.text(ui.fonts.regular, std.mem.sliceTo(&prompt.question, 0), inner.x + 10, inner.y + 6, 14, theme.colors.label);
         const field: rl.Rectangle = .{ .x = inner.x + 10, .y = inner.y + 30, .width = inner.width - 20, .height = 30 };
-        const entered = rg.textBox(field, &prompt.text, true);
+        // o raygui devolve verdadeiro também num clique fora da caixa (o próprio clique que abriu a pergunta):
+        // só o Enter confirma
+        const entered = rg.textBox(field, &prompt.text, true) and (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter));
         var answer: ?[]const u8 = null;
         if (button(ui, .{ .x = box.x + box.width - 250, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "Cancelar")) prompt.open = false;
         if (entered or widgets.primaryButton(ui, .{ .x = box.x + box.width - 130, .y = box.y + box.height - 46, .width = 110, .height = 32 }, "OK", true)) {

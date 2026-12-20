@@ -49,10 +49,21 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     test_step.dependOn(&b.addRunArtifact(plan_tests).step);
+    // o versionamento pelo GitHub dos Projetos no navegador (o sha dos blobs igual ao do git)
+    const web_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("../teams_project/web_github.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "aircraft", .module = aircraft }},
+    }) });
+    test_step.dependOn(&b.addRunArtifact(web_tests).step);
 
     // ---- o programa
     const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;
-    const raylib_zig = b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .linux_display_backend = display }) orelse return;
+    const raylib_zig = (if (target.result.os.tag == .emscripten)
+        b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .opengl_version = .gles_3 }) // WebGL 2
+    else
+        b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .linux_display_backend = display })) orelse return;
     const raylib = raylib_zig.module("raylib");
     const raygui = raylib_zig.module("raygui");
     const ui = b.createModule(.{
@@ -78,6 +89,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core_package.module("aerosim") },
         },
     });
+    // no navegador: só os Projetos da equipe (`projetos.html` do site), lidos e gravados pela API do GitHub
+    if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, b.createModule(.{
+        .root_source_file = b.path("../teams_project/web_main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib },
+            .{ .name = "ui", .module = ui },
+            .{ .name = "platform", .module = platform },
+            .{ .name = "aircraft", .module = aircraft },
+            .{ .name = "aerosim", .module = core_package.module("aerosim") },
+        },
+    }));
     const program = b.createModule(.{
         .root_source_file = b.path("main.zig"),
         .target = target,
@@ -108,3 +132,40 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Abre a tela inicial").dependOn(&run.step);
 }
 
+
+/// os Projetos no navegador: o wasm `projetos` com a página do site (`teams_project/web/projetos.html`) e as fontes
+fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Build.Module) void {
+    const raylib_zig_build = b.lazyImport(@This(), "raylib_zig") orelse return;
+    const emsdk = raylib_zig_build.emsdk;
+    const wasm = b.addLibrary(.{ .name = "projetos", .root_module = program });
+    const flags = emsdk.emccDefaultFlags(b.allocator, .{ .optimize = .ReleaseFast, .asyncify = false });
+    var settings = emsdk.emccDefaultSettings(b.allocator, .{ .optimize = .ReleaseFast, .es3 = true, .memory_growth = true });
+    settings.put("EXPORTED_RUNTIME_METHODS", "['FS','HEAPU8','stringToNewUTF8','UTF8ToString']") catch @panic("sem memória");
+    settings.put("EXPORTED_FUNCTIONS", "['_main','_malloc','_free','_app_open_file','_projetos_pronto']") catch @panic("sem memória");
+    settings.put("ENVIRONMENT", "web") catch @panic("sem memória");
+    settings.put("STACK_SIZE", "8388608") catch @panic("sem memória");
+    const FilePath = EmccFilePath(emsdk);
+    var files: std.ArrayList(FilePath) = .empty;
+    for ([_][]const u8{ "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf" }) |font| for ([_][]const u8{ "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/TTF", "/usr/share/fonts/dejavu" }) |folder| {
+        const path = b.fmt("{s}/{s}", .{ folder, font });
+        std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch continue;
+        files.append(b.allocator, .{ .src_path = path, .virtual_path = b.fmt("/fonts/{s}", .{font}) }) catch @panic("sem memória");
+        break;
+    };
+    const install = emsdk.emccStep(raylib_zig.builder, raylib_zig.artifact("raylib"), wasm, .{
+        .optimize = .ReleaseFast,
+        .flags = flags,
+        .settings = settings,
+        .shell_file_path = b.path("../teams_project/web/projetos.html"),
+        .install_dir = .{ .custom = "web" },
+        .preload_paths = files.items,
+    });
+    const emcc_output: *std.Build.Step.InstallDir = @fieldParentPtr("step", install);
+    b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = emcc_output.options.source_dir, .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
+}
+
+/// o tipo de um arquivo do pacote no zemscripten (só alcançável pela assinatura do `emccStep`)
+fn EmccFilePath(comptime emsdk: type) type {
+    const Options = @typeInfo(@TypeOf(emsdk.emccStep)).@"fn".params[3].type.?;
+    return @typeInfo(@typeInfo(@FieldType(Options, "preload_paths")).optional.child).pointer.child;
+}
