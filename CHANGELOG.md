@@ -4,7 +4,11 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 ## v0.3.4 (na `0.3_dev`, em andamento)
 
-- Ainda sem mudanças.
+- A tela inicial ganhou o desenho de planta: fundo azul quadriculado, as logos dos programas em cima, os projetos deste PC logo abaixo e o carimbo com versão, canal e conta.
+- Os Projetos da equipe ganharam as abas Cronograma (tarefas por área, reuniões e prazos), Otimização (as rodadas do aeroopt, com o melhor avião virando variante) e Equipe (membros, chaves aprovadas e reuniões abertas no Google Agenda).
+- Dá para criar um projeto da equipe só no PC, sem GitHub, e entrar no GitHub abre o navegador.
+- O aerosim abre com uma tela de início: continuar o último projeto, abrir, ir aos Projetos da equipe ou começar um novo. Sem nada para continuar, ele pergunta direto onde gravar.
+- No navegador, o aerosim guarda o trabalho na própria página, e na próxima visita oferece continuar de onde parou.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 
