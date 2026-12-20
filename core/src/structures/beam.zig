@@ -74,7 +74,10 @@ pub const Error = error{ TooManyElements, SizeMismatch, NotOrdered, NoStiffness,
 
 const Band = [max_dofs][band]f64;
 
-fn bendingMatrix(stiffness: f64, length: f64) [4][4]f64 {
+/// a rigidez à flexão de Euler–Bernoulli de um elemento de comprimento `length` com rigidez EI = `stiffness`, nos graus
+/// (w1, θ1, w2, θ2), com θ = dw/dx. É a única matriz de viga do núcleo: `structures/gear.zig` (o pórtico do trem, nos
+/// dois planos) e `loads/flutter.zig` (os modos) usam esta
+pub fn bendingMatrix(stiffness: f64, length: f64) [4][4]f64 {
     const factor = stiffness / (length * length * length);
     const l = length;
     return .{
@@ -83,6 +86,12 @@ fn bendingMatrix(stiffness: f64, length: f64) [4][4]f64 {
         .{ -12 * factor, -6 * l * factor, 12 * factor, -6 * l * factor },
         .{ 6 * l * factor, 2 * l * l * factor, -6 * l * factor, 4 * l * l * factor },
     };
+}
+
+/// a rigidez à torção de Saint-Venant de um elemento, GJ/L [1 −1; −1 1], nos graus (φ1, φ2)
+pub fn torsionMatrix(stiffness: f64, length: f64) [2][2]f64 {
+    const factor = stiffness / length;
+    return .{ .{ factor, -factor }, .{ -factor, factor } };
 }
 
 fn addBand(matrix: *Band, row: usize, col: usize, value: f64) void {
@@ -221,4 +230,31 @@ pub fn solve(nodes: []const Node, elements: []const Element, node_out: []NodeRes
             .torsion = twist,
         };
     }
+}
+
+test "viga engastada com força na ponta: flecha P·L³/(3EI) e fletor P·L na raiz" {
+    // Gere e Goodno, "Mechanics of Materials", tabela das flechas de vigas engastadas (caso da força na ponta);
+    // a conferir no PDF. Euler–Bernoulli com Hermite é exata nesse caso, com qualquer número de elementos
+    const length = 1.2;
+    const force = 50.0;
+    const bending_stiffness = 300.0;
+    const count = 6;
+    var nodes: [count + 1]Node = undefined;
+    for (&nodes, 0..) |*node, i| node.* = .{ .position = length * @as(f64, @floatFromInt(i)) / count };
+    nodes[0].restraint = clamped;
+    nodes[count].force = force;
+    const elements = [_]Element{.{ .bending_stiffness = bending_stiffness, .torsional_stiffness = 100 }} ** count;
+    var node_out: [count + 1]NodeResult = undefined;
+    var element_out: [count]ElementResult = undefined;
+    try solve(&nodes, &elements, &node_out, &element_out);
+    const expected = force * length * length * length / (3 * bending_stiffness);
+    try std.testing.expectApproxEqRel(expected, @abs(node_out[count].deflection), 1e-9);
+    try std.testing.expectApproxEqRel(force * length, @abs(element_out[0].bending[0]), 1e-9);
+}
+
+test "a matriz de flexão é simétrica e a de torção soma zero" {
+    const matrix = bendingMatrix(2, 0.5);
+    for (0..4) |i| for (0..4) |j| try std.testing.expectEqual(matrix[i][j], matrix[j][i]);
+    const torsion = torsionMatrix(3, 0.5);
+    try std.testing.expectEqual(@as(f64, 0), torsion[0][0] + torsion[0][1]);
 }

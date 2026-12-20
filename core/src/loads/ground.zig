@@ -192,3 +192,11 @@ pub fn toCase(case: Case, result: Result, mass: f64, safety_factor: f64) cases.C
     out.rename(case.kind.label());
     return out;
 }
+
+test "altura de queda da 23.725 dentro dos limites e velocidade de descida √(2gh)" {
+    // 14 CFR 23.725(a): h = 3,6 (W/S)^½ pol, entre 9,2 e 18,7 pol (0,234 e 0,475 m)
+    try std.testing.expectEqual(@as(f64, 0.234), dropHeight(100));
+    try std.testing.expectEqual(@as(f64, 0.475), dropHeight(5000));
+    try std.testing.expectApproxEqRel(0.0132 * @sqrt(600.0), dropHeight(600), 1e-12);
+    try std.testing.expectApproxEqRel(@sqrt(2 * gravity * 0.3), sinkSpeed(0.3), 1e-12);
+}

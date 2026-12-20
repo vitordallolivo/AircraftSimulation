@@ -315,8 +315,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/loads/exemplo.zig` — O exemplo do README de `loads/`: o mesmo avião a 14 m/s e α = 4° pelas faixas e pela linha sustentadora.
   fn `main:8`
 - `core/src/loads/flutter.zig` — Flutter de uma semiasa: viga de elementos finitos (flexão e torção acopladas pela massa), reduzida aos primeiros
-  tipos `Element:42`, `ModePoint:55`, `FlutterResult:61`, `Modes:74`
-  fn `modes:154`, `theodorsen:203`, `pk:271`, `flutter:313`
+  tipos `Element:43`, `ModePoint:56`, `FlutterResult:62`, `Modes:75`
+  fn `modes:167`, `theodorsen:216`, `pk:284`, `flutter:326`
 - `core/src/loads/ground.zig` — Cargas no solo: as reações de cada roda nos casos de pouso e de rolagem, para Cargas mandar à lista de casos e para
   tipos `Wheel:28`, `Kind:35`, `Contact:57`, `Case:65`, `WheelLoad:78`, `Result:85`
   fn `dropHeight:95`, `sinkSpeed:101`, `solve:122`, `toCase:182`
@@ -571,7 +571,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `core/src/structures/beam.zig` — Viga de elementos finitos para longarinas e tubos (asa, cauda, tubos de ligação): flexão de Euler–Bernoulli e torção
   tipos `Restraint:25`, `Node:41`, `Element:51`, `NodeResult:57`, `ElementResult:67`
-  fn `solve:139`
+  fn `bendingMatrix:80`, `torsionMatrix:92`, `solve:148`
 - `core/src/structures/buckling.zig` — Flambagem do chapeado e da alma, e quantas nervuras um vão precisa para o chapeado não flambar.
   tipos `Orthotropic:24`
   fn `flatPlate:45`, `curvedPanel:57`, `arcRadius:80`, `webShear:85`, `ribsNeeded:96`
@@ -581,8 +581,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Stress:19`, `Strength:26`, `Criterion:36`
   fn `vonMises:54`, `principal:61`, `strengthRatio:69`, `margin:117`
 - `core/src/structures/gear.zig` — Trem de pouso: a treliça de tubos como pórtico 3D de elementos finitos (6 graus por nó), as margens de cada tubo e o
-  tipos `Node:29`, `Member:38`, `MemberResult:49`, `Drop:244`, `DropResult:258`
-  fn `solveFrame:144`, `landing:276`
+  tipos `Node:30`, `Member:39`, `MemberResult:50`, `Drop:227`, `DropResult:241`
+  fn `solveFrame:127`, `landing:259`
 - `core/src/structures/laminate.zig` — Laminado de compósito pela teoria clássica de laminados (CLT): cada lâmina ortotrópica dá a matriz reduzida Q nos
   tipos `Ply:19`, `Layer:30`, `Stiffness:40`, `LayerStress:49`
   fn `reduced:58`, `rotated:68`, `stiffness:94`, `strains:115`, `layerStresses:146`

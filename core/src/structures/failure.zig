@@ -117,3 +117,9 @@ pub fn strengthRatio(criterion: Criterion, stress: Stress, strength: Strength) f
 pub fn margin(criterion: Criterion, stress: Stress, strength: Strength) f64 {
     return strengthRatio(criterion, stress, strength) - 1;
 }
+
+test "von Mises: tração simples dá a própria tensão e cisalhamento puro dá √3 τ" {
+    // a definição do critério da energia de distorção (Gere e Goodno, "Mechanics of Materials"; a conferir no PDF)
+    try std.testing.expectApproxEqRel(@as(f64, 120e6), vonMises(.{ .normal_1 = 120e6 }), 1e-12);
+    try std.testing.expectApproxEqRel(@sqrt(3.0) * 40e6, vonMises(.{ .shear = 40e6 }), 1e-12);
+}
