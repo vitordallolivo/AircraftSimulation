@@ -148,14 +148,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
   tipos `Paths:30`, `Reply:183`, `DeviceCode:226`, `Poll:244`, `User:260`, `Repo:271`
-  fn `paths:40`, `ensureKey:62`, `saveToken:79`, `loadToken:91`, `forgetToken:112`, `call:186`, `startDevice:229`, `pollDevice:247`, `user:263`, `projects:275`, `createRepo:314`, `addSigningKey:328`, `credentialReply:337`
+  fn `paths:40`, `ensureKey:62`, `saveToken:79`, `loadToken:91`, `forgetToken:112`, `call:186`, `startDevice:229`, `pollDevice:247`, `user:263`, `projects:277`, `githubName:317`, `organizations:338`, `createRepo:366`, `addSigningKey:380`, `credentialReply:389`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `findGit:775`, `keyOf:782`, `ownerKeyMatches:791`
+  fn `findGit:780`, `keyOf:787`, `ownerKeyMatches:796`
 
 **core/src/analysis/**
 
@@ -988,7 +988,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:15`, `State:29`
   fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:158`
+  tipos `View:199`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -1011,8 +1011,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Action:23`, `Preview:26`, `Editor:42`
   fn `matches:1193`
 - `gui/blueprint.zig` — O desenho de planta (blueprint) da tela inicial e dos Projetos da equipe: o fundo azul com a grade fina e a grossa,
-  tipos `Field:75`, `Logos:107`
-  fn `rgba:26`, `background:33`, `sheet:52`, `rule:59`, `divider:64`, `dashed:69`, `titleBlock:78`, `button:93`, `teamSymbol:138`
+  tipos `Field:76`, `Logos:113`
+  fn `rgba:27`, `background:34`, `sheet:53`, `rule:60`, `divider:65`, `dashed:70`, `titleBlock:80`, `button:99`, `teamSymbol:144`
 - `gui/browser_io.zig` — O `std.Io` dos programas no navegador (aerosim, aeroopt, AeroDrive). No Zig 0.16 o `std.Io.Threaded` não compila
 - `gui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`

@@ -272,7 +272,9 @@ pub const Repo = struct { full_name: []const u8, name: []const u8, owner: []cons
 
 /// os repositórios da conta e das organizações dela que são projetos: com o tópico da marca, ou com o arquivo
 /// `aircraftsim.zon` na raiz
-pub fn projects(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8) ![]const Repo {
+/// `all_names`, se dado, recebe o `dono/nome` de todo repositório que a conta enxerga (projeto ou não), para saber
+/// quais projetos do PC sumiram do GitHub
+pub fn projects(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, all_names: ?*std.ArrayList([]const u8)) ![]const Repo {
     var out: std.ArrayList(Repo) = .empty;
     var page: usize = 1;
     while (page <= 10) : (page += 1) {
@@ -289,6 +291,7 @@ pub fn projects(memory: std.mem.Allocator, client: *std.http.Client, token: []co
                 marked = marked or (topic == .string and std.mem.eql(u8, topic.string, marker_topic));
             };
             const full_name = textOf(object, "full_name");
+            if (all_names) |names| try names.append(memory, full_name);
             if (!marked) {
                 const marker_url = try std.fmt.allocPrint(memory, api ++ "/repos/{s}/contents/aircraftsim.zon", .{full_name});
                 const marker = call(memory, client, .GET, marker_url, token, null) catch continue;
@@ -310,18 +313,67 @@ pub fn projects(memory: std.mem.Allocator, client: *std.http.Client, token: []co
     return out.items;
 }
 
-/// cria o repositório privado `name` (na conta, ou na organização `organization`) com o tópico da marca
-pub fn createRepo(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: ?[]const u8, name: []const u8) !Repo {
+/// o `dono/nome` de um endereço de repositório do GitHub (https, ssh ou com usuário na frente); nulo se não é do GitHub
+pub fn githubName(url: []const u8) ?[]const u8 {
+    const host = "github.com";
+    const at = std.mem.indexOf(u8, url, host) orelse return null;
+    var rest = url[at + host.len ..];
+    if (rest.len == 0 or (rest[0] != '/' and rest[0] != ':')) return null;
+    rest = std.mem.trim(u8, rest[1..], "/ \r\n");
+    if (std.mem.endsWith(u8, rest, ".git")) rest = rest[0 .. rest.len - 4];
+    const slash = std.mem.indexOfScalar(u8, rest, '/') orelse return null;
+    if (slash == 0 or slash + 1 >= rest.len or std.mem.indexOfScalarPos(u8, rest, slash + 1, '/') != null) return null;
+    return rest;
+}
+
+test "dono/nome de um endereço do GitHub" {
+    try std.testing.expectEqualStrings("vitor/albatroz", githubName("https://github.com/vitor/albatroz.git").?);
+    try std.testing.expectEqualStrings("equipe/asa", githubName("git@github.com:equipe/asa.git").?);
+    try std.testing.expectEqualStrings("equipe/asa", githubName("https://x-access-token@github.com/equipe/asa").?);
+    try std.testing.expect(githubName("http://192.168.0.5:8730/albatroz") == null);
+    try std.testing.expect(githubName("https://github.com/so-o-dono") == null);
+}
+
+/// as organizações de que a conta participa (os nomes de login), na ordem do GitHub
+pub fn organizations(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8) ![]const []const u8 {
+    const reply = try call(memory, client, .GET, api ++ "/user/orgs?per_page=100", token, null);
+    if (reply.status != .ok) return error.Refused;
+    return organizationNames(memory, reply.body);
+}
+
+/// os logins da resposta de `/user/orgs` (separado para o teste)
+fn organizationNames(memory: std.mem.Allocator, body: []const u8) ![]const []const u8 {
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, body, .{}) catch return error.BadReply;
+    if (value != .array) return error.BadReply;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (value.array.items) |item| if (item == .object) {
+        const login = textOf(item.object, "login");
+        if (login.len > 0) try out.append(memory, login);
+    };
+    return out.items;
+}
+
+test "organizações da resposta do GitHub" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const names = try organizationNames(arena.allocator(), "[{\"login\":\"equipe-albatroz\",\"id\":1},{\"id\":2},{\"login\":\"udesc\"}]");
+    try std.testing.expectEqual(@as(usize, 2), names.len);
+    try std.testing.expectEqualStrings("equipe-albatroz", names[0]);
+    try std.testing.expectEqualStrings("udesc", names[1]);
+}
+
+/// cria o repositório `name` (na conta, ou na organização `organization`), privado ou público, com o tópico da marca
+pub fn createRepo(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: ?[]const u8, name: []const u8, private: bool) !Repo {
     const url = if (organization) |org| try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/repos", .{org}) else api ++ "/user/repos";
     var body: std.Io.Writer.Allocating = .init(memory);
-    try std.json.Stringify.value(.{ .name = name, .private = true, .description = "Projeto do AircraftSimulation" }, .{}, &body.writer);
+    try std.json.Stringify.value(.{ .name = name, .private = private, .description = "Projeto do AircraftSimulation" }, .{}, &body.writer);
     const reply = try call(memory, client, .POST, url, token, body.written());
     if (reply.status != .created) return error.Refused;
     const object = try parseObject(memory, reply.body);
     const full_name = textOf(object, "full_name");
     const topics_url = try std.fmt.allocPrint(memory, api ++ "/repos/{s}/topics", .{full_name});
     _ = call(memory, client, .PUT, topics_url, token, "{\"names\":[\"" ++ marker_topic ++ "\"]}") catch {};
-    return .{ .full_name = full_name, .name = textOf(object, "name"), .owner = organization orelse "", .clone_url = textOf(object, "clone_url"), .private = true, .pushed_at = "" };
+    return .{ .full_name = full_name, .name = textOf(object, "name"), .owner = organization orelse "", .clone_url = textOf(object, "clone_url"), .private = private, .pushed_at = "" };
 }
 
 /// cadastra a chave do PC como chave de assinatura da conta (já cadastrada: tudo bem)

@@ -11,6 +11,7 @@ const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
 const blueprint = ui_kit.blueprint;
 const dialogs = ui_kit.dialogs;
+const popup = ui_kit.popup;
 const plot = ui_kit.plot;
 const jobs = ui_kit.jobs;
 const versioning = aircraft_model.versioning;
@@ -48,7 +49,14 @@ const Entry = struct {
     state: []const u8,
     state_tone: Tone,
     areas: [team.area_count]team.AreaSummary,
+    /// o `dono/nome` do servidor quando ele é o GitHub (vazio: outro servidor ou nenhum)
+    github: []const u8 = "",
+    /// o servidor era o GitHub e o repositório não está mais lá (apagado, ou a conta perdeu o acesso)
+    gone: bool = false,
 };
+
+/// o tag do popup do projeto que sumiu do GitHub
+const gone_popup_tag: u32 = 0x60e;
 
 /// o que roda na thread
 const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
@@ -247,6 +255,19 @@ pub const View = struct {
     client_id: []const u8 = github_app.client_id,
     github_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     github_repos: []const team_account.Repo = &.{},
+    /// todo `dono/nome` que a conta enxerga no GitHub, da última busca (para achar os projetos que sumiram de lá)
+    github_all: []const []const u8 = &.{},
+    github_listed: bool = false,
+    /// as organizações da conta (onde dá para criar um projeto além da própria conta)
+    github_orgs: []const []const u8 = &.{},
+    /// a janela "Enviar para o GitHub": onde (0 = a conta, depois as organizações), o nome e se é privado
+    publish_open: bool = false,
+    publish_owner: usize = 0,
+    publish_private: bool = true,
+    publish_name: [101:0]u8 = [_:0]u8{0} ** 101,
+    /// o projeto da lista que sumiu do GitHub e espera a escolha do popup
+    gone_root: [1024]u8 = undefined,
+    gone_root_len: usize = 0,
     device_ready: std.atomic.Value(bool) = .init(false),
     /// o navegador já foi aberto na página do código desta vez
     device_opened: bool = false,
@@ -339,7 +360,7 @@ pub const View = struct {
             defer dir.close(view.io);
             var walker = dir.iterate();
             while (walker.next(view.io) catch null) |item| {
-                if (item.kind != .directory) continue;
+                if (item.kind != .directory or item.name[0] == '.') continue; // `.arquivados` e as escondidas
                 roots.append(memory, std.fs.path.join(memory, &.{ view.base, item.name }) catch continue) catch {};
             }
         } else |_| {}
@@ -397,7 +418,15 @@ pub const View = struct {
             state = "sem servidor";
             tone = .muted;
         }
+        const github = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse "";
+        const gone = view.githubGone(github);
+        if (gone) {
+            state = "apagado no GitHub";
+            tone = .warning;
+        }
         return .{
+            .github = github,
+            .gone = gone,
             .root = root,
             .name = overview.marker.nome,
             .owner = overview.marker.dono,
@@ -407,6 +436,83 @@ pub const View = struct {
             .state_tone = tone,
             .areas = overview.areas,
         };
+    }
+
+    /// o projeto do GitHub `github` (dono/nome) não está entre os que a conta enxerga na última busca
+    fn githubGone(view: *const View, github: []const u8) bool {
+        if (!view.github_listed or github.len == 0) return false;
+        for (view.github_all) |name| if (std.ascii.eqlIgnoreCase(name, github)) return false;
+        return true;
+    }
+
+    /// depois de uma busca no GitHub, marca na lista os projetos do PC que sumiram de lá
+    fn markGone(view: *View) void {
+        for (@constCast(view.entries)) |*entry| {
+            if (entry.gone or !view.githubGone(entry.github)) continue;
+            entry.gone = true;
+            entry.state = "apagado no GitHub";
+            entry.state_tone = .warning;
+        }
+    }
+
+    /// o projeto sumiu do GitHub: abrir mesmo assim, mantê-lo só no PC (sem servidor) ou tirá-lo da lista
+    fn askGone(view: *View, entry: Entry) void {
+        view.gone_root_len = @min(entry.root.len, view.gone_root.len);
+        @memcpy(view.gone_root[0..view.gone_root_len], entry.root[0..view.gone_root_len]);
+        var asked = popup.Popup.init(.question, "Projeto apagado no GitHub", gone_popup_tag);
+        var line: [200]u8 = undefined;
+        asked.addText(std.fmt.bufPrint(&line, "{s} não está mais no GitHub:", .{entry.github}) catch "o repositório não está mais no GitHub:");
+        asked.addText("foi apagado, ou esta conta perdeu o acesso.");
+        asked.addText("A cópia deste PC continua inteira, com o histórico.");
+        asked.addButton("Tirar da lista");
+        asked.addButton("Manter só no PC");
+        asked.addButton("Abrir");
+        _ = popup.show(asked);
+    }
+
+    fn answerGone(view: *View, button: u8) void {
+        const root = view.gone_root[0..view.gone_root_len];
+        switch (button) {
+            0 => view.archiveLocal(root),
+            1 => {
+                var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+                defer arena.deinit();
+                var git: versioning.GitProcess = .{ .io = view.io, .memory = arena.allocator(), .root = root, .program = view.git_program };
+                git.forgetRemote() catch return view.setMessage("não consegui tirar o servidor do projeto", .{});
+                view.setMessage("o projeto ficou só neste PC (sem servidor); \"Enviar\" cria outro no GitHub", .{});
+                view.reloadList();
+            },
+            else => view.openProject(root),
+        }
+    }
+
+    /// tira o projeto da lista sem apagar nada: os da pasta dos projetos vão para `.arquivados/`, os de fora saem da
+    /// `lista.txt`
+    fn archiveLocal(view: *View, root: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const parent = std.fs.path.dirname(root) orelse "";
+        if (std.mem.eql(u8, parent, view.base)) {
+            const archive = std.fs.path.join(memory, &.{ view.base, ".arquivados" }) catch return;
+            std.Io.Dir.cwd().createDirPath(view.io, archive) catch {};
+            const target = std.fs.path.join(memory, &.{ archive, std.fs.path.basename(root) }) catch return;
+            std.Io.Dir.rename(std.Io.Dir.cwd(), root, std.Io.Dir.cwd(), target, view.io) catch
+                return view.setMessage("não consegui mover para {s}", .{archive});
+            view.setMessage("saiu da lista; a cópia está em {s}", .{target});
+        } else {
+            const list_path = std.fs.path.join(memory, &.{ view.base, "lista.txt" }) catch return;
+            const text = std.Io.Dir.cwd().readFileAlloc(view.io, list_path, memory, .limited(1 << 16)) catch "";
+            var kept: std.ArrayList(u8) = .empty;
+            var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+            while (lines.next()) |line| if (!std.mem.eql(u8, line, root)) {
+                kept.appendSlice(memory, line) catch return;
+                kept.append(memory, '\n') catch return;
+            };
+            std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = list_path, .data = kept.items }) catch return;
+            view.setMessage("saiu da lista (a pasta {s} continua no PC)", .{root});
+        }
+        view.reloadList();
     }
 
     fn listActions(view: *const View) []const ListAction {
@@ -445,7 +551,10 @@ pub const View = struct {
     }
 
     fn activateRow(view: *View, row: usize) void {
-        if (row < view.entries.len) return view.openProject(view.entries[row].root);
+        if (row < view.entries.len) {
+            if (view.entries[row].gone) return view.askGone(view.entries[row]);
+            return view.openProject(view.entries[row].root);
+        }
         if (row >= view.entries.len + view.github_repos.len and row < view.entries.len + view.remoteRows()) {
             view.pending_lan = row - view.entries.len - view.github_repos.len;
             const item = view.lan_projects[view.pending_lan];
@@ -529,7 +638,7 @@ pub const View = struct {
         const font = ui.fonts.regular;
         const ink_color = theme.colors.ink;
         const muted = theme.colors.muted;
-        const modal = view.files.open or view.prompt.open or view.loggingIn();
+        const modal = view.files.open or view.prompt.open or view.loggingIn() or view.publish_open or popup.active();
         const rows = view.rowCount();
         if (!modal) {
             if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) view.selected = (view.selected + 1) % rows;
@@ -840,7 +949,7 @@ pub const View = struct {
             "em dia com o servidor";
         const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running()) "trabalhando… · " else "", server });
         var name_buffer: [120:0]u8 = undefined;
-        const modal = view.files.open or view.prompt.open or view.merge != null;
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or popup.active();
         // só a parte de cima (cabeçalho e abas) em desenho de planta; os dados e os gráficos ficam no tema comum
         const normal_colors = theme.colors;
         const top_height = widgets.header_height + 44;
@@ -859,9 +968,11 @@ pub const View = struct {
             },
             1 => view.startJob(.update, "", ""),
             2 => if (overview.status.has_remote) view.startJob(.send, "", "") else if (view.login.len > 0) {
-                view.prompt_kind = .publish_name;
                 var slug_buffer: [120]u8 = undefined;
-                view.prompt.show("Enviar para o GitHub", "nome do repositório novo (privado)", slugOf(&slug_buffer, overview.marker.nome));
+                _ = widgets.format(&view.publish_name, "{s}", .{slugOf(&slug_buffer, overview.marker.nome)});
+                view.publish_owner = 0;
+                view.publish_private = true;
+                view.publish_open = true;
             } else view.setMessage("sem servidor: entre no GitHub na lista ou hospede na rede local", .{}),
             else => {
                 view.file_kind = .export_aero;
@@ -1694,6 +1805,7 @@ pub const View = struct {
             },
             .list_github => {
                 view.dropClonedRepos();
+                view.markGone();
                 if (view.job_error == null) view.setMessage("{d} projeto{s} no GitHub", .{ view.github_repos.len, plural(view.github_repos.len) });
                 return;
             },
@@ -1794,7 +1906,12 @@ pub const View = struct {
             .list_github => {
                 const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
                 _ = view.github_arena.reset(.free_all);
-                view.github_repos = try team_account.projects(view.github_arena.allocator(), &client, token);
+                const kept = view.github_arena.allocator();
+                var all_names: std.ArrayList([]const u8) = .empty;
+                view.github_repos = try team_account.projects(kept, &client, token, &all_names);
+                view.github_all = all_names.items;
+                view.github_orgs = team_account.organizations(kept, &client, token) catch &.{};
+                view.github_listed = true;
                 return;
             },
             .login_device => {
@@ -1846,7 +1963,8 @@ pub const View = struct {
         const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
         var client = view.httpClient(memory);
         defer client.deinit();
-        const created = try team_account.createRepo(memory, &client, token, null, view.job_name[0..view.job_name_len]);
+        const organization: ?[]const u8 = if (view.job_extra_len > 0) view.job_extra[0..view.job_extra_len] else null;
+        const created = try team_account.createRepo(memory, &client, token, organization, view.job_name[0..view.job_name_len], view.publish_private);
         const helper = view.helperCommand(memory);
         if (helper.len > 0) try git.setConfig("credential.https://github.com.helper", helper);
         try git.publish(created.clone_url);
@@ -2040,6 +2158,59 @@ pub const View = struct {
 
     // ------------------------------------------------------------------ janelas
 
+    /// a janela "Enviar para o GitHub": onde criar (a conta ou uma organização), o nome e se é privado; nada vai para
+    /// o GitHub sem o "Criar e enviar"
+    fn drawPublish(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
+        if (rl.isKeyPressed(.escape)) {
+            view.publish_open = false;
+            return;
+        }
+        rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const owners = 1 + view.github_orgs.len;
+        const chip_rows: f32 = @floatFromInt((owners + 2) / 3);
+        const box: rl.Rectangle = .{ .x = (width - 560) / 2, .y = height * 0.2, .width = 560, .height = 250 + chip_rows * 38 };
+        const inner = widgets.card(ui, box, "Enviar para o GitHub");
+        const font = ui.fonts.regular;
+        var y = inner.y + 6;
+        theme.text(font, "onde", inner.x + 10, y, 14, theme.colors.label);
+        y += 22;
+        const chip_width = (inner.width - 20 - 16) / 3;
+        for (0..owners) |index| {
+            const column: f32 = @floatFromInt(index % 3);
+            const row: f32 = @floatFromInt(index / 3);
+            const chip: rl.Rectangle = .{ .x = inner.x + 10 + column * (chip_width + 8), .y = y + row * 38, .width = chip_width, .height = 30 };
+            const chosen = index == view.publish_owner;
+            widgets.rounded(chip, 6, if (chosen) theme.colors.accent else if (ui.hovering(chip)) theme.colors.selected else theme.colors.field);
+            if (!chosen) widgets.roundedLines(chip, 6, theme.colors.line);
+            var caption: [120]u8 = undefined;
+            const owner = if (index == 0) view.login else view.github_orgs[index - 1];
+            const label = widgets.fitted(font, owner, 15, chip.width - 16, &caption);
+            theme.text(font, label, chip.x + 8, chip.y + 7, 15, if (chosen) theme.colors.on_accent else theme.colors.ink);
+            if (ui.clickedIn(chip)) view.publish_owner = index;
+        }
+        y += chip_rows * 38 + 8;
+        theme.text(font, "nome do repositório", inner.x + 10, y, 14, theme.colors.label);
+        y += 22;
+        const field: rl.Rectangle = .{ .x = inner.x + 10, .y = y, .width = inner.width - 20, .height = 30 };
+        _ = ui_kit.raygui.textBox(field, &view.publish_name, true);
+        y += 44;
+        const check: rl.Rectangle = .{ .x = inner.x + 10, .y = y, .width = 20, .height = 20 };
+        widgets.checkBox(check, view.publish_private);
+        theme.text(font, "privado (só quem for convidado vê)", check.x + 30, y + 2, 15, theme.colors.ink);
+        if (ui.clickedIn(.{ .x = check.x, .y = y, .width = 320, .height = 22 })) view.publish_private = !view.publish_private;
+        const name = std.mem.sliceTo(&view.publish_name, 0);
+        const ready = name.len > 0 and !view.job.running();
+        const bottom = box.y + box.height - 52;
+        if (dialogs.button(ui, .{ .x = box.x + 20, .y = bottom, .width = 120, .height = 34 }, "Cancelar")) view.publish_open = false;
+        const confirmed = widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = bottom, .width = 210, .height = 34 }, "Criar e enviar", ready) or
+            (ready and (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)));
+        ui.click_taken = true;
+        if (!confirmed) return;
+        view.publish_open = false;
+        const organization = if (view.publish_owner == 0) "" else view.github_orgs[view.publish_owner - 1];
+        view.startJob(.publish_github, name, organization);
+    }
+
     fn drawWindows(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
         const screen: rl.Rectangle = .{ .x = 0, .y = 0, .width = width, .height = height };
         if (view.browser.load(.acquire) == .failed and !view.loggingIn()) {
@@ -2048,6 +2219,10 @@ pub const View = struct {
         }
         if (view.prompt.draw(ui, screen)) |answer| view.answerPrompt(answer);
         if (view.files.draw(ui, screen)) |path| view.answerFile(path);
+        if (view.publish_open) view.drawPublish(ui, width, height);
+        if (popup.draw(ui, screen)) |answer| {
+            if (answer.tag == gone_popup_tag) view.answerGone(answer.button);
+        }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
     }
 
@@ -2350,7 +2525,8 @@ pub const View = struct {
 
     /// os comandos do print (`acao=`): `abrir` abre o primeiro projeto; `visao`, `areas`, `massas`, `variantes`,
     /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela;
-    /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador
+    /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador; `github_vazio` finge uma
+    /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -2362,6 +2538,23 @@ pub const View = struct {
         }
         if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
         if (std.mem.eql(u8, name, "navegador")) return openBrowser(view, token_page);
+        if (std.mem.eql(u8, name, "github_vazio")) { // a conta vê o GitHub sem nenhum repositório (os do PC sumiram de lá)
+            view.login = "vitordallolivo";
+            view.github_orgs = &.{ "equipe-albatroz", "udesc-aerodesign" };
+            view.github_all = &.{};
+            view.github_listed = true;
+            view.markGone();
+            return;
+        }
+        if (std.mem.eql(u8, name, "enviar")) {
+            _ = widgets.format(&view.publish_name, "albatroz-2027", .{});
+            view.publish_open = true;
+            return;
+        }
+        if (std.mem.eql(u8, name, "sumido")) {
+            for (view.entries) |entry| if (entry.gone) return view.askGone(entry);
+            return;
+        }
         if (std.mem.eql(u8, name, "hospedar")) {
             view.startJob(.host_start, "", "");
             return;

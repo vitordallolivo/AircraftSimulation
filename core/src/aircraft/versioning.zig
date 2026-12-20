@@ -385,6 +385,11 @@ pub const GitProcess = struct {
         _ = project_folder.openMarker(memory, io, folder) catch return error.NotProject;
     }
 
+    /// tira o servidor (`origin`): o projeto passa a viver só neste PC, com o histórico inteiro
+    pub fn forgetRemote(git: *GitProcess) Error!void {
+        if (try git.hasRemote()) _ = try git.run(&.{ "remote", "remove", "origin" });
+    }
+
     /// grava uma configuração do repositório (`git config chave valor`)
     pub fn setConfig(git: *GitProcess, key: []const u8, value: []const u8) Error!void {
         _ = try git.run(&.{ "config", key, value });
