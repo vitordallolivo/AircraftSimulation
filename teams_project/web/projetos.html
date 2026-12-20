@@ -9,6 +9,9 @@
   do PC (launcher/ e teams_project/, em wasm); esta página faz o papel do git: lê e grava o projeto direto no GitHub pela API (a Git
   Data API aceita chamadas do navegador), com um token "fine-grained" que fica só neste navegador (localStorage).
 
+  Servida por um anfitrião da rede local (aircraftsim_repo.py servir --site), a página fala com ele do mesmo jeito: o
+  anfitrião responde em /api a mesma parte da API do GitHub, e no lugar do token vão o nome e a senha da equipe.
+
   O programa pede com Module.github({op, ...}) (teams_project/web_github.zig); a página escreve o que leu em /web
   (conta, projetos, estado, árvore, variantes, histórico, mensagem) e o projeto em /projetos/<repositório>, e
   avisa com _projetos_pronto(raiz).
@@ -31,8 +34,10 @@ carregando...</div>
   'use strict';
   const canvas = document.getElementById('canvas');
   const loading = document.getElementById('loading');
-  const tokenKey = 'aircraftsim_github_token';
-  const api = 'https://api.github.com';
+  let tokenKey = 'aircraftsim_github_token';
+  let api = 'https://api.github.com';
+  let server = '';  // o nome do anfitrião da rede local, quando a página veio dele
+  const where = () => (server ? 'na rede' : 'no GitHub');
   let token = '';
   let login = '';
   // a raiz de cada projeto aberto na memória → o repositório dele no GitHub e a variante aberta
@@ -41,6 +46,7 @@ carregando...</div>
   function call(path, options = {}) {
     const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
     if (token) headers.Authorization = 'Bearer ' + token;
+    if (server) delete headers['X-GitHub-Api-Version'];
     if (options.body) headers['Content-Type'] = 'application/json';
     return fetch(api + path, { method: options.method || 'GET', headers, body: options.body ? JSON.stringify(options.body) : undefined });
   }
@@ -93,6 +99,21 @@ carregando...</div>
     for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(work));
   }
 
+  // ---- a página veio de um anfitrião da rede local? (ele responde /projetos com o nome dele)
+  async function findServer() {
+    if (location.protocol !== 'http:') return;
+    try {
+      const reply = await fetch('projetos', { cache: 'no-store' });
+      if (!reply.ok) return;
+      const info = await reply.json();
+      if (!info || typeof info.nome !== 'string') return;
+      server = info.nome;
+      api = location.origin + '/api';
+      tokenKey = 'aircraftsim_rede_' + location.host;
+      writeWeb('rede.txt', clean(server));
+    } catch (error) { }
+  }
+
   // ---- a conta e a lista
   async function enter(newToken, quiet) {
     token = newToken;
@@ -117,7 +138,7 @@ carregando...</div>
     });
     projects.sort((a, b) => (b.pushed_at || '').localeCompare(a.pushed_at || ''));
     writeWeb('repos.txt', projects.map((repo) => [repo.full_name, repo.name, repo.owner.login, repo.private ? '1' : '0', repo.pushed_at || ''].map(clean).join('\t')).join('\n'));
-    done('', message || (projects.length + ' projeto(s) no GitHub'));
+    done('', message || (projects.length + ' projeto(s) ' + where()));
   }
 
   // ---- o projeto: a árvore da variante, as variantes e o histórico
@@ -185,18 +206,20 @@ carregando...</div>
     try {
       switch (request.op) {
         case 'iniciar': {
+          await findServer();
           const kept = localStorage.getItem(tokenKey);
           if (kept) await enter(kept, true); else done('', '');
           return;
         }
         case 'pagina': window.open(request.url, '_blank', 'noopener'); return;
         case 'entrar': await enter(request.token, false); return;
+        case 'entrar_rede': await enter(encodeURIComponent(request.nome) + ':' + request.senha, false); return;
         case 'projetos': await listProjects(); return;
         case 'sair':
           localStorage.removeItem(tokenKey);
           token = ''; login = '';
           writeWeb('conta.txt', ''); writeWeb('repos.txt', '');
-          done('', 'saiu do GitHub');
+          done('', server ? 'saiu' : 'saiu do GitHub');
           return;
         case 'abrir': {
           const fullName = request.repositorio || opened[root].fullName;
@@ -207,7 +230,7 @@ carregando...</div>
         case 'entregar':
           await deliver(root, request.mensagem, request.caminhos);
           await open(root, opened[root].fullName, opened[root].branch);
-          done(root, 'entregue no GitHub: ' + request.mensagem);
+          done(root, 'entregue ' + where() + ': ' + request.mensagem);
           return;
         case 'nova_variante': {
           const { fullName, branch } = opened[root];
@@ -221,7 +244,7 @@ carregando...</div>
           const { fullName } = opened[root];
           const reply = await call('/repos/' + fullName + '/merges', { method: 'POST', body: { base: realBranch(root, request.base), head: realBranch(root, request.de), commit_message: 'Juntar ' + request.de } });
           await open(root, fullName, opened[root].branch);
-          done(root, reply.status === 409 ? 'conflito: junte no PC (campo a campo)' : reply.ok ? 'juntou ' + request.de : 'não juntou: ' + reply.status);
+          done(root, reply.status === 409 ? 'conflito: junte no PC (campo a campo)' : reply.ok ? 'juntou ' + request.de : reply.status === 403 ? 'só o dono pode' : 'não juntou: ' + reply.status);
           return;
         }
         case 'remover': {
@@ -242,7 +265,8 @@ carregando...</div>
       }
     } catch (error) {
       console.warn(error);
-      done(opened[root] ? root : '', 'erro no GitHub: ' + error.message);
+      const refused = / 40[13]$/.test(error.message);
+      done(opened[root] ? root : '', refused ? (server ? 'nome ou senha errados, ou só o dono pode' : 'o GitHub recusou: ' + error.message) : 'erro ' + where() + ': ' + error.message);
     }
   }
 

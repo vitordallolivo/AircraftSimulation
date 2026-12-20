@@ -11,6 +11,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - No navegador, o aerosim guarda o trabalho na própria página, e na próxima visita oferece continuar de onde parou.
 - Os Projetos da equipe também abrem no site: com a conta do GitHub, a equipe lê, entrega, cria e junta variantes sem instalar nada.
 - A tela inicial do site agora é a mesma do programa instalado, e, para cada programa, mostra em palavras simples o que muda no navegador.
+- Quem hospeda na rede local também serve a tela inicial: outro PC ou o celular entram pelo navegador com o nome e a senha da equipe, sem instalar nada.
 - A lista de versões do instalado volta a carregar (antes dava "SyntaxError").
 - Antes, as janelas de nome e de token fechavam no mesmo clique que as abria; agora ficam abertas até o OK ou o Enter. O endereço e a senha de quem hospeda se copiam com um clique.
 

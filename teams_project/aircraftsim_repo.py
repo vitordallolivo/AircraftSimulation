@@ -10,6 +10,7 @@ padrão do Python; precisa do `git` no PATH (e do `ssh-keygen`, que vem com o gi
     python teams_project/aircraftsim_repo.py chave
     python teams_project/aircraftsim_repo.py membro adicionar|remover <pasta> <nome> [<chave.pub>]
     python teams_project/aircraftsim_repo.py servir --pasta <repos> [--porta 9418] [--senha X] [--senha-dono Y]
+                                                [--site <pasta do site>]   (a página para quem vem pelo navegador)
     python teams_project/aircraftsim_repo.py procurar
     python teams_project/aircraftsim_repo.py entrar <servidor> --usuario <nome> --senha <X>
     python teams_project/aircraftsim_repo.py clonar <servidor>/<projeto> <pasta>
@@ -763,14 +764,237 @@ def git_http_backend():
     raise Falha("o git deste PC não tem o git-http-backend")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# a página do anfitrião: quem entra pelo navegador na rede local usa a mesma tela do site, e a página fala com este
+# servidor como fala com o GitHub. Por isso a API abaixo responde, em `/api`, só a parte da API do GitHub que a página
+# usa (usuário, lista, árvore, blobs, ramos, commits, criar blob/árvore/commit, mover e apagar ramo, juntar), com as
+# mesmas regras do pre-receive: avanço para todos, passar por cima, remover e mexer na marca ou nos membros só o
+# dono. Os commits feitos pela página não têm assinatura (o navegador só tem a WebCrypto em https); o autor é o nome
+# de quem entrou, e o committer é a página do anfitrião.
+
+TIPOS_SITE = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wasm": "application/wasm",
+              ".data": "application/octet-stream", ".css": "text/css", ".json": "application/json",
+              ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".mjs": "text/javascript",
+              ".tar": "application/x-tar", ".zip": "application/zip"}
+SHA_VALIDO = re.compile(r"^[0-9a-f]{40}$")
+
+
+class RecusaApi(Exception):
+    """um pedido da página que não pode ser feito: o código HTTP e o motivo"""
+
+    def __init__(self, codigo, motivo):
+        super().__init__(motivo)
+        self.codigo = codigo
+
+
+def arquivo_do_site(pasta_site, caminho):
+    """o arquivo de `pasta_site` pedido em `caminho` ("/" é a tela inicial), ou None se ele sai da pasta"""
+    relativo = caminho.strip("/") or "index.html"
+    partes = relativo.split("/")
+    if any(parte in ("", ".", "..") for parte in partes) or "\\" in relativo or ":" in relativo:
+        return None
+    completo = os.path.join(pasta_site, *partes)
+    if os.path.islink(completo) or not os.path.isfile(completo):
+        return None
+    return completo
+
+
+def ramo_valido(nome):
+    return bool(nome) and git("check-ref-format", "--branch", nome, conferir=False).strip() == nome
+
+
+def api_rede(pasta, nome_servidor, metodo, caminho, consulta, corpo, usuario, papel, travas):
+    """responde um pedido da página em `/api/...` (sem o `/api`); devolve (código, objeto JSON ou None)"""
+    partes = [urllib.parse.unquote(parte) for parte in caminho.strip("/").split("/")]
+    pedido = urllib.parse.parse_qs(consulta)
+    dono = papel == "dono"
+    if partes == ["user"]:
+        return 200, {"login": usuario}
+    if partes == ["user", "repos"]:
+        if pedido.get("page", ["1"])[0] != "1":
+            return 200, []
+        lista = []
+        for projeto in preparar_repos(pasta):
+            repo = os.path.join(pasta, projeto["caminho"])
+            data = git("log", "-1", "--format=%cI", "--all", pasta=repo, conferir=False).strip()
+            lista.append({"full_name": f"rede/{projeto['caminho'][:-4]}", "name": projeto["nome"],
+                          "owner": {"login": nome_servidor}, "private": True, "pushed_at": data})
+        return 200, lista
+    if len(partes) < 3 or partes[0] != "repos":
+        raise RecusaApi(404, "não existe")
+    nome_repo = partes[2]
+    repo = os.path.join(pasta, nome_repo + ".git")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", nome_repo) or nome_repo.startswith(".") or not os.path.isdir(repo):
+        raise RecusaApi(404, "projeto não existe")
+    resto = partes[3:]
+
+    def g(*argumentos, **opcoes):
+        return git(*argumentos, pasta=repo, **opcoes)
+
+    def ref_de(ramo):
+        sha = g("rev-parse", "--verify", "-q", f"refs/heads/{ramo}^{{commit}}", conferir=False).strip()
+        if not sha:
+            raise RecusaApi(404, f"variante {ramo} não existe")
+        return sha
+
+    def objeto(sha, tipo):
+        if not SHA_VALIDO.match(sha or "") or g("cat-file", "-t", sha, conferir=False).strip() != tipo:
+            raise RecusaApi(404, f"{tipo} {sha} não existe")
+        return sha
+
+    def mexe_na_marca(antigo, novo):
+        if antigo is None:
+            return False
+        mexidos = g("diff", "--name-only", antigo, novo).split()
+        return MARCA in mexidos or ASSINANTES in mexidos
+
+    def mover(ramo, novo, antigo):
+        """avança `ramo` de `antigo` para `novo` com as regras do pre-receive"""
+        if antigo is not None and not dono:
+            if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", antigo, novo]).returncode != 0:
+                raise RecusaApi(403, "passar por cima (sem ser avanço) é só do dono")
+        if mexe_na_marca(antigo, novo) and not dono:
+            raise RecusaApi(403, f"só o dono muda {MARCA} ou os membros")
+        g("update-ref", f"refs/heads/{ramo}", novo, antigo or SEM_COMMIT)
+
+    with travas.setdefault(repo, threading.Lock()):
+        if metodo == "GET" and not resto:
+            return 200, {"full_name": f"rede/{nome_repo}", "default_branch": "main", "permissions": {"admin": dono}}
+        if metodo == "GET" and resto == ["contents", MARCA]:
+            if not g("rev-parse", "--verify", "-q", f"main:{MARCA}", conferir=False).strip():
+                raise RecusaApi(404, "sem marca")
+            return 200, {"name": MARCA}
+        if metodo == "GET" and resto[:2] == ["git", "trees"] and len(resto) == 3:
+            arvore = ref_de(resto[2]) if not SHA_VALIDO.match(resto[2]) else objeto(resto[2], "commit")
+            itens = []
+            for linha in g("ls-tree", "-r", "--full-tree", arvore).splitlines():
+                info, _, caminho_item = linha.partition("\t")
+                modo, tipo, sha = info.split()
+                itens.append({"path": caminho_item, "mode": modo, "type": tipo, "sha": sha})
+            return 200, {"tree": itens}
+        if metodo == "GET" and resto[:2] == ["git", "blobs"] and len(resto) == 3:
+            conteudo = g("cat-file", "blob", objeto(resto[2], "blob"), binario=True)
+            return 200, {"sha": resto[2], "content": __import__("base64").b64encode(conteudo).decode(),
+                         "encoding": "base64"}
+        if metodo == "GET" and resto == ["branches"]:
+            nomes = g("for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+            return 200, [{"name": nome} for nome in nomes]
+        if metodo == "GET" and resto == ["commits"]:
+            inicio = ref_de(pedido.get("sha", ["main"])[0])
+            quantos = max(1, min(100, int(pedido.get("per_page", ["30"])[0] or 30)))
+            with tempfile.TemporaryDirectory() as temporaria:
+                permitidos = os.path.join(temporaria, "assinantes")
+                with open(permitidos, "w", encoding="utf-8") as arquivo:
+                    arquivo.write(g("show", f"main:{ASSINANTES}", conferir=False))
+                saida = g("-c", f"gpg.ssh.allowedSignersFile={permitidos}", "log", f"-{quantos}",
+                          "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%G?%x1f%B%x1e", inicio)
+            lista = []
+            for registro in saida.split("\x1e"):
+                campos = registro.strip("\n").split("\x1f")
+                if len(campos) < 6:
+                    continue
+                sha, pais, autor, data, selo, mensagem = campos
+                lista.append({"sha": sha, "parents": [{"sha": pai} for pai in pais.split()],
+                              "commit": {"author": {"name": autor, "date": data}, "message": mensagem.strip(),
+                                         "verification": {"verified": selo == "G"}}})
+            return 200, lista
+        if metodo == "GET" and resto[:3] == ["git", "ref", "heads"] and len(resto) >= 4:
+            return 200, {"object": {"sha": ref_de("/".join(resto[3:]))}}
+        if metodo == "GET" and resto[:2] == ["git", "commits"] and len(resto) == 3:
+            commit = objeto(resto[2], "commit")
+            return 200, {"sha": commit, "tree": {"sha": g("rev-parse", f"{commit}^{{tree}}").strip()}}
+        if metodo == "POST" and resto == ["git", "blobs"]:
+            conteudo = __import__("base64").b64decode(corpo.get("content", ""))
+            if len(conteudo) > MAX_ARQUIVO:
+                raise RecusaApi(413, "arquivo grande demais")
+            return 201, {"sha": g("hash-object", "-w", "--stdin", entrada=conteudo).strip()}
+        if metodo == "POST" and resto == ["git", "trees"]:
+            with tempfile.TemporaryDirectory() as temporaria:
+                indice = {"GIT_INDEX_FILE": os.path.join(temporaria, "indice")}
+                base = corpo.get("base_tree")
+                if base:
+                    g("read-tree", objeto(base, "tree"), ambiente=indice)
+                for item in corpo.get("tree", []):
+                    caminho_item = str(item.get("path", ""))
+                    if not caminho_item or any(p in ("", ".", "..", ".git") for p in caminho_item.split("/")):
+                        raise RecusaApi(422, f"caminho inválido: {caminho_item}")
+                    if item.get("sha") is None:
+                        g("update-index", "--force-remove", "--", caminho_item, ambiente=indice)
+                    else:
+                        g("update-index", "--add", "--cacheinfo",
+                          f"100644,{objeto(item['sha'], 'blob')},{caminho_item}", ambiente=indice)
+                return 201, {"sha": g("write-tree", ambiente=indice).strip()}
+        if metodo == "POST" and resto == ["git", "commits"]:
+            arvore = objeto(corpo.get("tree"), "tree")
+            pais = []
+            for pai in corpo.get("parents", []):
+                pais += ["-p", objeto(pai, "commit")]
+            ambiente = {"GIT_AUTHOR_NAME": usuario, "GIT_AUTHOR_EMAIL": f"{usuario}@rede-local",
+                        "GIT_COMMITTER_NAME": f"página de {nome_servidor}", "GIT_COMMITTER_EMAIL": "pagina@rede-local"}
+            mensagem = str(corpo.get("message", "")).encode()
+            return 201, {"sha": g("commit-tree", arvore, *pais, entrada=mensagem, ambiente=ambiente).strip()}
+        if metodo == "PATCH" and resto[:3] == ["git", "refs", "heads"] and len(resto) >= 4:
+            ramo = "/".join(resto[3:])
+            mover(ramo, objeto(corpo.get("sha"), "commit"), ref_de(ramo))
+            return 200, {"ref": f"refs/heads/{ramo}"}
+        if metodo == "POST" and resto == ["git", "refs"]:
+            ref = str(corpo.get("ref", ""))
+            ramo = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ""
+            if not ramo_valido(ramo):
+                raise RecusaApi(422, "nome de variante inválido")
+            if g("rev-parse", "--verify", "-q", ref, conferir=False).strip():
+                raise RecusaApi(422, f"a variante {ramo} já existe")
+            g("update-ref", ref, objeto(corpo.get("sha"), "commit"), SEM_COMMIT)
+            return 201, {"ref": ref}
+        if metodo == "DELETE" and resto[:3] == ["git", "refs", "heads"] and len(resto) >= 4:
+            ramo = "/".join(resto[3:])
+            if not dono:
+                raise RecusaApi(403, "só o dono remove uma variante")
+            if ramo == "main":
+                raise RecusaApi(422, "a principal não se remove")
+            g("update-ref", "-d", f"refs/heads/{ramo}", ref_de(ramo))
+            return 204, None
+        if metodo == "POST" and len(resto) == 3 and resto[0] == "branches" and resto[2] == "rename":
+            ramo, novo = resto[1], str(corpo.get("new_name", ""))
+            if ramo == "main" or not ramo_valido(novo):
+                raise RecusaApi(422, "nome de variante inválido")
+            if g("rev-parse", "--verify", "-q", f"refs/heads/{novo}", conferir=False).strip():
+                raise RecusaApi(422, f"a variante {novo} já existe")
+            sha = ref_de(ramo)
+            g("update-ref", f"refs/heads/{novo}", sha, SEM_COMMIT)
+            g("update-ref", "-d", f"refs/heads/{ramo}", sha)
+            return 201, {"name": novo}
+        if metodo == "POST" and resto == ["merges"]:
+            base_ramo, de_ramo = str(corpo.get("base", "")), str(corpo.get("head", ""))
+            base, de = ref_de(base_ramo), ref_de(de_ramo)
+            if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", de, base]).returncode == 0:
+                return 204, None  # nada a juntar
+            if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", base, de]).returncode == 0:
+                mover(base_ramo, de, base)
+                return 201, {"sha": de}
+            junta = subprocess.run(["git", "-C", repo, "merge-tree", "--write-tree", base, de], capture_output=True)
+            if junta.returncode != 0:
+                raise RecusaApi(409, "conflito")
+            arvore = junta.stdout.decode().split()[0]
+            ambiente = {"GIT_AUTHOR_NAME": usuario, "GIT_AUTHOR_EMAIL": f"{usuario}@rede-local",
+                        "GIT_COMMITTER_NAME": f"página de {nome_servidor}", "GIT_COMMITTER_EMAIL": "pagina@rede-local"}
+            mensagem = str(corpo.get("commit_message", f"Juntar {de_ramo}")).encode()
+            commit = g("commit-tree", arvore, "-p", base, "-p", de, entrada=mensagem, ambiente=ambiente).strip()
+            mover(base_ramo, commit, base)
+            return 201, {"sha": commit}
+    raise RecusaApi(404, "não existe")
+
+
 class Servidor(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
 
-def criar_servidor(pasta, porta, senha, senha_dono, nome, endereco="0.0.0.0"):
-    """o servidor HTTP (ainda sem rodar); `servidor.server_address[1]` é a porta de verdade"""
+def criar_servidor(pasta, porta, senha, senha_dono, nome, endereco="0.0.0.0", pasta_site=None):
+    """o servidor HTTP (ainda sem rodar); `servidor.server_address[1]` é a porta de verdade. Com `pasta_site` (a
+    pasta do site, com o `index.html`), também serve a tela inicial do site e a API da página (`/api`)"""
     pasta = os.path.abspath(pasta)
+    travas = {}
     os.makedirs(pasta, exist_ok=True)
     backend = git_http_backend()
     desafios = {}
@@ -819,6 +1043,49 @@ def criar_servidor(pasta, porta, senha, senha_dono, nome, endereco="0.0.0.0"):
         def do_POST(self):
             self.atender()
 
+        def do_PATCH(self):
+            self.atender()
+
+        def do_DELETE(self):
+            self.atender()
+
+        def papel_da_pagina(self):
+            """quem entrou pela página: `Authorization: Bearer <nome>:<senha>` (nome com %XX)"""
+            cabecalho = self.headers.get("Authorization", "")
+            if not cabecalho.startswith("Bearer "):
+                return None, None
+            usuario, _, dada = cabecalho[7:].partition(":")
+            usuario = urllib.parse.unquote(usuario).strip()[:40]
+            if not re.fullmatch(r"[\w .@-]{1,40}", usuario):
+                return None, None
+            if senha_dono and hmac.compare_digest(dada.encode(), senha_dono.encode()):
+                return usuario, "dono"
+            if hmac.compare_digest(dada.encode(), senha.encode()):
+                return usuario, "membro"
+            return None, None
+
+        def atender_api(self, caminho, consulta):
+            ip = self.client_address[0]
+            usuario, papel = self.papel_da_pagina()
+            if usuario is None:
+                falhas[ip] = falhas.get(ip, 0) + 1
+                time.sleep(min(falhas[ip], 5))
+                return self.responder(401, json.dumps({"message": "nome ou senha da equipe"}), "application/json")
+            falhas.pop(ip, None)
+            tamanho = int(self.headers.get("Content-Length") or 0)
+            if tamanho > 2 * MAX_ARQUIVO:
+                return self.responder(413, json.dumps({"message": "grande demais"}), "application/json")
+            try:
+                corpo = json.loads(self.rfile.read(tamanho) or b"{}") if tamanho else {}
+                codigo, resposta = api_rede(pasta, nome, self.command, caminho, consulta, corpo, usuario, papel, travas)
+            except RecusaApi as recusa:
+                codigo, resposta = recusa.codigo, {"message": str(recusa)}
+            except (Falha, ValueError, KeyError, TypeError) as erro:
+                codigo, resposta = 422, {"message": str(erro)}
+            if codigo == 204:
+                return self.responder(204, b"")
+            return self.responder(codigo, json.dumps(resposta), "application/json")
+
         def corpo(self, destino):
             """o corpo do pedido (com ou sem `chunked`) para um arquivo; devolve o tamanho"""
             total = 0
@@ -857,7 +1124,18 @@ def criar_servidor(pasta, porta, senha, senha_dono, nome, endereco="0.0.0.0"):
             if caminho == "/projetos":
                 return self.responder(200, json.dumps({"nome": nome, "projetos": preparar_repos(pasta)}),
                                       "application/json")
+            if pasta_site and caminho.startswith("/api/"):
+                # sem decodificar antes de cortar: o nome de uma variante tem "/" (vem como %2F)
+                return self.atender_api(self.path.partition("?")[0][len("/api"):], consulta)
             partes = caminho.strip("/").split("/")
+            if pasta_site and self.command == "GET" and not partes[0].endswith(".git"):
+                arquivo = arquivo_do_site(pasta_site, caminho)
+                if arquivo is None:
+                    return self.responder(404, "não existe")
+                with open(arquivo, "rb") as aberto:
+                    dados = aberto.read()
+                tipo = TIPOS_SITE.get(os.path.splitext(arquivo)[1].lower(), "application/octet-stream")
+                return self.responder(200, dados, tipo, cabecalhos=[("Cache-Control", "no-cache")])
             if not partes or not partes[0].endswith(".git") or any(p in ("", ".", "..") for p in partes) or \
                     "\\" in caminho or not os.path.isdir(os.path.join(pasta, partes[0])):
                 return self.responder(404, "não existe")
@@ -949,11 +1227,14 @@ def ip_local():
         canal.close()
 
 
-def servir(pasta, porta, senha, senha_dono, nome, estado_arquivo=None):
+def servir(pasta, porta, senha, senha_dono, nome, estado_arquivo=None, pasta_site=None):
     os.makedirs(pasta, exist_ok=True)
     senha = senha or secrets.token_urlsafe(6)
     senha_dono = senha_dono or secrets.token_urlsafe(9)
-    servidor = criar_servidor(pasta, porta, senha, senha_dono, nome)
+    if pasta_site and not os.path.isfile(os.path.join(pasta_site, "index.html")):
+        print(f"sem a tela inicial do site em {pasta_site}: a página do navegador fica desligada")
+        pasta_site = None
+    servidor = criar_servidor(pasta, porta, senha, senha_dono, nome, pasta_site=pasta_site and os.path.abspath(pasta_site))
     porta = servidor.server_address[1]
     parar = threading.Event()
     threading.Thread(target=anunciar, args=(nome, porta, parar), daemon=True).start()
@@ -962,6 +1243,8 @@ def servir(pasta, porta, senha, senha_dono, nome, estado_arquivo=None):
     print(f"senha da equipe: {senha}")
     print(f"senha do dono:   {senha_dono}  (não passe adiante)")
     print(f"nos outros PCs:  aircraftsim_repo.py entrar {endereco} --usuario <nome> --senha {senha}")
+    if pasta_site:
+        print(f"no navegador:    http://{endereco}/#projetos")
     projetos = preparar_repos(pasta)
     for projeto in projetos:
         print(f"  {projeto['nome']}: http://{endereco}/{projeto['caminho']}")
@@ -1100,6 +1383,7 @@ def principal(argv=None):
     c.add_argument("--senha-dono", help="senha do dono (padrão: sorteada)")
     c.add_argument("--nome", default=f"PC {socket.gethostname()}")
     c.add_argument("--estado", help="grava o endereço e as senhas neste arquivo (para a tela inicial)")
+    c.add_argument("--site", help="pasta do site (com o index.html): serve a tela inicial e os Projetos no navegador")
     c = comandos.add_parser("publicar", help="põe um projeto na pasta do servidor")
     c.add_argument("pasta")
     c.add_argument("pasta_repos")
@@ -1132,7 +1416,7 @@ def principal(argv=None):
             estado(argumentos.pasta)
         elif argumentos.comando == "servir":
             servir(argumentos.pasta, argumentos.porta, argumentos.senha, argumentos.senha_dono, argumentos.nome,
-                   argumentos.estado)
+                   argumentos.estado, argumentos.site)
         elif argumentos.comando == "publicar":
             publicar(argumentos.pasta, argumentos.pasta_repos)
         elif argumentos.comando == "procurar":

@@ -54,7 +54,7 @@ const Entry = struct {
 const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
+const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
 
 /// as linhas de ação da lista
 const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
@@ -136,6 +136,8 @@ pub const View = struct {
     io: std.Io = undefined,
     environ: ?*const std.process.Environ.Map = null,
     exe_dir: []const u8 = ".",
+    /// a pasta do site com a tela inicial (`index.html`), que o servidor da rede serve a quem vem pelo navegador
+    site_folder: []const u8 = "",
     base: []const u8 = "projetos",
     git_program: []const u8 = "git",
     message: [300:0]u8 = [_:0]u8{0} ** 300,
@@ -180,6 +182,10 @@ pub const View = struct {
     account_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     account: ?team_account.Paths = null,
     login: []const u8 = "",
+    /// no navegador pela página de um anfitrião da rede local: o nome dele (vazio: a página fala com o GitHub)
+    web_server: []const u8 = "",
+    web_name: [48]u8 = undefined,
+    web_name_len: usize = 0,
     signer: []const u8 = "",
     client_id: []const u8 = team_account.default_client_id,
     github_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
@@ -240,6 +246,18 @@ pub const View = struct {
         view.python = if (exists(io, bundled_python)) bundled_python else if (@import("builtin").os.tag == .windows) "python" else "python3";
         const bundled_cli = std.fs.path.join(memory, &.{ exe_dir, "app", "aircraftsim_repo.py" }) catch "";
         view.cli = if (exists(io, bundled_cli)) bundled_cli else if (data_root) |root| std.fs.path.join(memory, &.{ root, "teams_project", "aircraftsim_repo.py" }) catch "" else "";
+        // o site: o do pacote (`site/`, ao lado da tela inicial) ou o montado no repositório (`zig-out/site`)
+        const site_candidates = [_][]const u8{
+            std.fs.path.join(memory, &.{ exe_dir, "site" }) catch "",
+            if (data_root) |root| std.fs.path.join(memory, &.{ root, "zig-out", "site" }) catch "" else "",
+        };
+        for (site_candidates) |folder| {
+            if (folder.len == 0) continue;
+            const page = std.fs.path.join(memory, &.{ folder, "index.html" }) catch continue;
+            if (!exists(io, page)) continue;
+            view.site_folder = folder;
+            break;
+        }
     }
 
     fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {
@@ -349,6 +367,17 @@ pub const View = struct {
         return if (hosting) &out_hosting else &out_alone;
     }
 
+    /// o texto de uma ação da lista; na página de um anfitrião da rede, entrar e sair são na rede dele
+    fn captionOf(view: *const View, action: ListAction, buffer: [:0]u8) [:0]const u8 {
+        if (view.web_server.len == 0) return actionCaption(action);
+        return switch (action) {
+            .login => widgets.format(buffer, "Entrar na rede de {s}…", .{view.web_server}),
+            .refresh_github => "Procurar projetos",
+            .logout => "Sair",
+            else => actionCaption(action),
+        };
+    }
+
     /// os projetos do GitHub e da rede local que ainda não estão neste PC
     fn remoteRows(view: *const View) usize {
         return view.github_repos.len + view.lan_projects.len;
@@ -401,7 +430,11 @@ pub const View = struct {
             },
             // o login é sempre pelo navegador: com o aplicativo do GitHub, a página do código (que já vai copiado);
             // sem ele, a página que cria o token já preenchido, e o token colado volta aqui
-            .login => if (view.client_id.len > 0 and !in_browser) {
+            .login => if (view.web_server.len > 0) {
+                view.prompt_kind = .web_name;
+                var title: [120]u8 = undefined;
+                view.prompt.show(std.fmt.bufPrint(&title, "Entrar na rede de {s}", .{view.web_server}) catch "Entrar na rede", "seu nome (aparece nas entregas)", "");
+            } else if (view.client_id.len > 0 and !in_browser) {
                 view.device_opened = false;
                 view.startJob(.login_device, "", "");
             } else {
@@ -459,8 +492,14 @@ pub const View = struct {
         centered(ui.fonts.bold, "Projetos da equipe", box, box.y + 34, 26, theme.colors.accent);
         var line_buffer: [400:0]u8 = undefined;
         var cell_account: [120:0]u8 = undefined;
-        const account_text = if (view.login.len > 0) widgets.format(&cell_account, "conta: {s} (GitHub)", .{view.login}) else "sem conta do GitHub";
-        centered(font, widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) }), box, box.y + 70, 15, muted);
+        const account_text = if (view.web_server.len > 0)
+            (if (view.login.len > 0) widgets.format(&cell_account, "{s} na rede de {s}", .{ view.login, view.web_server }) else widgets.format(&cell_account, "rede de {s}", .{view.web_server}))
+        else if (view.login.len > 0) widgets.format(&cell_account, "conta: {s} (GitHub)", .{view.login}) else "sem conta do GitHub";
+        const subtitle = if (in_browser)
+            widgets.format(&line_buffer, "{s} · {d} projeto{s}", .{ account_text, view.github_repos.len, plural(view.github_repos.len) })
+        else
+            widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) });
+        centered(font, subtitle, box, box.y + 70, 15, muted);
         const left = box.x + 30;
         const usable = box.width - 60;
         const columns = [_]f32{ 0, 0.26, 0.42, 0.52, 0.80 };
@@ -495,13 +534,13 @@ pub const View = struct {
                 theme.text(font, widgets.format(&cell, "{s}", .{ repo_item.name }), left + 10, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{repo_item.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{if (repo_item.pushed_at.len >= 10) shortDay(repo_item.pushed_at) else "—"}), left + 10 + columns[3] * usable, y + 8, 17, ink);
-                theme.text(font, "no GitHub", left + 10 + columns[4] * usable, y + 8, 17, muted);
+                theme.text(font, if (view.web_server.len > 0) "na rede" else "no GitHub", left + 10 + columns[4] * usable, y + 8, 17, muted);
             } else {
                 var cell: [120:0]u8 = undefined;
                 if (row == view.entries.len + view.remoteRows()) y += 12;
                 const shifted: rl.Rectangle = .{ .x = rect.x, .y = y, .width = rect.width, .height = row_height };
                 if (active) widgets.rounded(shifted, 6, theme.colors.selected);
-                theme.text(font, widgets.format(&cell, "{s}", .{ actionCaption(view.listActions()[row - view.entries.len - view.remoteRows()]) }), left + 10, y + 8, 17, ink);
+                theme.text(font, view.captionOf(view.listActions()[row - view.entries.len - view.remoteRows()], &cell), left + 10, y + 8, 17, ink);
             }
             if (!modal and ui.clickedIn(.{ .x = rect.x, .y = y, .width = rect.width, .height = row_height })) {
                 view.selected = row;
@@ -691,6 +730,7 @@ pub const View = struct {
         const memory = view.github_arena.allocator();
         _ = view.github_arena.reset(.free_all);
         view.login = std.mem.trim(u8, web_github.readFile(memory, view.io, "conta.txt"), " \r\n");
+        view.web_server = std.mem.trim(u8, web_github.readFile(memory, view.io, "rede.txt"), " \r\n");
         var repos: std.ArrayList(team_account.Repo) = .empty;
         var lines = std.mem.tokenizeAny(u8, web_github.readFile(memory, view.io, "repos.txt"), "\r\n");
         while (lines.next()) |line| {
@@ -1856,8 +1896,10 @@ pub const View = struct {
                 std.Io.Dir.cwd().deleteFile(view.io, state_path) catch {};
                 const name = try std.fmt.allocPrint(memory, "PC de {s}", .{userName(view)});
                 if (view.cli.len == 0) return error.NoCli;
+                // com o site, quem vem pelo navegador entra pela mesma tela (a página fala com este servidor)
+                const with_site = [_][]const u8{ view.python, view.cli, "servir", "--pasta", folder, "--nome", name, "--estado", state_path, "--site", view.site_folder };
                 view.host_child = try std.process.spawn(view.io, .{
-                    .argv = &.{ view.python, view.cli, "servir", "--pasta", folder, "--nome", name, "--estado", state_path },
+                    .argv = if (view.site_folder.len > 0) &with_site else with_site[0 .. with_site.len - 2],
                     .stdin = .ignore,
                     .stdout = .ignore,
                     .stderr = .ignore,
@@ -1946,6 +1988,16 @@ pub const View = struct {
             .publish_name => view.startJob(.publish_github, text, ""),
             .new_project => view.createProject(text),
             .new_task, .new_meeting, .new_deadline, .invite, .group_email => view.savePlan(kind, text),
+            .web_name => {
+                view.web_name_len = @min(text.len, view.web_name.len);
+                @memcpy(view.web_name[0..view.web_name_len], text[0..view.web_name_len]);
+                view.prompt_kind = .web_password;
+                view.prompt.show("Entrar na rede", "senha da equipe (quem hospeda vê na tela dele)", "");
+            },
+            .web_password => {
+                view.setMessage("entrando…", .{});
+                web_github.request(.{ .op = "entrar_rede", .nome = view.web_name[0..view.web_name_len], .senha = text });
+            },
             .lan_password => if (view.pending_lan < view.lan_projects.len) view.startJob(.lan_clone, view.lan_projects[view.pending_lan].name, text),
             .clone_url => {
                 // a pasta: o último pedaço do endereço, sem o .git
