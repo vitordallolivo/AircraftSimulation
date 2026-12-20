@@ -649,11 +649,11 @@ pub const Screen = struct {
         if (comptime !room_panel.available) return;
         const panel = &screen.room_window;
         const session = panel.session() orelse return panel.say("sem memória para a sala", .{});
-        panel.note = [_:0]u8{0} ** 160;
+        panel.lobby.clearNote();
         switch (action) {
             .open_room => if (comptime !room_panel.in_page) {
                 if (screen.assembly == null) return panel.say("abra um avião (ou use Novo) antes de abrir uma sala", .{});
-                session.host(io(), screen.roomBorder(), std.mem.sliceTo(&panel.room_name, 0), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
+                session.host(io(), screen.roomBorder(), panel.lobby.roomNameText(), panel.lobby.passwordText(), panel.identity()) catch |err|
                     return panel.say("não abriu a sala: {s}", .{@errorName(err)});
                 // a página do aerosim vai junto, para quem entra pelo navegador
                 _ = session.servePage(io(), room_panel.page);
@@ -663,13 +663,13 @@ pub const Screen = struct {
                 var found_buffer: [16]room_panel.FoundRoom = undefined;
                 const found = panel.rooms(&found_buffer);
                 if (index >= found.len) return;
-                session.join(io(), found[index], screen.roomBorder(), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
+                session.join(io(), found[index], screen.roomBorder(), panel.lobby.passwordText(), panel.identity()) catch |err|
                     panel.say("não entrou na sala: {s}", .{@errorName(err)});
             },
             .join_page => if (comptime room_panel.in_page) {
                 var name_buffer: [96]u8 = undefined;
                 const name = room_panel.pageRoomName(&name_buffer) orelse return;
-                session.join(screen.roomBorder(), name, std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
+                session.join(screen.roomBorder(), name, panel.lobby.passwordText(), panel.identity()) catch |err|
                     panel.say("não entrou na sala: {s}", .{@errorName(err)});
             },
             .send_aircraft => screen.sendAircraft(null),

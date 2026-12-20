@@ -295,8 +295,8 @@ pub const Screen = struct {
     /// o que a pessoa pediu na janela Sala…: criar a sala daqui, entrar para ajudar a de outro computador, sair
     fn roomAction(screen: *Screen, action: room_window_mod.Action) void {
         const window = &screen.room_window;
-        const name = std.mem.sliceTo(&window.name, 0);
-        const password = std.mem.sliceTo(&window.password, 0);
+        const name = window.lobby.nameText();
+        const password = window.lobby.passwordText();
         const rooms = window.rooms() orelse return window.say("sem memória para a sala", .{});
         if (comptime room_work.in_page) switch (action) {
             .help_page => if (!rooms.page_helper.start(password, name)) window.say("não deu para entrar na sala", .{}),
@@ -306,7 +306,7 @@ pub const Screen = struct {
         if (comptime !room_work.available) return;
         switch (action) {
             .create => {
-                const room_name = std.mem.sliceTo(&window.room_name, 0);
+                const room_name = window.lobby.roomNameText();
                 if (room_name.len == 0) return window.say("dê um nome à sala", .{});
                 // a procura continua: o anúncio da própria sala diz o endereço desta máquina na rede (para o navegador)
                 rooms.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});

@@ -10,7 +10,6 @@ const room_work = @import("room_work.zig");
 
 const theme = ui_kit.theme;
 const widgets = ui_kit.widgets;
-const rg = ui_kit.raygui;
 const room = core.room;
 
 /// o que a janela pede à tela
@@ -27,26 +26,14 @@ pub const Action = union(enum) {
     close,
 };
 
-const Field = enum { none, name, password, room_name };
-
 /// a janela "Sala…"
 pub const Window = struct {
     open: bool = false,
-    name: [32:0]u8 = [_:0]u8{0} ** 32,
-    password: [32:0]u8 = [_:0]u8{0} ** 32,
-    room_name: [48:0]u8 = textFrom("Otimização"),
-    focus: Field = .none,
+    /// o nome, a senha, o nome da sala e a lista das salas da rede (a parte comum com o aerosim)
+    lobby: ui_kit.room_lobby.Lobby = .init("", "Otimização"),
     /// as salas desta janela (criadas na primeira vez que ela abre); a lista das salas da rede é a da sala de quem
     /// otimiza (um `Finder` só)
     rooms_memory: ?*room_work.Rooms = null,
-    /// a mensagem da última ação
-    note: [160:0]u8 = [_:0]u8{0} ** 160,
-
-    fn textFrom(text: []const u8) [48:0]u8 {
-        var buffer: [48:0]u8 = [_:0]u8{0} ** 48;
-        @memcpy(buffer[0..text.len], text);
-        return buffer;
-    }
 
     /// as salas, criando na primeira vez; nulas se faltou memória
     pub fn rooms(window: *Window) ?*room_work.Rooms {
@@ -67,19 +54,19 @@ pub const Window = struct {
 
     /// guarda uma mensagem na janela
     pub fn say(window: *Window, comptime format: []const u8, args: anytype) void {
-        _ = std.fmt.bufPrintZ(&window.note, format, args) catch {};
+        window.lobby.say(format, args);
     }
 
     /// abre a janela (e começa a procurar salas)
     pub fn show(window: *Window, io: std.Io) void {
         window.open = true;
-        window.note[0] = 0;
+        window.lobby.clearNote();
         if (comptime room_work.available) if (window.rooms()) |current| current.own_room.session.find(io) catch {};
     }
 
     fn finish(window: *Window) Action {
         window.open = false;
-        window.focus = .none;
+        window.lobby.blur();
         if (window.finder()) |list| list.stop();
         return .close;
     }
@@ -97,7 +84,7 @@ pub const Window = struct {
         if (comptime room_work.in_page) return window.drawPage(ui, whole);
         if (comptime !room_work.available) return null;
         if (!window.open) return null;
-        if (rl.isKeyPressed(.escape) and window.focus == .none) return window.finish();
+        if (rl.isKeyPressed(.escape) and !window.lobby.typing()) return window.finish();
         const current = window.rooms() orelse return window.finish();
         const finder_list = &current.own_room.session.finder;
         finder_list.poll();
@@ -113,35 +100,13 @@ pub const Window = struct {
         const helper = &current.assistant;
         const helping = helper.status.load(.acquire) != .stopped;
         if (!host.open() and !helping) {
-            // quem sou e a senha
-            theme.text(ui.fonts.regular, "Seu nome", inner.x + 10, y + 6, 14, theme.colors.label);
-            window.field(ui, .name, .{ .x = inner.x + 92, .y = y, .width = 170, .height = 28 }, &window.name);
-            theme.text(ui.fonts.regular, "Senha da sala", inner.x + 282, y + 6, 14, theme.colors.label);
-            window.field(ui, .password, .{ .x = inner.x + 388, .y = y, .width = inner.width - 398, .height = 28 }, &window.password);
-            y += 40;
-            theme.text(ui.fonts.regular, "Nome da sala", inner.x + 10, y + 6, 14, theme.colors.label);
-            window.field(ui, .room_name, .{ .x = inner.x + 110, .y = y, .width = inner.width - 250, .height = 28 }, &window.room_name);
-            if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 130, .y = y - 2, .width = 120, .height = 32 }, "Criar sala", true)) action = .create;
-            y += 46;
-            theme.text(ui.fonts.bold, "Salas na rede local", inner.x + 10, y, 14, theme.colors.accent);
-            y += 26;
+            y = window.lobby.drawWho(ui, inner, y);
             var found_buffer: [16]room.lan.FoundRoom = undefined;
             const list = finder_list.serving(room_work.services, &found_buffer);
-            const own_sources = room_work.identity("").sources;
-            var shown: usize = 0;
-            for (list, 0..) |item, index| {
-                if (shown == 6) break;
-                var line: [200]u8 = undefined;
-                const text = widgets.format(&line, "{s} · de {s} · {s}", .{ item.room_name.slice(), item.host_name.slice(), item.version.slice() });
-                theme.text(ui.fonts.regular, text, inner.x + 10, y + 6, 14, theme.colors.ink);
-                // o mesmo teste da entrada: os fontes do build (dois builds de desenvolvimento da mesma versão diferem)
-                if (!item.sameCode(own_sources))
-                    theme.text(ui.fonts.regular, "código diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
-                if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 130, .y = y, .width = 120, .height = 28 }, "Entrar")) action = .{ .join = index };
-                y += 34;
-                shown += 1;
-            }
-            if (shown == 0) theme.text(ui.fonts.regular, "nenhuma sala por enquanto", inner.x + 10, y, 14, theme.colors.muted);
+            if (window.lobby.drawFinder(ui, inner, y, list, room_work.identity("").sources, "Criar sala")) |choice| action = switch (choice) {
+                .open_room => .create,
+                .join => |index| .{ .join = index },
+            };
         } else if (host.open()) {
             const r = &host.session.room;
             var line: [200]u8 = undefined;
@@ -203,7 +168,7 @@ pub const Window = struct {
             y += 30;
             if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y, .width = 150, .height = 32 }, "Sair da sala")) action = .leave;
         }
-        theme.text(ui.fonts.regular, std.mem.sliceTo(&window.note, 0), inner.x + 10, box.y + box.height - 84, 13, theme.colors.muted);
+        window.lobby.drawNote(ui, inner.x + 10, box.y + box.height - 84);
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 140, .y = box.y + box.height - 46, .width = 120, .height = 32 }, "Fechar", true)) action = window.finish();
         ui.click_taken = true;
         ui.wheel = 0;
@@ -213,7 +178,7 @@ pub const Window = struct {
     /// a janela na página: só ajudar a sala do app que serviu a página
     fn drawPage(window: *Window, ui: *widgets.Ui, whole: rl.Rectangle) ?Action {
         if (!window.open) return null;
-        if (rl.isKeyPressed(.escape) and window.focus == .none) return window.finish();
+        if (rl.isKeyPressed(.escape) and !window.lobby.typing()) return window.finish();
         rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const width = @min(@as(f32, 640), whole.width - 24);
         const height = @min(@as(f32, 300), whole.height - 24);
@@ -229,11 +194,7 @@ pub const Window = struct {
         if (page_room == null) {
             theme.text(ui.fonts.regular, "abra o endereço que o app mestre mostra na janela Sala", inner.x + 10, y + 6, 14, theme.colors.muted);
         } else if (helper.status == .stopped or helper.status == .refused) {
-            theme.text(ui.fonts.regular, "Seu nome", inner.x + 10, y + 6, 14, theme.colors.label);
-            window.field(ui, .name, .{ .x = inner.x + 92, .y = y, .width = 170, .height = 28 }, &window.name);
-            theme.text(ui.fonts.regular, "Senha da sala", inner.x + 282, y + 6, 14, theme.colors.label);
-            window.field(ui, .password, .{ .x = inner.x + 388, .y = y, .width = inner.width - 398, .height = 28 }, &window.password);
-            y += 46;
+            y = window.lobby.drawWho(ui, inner, y) + 6;
             if (helper.status == .refused) {
                 theme.text(ui.fonts.regular, widgets.format(&line, "A sala recusou: {s}", .{switch (helper.refusal) {
                     .password => "senha errada",
@@ -264,13 +225,5 @@ pub const Window = struct {
         ui.click_taken = true;
         ui.wheel = 0;
         return action;
-    }
-
-    /// um campo de texto: o clique nele dá o foco, e o clique fora tira
-    fn field(window: *Window, ui: *widgets.Ui, which: Field, rect: rl.Rectangle, buffer: anytype) void {
-        if (ui.clicked and !ui.click_taken) {
-            if (ui.hovering(rect)) window.focus = which else if (window.focus == which) window.focus = .none;
-        }
-        _ = rg.textBox(rect, buffer, window.focus == which);
     }
 };

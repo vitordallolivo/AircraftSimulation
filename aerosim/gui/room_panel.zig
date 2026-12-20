@@ -8,7 +8,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
-const rg = @import("raygui");
 const ui_kit = @import("ui");
 const core = @import("aerosim");
 const build_info = @import("build_info");
@@ -81,17 +80,11 @@ pub const Action = union(enum) {
     close,
 };
 
-const Field = enum { none, name, password, room_name };
-
 /// a janela "Sala…"
 pub const Panel = struct {
     open: bool = false,
-    name: [32:0]u8 = nameFrom("Eu"),
-    password: [32:0]u8 = [_:0]u8{0} ** 32,
-    room_name: [48:0]u8 = nameFrom48("Projeto"),
-    focus: Field = .none,
-    /// a mensagem da última ação (erro ao abrir a sala, por exemplo)
-    note: [160:0]u8 = [_:0]u8{0} ** 160,
+    /// o nome, a senha, o nome da sala e a lista das salas: a parte comum das janelas "Sala…"
+    lobby: ui_kit.room_lobby.Lobby = .init("Eu", "Projeto"),
     /// a sessão da sala desta janela (a da tela que a abriu); criada na primeira vez que se abre ou procura uma sala,
     /// fora da pilha (as filas das conexões são grandes)
     session_memory: ?*Session = null,
@@ -128,21 +121,10 @@ pub const Panel = struct {
         return now == .hosting or now == .joined;
     }
 
-    fn nameFrom(text: []const u8) [32:0]u8 {
-        var buffer: [32:0]u8 = [_:0]u8{0} ** 32;
-        @memcpy(buffer[0..text.len], text);
-        return buffer;
-    }
-
-    fn nameFrom48(text: []const u8) [48:0]u8 {
-        var buffer: [48:0]u8 = [_:0]u8{0} ** 48;
-        @memcpy(buffer[0..text.len], text);
-        return buffer;
-    }
 
     /// guarda uma mensagem na janela
     pub fn say(panel: *Panel, comptime format: []const u8, args: anytype) void {
-        _ = std.fmt.bufPrintZ(&panel.note, format, args) catch {};
+        panel.lobby.say(format, args);
     }
 
     /// as salas achadas que o aerosim sabe usar (as que oferecem o estado do avião), na ordem em que a lista mostra
@@ -153,13 +135,11 @@ pub const Panel = struct {
 
     /// quem você é na sala, com o que o build sabe deste programa
     pub fn identity(panel: *const Panel) room.Identity {
-        var sources: [32]u8 = undefined;
-        if (std.fmt.hexToBytes(&sources, build_info.fontes_sha256)) |_| {} else |_| @memset(&sources, 0);
         return .{
-            .name = std.mem.sliceTo(&panel.name, 0),
+            .name = panel.lobby.nameText(),
             .program = "aerosim",
             .version = build_info.versao,
-            .sources = sources,
+            .sources = ui_kit.room_lobby.sourcesFromHex(build_info.fontes_sha256),
             .services = services,
         };
     }
@@ -167,7 +147,7 @@ pub const Panel = struct {
     /// desenha a janela por cima de `whole`; devolve o que a pessoa pediu
     pub fn draw(panel: *Panel, ui: *widgets.Ui, whole: rl.Rectangle) ?Action {
         if (!available or !panel.open) return null;
-        if (rl.isKeyPressed(.escape) and panel.focus == .none) return panel.finish();
+        if (rl.isKeyPressed(.escape) and !panel.lobby.typing()) return panel.finish();
         rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const width = @min(@as(f32, 640), whole.width - 24);
         const box: rl.Rectangle = .{ .x = whole.x + (whole.width - width) / 2, .y = whole.y + @max(24, (whole.height - 580) / 4), .width = width, .height = @min(@as(f32, 580), whole.height - 24) };
@@ -175,12 +155,7 @@ pub const Panel = struct {
         var action: ?Action = null;
         var y = inner.y + 6;
 
-        // quem sou e a senha
-        theme.text(ui.fonts.regular, "Seu nome", inner.x + 10, y + 6, 14, theme.colors.label);
-        panel.field(ui, .name, .{ .x = inner.x + 92, .y = y, .width = 170, .height = 28 }, &panel.name);
-        theme.text(ui.fonts.regular, "Senha da sala", inner.x + 282, y + 6, 14, theme.colors.label);
-        panel.field(ui, .password, .{ .x = inner.x + 388, .y = y, .width = inner.width - 398, .height = 28 }, &panel.password);
-        y += 40;
+        y = panel.lobby.drawWho(ui, inner, y);
 
         const state = panel.status();
         if (state == .idle and in_page) {
@@ -191,42 +166,21 @@ pub const Panel = struct {
             if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 130, .y = y - 2, .width = 120, .height = 32 }, "Entrar", name.len > 0)) action = .join_page;
             y += 46;
         } else if (state == .idle) {
-            if (comptime !in_page) panel.drawFinder(ui, inner, y, &action);
+            if (comptime !in_page) {
+                var found_buffer: [16]room.lan.FoundRoom = undefined;
+                if (panel.lobby.drawFinder(ui, inner, y, panel.rooms(&found_buffer), panel.identity().sources, "Abrir sala")) |choice| action = switch (choice) {
+                    .open_room => .open_room,
+                    .join => |index| .{ .join = index },
+                };
+            }
         } else {
             _ = panel.drawInRoom(ui, inner, y, state, &action);
         }
-        theme.text(ui.fonts.regular, std.mem.sliceTo(&panel.note, 0), inner.x + 10, box.y + box.height - 84, 13, theme.colors.muted);
+        panel.lobby.drawNote(ui, inner.x + 10, box.y + box.height - 84);
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 140, .y = box.y + box.height - 46, .width = 120, .height = 32 }, "Fechar", true)) action = panel.finish();
         ui.click_taken = true;
         ui.wheel = 0;
         return action;
-    }
-
-    /// (PC) sem sala: o nome para abrir uma e a lista das salas anunciadas na rede
-    fn drawFinder(panel: *Panel, ui: *widgets.Ui, inner: rl.Rectangle, top: f32, action: *?Action) void {
-        var y = top;
-        {
-            theme.text(ui.fonts.regular, "Nome da sala", inner.x + 10, y + 6, 14, theme.colors.label);
-            panel.field(ui, .room_name, .{ .x = inner.x + 110, .y = y, .width = inner.width - 250, .height = 28 }, &panel.room_name);
-            if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 130, .y = y - 2, .width = 120, .height = 32 }, "Abrir sala", true)) action.* = .open_room;
-            y += 46;
-            theme.text(ui.fonts.bold, "Salas na rede local", inner.x + 10, y, 14, theme.colors.accent);
-            y += 26;
-            var found_buffer: [16]room.lan.FoundRoom = undefined;
-            const found = panel.rooms(&found_buffer);
-            const own_sources = panel.identity().sources;
-            if (found.len == 0) theme.text(ui.fonts.regular, "nenhuma sala anunciada por enquanto", inner.x + 10, y, 14, theme.colors.muted);
-            for (found[0..@min(found.len, 6)], 0..) |item, index| {
-                var line: [200]u8 = undefined;
-                const text = widgets.format(&line, "{s} · de {s} · {s} {s}", .{ item.room_name.slice(), item.host_name.slice(), item.program.slice(), item.version.slice() });
-                theme.text(ui.fonts.regular, text, inner.x + 10, y + 6, 14, theme.colors.ink);
-                // o mesmo teste da entrada: os fontes do build (dois builds de desenvolvimento da mesma versão diferem)
-                if (!item.sameCode(own_sources))
-                    theme.text(ui.fonts.regular, "código diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
-                if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 130, .y = y, .width = 120, .height = 28 }, "Entrar")) action.* = .{ .join = index };
-                y += 34;
-            }
-        }
     }
 
     /// a sala aberta ou entrada: quem está, o endereço para o navegador (no mestre), a lista "a transmitir" e o avião
@@ -287,16 +241,8 @@ pub const Panel = struct {
 
     fn finish(panel: *Panel) Action {
         panel.open = false;
-        panel.focus = .none;
+        panel.lobby.blur();
         return .close;
-    }
-
-    /// um campo de texto: o clique nele dá o foco, e o clique fora tira
-    fn field(panel: *Panel, ui: *widgets.Ui, which: Field, rect: rl.Rectangle, buffer: anytype) void {
-        if (ui.clicked and !ui.click_taken) {
-            if (ui.hovering(rect)) panel.focus = which else if (panel.focus == which) panel.focus = .none;
-        }
-        _ = rg.textBox(rect, buffer, panel.focus == which);
     }
 };
 

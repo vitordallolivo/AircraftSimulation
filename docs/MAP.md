@@ -823,8 +823,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
-  tipos `Tag:44`, `Review:58`, `Action:65`, `Panel:87`
-  fn `pageRoomName:35`, `reviewPopup:311`, `historyPopup:340`, `joinPopup:364`, `versionPopup:375`, `filePopup:393`, `refusedPopup:403`
+  tipos `Tag:43`, `Review:57`, `Action:64`, `Panel:84`
+  fn `pageRoomName:34`, `reviewPopup:257`, `historyPopup:286`, `joinPopup:310`, `versionPopup:321`, `filePopup:339`, `refusedPopup:349`
 - `aerosim/gui/room_share.zig` — O avião do aerosim como elemento da sala: o texto `.json` do avião é visto como uma lista de folhas (cada número,
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
@@ -870,7 +870,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aeroopt/gui/**
 
 - `aeroopt/gui/room_window.zig` — A janela "Sala…" do aeroopt, como a do aerosim: o seu nome e a senha; sem sala, criar uma (com nome) ou entrar
-  tipos `Action:17`, `Window:33`
+  tipos `Action:16`, `Window:30`
 - `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
   tipos `Host:51`, `HelperStatus:277`, `Helper:281`, `PageHelper:484`, `Rooms:592`
   fn `identity:33`
@@ -1002,6 +1002,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
   tipos `Severity:32`, `LineKind:35`, `Popup:52`, `Answer:113`
   fn `show:123`, `current:132`, `count:137`, `active:142`, `choose:147`, `dismiss:156`, `clear:167`, `draw:173`
+- `gui/room_lobby.zig` — O que as janelas "Sala…" dos programas têm em comum (fix.md §9): quem você é (o nome e a senha), abrir uma sala com
+  tipos `Field:18`, `Choice:21`, `Lobby:34`
+  fn `sourcesFromHex:135`
 - `gui/scroll.zig` — A área rolável: tudo o que não cabe na altura (a barra lateral, a coluna dos gráficos) rola pela roda do mouse ou
   tipos `ScrollArea:13`
 - `gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
