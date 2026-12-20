@@ -265,8 +265,8 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T100 | Projetos (fase 2): o núcleo lê e grava a pasta do projeto (um arquivo por etapa, marca) e converte pasta ↔ `.aero` | Fundação | T99 | alta | Terminado (commit 2d8ec4f) |
 | T101 | Projetos (fase 3): entregas por área com impressão SHA-256 e requisitos por análise; estado em dia/desatualizada nas subabas; a polar entregue pela Aerodinâmica vai para o modelo "tabela" | Fundação | T100 | alta | Terminado (commit 2165d93) |
 | T102 | Projetos (fase 4–5): versionamento pelo git (Entregar, Variantes, Atualizar, Enviar, Histórico) e junção campo a campo com as permissões do dono | Fundação | T101 | média | Terminado (commit fe680ea) |
-| T103 | Projetos (fase 6): aba Projetos no launcher (Lista, Visão, Áreas, Massas, Variantes em grafo, Evolução) | Interface | T102 | média | Em andamento |
-| T104 | Projetos (fases 7–10): conta GitHub e assinatura automática, servidor na rede pela tela, Cronograma, Otimização, Equipe e o navegador | Interface | T103 | baixa | Não iniciado |
+| T103 | Projetos (fase 6): aba Projetos no launcher (Lista, Visão, Áreas, Massas, Variantes em grafo, Evolução) | Interface | T102 | média | Terminado (commit 16145da) |
+| T104 | Projetos (fases 7–10): conta GitHub e assinatura automática, servidor na rede pela tela, Cronograma, Otimização, Equipe e o navegador | Interface | T103 | baixa | Em andamento |
 
 ---
 

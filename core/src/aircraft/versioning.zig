@@ -371,9 +371,50 @@ pub const GitProcess = struct {
     /// clona `url` em `folder` (sem submódulos, sem links) e confere a marca; sem marca: `error.NotProject` (a
     /// pasta fica, quem chamou apaga)
     pub fn clone(io: std.Io, memory: std.mem.Allocator, program: []const u8, url: []const u8, folder: []const u8) Error!void {
+        return cloneWith(io, memory, program, url, folder, &.{});
+    }
+
+    /// o mesmo, com configurações a mais para a hora de baixar (`-c chave=valor`, como o "credential helper")
+    pub fn cloneWith(io: std.Io, memory: std.mem.Allocator, program: []const u8, url: []const u8, folder: []const u8, settings: []const []const u8) Error!void {
         var git: GitProcess = .{ .io = io, .memory = memory, .root = ".", .program = program };
-        _ = try git.run(&.{ "-c", "protocol.file.allow=user", "-c", "core.symlinks=false", "clone", "-q", "--no-recurse-submodules", "-c", "core.symlinks=false", "-c", "submodule.recurse=false", url, folder });
+        var arguments: std.ArrayList([]const u8) = .empty;
+        try arguments.appendSlice(memory, &.{ "-c", "protocol.file.allow=user", "-c", "core.symlinks=false" });
+        for (settings) |setting| try arguments.appendSlice(memory, &.{ "-c", setting });
+        try arguments.appendSlice(memory, &.{ "clone", "-q", "--no-recurse-submodules", "-c", "core.symlinks=false", "-c", "submodule.recurse=false", url, folder });
+        _ = try git.run(arguments.items);
         _ = project_folder.openMarker(memory, io, folder) catch return error.NotProject;
+    }
+
+    /// grava uma configuração do repositório (`git config chave valor`)
+    pub fn setConfig(git: *GitProcess, key: []const u8, value: []const u8) Error!void {
+        _ = try git.run(&.{ "config", key, value });
+    }
+
+    /// uma configuração do repositório (vazia se não tem)
+    pub fn getConfig(git: *GitProcess, key: []const u8) Error![]const u8 {
+        return std.mem.trim(u8, (try git.runAllowingFailure(&.{ "config", "--get", key })).output, " \r\n");
+    }
+
+    /// assina as entregas com a chave do PC pelo programa `signer` (que responde como o `ssh-keygen -Y`) e confere
+    /// pela lista de assinantes do projeto
+    pub fn configureSigning(git: *GitProcess, signer: []const u8, public_key: []const u8) Error!void {
+        try git.setConfig("gpg.format", "ssh");
+        try git.setConfig("gpg.ssh.program", signer);
+        try git.setConfig("user.signingkey", public_key);
+        try git.setConfig("commit.gpgsign", "true");
+        try git.setConfig("tag.gpgsign", "true");
+        try git.setConfig("gpg.ssh.allowedSignersFile", project_folder.signers_path);
+    }
+
+    /// põe o projeto no servidor `url` pela primeira vez (todas as variantes e marcos)
+    pub fn publish(git: *GitProcess, url: []const u8) Error!void {
+        if (try git.hasRemote()) {
+            _ = try git.run(&.{ "remote", "set-url", "origin", url });
+        } else {
+            _ = try git.run(&.{ "remote", "add", "origin", url });
+        }
+        _ = try git.run(&.{ "push", "-q", "-u", "origin", "--all" });
+        _ = try git.run(&.{ "push", "-q", "origin", "--tags" });
     }
 
     /// roda o git com `arguments` na pasta do projeto; devolve a saída

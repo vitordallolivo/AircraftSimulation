@@ -18,6 +18,8 @@ const project_folder = aircraft_model.project_folder;
 const delivery = aircraft_model.delivery;
 const field_merge = aircraft_model.field_merge;
 const aero_file = aircraft_model.aero_file;
+const team_account = aircraft_model.team_account;
+const places = @import("platform").places;
 
 // as cores da tela inicial (a lista fica no estilo dela)
 const blue = theme.hex(0x0000aa);
@@ -52,10 +54,27 @@ const Entry = struct {
 };
 
 /// o que roda na thread
-const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename };
+const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { none, clone_url, new_variant, rename };
+const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name };
+
+/// as linhas de ação da lista
+const ListAction = enum { clone_url, import_aero, open_folder, login, refresh_github, logout };
+
+fn actionCaption(action: ListAction) [:0]const u8 {
+    return switch (action) {
+        .clone_url => "Abrir de um endereço…",
+        .import_aero => "Importar .aero…",
+        .open_folder => "Abrir pasta…",
+        .login => "Entrar no GitHub…",
+        .refresh_github => "Procurar projetos no GitHub",
+        .logout => "Sair do GitHub",
+    };
+}
+
+/// a variável de ambiente com o identificador do aplicativo do GitHub (enquanto o do projeto não está no código)
+pub const client_id_env = "AIRCRAFTSIM_GITHUB_CLIENT_ID";
 
 /// o que a janela de arquivo aberta pede
 const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses };
@@ -113,6 +132,23 @@ pub const View = struct {
     files: dialogs.FilePicker = .{},
     file_kind: FileKind = .none,
 
+    // a conta do GitHub e a chave do PC
+    account_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    account: ?team_account.Paths = null,
+    login: []const u8 = "",
+    signer: []const u8 = "",
+    client_id: []const u8 = team_account.default_client_id,
+    github_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    github_repos: []const team_account.Repo = &.{},
+    device_ready: std.atomic.Value(bool) = .init(false),
+    cancel_login: std.atomic.Value(bool) = .init(false),
+    device_code: [32]u8 = undefined,
+    device_code_len: usize = 0,
+    device_uri: [160]u8 = undefined,
+    device_uri_len: usize = 0,
+    job_login: [80]u8 = undefined,
+    job_login_len: usize = 0,
+
     // a thread
     job: jobs.Job = .{},
     job_kind: JobKind = .update,
@@ -134,6 +170,15 @@ pub const View = struct {
         const gpa = std.heap.page_allocator;
         view.base = projectsFolder(gpa, io, environ) catch "projetos";
         view.git_program = versioning.findGit(gpa, io, exe_dir) catch "git";
+        const memory = view.account_arena.allocator();
+        view.account = team_account.paths(memory, environ) catch null;
+        if (view.account) |where| if (std.Io.Dir.cwd().readFileAlloc(io, where.account_file, memory, .limited(256))) |text| {
+            view.login = std.mem.trim(u8, text, " \r\n");
+        } else |_| {};
+        view.signer = std.process.executablePathAlloc(io, memory) catch "";
+        if (environ) |map| if (map.get(client_id_env)) |chosen| {
+            view.client_id = memory.dupe(u8, chosen) catch chosen;
+        };
     }
 
     fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {
@@ -178,7 +223,8 @@ pub const View = struct {
         var entries: std.ArrayList(Entry) = .empty;
         for (roots.items) |root| if (view.entryOf(memory, root)) |entry| entries.append(memory, entry) catch {};
         view.entries = entries.items;
-        if (view.selected >= view.entries.len + action_rows.len) view.selected = 0;
+        view.dropClonedRepos();
+        if (view.selected >= view.rowCount()) view.selected = 0;
     }
 
     fn entryOf(view: *View, memory: std.mem.Allocator, root: []const u8) ?Entry {
@@ -225,22 +271,53 @@ pub const View = struct {
         };
     }
 
-    const action_rows = [_][:0]const u8{ "Abrir de um endereço…", "Importar .aero…", "Abrir pasta…" };
+    fn listActions(view: *const View) []const ListAction {
+        const signed_in = [_]ListAction{ .clone_url, .import_aero, .open_folder, .refresh_github, .logout };
+        const signed_out = [_]ListAction{ .clone_url, .import_aero, .open_folder, .login };
+        return if (view.login.len > 0) &signed_in else &signed_out;
+    }
+
+    /// os projetos do GitHub que ainda não estão neste PC
+    fn remoteRows(view: *const View) usize {
+        return view.github_repos.len;
+    }
+
+    fn rowCount(view: *const View) usize {
+        return view.entries.len + view.remoteRows() + view.listActions().len;
+    }
 
     fn activateRow(view: *View, row: usize) void {
         if (row < view.entries.len) return view.openProject(view.entries[row].root);
-        switch (row - view.entries.len) {
-            0 => {
+        if (row < view.entries.len + view.remoteRows()) {
+            const repo_item = view.github_repos[row - view.entries.len];
+            var folder: [1024]u8 = undefined;
+            const path = std.fmt.bufPrint(&folder, "{s}{c}{s}", .{ view.base, std.fs.path.sep, repo_item.name }) catch return;
+            std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
+            return view.startJob(.clone, path, repo_item.clone_url);
+        }
+        switch (view.listActions()[row - view.entries.len - view.remoteRows()]) {
+            .clone_url => {
                 view.prompt_kind = .clone_url;
                 view.prompt.show("Abrir de um endereço", "endereço do repositório (servidor, GitHub, pasta)", "");
             },
-            1 => {
+            .import_aero => {
                 view.file_kind = .import_new;
                 view.files.show("Importar .aero", homeOr(view), &.{".aero"});
             },
-            else => {
+            .open_folder => {
                 view.file_kind = .open_folder;
                 view.files.show("Abrir pasta (a marca aircraftsim.zon)", homeOr(view), &.{".zon"});
+            },
+            .login => if (view.client_id.len > 0) view.startJob(.login_device, "", "") else {
+                view.prompt_kind = .token;
+                view.prompt.show("Entrar no GitHub", "token do GitHub (fine-grained, só os repositórios do avião)", "");
+            },
+            .refresh_github => view.startJob(.list_github, "", ""),
+            .logout => {
+                if (view.account) |where| team_account.forgetToken(view.account_arena.allocator(), view.io, where);
+                view.login = "";
+                view.github_repos = &.{};
+                view.setMessage("saiu do GitHub", .{});
             },
         }
     }
@@ -248,8 +325,8 @@ pub const View = struct {
     fn drawList(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
         rl.clearBackground(blue);
         const font = ui.fonts.mono;
-        const modal = view.files.open or view.prompt.open;
-        const rows = view.entries.len + action_rows.len;
+        const modal = view.files.open or view.prompt.open or view.loggingIn();
+        const rows = view.rowCount();
         if (!modal) {
             if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) view.selected = (view.selected + 1) % rows;
             if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) view.selected = (view.selected + rows - 1) % rows;
@@ -265,7 +342,9 @@ pub const View = struct {
         rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
         centered(font, "Projetos da equipe", box, box.y + 34, 26, white);
         var line_buffer: [400:0]u8 = undefined;
-        centered(font, widgets.format(&line_buffer, "{s} · {d} projeto{s}", .{ view.base, view.entries.len, plural(view.entries.len) }), box, box.y + 70, 15, gray);
+        var cell_account: [120:0]u8 = undefined;
+        const account_text = if (view.login.len > 0) widgets.format(&cell_account, "conta: {s} (GitHub)", .{view.login}) else "sem conta do GitHub";
+        centered(font, widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) }), box, box.y + 70, 15, gray);
         const left = box.x + 30;
         const usable = box.width - 60;
         const columns = [_]f32{ 0, 0.26, 0.42, 0.52, 0.80 };
@@ -288,12 +367,19 @@ pub const View = struct {
                 var fitted_buffer: [200]u8 = undefined;
                 theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else entry.state_color);
+            } else if (row < view.entries.len + view.remoteRows()) {
+                const repo_item = view.github_repos[row - view.entries.len];
+                var cell: [200:0]u8 = undefined;
+                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", repo_item.name }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{repo_item.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{if (repo_item.pushed_at.len >= 10) shortDay(repo_item.pushed_at) else "—"}), left + 10 + columns[3] * usable, y + 8, 17, ink);
+                theme.text(font, "no GitHub", left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else faded);
             } else {
                 var cell: [120:0]u8 = undefined;
-                if (row == view.entries.len) y += 12;
+                if (row == view.entries.len + view.remoteRows()) y += 12;
                 const shifted: rl.Rectangle = .{ .x = rect.x, .y = y, .width = rect.width, .height = row_height };
                 if (active) rl.drawRectangleRec(shifted, gray);
-                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", action_rows[row - view.entries.len] }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", actionCaption(view.listActions()[row - view.entries.len - view.remoteRows()]) }), left + 10, y + 8, 17, ink);
             }
             if (!modal and ui.clickedIn(.{ .x = rect.x, .y = y, .width = rect.width, .height = row_height })) {
                 view.selected = row;
@@ -331,6 +417,7 @@ pub const View = struct {
         view.selected_node = null;
         view.menu_node = null;
         view.merge = null;
+        view.configureProject();
         view.reloadProject();
     }
 
@@ -394,7 +481,11 @@ pub const View = struct {
                 return false;
             },
             1 => view.startJob(.update, "", ""),
-            2 => view.startJob(.send, "", ""),
+            2 => if (overview.status.has_remote) view.startJob(.send, "", "") else if (view.login.len > 0) {
+                view.prompt_kind = .publish_name;
+                var slug_buffer: [120]u8 = undefined;
+                view.prompt.show("Enviar para o GitHub", "nome do repositório novo (privado)", slugOf(&slug_buffer, overview.marker.nome));
+            } else view.setMessage("sem servidor: entre no GitHub na lista ou hospede na rede local", .{}),
             else => {
                 view.file_kind = .export_aero;
                 var file_name: [140]u8 = undefined;
@@ -1150,12 +1241,12 @@ pub const View = struct {
         const extra = view.job_extra[0..view.job_extra_len];
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
         const repository = git.versioning();
-        const outcome: versioning.Error!void = switch (view.job_kind) {
+        const outcome: anyerror!void = switch (view.job_kind) {
             .update => if (repository.update()) |result| {
                 view.job_conflicts = result.conflicts.len > 0;
             } else |err| err,
             .send => repository.send(),
-            .clone => versioning.GitProcess.clone(view.io, memory, view.git_program, extra, name),
+            .clone => versioning.GitProcess.cloneWith(view.io, memory, view.git_program, extra, name, view.credentialSettings(memory)),
             .switch_to => repository.switchTo(name),
             .create => repository.create(name),
             .merge_into_principal => blk: {
@@ -1168,6 +1259,8 @@ pub const View = struct {
             .remove => repository.remove(name),
             .archive => repository.archive(name),
             .rename => repository.rename(name, extra),
+            .login_device, .login_token, .list_github => view.accountJob(memory),
+            .publish_github => view.publishJob(memory, &git),
         };
         outcome catch |err| {
             view.job_error = err;
@@ -1191,6 +1284,23 @@ pub const View = struct {
             };
             view.setMessage("{s}: {s}", .{ jobLabel(kind), if (reason.len > 0) reason else @errorName(err) });
         } else view.setMessage("{s}: feito", .{jobLabel(kind)});
+        switch (kind) {
+            .login_device, .login_token => {
+                view.device_ready.store(false, .release);
+                if (view.job_error == null) {
+                    view.login = view.account_arena.allocator().dupe(u8, view.job_login[0..view.job_login_len]) catch "";
+                    view.setMessage("entrou no GitHub como {s}; a chave deste PC assina as entregas", .{view.login});
+                    view.startJob(.list_github, "", "");
+                }
+                return;
+            },
+            .list_github => {
+                view.dropClonedRepos();
+                if (view.job_error == null) view.setMessage("{d} projeto{s} no GitHub", .{ view.github_repos.len, plural(view.github_repos.len) });
+                return;
+            },
+            else => {},
+        }
         if (kind == .clone) {
             view.reloadList();
             if (view.job_error == null) view.openProject(view.job_name[0..view.job_name_len]);
@@ -1200,12 +1310,167 @@ pub const View = struct {
         if (view.job_conflicts) view.openMerge(view.job_name[0..view.job_name_len]);
     }
 
+    // ------------------------------------------------------------------ a conta
+
+    fn loggingIn(view: *const View) bool {
+        return view.job.running() and view.job_kind == .login_device;
+    }
+
+    /// o "credential helper" deste programa para o github.com (o token sai do cofre, nunca do endereço)
+    fn helperCommand(view: *const View, memory: std.mem.Allocator) []const u8 {
+        if (view.signer.len == 0) return "";
+        const path = memory.dupe(u8, view.signer) catch return "";
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        return std.fmt.allocPrint(memory, "!\"{s}\" credencial", .{path}) catch "";
+    }
+
+    fn credentialSettings(view: *const View, memory: std.mem.Allocator) []const []const u8 {
+        const helper = view.helperCommand(memory);
+        if (helper.len == 0) return &.{};
+        const setting = std.fmt.allocPrint(memory, "credential.https://github.com.helper={s}", .{helper}) catch return &.{};
+        const list = memory.alloc([]const u8, 1) catch return &.{};
+        list[0] = setting;
+        return list;
+    }
+
+    /// prepara o repositório do projeto aberto: a chave do PC assina as entregas (criada na primeira vez, sem
+    /// perguntar) e o git pede a senha do GitHub a este programa
+    fn configureProject(view: *View) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program, .timeout_seconds = 20 };
+        if (view.account) |where| if (view.signer.len > 0) {
+            if (team_account.ensureKey(memory, view.io, where, userName(view))) |_| {
+                git.configureSigning(view.signer, where.public) catch {};
+            } else |err| view.setMessage("a chave deste PC não abriu: {s}", .{@errorName(err)});
+        };
+        const helper = view.helperCommand(memory);
+        if (helper.len > 0) git.setConfig("credential.https://github.com.helper", helper) catch {};
+        if (view.login.len > 0) {
+            const name = git.getConfig("user.name") catch "";
+            if (name.len == 0) git.setConfig("user.name", view.login) catch {};
+        }
+    }
+
+    /// tira da lista do GitHub os que já estão neste PC
+    fn dropClonedRepos(view: *View) void {
+        if (view.github_repos.len == 0) return;
+        const memory = view.github_arena.allocator();
+        var kept: std.ArrayList(team_account.Repo) = .empty;
+        for (view.github_repos) |repo_item| {
+            const local = std.fs.path.join(memory, &.{ view.base, repo_item.name }) catch continue;
+            var present = false;
+            for (view.entries) |entry| present = present or std.mem.eql(u8, entry.root, local);
+            if (!present) kept.append(memory, repo_item) catch {};
+        }
+        view.github_repos = kept.items;
+    }
+
+    fn httpClient(view: *View, memory: std.mem.Allocator) std.http.Client {
+        var client: std.http.Client = .{ .allocator = std.heap.page_allocator, .io = view.io };
+        if (view.environ) |environ| client.initDefaultProxies(memory, environ) catch {};
+        return client;
+    }
+
+    /// entrar (pelo navegador ou com o token colado), cadastrar a chave e listar os projetos (na thread)
+    fn accountJob(view: *View, memory: std.mem.Allocator) !void {
+        const where = view.account orelse return error.NotFound;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        switch (view.job_kind) {
+            .list_github => {
+                const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
+                _ = view.github_arena.reset(.free_all);
+                view.github_repos = try team_account.projects(view.github_arena.allocator(), &client, token);
+                return;
+            },
+            .login_device => {
+                view.cancel_login.store(false, .release);
+                const code = try team_account.startDevice(memory, &client, view.client_id);
+                view.device_code_len = @min(code.user_code.len, view.device_code.len);
+                @memcpy(view.device_code[0..view.device_code_len], code.user_code[0..view.device_code_len]);
+                view.device_uri_len = @min(code.verification_uri.len, view.device_uri.len);
+                @memcpy(view.device_uri[0..view.device_uri_len], code.verification_uri[0..view.device_uri_len]);
+                view.device_ready.store(true, .release);
+                var interval: u32 = code.interval;
+                var waited: u32 = 0;
+                const token = while (waited < code.expires_in) {
+                    var second: u32 = 0;
+                    while (second < interval) : (second += 1) {
+                        if (view.cancel_login.load(.acquire)) return error.Canceled;
+                        view.io.sleep(.fromSeconds(1), .awake) catch {};
+                    }
+                    waited += interval;
+                    switch (try team_account.pollDevice(memory, &client, view.client_id, code.device_code)) {
+                        .pending => {},
+                        .slow_down => interval += 5,
+                        .token => |value| break value,
+                        .failed => return error.Refused,
+                    }
+                } else return error.Timeout;
+                try team_account.saveToken(memory, view.io, where, token);
+            },
+            .login_token => try team_account.saveToken(memory, view.io, where, view.job_extra[0..view.job_extra_len]),
+            else => unreachable,
+        }
+        const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
+        const account_user = team_account.user(memory, &client, token) catch |err| {
+            team_account.forgetToken(memory, view.io, where);
+            return err;
+        };
+        view.job_login_len = @min(account_user.login.len, view.job_login.len);
+        @memcpy(view.job_login[0..view.job_login_len], account_user.login[0..view.job_login_len]);
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = where.account_file, .data = account_user.login }) catch {};
+        // a chave do PC vira chave de assinatura da conta (as entregas aparecem "Verified" no GitHub)
+        const key = try team_account.ensureKey(memory, view.io, where, account_user.login);
+        const title = try std.fmt.allocPrint(memory, "AircraftSimulation ({s})", .{userName(view)});
+        team_account.addSigningKey(memory, &client, token, title, try key.publicLine(memory)) catch {};
+    }
+
+    /// cria o repositório no GitHub e envia o projeto aberto para lá (na thread)
+    fn publishJob(view: *View, memory: std.mem.Allocator, git: *versioning.GitProcess) !void {
+        const where = view.account orelse return error.NotFound;
+        const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        const created = try team_account.createRepo(memory, &client, token, null, view.job_name[0..view.job_name_len]);
+        const helper = view.helperCommand(memory);
+        if (helper.len > 0) try git.setConfig("credential.https://github.com.helper", helper);
+        try git.publish(created.clone_url);
+    }
+
+    fn drawDevice(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
+        rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const box: rl.Rectangle = .{ .x = (width - 520) / 2, .y = height * 0.25, .width = 520, .height = 250 };
+        const inner = widgets.card(ui, box, "Entrar no GitHub");
+        if (!view.device_ready.load(.acquire)) {
+            theme.text(ui.fonts.regular, "pedindo o código…", inner.x + 10, inner.y + 10, 16, theme.colors.muted);
+        } else {
+            var code: [40:0]u8 = undefined;
+            const text = widgets.format(&code, "{s}", .{view.device_code[0..view.device_code_len]});
+            const text_width = theme.textWidth(ui.fonts.bold, text, 40);
+            theme.text(ui.fonts.bold, text, box.x + (box.width - text_width) / 2, inner.y + 20, 40, theme.colors.ink);
+            var link: [180:0]u8 = undefined;
+            const uri = widgets.format(&link, "{s}", .{view.device_uri[0..view.device_uri_len]});
+            const uri_width = theme.textWidth(ui.fonts.regular, uri, 15);
+            theme.text(ui.fonts.regular, uri, box.x + (box.width - uri_width) / 2, inner.y + 80, 15, theme.colors.accent);
+            if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 230, .y = box.y + box.height - 52, .width = 210, .height = 34 }, "Abrir no navegador", true)) {
+                const opener = places.opener(view.device_uri[0..view.device_uri_len]);
+                _ = std.process.spawn(view.io, .{ .argv = opener[0..places.opener_len] }) catch {};
+            }
+        }
+        if (dialogs.button(ui, .{ .x = box.x + 20, .y = box.y + box.height - 52, .width = 120, .height = 34 }, "Cancelar")) view.cancel_login.store(true, .release);
+        ui.click_taken = true;
+    }
+
     // ------------------------------------------------------------------ janelas
 
     fn drawWindows(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
         const screen: rl.Rectangle = .{ .x = 0, .y = 0, .width = width, .height = height };
         if (view.prompt.draw(ui, screen)) |answer| view.answerPrompt(answer);
         if (view.files.draw(ui, screen)) |path| view.answerFile(path);
+        if (view.loggingIn()) view.drawDevice(ui, width, height);
     }
 
     fn answerPrompt(view: *View, answer: []const u8) void {
@@ -1217,6 +1482,8 @@ pub const View = struct {
             .none => {},
             .new_variant => view.startJob(.create, text, ""),
             .rename => view.startJob(.rename, view.job_name[0..view.job_name_len], text),
+            .token => view.startJob(.login_token, "", text),
+            .publish_name => view.startJob(.publish_github, text, ""),
             .clone_url => {
                 // a pasta: o último pedaço do endereço, sem o .git
                 var name = text;
@@ -1397,6 +1664,9 @@ fn newId(view: *const View) []const u8 {
 
 fn jobLabel(kind: JobKind) []const u8 {
     return switch (kind) {
+        .login_device, .login_token => "Entrar no GitHub",
+        .list_github => "Procurar no GitHub",
+        .publish_github => "Enviar para o GitHub",
         .update => "Atualizar",
         .send => "Enviar",
         .clone => "Abrir do endereço",
@@ -1408,6 +1678,24 @@ fn jobLabel(kind: JobKind) []const u8 {
         .archive => "Arquivar",
         .rename => "Renomear",
     };
+}
+
+/// o nome do projeto como nome de repositório ("Albatroz 2027" → "albatroz-2027")
+fn slugOf(buffer: []u8, name: []const u8) []const u8 {
+    var length: usize = 0;
+    for (name) |char| {
+        if (length >= buffer.len) break;
+        const lower = std.ascii.toLower(char);
+        if (std.ascii.isAlphanumeric(lower)) {
+            buffer[length] = lower;
+            length += 1;
+        } else if (length > 0 and buffer[length - 1] != '-') {
+            buffer[length] = '-';
+            length += 1;
+        }
+    }
+    while (length > 0 and buffer[length - 1] == '-') length -= 1;
+    return buffer[0..length];
 }
 
 fn plural(count: usize) []const u8 {
