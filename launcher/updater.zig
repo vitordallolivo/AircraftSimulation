@@ -167,6 +167,9 @@ pub fn download(client: *std.http.Client, url: []const u8, out: *Io.Writer, prog
     const uri = try std.Uri.parse(url);
     var request = try client.request(.GET, uri, .{
         .redirect_behavior = .init(5),
+        // sem compressão: o cliente pede gzip por padrão, mas o corpo é lido cru (a lista chegava comprimida e o
+        // JSON não se lia: "SyntaxError")
+        .headers = .{ .accept_encoding = .{ .override = "identity" } },
         .extra_headers = &.{.{ .name = "accept", .value = "application/vnd.github+json, application/octet-stream" }},
     });
     defer request.deinit();
