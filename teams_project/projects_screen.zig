@@ -18,6 +18,7 @@ const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
+const plan_form = @import("plan_form.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
 pub const web_github = @import("web_github.zig");
 
@@ -262,6 +263,8 @@ pub const View = struct {
     github_orgs: []const []const u8 = &.{},
     /// a janela "Enviar para o GitHub": onde (0 = a conta, depois as organizações), o nome e se é privado
     publish_open: bool = false,
+    /// a janela de nova tarefa, reunião, prazo ou convite
+    plan_form: plan_form.Form = .{},
     publish_owner: usize = 0,
     publish_private: bool = true,
     publish_name: [101:0]u8 = [_:0]u8{0} ** 101,
@@ -638,7 +641,7 @@ pub const View = struct {
         const font = ui.fonts.regular;
         const ink_color = theme.colors.ink;
         const muted = theme.colors.muted;
-        const modal = view.files.open or view.prompt.open or view.loggingIn() or view.publish_open or popup.active();
+        const modal = view.files.open or view.prompt.open or view.loggingIn() or view.publish_open or view.plan_form.open or popup.active();
         const rows = view.rowCount();
         if (!modal) {
             if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) view.selected = (view.selected + 1) % rows;
@@ -949,7 +952,7 @@ pub const View = struct {
             "em dia com o servidor";
         const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running()) "trabalhando… · " else "", server });
         var name_buffer: [120:0]u8 = undefined;
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or popup.active();
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or popup.active();
         // só a parte de cima (cabeçalho e abas) em desenho de planta; os dados e os gráficos ficam no tema comum
         const normal_colors = theme.colors;
         const top_height = widgets.header_height + 44;
@@ -1488,13 +1491,13 @@ pub const View = struct {
         if (dialogs.button(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Juntar na principal…") and !modal)
             view.startJob(.merge_into_principal, branch, "");
         bottom += button_height + 10;
-        if (lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Tornar principal", overview.owner, theme.colors.accent) and !modal)
+        if (plan_tabs.lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Tornar principal", overview.owner, theme.colors.accent) and !modal)
             view.startJob(.make_principal, branch, "");
         bottom += button_height + 10;
-        if (lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Remover", overview.owner, theme.colors.failure) and !modal)
+        if (plan_tabs.lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Remover", overview.owner, theme.colors.failure) and !modal)
             view.startJob(.remove, branch, "");
         bottom += button_height + 8;
-        drawLock(inner.x + 4, bottom + 2, theme.colors.muted);
+        plan_tabs.drawLock(inner.x + 4, bottom + 2, theme.colors.muted);
         theme.text(ui.fonts.regular, "só o dono do repositório", inner.x + 20, bottom, 13, theme.colors.muted);
     }
 
@@ -1513,7 +1516,7 @@ pub const View = struct {
             if (enabled and ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
             const color = if (!enabled) theme.colors.line else if (item == menu_items.len - 1) theme.colors.failure else theme.colors.ink;
             const text_width = drawText(ui.fonts.regular, caption, row.x + 12, row.y + 8, 15, color);
-            if (owner_only) drawLock(row.x + 20 + text_width, row.y + 9, color);
+            if (owner_only) plan_tabs.drawLock(row.x + 20 + text_width, row.y + 9, color);
             if (enabled and ui.clickedIn(row)) {
                 view.menu_node = null;
                 switch (item) {
@@ -1668,7 +1671,7 @@ pub const View = struct {
             view.reloadProject();
             return;
         }
-        if (lockedButton(ui, .{ .x = inner.x + 132, .y = button_y, .width = 230, .height = 34 }, "Passar por cima", overview.owner, theme.colors.failure)) {
+        if (plan_tabs.lockedButton(ui, .{ .x = inner.x + 132, .y = button_y, .width = 230, .height = 34 }, "Passar por cima", overview.owner, theme.colors.failure)) {
             view.repo().override(.theirs) catch |err| view.setMessage("não passou por cima: {s}", .{@errorName(err)});
             view.merge = null;
             view.reloadProject();
@@ -2220,6 +2223,11 @@ pub const View = struct {
         if (view.prompt.draw(ui, screen)) |answer| view.answerPrompt(answer);
         if (view.files.draw(ui, screen)) |path| view.answerFile(path);
         if (view.publish_open) view.drawPublish(ui, width, height);
+        if (view.plan_form.open) {
+            var marked: [64]i64 = undefined;
+            const marked_count = plan_tabs.markedDays(&view.plan.schedule, &marked);
+            if (view.plan_form.draw(ui, screen, view.plan.team.membros, plan_tabs.today(view.io), marked[0..marked_count], view.arena.allocator())) |result| view.savePlanResult(result);
+        }
         if (popup.draw(ui, screen)) |answer| {
             if (answer.tag == gone_popup_tag) view.answerGone(answer.button);
         }
@@ -2272,10 +2280,11 @@ pub const View = struct {
         if (modal or view.job.running()) return;
         switch (request) {
             .none => {},
-            .new_task => view.askPlan(.new_task, "Nova tarefa", "área · pessoa · tarefa · início · fim (AAAA-MM-DD)", ""),
-            .new_meeting => view.askPlan(.new_meeting, "Marcar reunião", "título · AAAA-MM-DD HH:MM · áreas", ""),
-            .new_deadline => view.askPlan(.new_deadline, "Novo prazo", "nome · AAAA-MM-DD", ""),
-            .invite => view.askPlan(.invite, "Convidar", "nome · GitHub · e-mail · áreas (vírgulas) · papel", ""),
+            .new_task => view.plan_form.show(.task, plan_tabs.today(view.io)),
+            .new_meeting => view.plan_form.show(.meeting, plan_tabs.today(view.io)),
+            .meeting_on => |day| view.plan_form.show(.meeting, day),
+            .new_deadline => view.plan_form.show(.deadline, plan_tabs.today(view.io)),
+            .invite => view.plan_form.show(.invite, plan_tabs.today(view.io)),
             .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo", view.plan.team.grupo_email),
             .pick_run => |index| view.plan.selected_run = index,
             .finish_task => |index| view.finishTask(index),
@@ -2287,6 +2296,40 @@ pub const View = struct {
     fn askPlan(view: *View, kind: PromptKind, title: []const u8, question: []const u8, initial: []const u8) void {
         view.prompt_kind = kind;
         view.prompt.show(title, question, initial);
+    }
+
+    /// grava o que a janela do Cronograma e da Equipe preencheu e versiona o arquivo
+    fn savePlanResult(view: *View, result: plan_form.Result) void {
+        const memory = view.arena.allocator();
+        var schedule = view.plan.schedule;
+        var team_file = view.plan.team;
+        var message_buffer: [200]u8 = undefined;
+        var message: []const u8 = "";
+        switch (result) {
+            .task => |task| {
+                schedule.tarefas = std.mem.concat(memory, team_plan.Task, &.{ schedule.tarefas, &.{task} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Cronograma: tarefa {s}", .{task.nome}) catch "Cronograma";
+            },
+            .meeting => |meeting| {
+                schedule.reunioes = std.mem.concat(memory, team_plan.Meeting, &.{ schedule.reunioes, &.{meeting} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Cronograma: reunião {s}", .{meeting.titulo}) catch "Cronograma";
+            },
+            .deadline => |deadline| {
+                schedule.prazos = std.mem.concat(memory, team_plan.Deadline, &.{ schedule.prazos, &.{deadline} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Cronograma: prazo {s}", .{deadline.nome}) catch "Cronograma";
+            },
+            .invite => |member| {
+                team_file.membros = std.mem.concat(memory, team_plan.Member, &.{ team_file.membros, &.{member} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{member.nome}) catch "Equipe";
+            },
+        }
+        const is_team = result == .invite;
+        const written = if (is_team) team_plan.writeTeam(memory, view.io, view.root, team_file) else team_plan.writeSchedule(memory, view.io, view.root, schedule);
+        written catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        const path = if (is_team) team_plan.team_path else team_plan.schedule_path;
+        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.setMessage("{s}", .{message});
+        view.reloadProject();
     }
 
     /// grava o cronograma ou a equipe com o que a pessoa escreveu e versiona o arquivo
@@ -2526,7 +2569,8 @@ pub const View = struct {
     /// os comandos do print (`acao=`): `abrir` abre o primeiro projeto; `visao`, `areas`, `massas`, `variantes`,
     /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela;
     /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador; `github_vazio` finge uma
-    /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu
+    /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu;
+    /// `task`, `meeting`, `deadline`, `invite` abrem a janela de preencher do Cronograma e da Equipe
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -2546,6 +2590,7 @@ pub const View = struct {
             view.markGone();
             return;
         }
+        if (std.meta.stringToEnum(plan_form.Kind, name)) |kind| return view.plan_form.show(kind, plan_tabs.today(view.io));
         if (std.mem.eql(u8, name, "enviar")) {
             _ = widgets.format(&view.publish_name, "albatroz-2027", .{});
             view.publish_open = true;
@@ -2791,25 +2836,6 @@ fn drawText(font: rl.Font, content: [:0]const u8, x: f32, y: f32, size: f32, col
 fn centered(font: rl.Font, text: [:0]const u8, area: rl.Rectangle, y: f32, size: f32, color: rl.Color) void {
     const w = theme.textWidth(font, text, size);
     theme.text(font, text, area.x + (area.width - w) / 2, y, size, color);
-}
-
-/// o cadeado das ações só do dono (desenhado: a fonte pode não ter o símbolo)
-fn drawLock(x: f32, y: f32, color: rl.Color) void {
-    rl.drawRing(.{ .x = x + 5, .y = y + 5 }, 2.6, 4.2, 180, 360, 12, color);
-    rl.drawRectangleRec(.{ .x = x, .y = y + 5, .width = 10, .height = 8 }, color);
-}
-
-/// um botão com o cadeado: só responde para o dono
-fn lockedButton(ui: *widgets.Ui, rect: rl.Rectangle, caption: [:0]const u8, owner: bool, color: rl.Color) bool {
-    const hover = owner and ui.hovering(rect);
-    widgets.rounded(rect, 6, if (hover) theme.colors.hover else theme.colors.field);
-    widgets.roundedLines(rect, 6, theme.colors.line);
-    const ink = if (owner) color else theme.colors.line;
-    const width = theme.textWidth(ui.fonts.regular, caption, 14);
-    const left = rect.x + (rect.width - width - 16) / 2;
-    theme.text(ui.fonts.regular, caption, left, rect.y + (rect.height - 15) / 2, 14, ink);
-    drawLock(left + width + 6, rect.y + rect.height / 2 - 7, ink);
-    return owner and ui.clickedIn(rect);
 }
 
 /// a junção (pontilhada), da variante até a linha que recebeu

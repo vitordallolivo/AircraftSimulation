@@ -29,6 +29,8 @@ pub const sheet_window = @import("sheet_window.zig");
 pub const popup = @import("popup.zig");
 /// a janela de início dos programas ("Continuar <projeto>", Abrir…, Projetos da equipe, Novo projeto)
 pub const start_window = @import("start_window.zig");
+/// escolher datas: dia, mês e ano separados (dd/mm/aaaa), a hora e o calendário de um mês
+pub const date_picker = @import("date_picker.zig");
 pub const phone = @import("phone.zig");
 pub const pointer = @import("pointer.zig");
 /// o editor de blocos (qualquer biblioteca do `core.blocks`), quase em tela cheia; precisa do núcleo no módulo
@@ -41,6 +43,7 @@ test {
     _ = tex;
     _ = undo;
     _ = popup;
+    _ = date_picker;
     _ = export_file;
     _ = phone;
     _ = pointer;

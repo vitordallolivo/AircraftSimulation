@@ -984,11 +984,13 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **teams_project/**
 
+- `teams_project/plan_form.zig` — A janela de preencher o Cronograma e a Equipe: nova tarefa, reunião, prazo e convite. Cada coisa tem o seu campo
+  tipos `Kind:17`, `Result:20`, `Form:32`
 - `teams_project/plan_tabs.zig` — As abas Cronograma, Otimização e Equipe do painel do projeto. Só desenham o que `team_plan` leu e devolvem o que a
-  tipos `Request:15`, `State:29`
-  fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
+  tipos `Request:16`, `State:32`
+  fn `markedDays:47`, `today:82`, `drawSchedule:91`, `drawOptimization:232`, `hasKey:281`, `drawTeam:296`, `calendarUrl:392`, `parts:422`, `drawLock:457`, `lockedButton:463`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:199`
+  tipos `View:200`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -1017,6 +1019,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
   fn `statusText:25`
+- `gui/date_picker.zig` — Escolher datas do jeito brasileiro: os campos dia, mês e ano separados (dd/mm/aaaa), a hora e o minuto, e o
+  tipos `Date:13`, `Calendar:88`, `DateFields:191`, `TimeFields:229`
+  fn `daysOf:21`, `civil:33`, `daysInMonth:46`, `weekday:55`, `brazilian:60`, `validDays:66`
 - `gui/dialogs.zig` — As janelas por cima da tela: o seletor de arquivo (navega pelas pastas e mostra só as extensões pedidas; para
   tipos `FilePicker:18`, `TextPrompt:259`
   fn `home:303`, `button:324`

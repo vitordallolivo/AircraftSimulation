@@ -7,6 +7,7 @@ const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
 const plot = ui_kit.plot;
 const dialogs = ui_kit.dialogs;
+const date_picker = ui_kit.date_picker;
 const aircraft_model = @import("aircraft");
 const delivery = aircraft_model.delivery;
 const team_plan = @import("team_plan.zig");
@@ -17,6 +18,8 @@ pub const Request = union(enum) {
     new_task,
     finish_task: usize,
     new_meeting,
+    /// marcar reunião no dia escolhido no calendário da Equipe
+    meeting_on: i64,
     new_deadline,
     invite,
     group_email,
@@ -35,7 +38,32 @@ pub const State = struct {
     runs_loaded: bool = false,
     selected_run: usize = 0,
     schedule_scroll: f32 = 0,
+    /// o calendário das reuniões na aba Equipe e o dia escolhido nele
+    team_calendar: date_picker.Calendar = .{},
+    team_day: ?i64 = null,
 };
+
+/// os dias que têm reunião ou prazo (para marcar no calendário); devolve quantos couberam em `out`
+pub fn markedDays(schedule: *const team_plan.Schedule, out: []i64) usize {
+    var count: usize = 0;
+    for (schedule.reunioes) |meeting| if (team_plan.dayOf(meeting.quando)) |day| if (count < out.len) {
+        out[count] = day;
+        count += 1;
+    };
+    for (schedule.prazos) |deadline| if (team_plan.dayOf(deadline.data)) |day| if (count < out.len) {
+        out[count] = day;
+        count += 1;
+    };
+    return count;
+}
+
+/// "seg, 22/12/2026 · 14:00" de `AAAA-MM-DD HH:MM`
+fn meetingWhen(buffer: []u8, when: []const u8) []const u8 {
+    const day = team_plan.dayOf(when) orelse return when;
+    var date_text: [16]u8 = undefined;
+    const time = if (when.len >= 16) when[11..16] else "";
+    return std.fmt.bufPrint(buffer, "{s}, {s}{s}{s}", .{ date_picker.weekday_names[date_picker.weekday(day)], date_picker.brazilian(&date_text, day), if (time.len > 0) " · " else "", time }) catch when;
+}
 
 /// a cor de cada área no Gantt (a mesma ordem de `delivery.Area`)
 fn areaColor(index: usize) rl.Color {
@@ -263,33 +291,59 @@ pub fn hasKey(signers: []const u8, member: team_plan.Member) bool {
     return false;
 }
 
-/// os membros, o grupo de e-mail e as próximas reuniões (cada uma com o botão do Google Agenda)
+/// a equipe em cartões (nome, GitHub, papel, áreas e se a chave já foi aprovada) e, do lado, o calendário das
+/// reuniões: um clique num dia mostra as reuniões dele e "Marcar reunião" já vem nesse dia
 pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64, owner: bool) Request {
     var request: Request = .none;
-    const left_width = area.width * 0.62;
+    const left_width = area.width * 0.6;
     const members_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = left_width, .height = area.height };
     const inner = widgets.card(ui, members_card, "Membros");
-    if (dialogs.button(ui, .{ .x = members_card.x + members_card.width - 112, .y = members_card.y + 6, .width = 100, .height = 26 }, if (owner) "Convidar…" else "Convidar 🔒") and owner) request = .invite;
-    const columns = [_]f32{ 0, 0.2, 0.36, 0.62, 0.84 };
-    const headers = [_][:0]const u8{ "nome", "GitHub", "e-mail", "áreas", "chave" };
-    for (headers, columns) |caption, fraction| theme.text(ui.fonts.regular, caption, inner.x + 6 + fraction * inner.width, inner.y + 4, 13, theme.colors.muted);
-    var y = inner.y + 28;
-    if (state.team.membros.len == 0) theme.text(ui.fonts.regular, "sem membros", inner.x + 6, y + 4, 15, theme.colors.muted);
-    for (state.team.membros) |member| {
+    if (lockedButton(ui, .{ .x = members_card.x + members_card.width - 112, .y = members_card.y + 6, .width = 100, .height = 26 }, "Convidar…", owner, theme.colors.accent)) request = .invite;
+    if (state.team.membros.len == 0) theme.text(ui.fonts.regular, "ninguém ainda: \"Convidar…\" põe a primeira pessoa", inner.x + 6, inner.y + 10, 15, theme.colors.muted);
+    const tile_width: f32 = @max(240, (inner.width - 12) / @max(1, @floor((inner.width - 12) / 260)));
+    const per_row: usize = @intFromFloat(@max(1, @floor((inner.width - 12) / tile_width)));
+    for (state.team.membros, 0..) |member, index| {
+        const column: f32 = @floatFromInt(index % per_row);
+        const row: f32 = @floatFromInt(index / per_row);
+        const tile: rl.Rectangle = .{ .x = inner.x + 4 + column * tile_width, .y = inner.y + 6 + row * 100, .width = tile_width - 10, .height = 90 };
+        if (tile.y + tile.height > inner.y + inner.height - 40) break;
+        widgets.rounded(tile, 8, theme.colors.field);
+        widgets.roundedLines(tile, 8, theme.colors.line);
+        // a bolinha com a inicial, na cor da primeira área
+        const color = if (member.areas.len > 0) areaColor(areaIndex(member.areas[0])) else theme.colors.muted;
+        const center: rl.Vector2 = .{ .x = tile.x + 30, .y = tile.y + 30 };
+        rl.drawCircleV(center, 18, color);
+        var initial: [8:0]u8 = undefined;
+        const first_length = if (member.nome.len > 0) (std.unicode.utf8ByteSequenceLength(member.nome[0]) catch 1) else 0;
+        const initial_text = widgets.format(&initial, "{s}", .{member.nome[0..@min(first_length, member.nome.len)]});
+        const initial_width = theme.textWidth(ui.fonts.bold, initial_text, 18);
+        theme.text(ui.fonts.bold, initial_text, center.x - initial_width / 2, center.y - 11, 18, theme.colors.on_accent);
         var cell: [200:0]u8 = undefined;
-        theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{member.nome}), inner.x + 6, y + 6, 14, theme.colors.ink);
-        theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{member.papel}), inner.x + 6, y + 23, 12, theme.colors.muted);
-        theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{member.github}), inner.x + 6 + columns[1] * inner.width, y + 12, 14, theme.colors.ink);
         var fitted: [200]u8 = undefined;
-        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{member.email}), 14, (columns[3] - columns[2]) * inner.width - 10, &fitted), inner.x + 6 + columns[2] * inner.width, y + 12, 14, theme.colors.ink);
-        var areas_text: std.Io.Writer = .fixed(cell[0..199]);
-        for (member.areas, 0..) |name, index| areas_text.print("{s}{s}", .{ if (index > 0) ", " else "", name }) catch break;
-        cell[areas_text.end] = 0;
-        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, cell[0..areas_text.end :0], 13, (columns[4] - columns[3]) * inner.width - 10, &fitted), inner.x + 6 + columns[3] * inner.width, y + 12, 13, theme.colors.ink);
+        const text_left = tile.x + 58;
+        const text_room = tile.x + tile.width - text_left - 8;
+        theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, member.nome, 15, text_room, &fitted), text_left, tile.y + 10, 15, theme.colors.ink);
+        const second = if (member.github.len > 0)
+            widgets.format(&cell, "@{s}{s}{s}", .{ member.github, if (member.papel.len > 0) " · " else "", member.papel })
+        else
+            widgets.format(&cell, "{s}", .{member.papel});
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, second, 13, text_room, &fitted), text_left, tile.y + 30, 13, theme.colors.muted);
+        // as áreas em bolinhas coloridas com o nome
+        var area_x = tile.x + 12;
+        for (member.areas) |name| {
+            const name_text = widgets.format(&cell, "{s}", .{name});
+            const name_width = theme.textWidth(ui.fonts.regular, name_text, 12);
+            if (area_x + name_width + 14 > tile.x + tile.width - 100) break;
+            rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 66 }, 4, areaColor(areaIndex(name)));
+            theme.text(ui.fonts.regular, name_text, area_x + 11, tile.y + 59, 12, theme.colors.ink);
+            area_x += name_width + 22;
+        }
         const approved = hasKey(state.signers, member);
-        theme.text(ui.fonts.regular, if (approved) "aprovada" else "sem chave", inner.x + 6 + columns[4] * inner.width, y + 12, 13, if (approved) theme.colors.ok else theme.colors.warning);
-        y += 42;
-        rl.drawLineV(.{ .x = inner.x, .y = y - 2 }, .{ .x = inner.x + inner.width, .y = y - 2 }, theme.colors.grid);
+        const pill_caption: [:0]const u8 = if (approved) "chave aprovada" else "sem chave";
+        const pill_width = theme.textWidth(ui.fonts.regular, pill_caption, 12) + 16;
+        const pill: rl.Rectangle = .{ .x = tile.x + tile.width - pill_width - 8, .y = tile.y + 56, .width = pill_width, .height = 22 };
+        widgets.roundedLines(pill, 11, if (approved) theme.colors.ok else theme.colors.warning);
+        theme.text(ui.fonts.regular, pill_caption, pill.x + 8, pill.y + 4, 12, if (approved) theme.colors.ok else theme.colors.warning);
     }
     // o grupo de e-mail
     const group_y = inner.y + inner.height - 30;
@@ -297,23 +351,39 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64
     theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail: {s}", .{if (state.team.grupo_email.len > 0) state.team.grupo_email else "—"}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
     if (dialogs.button(ui, .{ .x = inner.x + inner.width - 110, .y = group_y, .width = 104, .height = 26 }, "Trocar…")) request = .group_email;
 
-    // as próximas reuniões
+    // as reuniões: o calendário e a lista do dia escolhido (ou as próximas)
     const meetings_card: rl.Rectangle = .{ .x = area.x + left_width + 14, .y = area.y, .width = area.width - left_width - 14, .height = area.height };
-    const meetings = widgets.card(ui, meetings_card, "Próximas reuniões");
-    if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 142, .y = meetings_card.y + 6, .width = 130, .height = 26 }, "Marcar reunião")) request = .new_meeting;
-    var meeting_y = meetings.y + 4;
+    const meetings = widgets.card(ui, meetings_card, "Reuniões");
+    if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 142, .y = meetings_card.y + 6, .width = 130, .height = 26 }, "Marcar reunião"))
+        request = if (state.team_day) |day| .{ .meeting_on = day } else .new_meeting;
+    var marked: [64]i64 = undefined;
+    const marked_count = markedDays(&state.schedule, &marked);
+    const calendar_rect: rl.Rectangle = .{ .x = meetings.x + 6, .y = meetings.y + 4, .width = @min(meetings.width - 12, 320), .height = 0 };
+    if (state.team_calendar.draw(ui, calendar_rect, day_now, state.team_day, null, marked[0..marked_count])) |day| {
+        state.team_day = if (state.team_day != null and state.team_day.? == day) null else day;
+    }
+    var meeting_y = calendar_rect.y + date_picker.Calendar.height(calendar_rect.width) + 10;
+    var heading: [80:0]u8 = undefined;
+    var date_text: [16]u8 = undefined;
+    const heading_text = if (state.team_day) |day| widgets.format(&heading, "em {s}", .{date_picker.brazilian(&date_text, day)}) else "próximas";
+    theme.text(ui.fonts.bold, heading_text, meetings.x + 6, meeting_y, 14, theme.colors.label);
+    meeting_y += 24;
     var shown: usize = 0;
     for (state.schedule.reunioes, 0..) |meeting, index| {
         const day = team_plan.dayOf(meeting.quando) orelse continue;
-        if (day < day_now) continue;
+        if (state.team_day) |chosen| {
+            if (day != chosen) continue;
+        } else if (day < day_now) continue;
+        if (meeting_y + 48 > meetings.y + meetings.height) break;
         var cell: [200:0]u8 = undefined;
+        var when: [80]u8 = undefined;
         theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{meeting.titulo}), meetings.x + 6, meeting_y + 4, 15, theme.colors.ink);
-        theme.text(ui.fonts.mono, widgets.format(&cell, "{s}", .{meeting.quando}), meetings.x + 6, meeting_y + 24, 12, theme.colors.muted);
+        theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{meetingWhen(&when, meeting.quando)}), meetings.x + 6, meeting_y + 24, 13, theme.colors.muted);
         if (dialogs.button(ui, .{ .x = meetings.x + meetings.width - 140, .y = meeting_y + 6, .width = 134, .height = 26 }, "Google Agenda")) request = .{ .calendar = index };
         meeting_y += 52;
         shown += 1;
     }
-    if (shown == 0) theme.text(ui.fonts.regular, "nenhuma marcada", meetings.x + 6, meeting_y + 4, 15, theme.colors.muted);
+    if (shown == 0) theme.text(ui.fonts.regular, if (state.team_day != null) "nenhuma reunião nesse dia" else "nenhuma marcada", meetings.x + 6, meeting_y + 2, 14, theme.colors.muted);
     return request;
 }
 
@@ -381,4 +451,23 @@ test "Google Agenda: o endereço da reunião" {
     const split = try parts(arena.allocator(), "Aerodinâmica · polar ; ana| 2027-01-10");
     try std.testing.expectEqual(@as(usize, 4), split.len);
     try std.testing.expectEqualStrings("polar", split[1]);
+}
+
+/// o cadeado das ações só do dono (desenhado: a fonte pode não ter o símbolo)
+pub fn drawLock(x: f32, y: f32, color: rl.Color) void {
+    rl.drawRing(.{ .x = x + 5, .y = y + 5 }, 2.6, 4.2, 180, 360, 12, color);
+    rl.drawRectangleRec(.{ .x = x, .y = y + 5, .width = 10, .height = 8 }, color);
+}
+
+/// um botão com o cadeado: só responde para o dono
+pub fn lockedButton(ui: *widgets.Ui, rect: rl.Rectangle, caption: [:0]const u8, owner: bool, color: rl.Color) bool {
+    const hover = owner and ui.hovering(rect);
+    widgets.rounded(rect, 6, if (hover) theme.colors.hover else theme.colors.field);
+    widgets.roundedLines(rect, 6, theme.colors.line);
+    const ink = if (owner) color else theme.colors.line;
+    const width = theme.textWidth(ui.fonts.regular, caption, 14);
+    const left = rect.x + (rect.width - width - 16) / 2;
+    theme.text(ui.fonts.regular, caption, left, rect.y + (rect.height - 15) / 2, 14, ink);
+    drawLock(left + width + 6, rect.y + rect.height / 2 - 7, ink);
+    return owner and ui.clickedIn(rect);
 }

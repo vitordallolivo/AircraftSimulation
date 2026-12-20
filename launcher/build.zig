@@ -89,6 +89,18 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core_package.module("aerosim") },
         },
     });
+    // a janela de preencher do Cronograma e da Equipe, com as datas em dd/mm/aaaa, também tem teste sem janela
+    const form_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("../teams_project/plan_form.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib },
+            .{ .name = "ui", .module = ui },
+            .{ .name = "aircraft", .module = aircraft },
+        },
+    }) });
+    test_step.dependOn(&b.addRunArtifact(form_tests).step);
     // no navegador: a tela inicial do site (`index.html`), com os Projetos da equipe lidos e gravados pela API do GitHub
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, b.createModule(.{
         .root_source_file = b.path("web_main.zig"),

@@ -1,0 +1,332 @@
+//! A janela de preencher o Cronograma e a Equipe: nova tarefa, reunião, prazo e convite. Cada coisa tem o seu campo
+//! (nada de texto separado por pontos): o título, a área e a pessoa em botões, as datas em dia / mês / ano com o
+//! calendário do lado (a tarefa escolhe o início e o fim nele, e a faixa aparece pintada) e a hora em hora : minuto.
+//! A janela só devolve o que foi preenchido (`Result`); quem grava e versiona é a tela dos Projetos.
+const std = @import("std");
+const rl = @import("raylib");
+const ui_kit = @import("ui");
+const widgets = ui_kit.widgets;
+const theme = ui_kit.theme;
+const dialogs = ui_kit.dialogs;
+const date_picker = ui_kit.date_picker;
+const rg = ui_kit.raygui;
+const aircraft_model = @import("aircraft");
+const delivery = aircraft_model.delivery;
+const team_plan = @import("team_plan.zig");
+
+pub const Kind = enum { task, meeting, deadline, invite };
+
+/// o que a janela preencheu (os textos ficam na memória dada ao `draw`)
+pub const Result = union(Kind) {
+    task: team_plan.Task,
+    meeting: team_plan.Meeting,
+    deadline: team_plan.Deadline,
+    invite: team_plan.Member,
+};
+
+const areas = std.enums.values(delivery.Area);
+
+/// os campos de texto da janela
+const TextField = enum { none, title, github, role };
+
+pub const Form = struct {
+    open: bool = false,
+    kind: Kind = .task,
+    title: [121:0]u8 = [_:0]u8{0} ** 121,
+    github: [61:0]u8 = [_:0]u8{0} ** 61,
+    role: [61:0]u8 = [_:0]u8{0} ** 61,
+    editing: TextField = .none,
+    start: date_picker.DateFields = .{},
+    end: date_picker.DateFields = .{},
+    time: date_picker.TimeFields = .{},
+    calendar: date_picker.Calendar = .{},
+    /// o próximo clique no calendário marca o fim (só na tarefa)
+    picking_end: bool = false,
+    chosen_areas: [areas.len]bool = [_]bool{false} ** areas.len,
+    /// a pessoa da tarefa: índice em `members` (nulo: ninguém ainda)
+    person: ?usize = null,
+    problem: [120:0]u8 = [_:0]u8{0} ** 120,
+
+    /// abre a janela de `kind`; as datas começam em `day` (hoje, ou o dia escolhido no calendário da Equipe)
+    pub fn show(form: *Form, kind: Kind, day: i64) void {
+        form.* = .{ .open = true, .kind = kind };
+        form.start.set(day);
+        form.end.set(day + 7);
+        form.calendar.showDay(day);
+    }
+
+    fn titleOf(kind: Kind) [:0]const u8 {
+        return switch (kind) {
+            .task => "Nova tarefa",
+            .meeting => "Marcar reunião",
+            .deadline => "Novo prazo",
+            .invite => "Convidar",
+        };
+    }
+
+    fn textBox(form: *Form, rect: rl.Rectangle, buffer: [:0]u8, field: TextField) void {
+        if (rg.textBox(rect, buffer, form.editing == field)) form.editing = if (form.editing == field) .none else field;
+    }
+
+    fn label(ui: *widgets.Ui, caption: [:0]const u8, x: f32, y: f32) void {
+        theme.text(ui.fonts.regular, caption, x, y, 14, theme.colors.label);
+    }
+
+    /// uma fileira de botões de escolha; devolve o índice clicado
+    fn chips(ui: *widgets.Ui, x: f32, y: f32, width: f32, captions: []const []const u8, chosen: []const bool) struct { clicked: ?usize, height: f32 } {
+        var cursor_x = x;
+        var cursor_y = y;
+        var clicked: ?usize = null;
+        for (captions, 0..) |caption, index| {
+            var buffer: [80:0]u8 = undefined;
+            const text = widgets.format(&buffer, "{s}", .{caption});
+            const chip_width = theme.textWidth(ui.fonts.regular, text, 14) + 22;
+            if (cursor_x + chip_width > x + width) {
+                cursor_x = x;
+                cursor_y += 34;
+            }
+            const chip: rl.Rectangle = .{ .x = cursor_x, .y = cursor_y, .width = chip_width, .height = 28 };
+            const on = index < chosen.len and chosen[index];
+            widgets.rounded(chip, 14, if (on) theme.colors.accent else if (ui.hovering(chip)) theme.colors.selected else theme.colors.field);
+            if (!on) widgets.roundedLines(chip, 14, theme.colors.line);
+            theme.text(ui.fonts.regular, text, chip.x + 11, chip.y + 6, 14, if (on) theme.colors.on_accent else theme.colors.ink);
+            if (ui.clickedIn(chip)) clicked = index;
+            cursor_x += chip_width + 8;
+        }
+        return .{ .clicked = clicked, .height = cursor_y - y + 34 };
+    }
+
+    fn setProblem(form: *Form, text: []const u8) void {
+        _ = widgets.format(&form.problem, "{s}", .{text});
+    }
+
+    /// desenha a janela por cima de `screen`; devolve o que foi preenchido no "OK". `members` são as pessoas da
+    /// equipe (para a tarefa), `marked` os dias que já têm algo (reuniões, prazos) e `memory` guarda os textos
+    pub fn draw(form: *Form, ui: *widgets.Ui, screen: rl.Rectangle, members: []const team_plan.Member, today: i64, marked: []const i64, memory: std.mem.Allocator) ?Result {
+        if (!form.open) return null;
+        if (rl.isKeyPressed(.escape)) {
+            form.open = false;
+            return null;
+        }
+        rl.drawRectangleRec(screen, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const with_calendar = form.kind != .invite;
+        const width: f32 = if (with_calendar) 760 else 520;
+        const box_height: f32 = 470;
+        const box: rl.Rectangle = .{ .x = screen.x + (screen.width - width) / 2, .y = screen.y + @max(20, (screen.height - box_height) / 2), .width = width, .height = box_height };
+        const inner = widgets.card(ui, box, titleOf(form.kind));
+        const column_width: f32 = if (with_calendar) 420 else inner.width - 20;
+        const x = inner.x + 10;
+        var y = inner.y + 6;
+
+        // o título (ou o nome, no convite)
+        label(ui, switch (form.kind) {
+            .task => "tarefa",
+            .meeting => "assunto",
+            .deadline => "o que vence",
+            .invite => "nome",
+        }, x, y);
+        y += 20;
+        form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.title, .title);
+        y += 44;
+
+        switch (form.kind) {
+            .task => {
+                label(ui, "área", x, y);
+                y += 20;
+                var single = [_]bool{false} ** areas.len;
+                for (&single, form.chosen_areas) |*slot, on| slot.* = on;
+                var names: [areas.len][]const u8 = undefined;
+                for (areas, 0..) |area, index| names[index] = area.label();
+                const picked = chips(ui, x, y, column_width, &names, &single);
+                if (picked.clicked) |index| {
+                    form.chosen_areas = [_]bool{false} ** areas.len;
+                    form.chosen_areas[index] = true;
+                }
+                y += picked.height + 6;
+                label(ui, "quem faz", x, y);
+                y += 20;
+                if (members.len == 0) {
+                    theme.text(ui.fonts.regular, "ninguém na equipe ainda (Equipe → Convidar)", x, y + 6, 14, theme.colors.muted);
+                    y += 34;
+                } else {
+                    var people: [24][]const u8 = undefined;
+                    var on: [24]bool = [_]bool{false} ** 24;
+                    const shown = @min(members.len, people.len);
+                    for (members[0..shown], 0..) |member, index| {
+                        people[index] = member.nome;
+                        on[index] = form.person == index;
+                    }
+                    const picked_person = chips(ui, x, y, column_width, people[0..shown], on[0..shown]);
+                    if (picked_person.clicked) |index| form.person = index;
+                    y += picked_person.height;
+                }
+                y += 6;
+                label(ui, "começa", x, y);
+                label(ui, "termina", x + 214, y);
+                y += 20;
+                const start_before = form.start.value();
+                const end_before = form.end.value();
+                _ = form.start.draw(ui, x, y);
+                _ = form.end.draw(ui, x + 214, y);
+                // digitou uma data: o calendário vai para ela
+                if (form.start.value()) |day| if (day != start_before) form.calendar.showDay(day);
+                if (form.end.value()) |day| if (day != end_before) form.calendar.showDay(day);
+                y += 44;
+            },
+            .meeting => {
+                label(ui, "dia", x, y);
+                label(ui, "hora", x + 214, y);
+                y += 20;
+                const before = form.start.value();
+                _ = form.start.draw(ui, x, y);
+                if (form.start.value()) |day| if (day != before) form.calendar.showDay(day);
+                _ = form.time.draw(ui, x + 214, y);
+                y += 44;
+                label(ui, "áreas", x, y);
+                y += 20;
+                var names: [areas.len][]const u8 = undefined;
+                for (areas, 0..) |area, index| names[index] = area.label();
+                const picked = chips(ui, x, y, column_width, &names, &form.chosen_areas);
+                if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
+                y += picked.height;
+            },
+            .deadline => {
+                label(ui, "dia", x, y);
+                y += 20;
+                const before = form.start.value();
+                _ = form.start.draw(ui, x, y);
+                if (form.start.value()) |day| if (day != before) form.calendar.showDay(day);
+                y += 44;
+            },
+            .invite => {
+                label(ui, "usuário do GitHub (se tiver)", x, y);
+                y += 20;
+                form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.github, .github);
+                y += 44;
+                label(ui, "papel na equipe", x, y);
+                y += 20;
+                form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.role, .role);
+                y += 44;
+                label(ui, "áreas", x, y);
+                y += 20;
+                var names: [areas.len][]const u8 = undefined;
+                for (areas, 0..) |area, index| names[index] = area.label();
+                const picked = chips(ui, x, y, column_width, &names, &form.chosen_areas);
+                if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
+                y += picked.height;
+            },
+        }
+
+        // o calendário do lado: a tarefa marca o início e depois o fim; o resto, o dia
+        if (with_calendar) {
+            const calendar_rect: rl.Rectangle = .{ .x = inner.x + column_width + 34, .y = inner.y + 6, .width = inner.width - column_width - 44, .height = 300 };
+            const range_end: ?i64 = if (form.kind == .task) form.end.value() else null;
+            if (form.calendar.draw(ui, calendar_rect, today, form.start.value(), range_end, marked)) |day| {
+                if (form.kind == .task and form.picking_end) {
+                    if (form.start.value()) |from| if (day < from) {
+                        form.end.set(from);
+                        form.start.set(day);
+                    } else form.end.set(day) else form.end.set(day);
+                    form.picking_end = false;
+                } else {
+                    form.start.set(day);
+                    if (form.kind == .task) {
+                        if (form.end.value()) |to| if (to < day) form.end.set(day);
+                        form.picking_end = true;
+                    }
+                }
+            }
+            if (form.kind == .task) {
+                const hint: [:0]const u8 = if (form.picking_end) "clique no dia em que termina" else "clique no dia em que começa";
+                const hint_y = calendar_rect.y + date_picker.Calendar.height(calendar_rect.width) + 6;
+                theme.text(ui.fonts.regular, hint, calendar_rect.x + 4, hint_y, 13, theme.colors.muted);
+            }
+        }
+
+        theme.text(ui.fonts.regular, std.mem.sliceTo(&form.problem, 0), x, box.y + box.height - 84, 14, theme.colors.failure);
+        const bottom = box.y + box.height - 52;
+        if (dialogs.button(ui, .{ .x = box.x + 20, .y = bottom, .width = 120, .height = 34 }, "Cancelar")) {
+            form.open = false;
+            ui.click_taken = true;
+            return null;
+        }
+        const confirmed = widgets.primaryButton(ui, .{ .x = box.x + box.width - 190, .y = bottom, .width = 170, .height = 34 }, "OK", true) or
+            (form.editing == .none and (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)));
+        ui.click_taken = true;
+        if (!confirmed) return null;
+        const result = form.collect(memory, members) catch |err| {
+            form.setProblem(switch (err) {
+                error.NoTitle => if (form.kind == .invite) "falta o nome" else "falta o título",
+                error.BadDate => "a data não existe",
+                error.BadTime => "a hora não existe",
+                error.EndBeforeStart => "termina antes de começar",
+                error.NoArea => "escolha a área",
+                else => "sem memória",
+            });
+            return null;
+        };
+        form.open = false;
+        return result;
+    }
+
+    /// junta os campos no que vai para o arquivo (datas em AAAA-MM-DD, como sempre)
+    fn collect(form: *Form, memory: std.mem.Allocator, members: []const team_plan.Member) !Result {
+        const title = try memory.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&form.title, 0), " "));
+        if (title.len == 0) return error.NoTitle;
+        var chosen: std.ArrayList([]const u8) = .empty;
+        for (areas, form.chosen_areas) |area, on| if (on) try chosen.append(memory, area.label());
+        switch (form.kind) {
+            .task => {
+                const from = form.start.value() orelse return error.BadDate;
+                const to = form.end.value() orelse return error.BadDate;
+                if (to < from) return error.EndBeforeStart;
+                if (chosen.items.len == 0) return error.NoArea;
+                const person = if (form.person) |index| (if (index < members.len) members[index].nome else "") else "";
+                return .{ .task = .{ .area = chosen.items[0], .pessoa = person, .nome = title, .inicio = try isoDate(memory, from), .fim = try isoDate(memory, to) } };
+            },
+            .meeting => {
+                const day = form.start.value() orelse return error.BadDate;
+                const minutes = form.time.value() orelse return error.BadTime;
+                var day_text: [16]u8 = undefined;
+                const when = try std.fmt.allocPrint(memory, "{s} {d:0>2}:{d:0>2}", .{ team_plan.dateOf(&day_text, day), @as(u64, @intCast(@divFloor(minutes, 60))), @as(u64, @intCast(@mod(minutes, 60))) });
+                return .{ .meeting = .{ .titulo = title, .quando = when, .areas = chosen.items } };
+            },
+            .deadline => {
+                const day = form.start.value() orelse return error.BadDate;
+                return .{ .deadline = .{ .nome = title, .data = try isoDate(memory, day) } };
+            },
+            .invite => return .{ .invite = .{
+                .nome = title,
+                .github = try memory.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&form.github, 0), " @")),
+                .areas = chosen.items,
+                .papel = try memory.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&form.role, 0), " ")),
+            } },
+        }
+    }
+};
+
+fn isoDate(memory: std.mem.Allocator, day: i64) ![]const u8 {
+    var buffer: [16]u8 = undefined;
+    return memory.dupe(u8, team_plan.dateOf(&buffer, day));
+}
+
+test "a tarefa sai com as datas em AAAA-MM-DD e a área escolhida" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var form: Form = .{};
+    const day = date_picker.daysOf(.{ .year = 2027, .month = 3, .day = 1 });
+    form.show(.task, day);
+    _ = widgets.format(&form.title, "Polar do perfil", .{});
+    try std.testing.expectError(error.NoArea, form.collect(arena.allocator(), &.{}));
+    form.chosen_areas[0] = true;
+    const result = try form.collect(arena.allocator(), &.{});
+    try std.testing.expectEqualStrings("2027-03-01", result.task.inicio);
+    try std.testing.expectEqualStrings("2027-03-08", result.task.fim);
+    try std.testing.expectEqualStrings("Aerodinâmica", result.task.area);
+    form.end.set(day - 1);
+    try std.testing.expectError(error.EndBeforeStart, form.collect(arena.allocator(), &.{}));
+}
+
+test {
+    _ = date_picker; // os testes das contas de datas vêm junto
+}
