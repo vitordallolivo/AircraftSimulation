@@ -27,6 +27,7 @@ const groups = [_]struct { name: []const u8, prefixes: []const []const u8 }{
     .{ .name = "Núcleo (core)", .prefixes = &.{"core/"} },
     .{ .name = "AeroDrive", .prefixes = &.{"aerodrive/"} },
     .{ .name = "aeroopt", .prefixes = &.{"aeroopt/"} },
+    .{ .name = "Projetos da equipe", .prefixes = &.{"teams_project/"} },
     .{ .name = "Ferramentas e testes", .prefixes = &.{ "tools/", "launcher/" } },
 };
 const other_group = "Outros";

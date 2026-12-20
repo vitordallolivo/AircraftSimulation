@@ -11,7 +11,7 @@ const theme = ui_kit.theme;
 const places = @import("platform").places;
 const updater = @import("updater.zig");
 const versions_screen = @import("versions_screen.zig");
-const projects_screen = @import("projects_screen.zig");
+const projects_screen = @import("teams_project");
 const build_info = @import("build_info");
 
 // as cores do site (web/index.html)

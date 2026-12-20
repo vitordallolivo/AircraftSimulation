@@ -20,6 +20,7 @@ const zig_groups = [_][2][]const u8{
     .{ "aerosim/gui", "Zig · interface do aerosim (`aerosim/gui`)" },
     .{ "aeroopt", "Zig · interface do aeroopt (`aeroopt`)" },
     .{ "launcher", "Zig · tela inicial do pacote (`launcher`)" },
+    .{ "teams_project", "Zig · projetos da equipe (`teams_project`)" },
     .{ "gui", "Zig · capacidade gui (`gui`)" },
 };
 
@@ -106,12 +107,12 @@ pub fn build(memory: std.mem.Allocator, io: std.Io) ![]const u8 {
         if (doc.len > 0) try writer.print(" — {s}", .{truncate(doc)});
         try writer.writeAll("\n");
     }
-    for (try walk(memory, io, "tools", ".py")) |path| {
+    for ([_][]const u8{ "tools", "teams_project" }) |folder| for (try walk(memory, io, folder, ".py")) |path| {
         const doc = pythonDoc(try readFile(memory, io, path));
         try writer.print("- `{s}`", .{path});
         if (doc.len > 0) try writer.print(" — {s}", .{doc});
         try writer.writeAll("\n");
-    }
+    };
     try writer.writeAll("\n");
 
     // os README

@@ -13,7 +13,7 @@ const dialogs = ui_kit.dialogs;
 const plot = ui_kit.plot;
 const jobs = ui_kit.jobs;
 const versioning = aircraft_model.versioning;
-const team = aircraft_model.team_overview;
+const team = @import("team_overview.zig");
 const project_folder = aircraft_model.project_folder;
 const delivery = aircraft_model.delivery;
 const field_merge = aircraft_model.field_merge;
@@ -202,7 +202,7 @@ pub const View = struct {
         const bundled_python = std.fs.path.join(memory, &.{ exe_dir, "app", if (@import("builtin").os.tag == .windows) "python/python.exe" else "python/bin/python3" }) catch "";
         view.python = if (exists(io, bundled_python)) bundled_python else if (@import("builtin").os.tag == .windows) "python" else "python3";
         const bundled_cli = std.fs.path.join(memory, &.{ exe_dir, "app", "aircraftsim_repo.py" }) catch "";
-        view.cli = if (exists(io, bundled_cli)) bundled_cli else if (data_root) |root| std.fs.path.join(memory, &.{ root, "tools", "aircraftsim_repo.py" }) catch "" else "";
+        view.cli = if (exists(io, bundled_cli)) bundled_cli else if (data_root) |root| std.fs.path.join(memory, &.{ root, "teams_project", "aircraftsim_repo.py" }) catch "" else "";
     }
 
     fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {

@@ -102,23 +102,29 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/aircraft/**
 
 - `core/src/aircraft/aero_file.zig` — O arquivo `.aero`: um avião inteiro num arquivo só, no lugar dos vários `.json`. Por dentro é um zip (como o
-  tipos `Manifest:31`, `Part:41`, `Stamp:44`, `Loaded:49`, `Document:133`
-  fn `looksLike:69`, `isoNow:74`, `createdOf:85`, `write:93`, `writeDocument:100`, `rewrite:120`, `readDocument:136`, `canonicalJson:176`, `read:181`
+  tipos `Manifest:33`, `Part:43`, `Stamp:46`, `Loaded:51`, `Document:149`
+  fn `looksLike:71`, `isoNow:76`, `createdOf:87`, `write:95`, `writeDocument:102`, `rewrite:122`, `manifestText:135`, `parseManifest:140`, `readDocument:152`, `canonicalJson:192`, `read:197`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `Fuselage:124`, `Boom:141`, `Propeller:170`, `Motor:171`, `Battery:172`, `ThrustPoly:183`, `Propulsion:196`, `GearLeg:213`, `Gear:214`, `Tank:238`, `Payload:258`, `PointMass:272`, `Mass:273`, `Environment:284`, `Takeoff:303`, `SimSettings:304`, `Autopilot:306`, `Leg:351`, `MissionEvent:364`, `Mission:365`, `Ballast:375`, `Airfield:376`, `Modifier:394`, `Performance:409`, `Aircraft:420`, `limits:457`, `Diag:486`, `Loaded:500`
-  fn `mixedAirfoils:16`, `kindGains:54`, `parse:510`, `validate:571`, `semispan:658`, `sortedSections:665`, `sectionAt:677`, `tailOnBoom:690`, `mountPoint:708`, `applyMounts:742`
+  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `Fuselage:124`, `Boom:141`, `Propeller:170`, `Motor:171`, `Battery:172`, `ThrustPoly:183`, `Propulsion:196`, `GearLeg:213`, `Gear:214`, `Tank:238`, `Payload:258`, `PointMass:272`, `Mass:273`, `Environment:284`, `Takeoff:303`, `NamedValue:305`, `AeroTableData:309`, `SimSettings:318`, `Autopilot:320`, `Leg:365`, `MissionEvent:378`, `Mission:379`, `Ballast:389`, `Airfield:390`, `Modifier:408`, `Performance:423`, `Aircraft:434`, `limits:471`, `Diag:500`, `Loaded:514`
+  fn `mixedAirfoils:16`, `kindGains:54`, `parse:524`, `validate:585`, `semispan:672`, `sortedSections:679`, `sectionAt:691`, `tailOnBoom:704`, `mountPoint:722`, `applyMounts:756`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
 - `core/src/aircraft/catalog.zig` — Itens de catálogo em Zig (o par de `catalog.py`): motores, hélices e baterias que já vêm com o programa.
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
+- `core/src/aircraft/delivery.zig` — Entregas entre as áreas: o resultado que uma área passa adiante, com a impressão SHA-256 do que ela leu.
+  tipos `Area:20`, `Requirement:43`, `Value:78`, `Used:81`, `Delivery:84`, `State:180`, `Store:218`
+  fn `requirementOf:72`, `partName:111`, `curvePartName:116`, `toZon:121`, `parse:129`, `collect:136`, `find:152`, `fingerprint:159`, `isCurrent:190`, `stateOf:200`, `outdated:210`, `fingerprintAircraft:272`, `tableData:282`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
   tipos `MeanChord:18`, `Model:54`
   fn `chordAndStation:25`, `meanChord:44`, `revision:95`
 - `core/src/aircraft/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
   tipos `Channel:12`, `Features:28`, `Focus:162`
   fn `detect:64`, `controlLimit:98`, `stallLimit:146`, `focus:164`
+- `core/src/aircraft/field_merge.zig` — A junção campo a campo de dois ZON (o "Juntar" do braço Projetos): quando o git acusa conflito num arquivo do
+  tipos `Conflict:17`, `Result:27`, `Change:121`
+  fn `mergeText:30`, `merge3:35`, `same:78`, `diffText:125`, `choose:157`, `toZon:175`, `valueText:180`
 - `core/src/aircraft/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:56`, `checkScaled:65`
@@ -129,15 +135,27 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `fill:39`, `groundSettings:66`
 - `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
   tipos `Info:33`, `Coeffs:102`, `DryMass:340`
-  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:591`, `setupWith:597`, `calibrate:610`, `staticCharacteristics:635`
+  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:592`, `setupWith:598`, `calibrate:611`, `staticCharacteristics:636`, `fillAeroTable:852`
+- `core/src/aircraft/project_folder.zig` — A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
+  tipos `Marker:45`, `File:55`, `Stage:58`
+  fn `readMarker:61`, `markerText:74`, `splitProject:95`, `joinProject:136`, `safePath:151`, `partsToFiles:160`, `filesToParts:182`, `openMarker:228`, `readFiles:238`, `writeFiles:273`, `toAero:284`, `fromAero:309`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
   fn `rgba:30`, `controlMix:94`, `build:124`, `stations:141`, `controlAt:171`, `frame:180`, `thrustAxis:380`, `gearLegs:389`
+- `core/src/aircraft/ssh_signature.zig` — A assinatura das entregas sem depender do `ssh-keygen`: a chave Ed25519 do PC (no formato do OpenSSH, a mesma
+  tipos `Key:29`, `Parsed:137`, `Outcome:213`
+  fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
+- `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
+  tipos `Paths:33`, `Reply:186`, `DeviceCode:229`, `Poll:247`, `User:263`, `Repo:274`
+  fn `paths:43`, `ensureKey:65`, `saveToken:82`, `loadToken:94`, `forgetToken:115`, `call:189`, `startDevice:232`, `pollDevice:250`, `user:266`, `projects:278`, `createRepo:317`, `addSigningKey:331`, `credentialReply:340`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
+- `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
+  tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
+  fn `findGit:775`, `keyOf:782`, `ownerKeyMatches:791`
 
 **core/src/analysis/**
 
@@ -947,15 +965,26 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/build.zig` — A tela inicial do programa instalado (o menu do site, no PC), em Zig com raylib. Usa as peças comuns das telas
   fn `build:14`
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
-  fn `main:14`
+  fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado: a mesma do site (`web/index.html`), no estilo de uma BIOS (fundo azul,
-  tipos `Screen:43`
+  tipos `Screen:45`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
   tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:267`, `Store:305`
   fn `validTag:74`, `isBetaTag:84`, `parseReleases:91`, `secureUrl:117`, `shows:122`, `newest:127`, `parseChecksum:133`, `fileChecksum:142`, `download:166`, `downloadAlloc:197`, `extractZip:206`, `writeManifest:237`, `verifyManifest:286`, `fetchReleases:461`
 - `launcher/versions_screen.zig` — A tela "Versões" da tela inicial: escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma
   tipos `View:31`
+
+
+## Zig · projetos da equipe (`teams_project`)
+
+**teams_project/**
+
+- `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
+  tipos `View:104`
+- `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
+  tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
+  fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
 
 
 ## Zig · capacidade gui (`gui`)
@@ -1046,6 +1075,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `tools/pacote.zig` — Monta o AircraftSimulation para distribuir: o programa instalável (a tela inicial, o aerosim, o aeroopt e o
 - `tools/retrato.zig` — O retrato numérico dos aviões de exemplo, para a regressão bit a bit (`zig build check`): cada avião de
 - `tools/tracking.zig` — Tracking em HTML: as tabelas do Quadro do docs/TRACKING.md viram uma página só (sem nada para baixar).
+- `teams_project/aircraftsim_repo.py` — aircraftsim-repo: o projeto da equipe como um repositório git, já configurado.
 
 ## README por pasta
 
@@ -1075,4 +1105,5 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/structures/README.md`
 - `data/README.md`
 - `launcher/README.md`
+- `teams_project/README.md`
 - `tools/README.md`

@@ -8,12 +8,13 @@
 //!     const graph = try team_overview.lanes(memory, overview.history, overview.variants, false);
 const std = @import("std");
 const core = @import("aerosim");
-const aircraft = @import("aircraft.zig");
-const delivery = @import("delivery.zig");
-const versioning = @import("versioning.zig");
-const project_folder = @import("project_folder.zig");
-const params = @import("params.zig");
-const field_merge = @import("field_merge.zig");
+const aircraft_model = @import("aircraft");
+const aircraft = aircraft_model.aircraft;
+const delivery = aircraft_model.delivery;
+const versioning = aircraft_model.versioning;
+const project_folder = aircraft_model.project_folder;
+const params = aircraft_model.params;
+const field_merge = aircraft_model.field_merge;
 
 /// o caminho do avião dentro da pasta do projeto
 pub const aircraft_path = project_folder.aerosim_folder ++ "/aviao.zon";

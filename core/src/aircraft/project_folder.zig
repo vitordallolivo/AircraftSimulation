@@ -1,5 +1,5 @@
 //! A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
-//! comando `tools/aircraftsim_repo.py` grava. O `.aero` é a mesma coisa num arquivo só: `fromAero` abre o `.aero`
+//! comando `teams_project/aircraftsim_repo.py` grava. O `.aero` é a mesma coisa num arquivo só: `fromAero` abre o `.aero`
 //! numa pasta e `toAero` faz o `.aero` da pasta.
 //!
 //!   aircraftsim.zon            a marca: formato "aircraftsim-projeto", versão, id, nome, dono, programas

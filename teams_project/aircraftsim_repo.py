@@ -4,16 +4,16 @@
 Ferramenta de linha de comando opcional do braço "Projetos" (os programas não dependem dela). Só a biblioteca
 padrão do Python; precisa do `git` no PATH (e do `ssh-keygen`, que vem com o git no Windows, para as chaves).
 
-    python tools/aircraftsim_repo.py iniciar <pasta> --nome "Albatroz 2027"
-    python tools/aircraftsim_repo.py importar <aviao.aero> <pasta>
-    python tools/aircraftsim_repo.py exportar <pasta> [--variante X] <saida.aero>
-    python tools/aircraftsim_repo.py chave
-    python tools/aircraftsim_repo.py membro adicionar|remover <pasta> <nome> [<chave.pub>]
-    python tools/aircraftsim_repo.py servir --pasta <repos> [--porta 9418] [--senha X] [--senha-dono Y]
-    python tools/aircraftsim_repo.py procurar
-    python tools/aircraftsim_repo.py entrar <servidor> --usuario <nome> --senha <X>
-    python tools/aircraftsim_repo.py clonar <servidor>/<projeto> <pasta>
-    python tools/aircraftsim_repo.py estado <pasta>
+    python teams_project/aircraftsim_repo.py iniciar <pasta> --nome "Albatroz 2027"
+    python teams_project/aircraftsim_repo.py importar <aviao.aero> <pasta>
+    python teams_project/aircraftsim_repo.py exportar <pasta> [--variante X] <saida.aero>
+    python teams_project/aircraftsim_repo.py chave
+    python teams_project/aircraftsim_repo.py membro adicionar|remover <pasta> <nome> [<chave.pub>]
+    python teams_project/aircraftsim_repo.py servir --pasta <repos> [--porta 9418] [--senha X] [--senha-dono Y]
+    python teams_project/aircraftsim_repo.py procurar
+    python teams_project/aircraftsim_repo.py entrar <servidor> --usuario <nome> --senha <X>
+    python teams_project/aircraftsim_repo.py clonar <servidor>/<projeto> <pasta>
+    python teams_project/aircraftsim_repo.py estado <pasta>
 
 O formato da pasta (a marca `aircraftsim.zon`, `.aircraftsim/assinantes`, um arquivo por etapa) é o mesmo que o
 núcleo vai ler na fase 2; o anúncio UDP usa a porta das Salas (`core/src/room/lan.zig`, `announce_port`).

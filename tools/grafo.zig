@@ -10,7 +10,7 @@
 //! entram como módulos, com as classes e funções, mas sem as chamadas.
 const std = @import("std");
 
-const folders = [_][]const u8{ "core/src", "gui", "aerosim", "aeroopt", "aerodrive/src", "launcher", "tools" };
+const folders = [_][]const u8{ "core/src", "gui", "aerosim", "aeroopt", "aerodrive/src", "launcher", "teams_project", "tools" };
 const skipped_dirs = [_][]const u8{ "zig-pkg", ".zig-cache", "zig-cache", "zig-out", "__pycache__", "tests", "node_modules" };
 const build_files = [_][]const u8{ "core/build.zig", "build.zig", "aerosim/build.zig", "aeroopt/build.zig", "aerodrive/build.zig", "launcher/build.zig" };
 const keywords = [_][]const u8{ "if", "while", "for", "switch", "return", "fn", "catch", "orelse", "try", "and", "or", "struct", "enum", "union", "error", "comptime", "inline", "test", "defer", "errdefer", "suspend", "resume", "nosuspend" };

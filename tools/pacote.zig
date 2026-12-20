@@ -384,7 +384,7 @@ fn installableGit(context: *Context, target: Target, folder: []const u8) !void {
     const memory = context.memory;
     const app = try std.fmt.allocPrint(memory, "{s}/app", .{folder});
     try std.Io.Dir.cwd().createDirPath(context.io, app);
-    try copy(context, "tools/aircraftsim_repo.py", try std.fmt.allocPrint(memory, "{s}/aircraftsim_repo.py", .{app}));
+    try copy(context, "teams_project/aircraftsim_repo.py", try std.fmt.allocPrint(memory, "{s}/aircraftsim_repo.py", .{app}));
     if (target != .windows) return;
     if (which(context, "unzip") == null) {
         std.debug.print("sem o comando unzip: o MinGit ficou de fora (o braço Projetos pede o git instalado)\n", .{});

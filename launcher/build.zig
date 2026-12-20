@@ -29,7 +29,19 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "platform", .module = platform }},
     }) });
     const info = @import("aerosim").build_info.module(b); // a mesma conta nos quatro programas
-    b.step("test", "Testes (sem janela)").dependOn(&b.addRunArtifact(tests).step);
+    // a visão do projeto da equipe (o braço Projetos, em `teams_project/` na raiz) também tem teste sem janela
+    const team_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("../teams_project/team_overview.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "aerosim", .module = core_package.module("aerosim") },
+            .{ .name = "aircraft", .module = aircraft },
+        },
+    }) });
+    const test_step = b.step("test", "Testes (sem janela)");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+    test_step.dependOn(&b.addRunArtifact(team_tests).step);
 
     // ---- o programa
     const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;
@@ -46,6 +58,19 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core_package.module("aerosim") }, // o QR code do servidor na rede
         },
     });
+    // o braço Projetos (a gestão do projeto da equipe): tela e visão em `teams_project/`, na raiz
+    const teams_project = b.createModule(.{
+        .root_source_file = b.path("../teams_project/projects_screen.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib },
+            .{ .name = "ui", .module = ui },
+            .{ .name = "platform", .module = platform },
+            .{ .name = "aircraft", .module = aircraft },
+            .{ .name = "aerosim", .module = core_package.module("aerosim") },
+        },
+    });
     const program = b.createModule(.{
         .root_source_file = b.path("main.zig"),
         .target = target,
@@ -56,6 +81,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "platform", .module = platform },
             .{ .name = "aircraft", .module = aircraft },
             .{ .name = "build_info", .module = info },
+            .{ .name = "teams_project", .module = teams_project },
         },
     });
     const exe = b.addExecutable(.{
