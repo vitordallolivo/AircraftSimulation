@@ -263,8 +263,8 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T53 | Avisos de documentação nos checks (README em pasta nova, fonte de fórmula no Zig, CHANGELOG no PR) | Ferramenta | — | — | Não iniciado |
 | T99 | Projetos (fase 1): linha de comando `aircraftsim-repo` que cria o projeto da equipe como repositório git já configurado (marca, membros, assinatura), importa e exporta `.aero` (variantes viram branches) e serve os projetos na rede local | Ferramenta | — | alta | Terminado (commit baf681f) |
 | T100 | Projetos (fase 2): o núcleo lê e grava a pasta do projeto (um arquivo por etapa, marca) e converte pasta ↔ `.aero` | Fundação | T99 | alta | Terminado (commit 2d8ec4f) |
-| T101 | Projetos (fase 3): entregas por área com impressão SHA-256 e requisitos por análise; estado em dia/desatualizada nas subabas; a polar entregue pela Aerodinâmica vai para o modelo "tabela" | Fundação | T100 | alta | Em andamento |
-| T102 | Projetos (fase 4–5): versionamento pelo git (Entregar, Variantes, Atualizar, Enviar, Histórico) e junção campo a campo com as permissões do dono | Fundação | T101 | média | Não iniciado |
+| T101 | Projetos (fase 3): entregas por área com impressão SHA-256 e requisitos por análise; estado em dia/desatualizada nas subabas; a polar entregue pela Aerodinâmica vai para o modelo "tabela" | Fundação | T100 | alta | Terminado (commit 2165d93) |
+| T102 | Projetos (fase 4–5): versionamento pelo git (Entregar, Variantes, Atualizar, Enviar, Histórico) e junção campo a campo com as permissões do dono | Fundação | T101 | média | Em andamento |
 | T103 | Projetos (fase 6): aba Projetos no launcher (Lista, Visão, Áreas, Massas, Variantes em grafo, Evolução) | Interface | T102 | média | Não iniciado |
 | T104 | Projetos (fases 7–10): conta GitHub e assinatura automática, servidor na rede pela tela, Cronograma, Otimização, Equipe e o navegador | Interface | T103 | baixa | Não iniciado |
 

@@ -47,6 +47,8 @@ const web_programs = [_][]const u8{ "aerodrive", "aerosim", "aeroopt" };
 const web_extensions = [_][]const u8{ ".html", ".js", ".wasm", ".data" };
 const data_parts = [_][]const u8{ "aircraft", "airfoils" };
 
+/// o git portátil do Windows (o braço Projetos chama o git como processo; no Linux, o do sistema)
+const mingit_version = "2.56.1";
 const python_version = "3.12.7";
 const python_release = "20241016";
 const python_needed = [_][]const u8{"numpy"}; // o que o adaptador importa sempre
@@ -119,6 +121,7 @@ pub fn main(init: std.process.Init) !void {
             if (only_compile) return;
             const folder = try assembleInstallable(&context, target);
             if (with_python) try installablePython(&context, target, folder);
+            try installableGit(&context, target, folder);
             try releaseFiles(&context, target, folder);
             if (target == .linux) try appImage(&context, folder) else try installer(&context, folder);
         },
@@ -373,6 +376,27 @@ fn installablePython(context: *Context, target: Target, folder: []const u8) !voi
     }
     for (try adapterFiles(context)) |file| try copy(context, file, try std.fmt.allocPrint(memory, "{s}/{s}", .{ app, file }));
     std.debug.print("Python dos métodos de fora: {s}/python\n", .{app});
+}
+
+/// o projeto da equipe precisa do git: no Windows vai o MinGit em `app/git` (https://github.com/git-for-windows/git),
+/// no Linux usa o do sistema; a linha de comando `aircraftsim_repo.py` vai junto em `app/` nos dois
+fn installableGit(context: *Context, target: Target, folder: []const u8) !void {
+    const memory = context.memory;
+    const app = try std.fmt.allocPrint(memory, "{s}/app", .{folder});
+    try std.Io.Dir.cwd().createDirPath(context.io, app);
+    try copy(context, "tools/aircraftsim_repo.py", try std.fmt.allocPrint(memory, "{s}/aircraftsim_repo.py", .{app}));
+    if (target != .windows) return;
+    if (which(context, "unzip") == null) {
+        std.debug.print("sem o comando unzip: o MinGit ficou de fora (o braço Projetos pede o git instalado)\n", .{});
+        return;
+    }
+    const name = try std.fmt.allocPrint(memory, "MinGit-{s}-64-bit.zip", .{mingit_version});
+    const archive = try std.fmt.allocPrint(memory, "dist/cache/{s}", .{name});
+    try download(context, try std.fmt.allocPrint(memory, "https://github.com/git-for-windows/git/releases/download/v{s}.windows.1/{s}", .{ mingit_version, name }), archive);
+    const destination = try std.fmt.allocPrint(memory, "{s}/git", .{app});
+    try std.Io.Dir.cwd().createDirPath(context.io, destination);
+    try shell(context, null, &.{ "unzip", "-q", "-o", archive, "-d", destination }, null);
+    std.debug.print("git portátil: {s}\n", .{destination});
 }
 
 /// o que a tela "Versões" baixa: grava o `manifesto.sha256` na pasta e faz `dist/AircraftSimulation-<alvo>.zip` com o
