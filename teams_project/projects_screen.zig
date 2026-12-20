@@ -440,7 +440,7 @@ pub const View = struct {
             } else {
                 openBrowser(view.io, token_page);
                 view.prompt_kind = .token;
-                view.prompt.show("Entrar no GitHub", "token criado no navegador (Todos os repositórios)", "");
+                view.prompt.show("Entrar no GitHub", "cole o token que o GitHub mostrou (começa com github_pat_)", "");
             },
             .refresh_github => if (in_browser) web_github.request(.{ .op = "projetos" }) else view.startJob(.list_github, "", ""),
             .search_lan => view.startJob(.lan_search, "", ""),
