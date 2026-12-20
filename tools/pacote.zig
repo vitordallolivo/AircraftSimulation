@@ -42,10 +42,11 @@ const programs = [_]struct { folder: []const u8, name: []const u8 }{
     .{ .folder = "aeroopt", .name = "aeroopt" },
     .{ .folder = "aerodrive", .name = "aerodrive" },
 };
-/// os que vão para o navegador (a tela inicial do site é `web/index.html`)
+/// os que vão para o navegador
 const web_programs = [_][]const u8{ "aerodrive", "aerosim", "aeroopt" };
-/// os Projetos da equipe no navegador: o wasm `projetos` sai do build da tela inicial (`launcher`)
-const web_projects = .{ .folder = "launcher", .name = "projetos" };
+/// a tela inicial do site (`index.html`, com os Projetos da equipe): o wasm `index` sai do build da tela inicial
+/// (`launcher`), a mesma do programa instalado
+const web_start = .{ .folder = "launcher", .name = "index" };
 const web_extensions = [_][]const u8{ ".html", ".js", ".wasm", ".data" };
 const data_parts = [_][]const u8{ "aircraft", "airfoils" };
 
@@ -102,8 +103,8 @@ pub fn main(init: std.process.Init) !void {
                 try zigBuild(&context, folder, release, &.{"-Dtarget=wasm32-emscripten"});
             };
             if (compile) {
-                std.debug.print("compilando os Projetos para o navegador\n", .{});
-                try zigBuild(&context, web_projects.folder, &.{"--release=safe"}, &.{"-Dtarget=wasm32-emscripten"});
+                std.debug.print("compilando a tela inicial para o navegador\n", .{});
+                try zigBuild(&context, web_start.folder, &.{"--release=safe"}, &.{"-Dtarget=wasm32-emscripten"});
             }
             if (only_compile) return;
             const site = "zig-out/site";
@@ -240,14 +241,13 @@ fn assembleSite(context: *Context, site: []const u8) !void {
     };
     std.Io.Dir.cwd().deleteTree(context.io, site) catch {};
     try std.Io.Dir.cwd().createDirPath(context.io, site);
-    try copy(context, "web/index.html", try std.fmt.allocPrint(context.memory, "{s}/index.html", .{site}));
     for (web_programs) |folder| for (web_extensions) |extension| {
         try copy(context, try std.fmt.allocPrint(context.memory, "{s}/zig-out/web/{s}{s}", .{ folder, folder, extension }), try std.fmt.allocPrint(context.memory, "{s}/{s}{s}", .{ site, folder, extension }));
     };
     for (web_extensions) |extension| {
-        const built = try std.fmt.allocPrint(context.memory, "{s}/zig-out/web/{s}{s}", .{ web_projects.folder, web_projects.name, extension });
+        const built = try std.fmt.allocPrint(context.memory, "{s}/zig-out/web/{s}{s}", .{ web_start.folder, web_start.name, extension });
         if (!exists(context, built)) return fail("falta {s} (rode sem --sem-compilar)", .{built});
-        try copy(context, built, try std.fmt.allocPrint(context.memory, "{s}/{s}{s}", .{ site, web_projects.name, extension }));
+        try copy(context, built, try std.fmt.allocPrint(context.memory, "{s}/{s}{s}", .{ site, web_start.name, extension }));
     }
     // o livro do projeto (todos os .md), o mapa do código e o tracking
     try shell(context, null, &.{ context.zig, "build", "site", "--", "--saida", site }, null);
@@ -329,13 +329,16 @@ fn assembleInstallable(context: *Context, target: Target) ![]const u8 {
     for (data_parts) |part| { // só copia: nada dentro de data/ é gerado nem editado
         try copyTree(context, try std.fmt.allocPrint(memory, "data/{s}", .{part}), try std.fmt.allocPrint(memory, "{s}/data/{s}", .{ out, part }));
     }
-    try copy(context, "web/index.html", try std.fmt.allocPrint(memory, "{s}/site/index.html", .{out}));
-    // os programas do navegador, se já foram compilados: o AeroDrive para a tela inicial, e o aeroopt (e o aerosim)
+    // os programas do navegador, se já foram compilados: a tela inicial e o AeroDrive, e o aeroopt (e o aerosim)
     // porque o app mestre da sala serve a página deles para quem entra pelo navegador
     for (web_programs) |folder| for (web_extensions) |extension| {
         const built = try std.fmt.allocPrint(memory, "{s}/zig-out/web/{s}{s}", .{ folder, folder, extension });
         if (exists(context, built)) try copy(context, built, try std.fmt.allocPrint(memory, "{s}/site/{s}{s}", .{ out, folder, extension }));
     };
+    for (web_extensions) |extension| {
+        const built = try std.fmt.allocPrint(memory, "{s}/zig-out/web/{s}{s}", .{ web_start.folder, web_start.name, extension });
+        if (exists(context, built)) try copy(context, built, try std.fmt.allocPrint(memory, "{s}/site/{s}{s}", .{ out, web_start.name, extension }));
+    }
     // a documentação (livro, mapa do código e tracking), que a tela inicial abre no navegador
     try shell(context, null, &.{ context.zig, "build", "site", "--", "--saida", try std.fmt.allocPrint(memory, "{s}/site", .{out}) }, null);
     std.debug.print("pasta montada: {s}\n", .{out});

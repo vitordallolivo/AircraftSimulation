@@ -1,9 +1,10 @@
-//! Os Projetos da equipe no navegador (`projetos.html` do site): a mesma tela do braço Projetos, com o projeto lido
-//! e gravado direto no GitHub pela página (`web_github.zig` e `web/projetos.js`), sem git e sem instalar nada.
+//! A tela inicial do site (`index.html`): a mesma do programa instalado (`screen.zig`), com os programas abrindo nas
+//! páginas deles e os Projetos da equipe lidos e gravados direto no GitHub pela página (`teams_project/web_github.zig`
+//! e `teams_project/web/projetos.html`), sem git e sem instalar nada.
 const std = @import("std");
 const ui = @import("ui");
-const projects_screen = @import("projects_screen.zig");
-const web_github = @import("web_github.zig");
+const screen_mod = @import("screen.zig");
+const web_github = @import("teams_project").web_github;
 
 pub const std_options_debug_io: std.Io = ui.system.io();
 pub const std_options_debug_threaded_io: ?*std.Io.Threaded = null;
@@ -15,22 +16,22 @@ pub const os = struct {
     };
 };
 
-/// a tela dos Projetos na página
+/// a tela inicial na página, com o aviso da página (`projetos_pronto`) entregue aos Projetos
 const Screen = struct {
     scroll: f32 = 0,
-    view: projects_screen.View = .{},
+    inner: screen_mod.Screen = .{},
 
     pub fn start(screen: *Screen) void {
-        screen.view.start(ui.system.io(), null, ".", null);
+        screen.inner.start();
         web_github.request(.{ .op = "iniciar" }); // com o token guardado neste navegador, já entra e lista
     }
 
     pub fn draw(screen: *Screen, ui_state: *ui.widgets.Ui, width: f32, height: f32) void {
         if (ready) {
             ready = false;
-            screen.view.webReady(ready_root[0..ready_root_len]);
+            screen.inner.projects.webReady(ready_root[0..ready_root_len]);
         }
-        if (screen.view.draw(ui_state, width, height)) ui.system.goHome();
+        screen.inner.draw(ui_state, width, height);
     }
 };
 
@@ -50,5 +51,5 @@ export fn projetos_pronto(root: [*:0]const u8) void {
 }
 
 pub fn main() !void {
-    try ui.app.runBrowser("Projetos", &browser_screen);
+    try ui.app.runBrowser("AircraftSimulation", &browser_screen);
 }

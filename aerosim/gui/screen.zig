@@ -288,7 +288,7 @@ pub const Screen = struct {
 
     /// "Projetos da equipe": abre a tela inicial (ao lado do aerosim no pacote, ou a do repositório) já nos Projetos
     fn openTeamProjects(screen: *Screen) void {
-        if (ui_kit.system.in_browser) return std.os.emscripten.emscripten_run_script("window.location.href = 'projetos.html'"); // os Projetos do site
+        if (ui_kit.system.in_browser) return std.os.emscripten.emscripten_run_script("window.location.href = 'index.html#projetos'"); // os Projetos do site
         const gpa = std.heap.page_allocator;
         const exe_dir = std.process.executableDirPathAlloc(io(), gpa) catch ".";
         const root = places.dataRoot(gpa, io(), exe_dir);

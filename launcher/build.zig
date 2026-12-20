@@ -89,9 +89,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "aerosim", .module = core_package.module("aerosim") },
         },
     });
-    // no navegador: só os Projetos da equipe (`projetos.html` do site), lidos e gravados pela API do GitHub
+    // no navegador: a tela inicial do site (`index.html`), com os Projetos da equipe lidos e gravados pela API do GitHub
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, b.createModule(.{
-        .root_source_file = b.path("../teams_project/web_main.zig"),
+        .root_source_file = b.path("web_main.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -99,7 +99,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui", .module = ui },
             .{ .name = "platform", .module = platform },
             .{ .name = "aircraft", .module = aircraft },
-            .{ .name = "aerosim", .module = core_package.module("aerosim") },
+            .{ .name = "build_info", .module = info },
+            .{ .name = "teams_project", .module = teams_project },
         },
     }));
     const program = b.createModule(.{
@@ -133,11 +134,12 @@ pub fn build(b: *std.Build) void {
 }
 
 
-/// os Projetos no navegador: o wasm `projetos` com a página do site (`teams_project/web/projetos.html`) e as fontes
+/// a tela inicial do site: o wasm `index` (a tela inicial e os Projetos da equipe) com a página
+/// (`teams_project/web/projetos.html`, que fala com o GitHub) e as fontes
 fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Build.Module) void {
     const raylib_zig_build = b.lazyImport(@This(), "raylib_zig") orelse return;
     const emsdk = raylib_zig_build.emsdk;
-    const wasm = b.addLibrary(.{ .name = "projetos", .root_module = program });
+    const wasm = b.addLibrary(.{ .name = "index", .root_module = program });
     const flags = emsdk.emccDefaultFlags(b.allocator, .{ .optimize = .ReleaseFast, .asyncify = false });
     var settings = emsdk.emccDefaultSettings(b.allocator, .{ .optimize = .ReleaseFast, .es3 = true, .memory_growth = true });
     settings.put("EXPORTED_RUNTIME_METHODS", "['FS','HEAPU8','stringToNewUTF8','UTF8ToString']") catch @panic("sem memória");

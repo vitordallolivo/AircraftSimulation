@@ -17,9 +17,10 @@ const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
-const web_github = @import("web_github.zig");
+/// o lado do programa dos Projetos no navegador (a página faz o papel do git)
+pub const web_github = @import("web_github.zig");
 
-/// no navegador (`projetos.html`): sem git nem processos; o projeto vem e vai pelo GitHub (`web_github.zig`)
+/// no navegador (a tela inicial do site, `index.html`): sem git nem processos; o projeto vem e vai pelo GitHub (`web_github.zig`)
 const in_browser = @import("builtin").os.tag == .emscripten;
 const project_folder = aircraft_model.project_folder;
 const delivery = aircraft_model.delivery;

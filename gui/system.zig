@@ -42,8 +42,19 @@ pub fn keepWork(path: []const u8) void {
 
 /// no navegador, volta à tela inicial do site (`index.html`, ao lado da página)
 pub fn goHome() void {
+    goPage("index.html");
+}
+
+/// no navegador, abre a página `page` do site (ao lado desta), como `aerosim.html` ou `index.html#projetos`
+pub fn goPage(comptime page: []const u8) void {
     if (!in_browser) return;
-    std.os.emscripten.emscripten_run_script("location.href='index.html'");
+    std.os.emscripten.emscripten_run_script("location.href='" ++ page ++ "'");
+}
+
+/// no navegador, verdadeiro se o endereço da página termina em `#<mark>` (ex.: `index.html#projetos`)
+pub fn pageMark(comptime mark: []const u8) bool {
+    if (!in_browser) return false;
+    return std.os.emscripten.emscripten_run_script_int("location.hash==='#" ++ mark ++ "'?1:0") == 1;
 }
 
 /// pergunta um texto pela janela do navegador (`prompt`, que abre o teclado do celular), começando com `current`;

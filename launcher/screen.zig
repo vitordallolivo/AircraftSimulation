@@ -3,6 +3,8 @@
 //! mouse e abre-se com Enter ou clique: o aerosim, o aeroopt, o AeroDrive ou a
 //! documentação, no navegador.
 //! Os programas abrem em processos próprios, com a pasta dos dados (`data/`) como pasta de trabalho.
+//! No site (`index.html`, ver `web_main.zig`) é a mesma tela: os programas abrem nas páginas deles, e embaixo, no
+//! lugar dos projetos do PC, fica o que muda no navegador para o programa escolhido.
 const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
@@ -15,13 +17,16 @@ const versions_screen = @import("versions_screen.zig");
 const projects_screen = @import("teams_project");
 const build_info = @import("build_info");
 
+/// no site, em wasm: sem processos, sem versões baixadas e sem os projetos do PC
+const in_browser = @import("builtin").os.tag == .emscripten;
+
 // as cores do site (web/index.html)
 const blue = theme.hex(0x0000aa);
 const gray = theme.hex(0xc0c0c0);
 const white = theme.hex(0xffffff);
 const faded = theme.hex(0x7f7fd4);
 
-const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, docs, quit };
+const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, docs, code_map, tracking, quit };
 
 /// um dos quatro programas no alto da tela
 const Tile = struct { caption: [:0]const u8, program: ?theme.Program, action: Action };
@@ -33,11 +38,42 @@ const tiles = [_]Tile{
     .{ .caption = "Projetos da equipe", .program = null, .action = .projects },
 };
 
-/// os atalhos do cabeçalho, da direita para a esquerda
-const links = [_]struct { caption: [:0]const u8, action: Action }{
+/// um atalho do cabeçalho
+const Link = struct { caption: [:0]const u8, action: Action };
+
+/// os atalhos do cabeçalho, da direita para a esquerda (no site, as páginas do projeto no lugar de Versões e Sair)
+const links = if (in_browser) [_]Link{
+    .{ .caption = "TRACKING", .action = .tracking },
+    .{ .caption = "MAPA", .action = .code_map },
+    .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
+} else [_]Link{
     .{ .caption = "SAIR", .action = .quit },
     .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
     .{ .caption = "VERSÕES", .action = .versions },
+};
+
+/// o que muda no navegador, para cada um dos quatro programas (na ordem de `tiles`), em palavras simples
+const browser_limits = [tiles.len][]const [:0]const u8{
+    &.{
+        "As rodadas ficam mais lentas que no programa instalado.",
+        "As rodadas não vão para uma pasta do computador.",
+        "Abrir o avião escolhido direto no aerosim só no programa instalado.",
+    },
+    &.{
+        "Salvar baixa o arquivo .aero para a pasta de downloads.",
+        "O trabalho fica guardado neste navegador: ao voltar, dá para continuar de onde parou.",
+        "Enquanto uma conta demorada roda, a página fica parada até ela acabar.",
+        "AVL, lltdrek e AeroSandbox só no programa instalado.",
+    },
+    &.{
+        "Para pilotar o seu avião, arraste o arquivo .aero para a página.",
+        "No celular, os comandos são por toque.",
+    },
+    &.{
+        "Precisa de uma conta do GitHub; o acesso fica guardado só neste navegador.",
+        "Só os projetos do GitHub: os guardados no computador ficam no programa instalado.",
+        "Procurar ou hospedar na rede local só no programa instalado.",
+    },
 };
 
 
@@ -60,6 +96,13 @@ pub const Screen = struct {
 
     /// acha a pasta do executável e a dos dados
     pub fn start(screen: *Screen) void {
+        if (in_browser) {
+            screen.io = ui_kit.system.io();
+            screen.projects.start(screen.io.?, null, ".", null);
+            // `index.html#projetos` (o botão do aerosim) abre direto nos Projetos da equipe
+            if (ui_kit.system.pageMark("projetos")) screen.showing_projects = true;
+            return;
+        }
         const gpa = std.heap.page_allocator;
         if (screen.io == null) screen.io = io();
         screen.exe_dir = std.process.executableDirPathAlloc(io(), gpa) catch ".";
@@ -132,6 +175,16 @@ pub const Screen = struct {
     }
 
     fn activate(screen: *Screen, action: Action) void {
+        if (in_browser) return switch (action) {
+            .aerosim => ui_kit.system.goPage("aerosim.html"),
+            .aeroopt => ui_kit.system.goPage("aeroopt.html"),
+            .aerodrive => ui_kit.system.goPage("aerodrive.html"),
+            .projects => screen.showing_projects = true,
+            .docs => ui_kit.system.goPage("livro.html"),
+            .code_map => ui_kit.system.goPage("mapa.html"),
+            .tracking => ui_kit.system.goPage("tracking.html"),
+            .versions, .quit => {},
+        };
         switch (action) {
             .aerosim => screen.launch(.aerosim, null),
             .aeroopt => screen.launch(.aeroopt, null),
@@ -142,6 +195,7 @@ pub const Screen = struct {
                 screen.versions.reloadInstalled();
             },
             .docs => screen.openDocs(),
+            .code_map, .tracking => {},
             .quit => std.process.exit(0),
         }
     }
@@ -153,20 +207,20 @@ pub const Screen = struct {
             if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
             return;
         }
-        if (screen.showing_versions) {
+        if (!in_browser and screen.showing_versions) {
             rl.clearBackground(blue);
             if (screen.versions.draw(ui, width, height)) screen.showing_versions = false;
             return;
         }
         blueprint.background(width, height);
         screen.projects.ensureStarted();
-        screen.versions.poll();
-        if (!screen.update_notice and screen.versions.fetched) {
+        if (!in_browser) screen.versions.poll();
+        if (!in_browser and !screen.update_notice and screen.versions.fetched) {
             screen.update_notice = true;
             if (screen.versions.newer()) |tag| screen.setMessage("versão nova no canal {s}: {s} (abra Versões)", .{ @tagName(screen.versions.channel), tag });
         }
         const mono = ui.fonts.mono;
-        const project_count = screen.projects.entries.len;
+        const project_count = if (in_browser) 0 else screen.projects.entries.len;
         const choices = tiles.len + project_count;
         if (screen.selected >= choices) screen.selected = 0;
         if (!screen.files.open) {
@@ -213,6 +267,7 @@ pub const Screen = struct {
         for (tiles, 0..) |tile, index| {
             const rect: rl.Rectangle = .{ .x = frame.x + tile_width * @as(f32, @floatFromInt(index)), .y = tile_top, .width = tile_width, .height = tile_height };
             const hovered = !screen.files.open and ui.hovering(rect);
+            if (in_browser and hovered) screen.selected = index; // no site, o mouse em cima já mostra o que muda
             if (index == screen.selected) {
                 rl.drawRectangleRec(rect, blueprint.chosen);
                 rl.drawRectangleRec(.{ .x = rect.x, .y = rect.y + rect.height - 3, .width = rect.width, .height = 3 }, blueprint.ink);
@@ -230,8 +285,54 @@ pub const Screen = struct {
         }
         blueprint.rule(frame.x, frame.x + frame.width, tile_top + tile_height, blueprint.line);
 
-        // os projetos deste PC
         const section_top = tile_top + tile_height + 24;
+        if (in_browser) {
+            screen.drawBrowserLimits(ui, left, right, section_top);
+        } else screen.drawProjects(ui, left, right, section_top, frame);
+
+        // o recado e o carimbo
+        theme.text(mono, std.mem.sliceTo(&screen.message, 0), left, frame.y + frame.height - 30, 13, blueprint.muted);
+        var version_buffer: [48:0]u8 = undefined;
+        var channel_buffer: [16:0]u8 = undefined;
+        var sources_buffer: [24:0]u8 = undefined;
+        var account_buffer: [64:0]u8 = undefined;
+        const sources = build_info.fontes_sha256;
+        const version_text = if (in_browser) widgets.format(&version_buffer, "{s}", .{build_info.tag}) else version: {
+            const current = screen.versions.currentTag();
+            defer if (current.owned) std.heap.page_allocator.free(current.tag);
+            break :version widgets.format(&version_buffer, "{s}", .{if (current.owned) current.tag else build_info.tag});
+        };
+        const fields = [_]blueprint.Field{
+            .{ .label = "VERSÃO", .value = version_text },
+            .{ .label = "CANAL", .value = if (in_browser) "site" else widgets.format(&channel_buffer, "{s}", .{@tagName(screen.versions.channel)}) },
+            .{ .label = "FONTES", .value = widgets.format(&sources_buffer, "{s}…{s}", .{ sources[0..6], sources[sources.len - 4 ..] }) },
+            .{ .label = "CONTA", .value = widgets.format(&account_buffer, "{s}", .{if (screen.projects.login.len > 0) screen.projects.login else "—"}) },
+        };
+        blueprint.titleBlock(mono, frame, &fields, 160);
+        if (!in_browser) {
+            if (screen.files.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |path| screen.launch(.aerodrive, path);
+        }
+    }
+
+    /// no site, no lugar dos projetos do PC: o que muda no navegador para o programa escolhido
+    fn drawBrowserLimits(screen: *Screen, ui: *widgets.Ui, left: f32, right: f32, top: f32) void {
+        const mono = ui.fonts.mono;
+        const chosen = @min(screen.selected, tiles.len - 1);
+        var title_buffer: [80:0]u8 = undefined;
+        theme.text(mono, widgets.format(&title_buffer, "NO NAVEGADOR · {s}", .{tiles[chosen].caption}), left, top + 12, 14, blueprint.ink);
+        blueprint.rule(left, right, top + 40, blueprint.faint);
+        var y = top + 60;
+        for (browser_limits[chosen]) |limit| {
+            rl.drawRectangleRec(.{ .x = left + 2, .y = y + 6, .width = 8, .height = 8 }, blueprint.warning);
+            theme.text(ui.fonts.regular, limit, left + 24, y, 18, blueprint.ink);
+            y += 36;
+        }
+        theme.text(mono, "o resto funciona igual ao programa instalado", left, y + 10, 13, blueprint.muted);
+    }
+
+    /// os projetos deste PC, com os botões de novo e de todos
+    fn drawProjects(screen: *Screen, ui: *widgets.Ui, left: f32, right: f32, section_top: f32, frame: rl.Rectangle) void {
+        const mono = ui.fonts.mono;
         theme.text(mono, "PROJETOS", left, section_top + 12, 14, blueprint.ink);
         const new_rect: rl.Rectangle = .{ .x = right - 170, .y = section_top, .width = 170, .height = 40 };
         const all_rect: rl.Rectangle = .{ .x = new_rect.x - 12 - 200, .y = section_top, .width = 200, .height = 40 };
@@ -244,24 +345,6 @@ pub const Screen = struct {
         const table: rl.Rectangle = .{ .x = left, .y = section_top + 64, .width = right - left, .height = frame.y + frame.height - 60 - (section_top + 64) };
         const highlighted: ?usize = if (screen.selected >= tiles.len) screen.selected - tiles.len else null;
         if (screen.projects.drawTable(ui, table, highlighted)) |row| screen.choose(tiles.len + row);
-
-        // o recado e o carimbo
-        theme.text(mono, std.mem.sliceTo(&screen.message, 0), left, frame.y + frame.height - 30, 13, blueprint.muted);
-        const current = screen.versions.currentTag();
-        defer if (current.owned) std.heap.page_allocator.free(current.tag);
-        var version_buffer: [48:0]u8 = undefined;
-        var channel_buffer: [16:0]u8 = undefined;
-        var sources_buffer: [24:0]u8 = undefined;
-        var account_buffer: [64:0]u8 = undefined;
-        const sources = build_info.fontes_sha256;
-        const fields = [_]blueprint.Field{
-            .{ .label = "VERSÃO", .value = widgets.format(&version_buffer, "{s}", .{if (current.owned) current.tag else build_info.tag}) },
-            .{ .label = "CANAL", .value = widgets.format(&channel_buffer, "{s}", .{@tagName(screen.versions.channel)}) },
-            .{ .label = "FONTES", .value = widgets.format(&sources_buffer, "{s}…{s}", .{ sources[0..6], sources[sources.len - 4 ..] }) },
-            .{ .label = "CONTA", .value = widgets.format(&account_buffer, "{s}", .{if (screen.projects.login.len > 0) screen.projects.login else "—"}) },
-        };
-        blueprint.titleBlock(mono, frame, &fields, 160);
-        if (screen.files.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |path| screen.launch(.aerodrive, path);
     }
 
     /// a escolha `index`: um dos quatro programas ou, depois deles, um projeto da tabela

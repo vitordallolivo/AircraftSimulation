@@ -967,13 +967,17 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
-  tipos `Screen:44`
+  tipos `Screen:80`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
-  tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:267`, `Store:305`
-  fn `validTag:74`, `isBetaTag:84`, `parseReleases:91`, `secureUrl:117`, `shows:122`, `newest:127`, `parseChecksum:133`, `fileChecksum:142`, `download:166`, `downloadAlloc:197`, `extractZip:206`, `writeManifest:237`, `verifyManifest:286`, `fetchReleases:461`
+  tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:270`, `Store:308`
+  fn `validTag:74`, `isBetaTag:84`, `parseReleases:91`, `secureUrl:117`, `shows:122`, `newest:127`, `parseChecksum:133`, `fileChecksum:142`, `download:166`, `downloadAlloc:200`, `extractZip:209`, `writeManifest:240`, `verifyManifest:289`, `fetchReleases:464`
 - `launcher/versions_screen.zig` — A tela "Versões" da tela inicial: escolher o canal (oficial ou beta), baixar uma versão nova e voltar para uma
   tipos `View:31`
+- `launcher/web_main.zig` — A tela inicial do site (`index.html`): a mesma do programa instalado (`screen.zig`), com os programas abrindo nas
+  tipos `os:13`
+  fn `main:53`
+  **ABI (1 exports)** `projetos_pronto`
 
 
 ## Zig · projetos da equipe (`teams_project`)
@@ -984,7 +988,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:15`, `State:29`
   fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:134`
+  tipos `View:135`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -994,10 +998,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
   tipos `WebRepo:62`
   fn `request:26`, `openPage:39`, `readFile:44`, `blobSha:286`
-- `teams_project/web_main.zig` — Os Projetos da equipe no navegador (`projetos.html` do site): a mesma tela do braço Projetos, com o projeto lido
-  tipos `os:12`
-  fn `main:52`
-  **ABI (1 exports)** `projetos_pronto`
 
 
 ## Zig · capacidade gui (`gui`)
@@ -1061,7 +1061,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/start_window.zig` — A janela de início dos programas: com um projeto para continuar, "Continuar <projeto> (data)", "Abrir…",
   tipos `Choice:14`, `Window:16`
 - `gui/system.zig` — O que muda entre o programa do PC e o do navegador, num lugar só: a `Io` dos arquivos (a do sistema ou a
-  fn `io:17`, `offerDownload:24`, `keepWork:35`, `goHome:44`, `askText:51`, `pickFromDevice:83`, `loadSetting:91`, `saveSetting:108`
+  fn `io:17`, `offerDownload:24`, `keepWork:35`, `goHome:44`, `goPage:49`, `pageMark:55`, `askText:62`, `pickFromDevice:94`, `loadSetting:102`, `saveSetting:119`
 - `gui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
   tipos `Kind:12`, `Column:17`, `Cell:25`, `Edit:38`, `EditTable:60`
   fn `height:55`

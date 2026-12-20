@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Projetos da equipe · AircraftSimulation</title>
+<title>AircraftSimulation</title>
 <!--
-  Os Projetos da equipe no navegador (o emcc troca o marcador SCRIPT pelo projetos.js). A tela é a mesma do PC
-  (teams_project/, em wasm); esta página faz o papel do git: lê e grava o projeto direto no GitHub pela API (a Git
+  A tela inicial do site, com os Projetos da equipe (o emcc troca o marcador SCRIPT pelo index.js). A tela é a mesma
+  do PC (launcher/ e teams_project/, em wasm); esta página faz o papel do git: lê e grava o projeto direto no GitHub pela API (a Git
   Data API aceita chamadas do navegador), com um token "fine-grained" que fica só neste navegador (localStorage).
 
   O programa pede com Module.github({op, ...}) (teams_project/web_github.zig); a página escreve o que leu em /web
@@ -25,7 +25,7 @@
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
-<div id="loading">Projetos da equipe
+<div id="loading">AIRCRAFTSIMULATION
 carregando...</div>
 <script>
   'use strict';
