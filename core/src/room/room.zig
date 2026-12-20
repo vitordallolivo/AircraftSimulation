@@ -106,6 +106,35 @@ pub const PasswordGuard = struct {
 /// quem abre a sala ou quem entra nela
 pub const Role = enum { host, guest };
 
+/// o que uma sala oferece e o que um programa sabe usar: quem procura só vê, e só entra, numa sala com um serviço
+/// em comum
+pub const Service = enum(u3) {
+    /// o estado do avião compartilhado (as mudanças de cada um, a lista "a transmitir"): o aerosim
+    aircraft_state,
+    /// a fila de contas distribuídas (`work`): o aeroopt
+    work_queue,
+    /// arquivos mandados de um para o outro (`files`)
+    files,
+};
+
+/// um conjunto de serviços; vai no anúncio e no pedido de entrada como um byte (`servicesByte`)
+pub const Services = std.EnumSet(Service);
+
+/// o byte de `services` (um bit por serviço, na ordem do `Service`)
+pub fn servicesByte(services: Services) u8 {
+    return services.bits.mask;
+}
+
+/// os serviços de um byte lido do anúncio ou do pedido (bits desconhecidos ficam de fora)
+pub fn servicesFromByte(byte: u8) Services {
+    return .{ .bits = .{ .mask = @truncate(byte) } };
+}
+
+/// as duas pontas têm algum serviço em comum
+pub fn sharesService(own: Services, other: Services) bool {
+    return own.intersectWith(other).count() > 0;
+}
+
 /// por que o mestre não deixou entrar
 pub const RefuseReason = enum(u8) {
     /// outra versão do programa (os fontes não batem)
@@ -118,6 +147,8 @@ pub const RefuseReason = enum(u8) {
     host = 4,
     /// muitas senhas erradas deste computador: espere (ou, depois de muitas, até a sala fechar)
     blocked = 5,
+    /// o programa de quem pediu não usa nada do que a sala oferece (o aerosim numa sala de contas do aeroopt)
+    service = 6,
 };
 
 /// o que a sala avisa ao programa
@@ -192,6 +223,8 @@ pub const Identity = struct {
     version: []const u8,
     /// a impressão digital dos fontes (o `fontes_sha256` do build): versões diferentes não entram
     sources: [32]u8,
+    /// (mestre) o que a sala oferece; (participante) o que o programa sabe usar
+    services: Services,
 };
 
 pub const Error = packet.Error || work_module.Error || Transport.SendError || changes.PendingError || border_module.ApplyError || error{
@@ -211,6 +244,7 @@ pub const Room = struct {
     program: Name,
     version: Name,
     sources: [32]u8,
+    services: Services,
     password_hash: [32]u8,
     /// (mestre) de onde saem os desafios da senha
     csprng: std.Random.DefaultCsprng = undefined,
@@ -343,6 +377,7 @@ pub const Room = struct {
         try writer.text(room.program.slice());
         try writer.text(room.version.slice());
         try writer.raw(&room.sources);
+        try writer.int(u8, servicesByte(room.services));
         try room.sendFrame(0, .join_request, writer.position);
     }
 
@@ -354,6 +389,7 @@ pub const Room = struct {
             .program = try .from(identity.program),
             .version = try .from(identity.version),
             .sources = identity.sources,
+            .services = identity.services,
             .password_hash = passwordHash(room_name, password),
             .transport = transport,
             .border = border,
@@ -624,7 +660,9 @@ pub const Room = struct {
         const program = try Name.from(try reader.text());
         const version = try Name.from(try reader.text());
         const sources = try reader.raw(32);
+        const services = servicesFromByte(try reader.int(u8));
         if (member_id >= max_members) return room.refuseConnection(connection, .full);
+        if (!sharesService(room.services, services)) return room.refuseConnection(connection, .service);
         if (room.members[member_id].state != .free) return error.WrongRole;
         if (room.guard.blocked(room.transport.peer(connection), room.now_ms)) return room.refuseConnection(connection, .blocked);
         if (!std.mem.eql(u8, sources, &room.sources)) {

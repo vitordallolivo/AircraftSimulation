@@ -25,6 +25,11 @@ pub const in_page = room.browser.in_page;
 
 /// a sessão da sala deste programa (memória estática: as filas das conexões são grandes): no PC a da rede local, na
 /// página a do WebSocket de volta ao mestre que a serviu
+/// o que o aerosim oferece numa sala e sabe usar na dos outros: o estado do avião
+pub const services: room.Services = .initOne(.aircraft_state);
+/// uma sala achada na rede
+pub const FoundRoom = room.lan.FoundRoom;
+
 pub var session: if (in_page) room.browser.PageSession else room.Session = .{};
 
 /// em que pé está a sessão (a página "conectando" conta como entrando)
@@ -122,6 +127,12 @@ pub const Panel = struct {
         _ = std.fmt.bufPrintZ(&panel.note, format, args) catch {};
     }
 
+    /// as salas achadas que o aerosim sabe usar (as que oferecem o estado do avião), na ordem em que a lista mostra
+    pub fn rooms(panel: *const Panel, buffer: []room.lan.FoundRoom) []room.lan.FoundRoom {
+        _ = panel;
+        return session.finder.serving(services, buffer);
+    }
+
     /// quem você é na sala, com o que o build sabe deste programa
     pub fn identity(panel: *const Panel) room.Identity {
         var sources: [32]u8 = undefined;
@@ -131,6 +142,7 @@ pub const Panel = struct {
             .program = "aerosim",
             .version = build_info.versao,
             .sources = sources,
+            .services = services,
         };
     }
 
@@ -182,14 +194,17 @@ pub const Panel = struct {
             y += 46;
             theme.text(ui.fonts.bold, "Salas na rede local", inner.x + 10, y, 14, theme.colors.accent);
             y += 26;
-            const found = session.finder.list();
+            var found_buffer: [16]room.lan.FoundRoom = undefined;
+            const found = panel.rooms(&found_buffer);
+            const own_sources = panel.identity().sources;
             if (found.len == 0) theme.text(ui.fonts.regular, "nenhuma sala anunciada por enquanto", inner.x + 10, y, 14, theme.colors.muted);
             for (found[0..@min(found.len, 6)], 0..) |item, index| {
                 var line: [200]u8 = undefined;
                 const text = widgets.format(&line, "{s} · de {s} · {s} {s}", .{ item.room_name.slice(), item.host_name.slice(), item.program.slice(), item.version.slice() });
                 theme.text(ui.fonts.regular, text, inner.x + 10, y + 6, 14, theme.colors.ink);
-                if (!std.mem.eql(u8, item.version.slice(), build_info.versao))
-                    theme.text(ui.fonts.regular, "versão diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
+                // o mesmo teste da entrada: os fontes do build (dois builds de desenvolvimento da mesma versão diferem)
+                if (!item.sameCode(own_sources))
+                    theme.text(ui.fonts.regular, "código diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
                 if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 130, .y = y, .width = 120, .height = 28 }, "Entrar")) action.* = .{ .join = index };
                 y += 34;
             }
@@ -374,6 +389,7 @@ pub fn refusedPopup(reason: room.RefuseReason) popup.Popup {
         .full => "A sala está cheia.",
         .host => "O mestre não deixou você entrar.",
         .version => "A sala está em outra versão.",
+        .service => "A sala é de outro programa: ela não oferece nada que o aerosim use.",
         .blocked => "Muitas senhas erradas deste computador. Espere um pouco e tente de novo.",
     });
     result.addButton("OK");

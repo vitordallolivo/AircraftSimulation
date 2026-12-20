@@ -27,7 +27,7 @@ pub fn main(init: std.process.Init) !void {
     if (as_host) {
         try host_table.applyChange(&.{ .action = .create, .kind = try .from("variante"), .element = try .from("Variante B") });
         _ = try host_table.edit("variante", "Variante B", "envergadura", .{ .number = 1.5 });
-        try host_session.host(io, host_table.border(), "Laboratório", "asa", .{ .name = "Mestre", .program = "exemplo", .version = "0.3.2", .sources = sources });
+        try host_session.host(io, host_table.border(), "Laboratório", "asa", .{ .name = "Mestre", .program = "exemplo", .version = "0.3.2", .sources = sources, .services = .initOne(.aircraft_state) });
         std.debug.print("mestre: sala aberta na porta {d}\n", .{host_session.lan.port});
     }
     if (as_guest) try guest_session.find(io);
@@ -61,7 +61,7 @@ pub fn main(init: std.process.Init) !void {
             if (guest_session.status == .idle and guest_session.finder.count > 0 and !transmitted) {
                 const found = guest_session.finder.list()[0];
                 std.debug.print("ana: achei a sala {s} de {s} ({s} {s}); entrando\n", .{ found.room_name.slice(), found.host_name.slice(), found.program.slice(), found.version.slice() });
-                try guest_session.join(io, found, guest_table.border(), "asa", .{ .name = "Ana", .program = "exemplo", .version = "0.3.2", .sources = sources });
+                try guest_session.join(io, found, guest_table.border(), "asa", .{ .name = "Ana", .program = "exemplo", .version = "0.3.2", .sources = sources, .services = .initOne(.aircraft_state) });
             }
             while (guest_session.nextEvent()) |event| switch (event) {
                 .snapshot_done => {

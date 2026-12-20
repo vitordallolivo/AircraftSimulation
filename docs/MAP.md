@@ -474,7 +474,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Chunk:39`, `Incoming:79`, `File:121`
   fn `digestOf:32`
 - `core/src/room/lan.zig` — O canal da rede local (app instalado): o mestre anuncia a sala por UDP e espera conexões TCP; quem entra acha a
-  tipos `Inbox:34`, `Lan:121`, `FoundRoom:456`, `Finder:466`
+  tipos `Inbox:34`, `Lan:121`, `FoundRoom:459`, `Finder:482`
 - `core/src/room/memory.zig` — O canal na memória: várias salas no mesmo programa, ligadas sem rede. O nó 0 é o mestre e os outros são
   fn `Network:12`
 - `core/src/room/mod.zig` — A sala: compartilhar elementos (variantes, regras, pontuação...) entre programas na rede local. Ver o README.md
@@ -482,8 +482,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:22`, `Header:71`, `Frame:97`, `Writer:127`, `Reader:160`
   fn `readHeader:81`, `decode:103`, `seal:113`
 - `core/src/room/room.zig` — A sala: quem está nela, quem pode entrar e a ordem das mudanças. Não sabe nada de rede: recebe pacotes de um
-  tipos `Transport:30`, `PasswordGuard:66`, `Role:107`, `RefuseReason:110`, `Event:124`, `Refusal:148`, `Applied:163`, `Member:174`, `Identity:186`, `Room:207`
-  fn `passwordHash:728`, `proofHash:737`
+  tipos `Transport:30`, `PasswordGuard:66`, `Role:107`, `Service:111`, `RefuseReason:139`, `Event:155`, `Refusal:179`, `Applied:194`, `Member:205`, `Identity:217`, `Room:240`
+  fn `servicesByte:124`, `servicesFromByte:129`, `sharesService:134`, `passwordHash:766`, `proofHash:775`
 - `core/src/room/session.zig` — A borda pronta para os programas: uma sessão de sala na rede local, com tudo junto (achar salas, abrir, entrar,
   tipos `Status:22`, `Session:39`
   fn `openSite:26`
@@ -815,8 +815,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
-  tipos `Tag:56`, `Review:70`, `Action:77`, `Panel:99`
-  fn `status:31`, `active:41`, `pageRoomName:47`, `reviewPopup:278`, `historyPopup:307`, `joinPopup:331`, `versionPopup:342`, `filePopup:360`, `refusedPopup:370`
+  tipos `Tag:61`, `Review:75`, `Action:82`, `Panel:104`
+  fn `status:36`, `active:46`, `pageRoomName:52`, `reviewPopup:293`, `historyPopup:322`, `joinPopup:346`, `versionPopup:357`, `filePopup:375`, `refusedPopup:385`
 - `aerosim/gui/room_share.zig` — O avião do aerosim como elemento da sala: o texto `.json` do avião é visto como uma lista de folhas (cada número,
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
@@ -864,8 +864,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/room_window.zig` — A janela "Sala…" do aeroopt, como a do aerosim: o seu nome e a senha; sem sala, criar uma (com nome) ou entrar
   tipos `Action:17`, `Window:33`
 - `aeroopt/gui/room_work.zig` — Calcular em rede: a sala de cálculo do aeroopt. Quem otimiza abre a sala; os outros computadores da mesma rede
-  tipos `Host:48`, `HelperStatus:274`, `Helper:278`, `PageHelper:484`
-  fn `identity:30`
+  tipos `Host:51`, `HelperStatus:277`, `Helper:281`, `PageHelper:487`
+  fn `identity:33`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
   tipos `Screen:54`
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)

@@ -27,12 +27,15 @@ pub const ready_job: u32 = std.math.maxInt(u32);
 const Empty = room.border.SimpleTable(1, 1);
 
 /// quem você é na sala; sem nome, o do usuário do sistema
+/// o que o aeroopt oferece numa sala e sabe usar na dos outros: a fila de contas
+pub const services: room.Services = .initOne(.work_queue);
+
 pub fn identity(name: []const u8) room.Identity {
     var sources: [32]u8 = undefined;
     if (std.fmt.hexToBytes(&sources, build_info.fontes_sha256)) |_| {} else |_| @memset(&sources, 0);
     const system: []const u8 = if (builtin.link_libc) if (std.c.getenv("USER") orelse std.c.getenv("USERNAME")) |user| std.mem.span(user) else "aeroopt" else "aeroopt";
     const chosen = if (name.len > 0) name else system;
-    return .{ .name = chosen[0..@min(chosen.len, 31)], .program = "aeroopt", .version = build_info.versao, .sources = sources };
+    return .{ .name = chosen[0..@min(chosen.len, 31)], .program = "aeroopt", .version = build_info.versao, .sources = sources, .services = services };
 }
 
 fn acquire(lock: *std.atomic.Mutex) void {
@@ -341,7 +344,7 @@ pub const Helper = struct {
                         helper.status.store(.joining, .release);
                     } else |_| io.sleep(.fromMilliseconds(500), .awake) catch {};
                 } else for (helper.session.finder.list()) |found| {
-                    if (!std.mem.eql(u8, found.program.slice(), "aeroopt")) continue;
+                    if (!found.serves(services)) continue;
                     helper.session.join(io, found, helper.empty.border(), password, own) catch continue;
                     helper.room_name = found.room_name;
                     helper.status.store(.joining, .release);
@@ -353,7 +356,7 @@ pub const Helper = struct {
                 .refused => |reason| {
                     helper.refusal = reason;
                     helper.status.store(.refused, .release);
-                    report(say, if (reason == .password) "senha errada" else if (reason == .version) "a sala está em outra versão do aeroopt" else "a sala recusou");
+                    report(say, if (reason == .password) "senha errada" else if (reason == .version) "a sala está em outra versão do aeroopt" else if (reason == .service) "a sala é de outro programa" else "a sala recusou");
                 },
                 .member_left => |member_id| if (member_id == 0) report(say, "a sala foi fechada"),
                 else => {},

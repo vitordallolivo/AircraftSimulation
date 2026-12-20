@@ -660,7 +660,8 @@ pub const Screen = struct {
             },
             // quem entra sem avião aberto recebe o do mestre logo depois de aceito
             .join => |index| if (comptime !room_panel.in_page) {
-                const found = session.finder.list();
+                var found_buffer: [16]room_panel.FoundRoom = undefined;
+                const found = panel.rooms(&found_buffer);
                 if (index >= found.len) return;
                 session.join(io(), found[index], screen.roomBorder(), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
                     panel.say("não entrou na sala: {s}", .{@errorName(err)});

@@ -160,7 +160,7 @@ test "fora da página a sessão do navegador recusa sem quebrar" {
     const border = @import("border.zig");
     var table: border.SimpleTable(4, 8) = .{};
     const sources: [32]u8 = @splat(0);
-    try std.testing.expectError(error.NotInPage, session.join(table.border(), "Laboratório", "", .{ .name = "Ana", .program = "aeroopt", .version = "0.3.3", .sources = sources }));
+    try std.testing.expectError(error.NotInPage, session.join(table.border(), "Laboratório", "", .{ .name = "Ana", .program = "aeroopt", .version = "0.3.3", .sources = sources, .services = .initOne(.work_queue) }));
     session.poll();
     try std.testing.expect(session.nextEvent() == null);
     var name: [64]u8 = undefined;

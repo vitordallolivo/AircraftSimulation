@@ -146,11 +146,11 @@ const Fixture = struct {
     }
 
     fn host(fixture: *Fixture) !void {
-        try fixture.rooms[0].host(fixture.network.transport(0), fixture.tables[0].border(), "Projeto", "asa", .{ .name = "Vitor", .program = "aerosim", .version = "0.3.2", .sources = sources_ok }, @splat(7));
+        try fixture.rooms[0].host(fixture.network.transport(0), fixture.tables[0].border(), "Projeto", "asa", .{ .name = "Vitor", .program = "aerosim", .version = "0.3.2", .sources = sources_ok, .services = .initOne(.aircraft_state) }, @splat(7));
     }
 
     fn join(fixture: *Fixture, node: u16, password: []const u8, sources: [32]u8) !void {
-        try fixture.rooms[node].join(fixture.network.transport(node), fixture.tables[node].border(), "Projeto", password, .{ .name = "Ana", .program = "aerosim", .version = if (sources[0] == 7) "0.3.2" else "0.3.1", .sources = sources });
+        try fixture.rooms[node].join(fixture.network.transport(node), fixture.tables[node].border(), "Projeto", password, .{ .name = "Ana", .program = "aerosim", .version = if (sources[0] == 7) "0.3.2" else "0.3.1", .sources = sources, .services = .initOne(.aircraft_state) });
         fixture.network.deliver();
     }
 
@@ -158,6 +158,20 @@ const Fixture = struct {
         while (room.nextEvent()) |_| {}
     }
 };
+
+test "sala: um programa que não usa nenhum serviço da sala é recusado antes da senha" {
+    const fixture = try Fixture.create();
+    defer fixture.destroy();
+    try fixture.host(); // a sala do aerosim: estado do avião
+    try fixture.rooms[1].join(fixture.network.transport(1), fixture.tables[1].border(), "Projeto", "asa", .{ .name = "Conta", .program = "aeroopt", .version = "0.3.2", .sources = sources_ok, .services = .initOne(.work_queue) });
+    fixture.network.deliver();
+    fixture.network.deliver();
+    try std.testing.expectEqual(room_module.Event{ .refused = .service }, fixture.rooms[1].nextEvent().?);
+    try std.testing.expect(fixture.rooms[0].nextEvent() == null); // o mestre nem vê o pedido
+    try std.testing.expect(room_module.sharesService(.initMany(&.{ .aircraft_state, .files }), .initOne(.files)));
+    try std.testing.expectEqual(@as(u8, 0b010), room_module.servicesByte(.initOne(.work_queue)));
+    try std.testing.expect(room_module.servicesFromByte(0b101).contains(.files));
+}
 
 test "sala: entrar recebe o estado inteiro; mudanças chegam a todos na mesma ordem" {
     const fixture = try Fixture.create();
@@ -252,6 +266,7 @@ test "sala: a prova da senha copiada de outra entrada não serve; quem não foi 
     try writer.text("aerosim");
     try writer.text("0.3.2");
     try writer.raw(&sources_ok);
+    try writer.int(u8, room_module.servicesByte(.initOne(.aircraft_state)));
     fixture.rooms[0].receive(1, try packet.seal(&buffer, .join_request, 0, writer.position));
     try std.testing.expectEqual(room_module.Member.State.challenged, fixture.rooms[0].members[2].state);
     try std.testing.expect(!std.mem.eql(u8, &fixture.rooms[0].members[1].nonce, &fixture.rooms[0].members[2].nonce));

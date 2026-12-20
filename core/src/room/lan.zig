@@ -175,7 +175,8 @@ pub const Lan = struct {
         try lan.open(0, stream);
     }
 
-    /// (mestre) passa a anunciar a sala na rede: o nome da sala, de quem é, o programa e a versão. `target` é para
+    /// (mestre) passa a anunciar a sala na rede: o nome da sala, de quem é, o programa, a versão, a impressão dos
+    /// fontes e os serviços. `target` é para
     /// onde vai o anúncio (padrão: todos da rede, 255.255.255.255)
     pub fn announce(lan: *Lan, room: *const Room, target: ?net.IpAddress) Error!void {
         var writer: packet.Writer = .{ .bytes = &lan.announce_bytes };
@@ -185,6 +186,8 @@ pub const Lan = struct {
         writer.text(room.identity_name.slice()) catch unreachable;
         writer.text(room.program.slice()) catch unreachable;
         writer.text(room.version.slice()) catch unreachable;
+        writer.raw(&room.sources) catch unreachable;
+        writer.int(u8, room_module.servicesByte(room.services)) catch unreachable;
         lan.announce_length = writer.position;
         lan.announce_target = target orelse .{ .ip4 = .{ .bytes = @splat(255), .port = announce_port } };
         const local: net.IpAddress = .{ .ip4 = .unspecified(0) };
@@ -459,7 +462,20 @@ pub const FoundRoom = struct {
     host_name: room_module.Name = .{},
     program: room_module.Name = .{},
     version: room_module.Name = .{},
+    /// a impressão dos fontes do mestre: a mesma conta que a entrada confere
+    sources: [32]u8 = @splat(0),
+    services: room_module.Services = .initEmpty(),
     last_seen: Io.Timestamp,
+
+    /// o mesmo código que `own` (o `fontes_sha256`): só assim a entrada passa; a lista avisa antes de tentar
+    pub fn sameCode(found: *const FoundRoom, own: [32]u8) bool {
+        return std.mem.eql(u8, &found.sources, &own);
+    }
+
+    /// a sala oferece algo que um programa com `wanted` sabe usar
+    pub fn serves(found: *const FoundRoom, wanted: room_module.Services) bool {
+        return room_module.sharesService(found.services, wanted);
+    }
 };
 
 /// a lista das salas anunciadas na rede (quem vai entrar abre um `Finder` e chama `poll` a cada quadro)
@@ -506,6 +522,8 @@ pub const Finder = struct {
             .host_name = try .from(try reader.text()),
             .program = try .from(try reader.text()),
             .version = try .from(try reader.text()),
+            .sources = (try reader.raw(32))[0..32].*,
+            .services = room_module.servicesFromByte(try reader.int(u8)),
             .last_seen = now,
         };
         for (finder.rooms[0..finder.count]) |*known| {
@@ -519,9 +537,20 @@ pub const Finder = struct {
         finder.count += 1;
     }
 
-    /// as salas achadas
+    /// as salas achadas (todas, de qualquer programa)
     pub fn list(finder: *const Finder) []const FoundRoom {
         return finder.rooms[0..finder.count];
+    }
+
+    /// as salas achadas que oferecem algo de `wanted`, copiadas em `out` (as que a tela mostra)
+    pub fn serving(finder: *const Finder, wanted: room_module.Services, out: []FoundRoom) []FoundRoom {
+        var count: usize = 0;
+        for (finder.list()) |found| {
+            if (!found.serves(wanted) or count == out.len) continue;
+            out[count] = found;
+            count += 1;
+        }
+        return out[0..count];
     }
 
     /// para de ouvir
@@ -568,7 +597,7 @@ test "rede local: anúncio, entrar e trocar uma mudança pelo TCP de verdade (na
     _ = try state.tables[0].edit("variante", "A", "envergadura", .{ .number = 1.5 });
     try state.lans[0].listen(io, 0);
     defer state.lans[0].stop();
-    try state.rooms[0].host(state.lans[0].transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aerosim", .version = "0.3.2", .sources = sources }, @splat(7));
+    try state.rooms[0].host(state.lans[0].transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aerosim", .version = "0.3.2", .sources = sources, .services = .initOne(.aircraft_state) }, @splat(7));
     try state.finder.start(io, 0);
     defer state.finder.stop();
     const finder_port = state.finder.socket.?.address.getPort();
@@ -587,7 +616,7 @@ test "rede local: anúncio, entrar e trocar uma mudança pelo TCP de verdade (na
     // entra pelo endereço anunciado, o mestre aceita e o estado chega
     try state.lans[1].connect(io, found.address);
     defer state.lans[1].stop();
-    try state.rooms[1].join(state.lans[1].transport(), state.tables[1].border(), "Laboratório", "", .{ .name = "Ana", .program = "aerosim", .version = "0.3.2", .sources = sources });
+    try state.rooms[1].join(state.lans[1].transport(), state.tables[1].border(), "Laboratório", "", .{ .name = "Ana", .program = "aerosim", .version = "0.3.2", .sources = sources, .services = .initOne(.aircraft_state) });
     try state.pumpUntil(struct {
         fn done(current: *State) bool {
             return current.rooms[0].members[1].state == .waiting;
@@ -654,7 +683,7 @@ test "navegador: a página e o WebSocket na porta da sala (na própria máquina)
     try state.lan.listen(io, 0);
     defer state.lan.stop();
     state.lan.serveSite(site.dir);
-    try state.host.host(state.lan.transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = sources }, @splat(7));
+    try state.host.host(state.lan.transport(), state.tables[0].border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = sources, .services = .initOne(.work_queue) }, @splat(7));
     const address: net.IpAddress = .{ .ip4 = .loopback(state.lan.port) };
 
     // a página
@@ -716,7 +745,7 @@ test "navegador: a página e o WebSocket na porta da sala (na própria máquina)
         }
     };
     const capture_transport: room_module.Transport = .{ .context = &state.capture, .vtable = &.{ .send = Capture.send, .close = Capture.close } };
-    try state.guest.join(capture_transport, state.tables[1].border(), "Laboratório", "", .{ .name = "Navegador", .program = "aeroopt", .version = "0.3.3", .sources = sources });
+    try state.guest.join(capture_transport, state.tables[1].border(), "Laboratório", "", .{ .name = "Navegador", .program = "aeroopt", .version = "0.3.3", .sources = sources, .services = .initOne(.work_queue) });
     try Page.send(&writer.interface, state.capture.bytes[0..state.capture.length]);
 
     // o mestre responde com o desafio; a sala da página devolve a prova (que o transporte de mentira captura)
@@ -756,7 +785,7 @@ test "rede local: conexão parada cai no prazo e um computador não abre mais qu
     state.table = .{};
     try state.lan.listen(io, 0);
     defer state.lan.stop();
-    try state.host.host(state.lan.transport(), state.table.border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = @splat(1) }, @splat(7));
+    try state.host.host(state.lan.transport(), state.table.border(), "Laboratório", "", .{ .name = "Mestre", .program = "aeroopt", .version = "0.3.3", .sources = @splat(1), .services = .initOne(.work_queue) }, @splat(7));
     const address: net.IpAddress = .{ .ip4 = .loopback(state.lan.port) };
 
     // o mesmo computador abre o limite mais uma: a última é fechada logo de cara

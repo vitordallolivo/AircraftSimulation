@@ -69,7 +69,8 @@ pub const Window = struct {
     /// a sala achada `index` (para entrar)
     pub fn found(window: *const Window, index: usize) ?room.lan.FoundRoom {
         if (comptime !room_work.available) return null;
-        const list = window.finder.list();
+        var buffer: [16]room.lan.FoundRoom = undefined;
+        const list = window.finder.serving(room_work.services, &buffer);
         return if (index < list.len) list[index] else null;
     }
 
@@ -104,15 +105,18 @@ pub const Window = struct {
             y += 46;
             theme.text(ui.fonts.bold, "Salas na rede local", inner.x + 10, y, 14, theme.colors.accent);
             y += 26;
-            const list = window.finder.list();
+            var found_buffer: [16]room.lan.FoundRoom = undefined;
+            const list = window.finder.serving(room_work.services, &found_buffer);
+            const own_sources = room_work.identity("").sources;
             var shown: usize = 0;
             for (list, 0..) |item, index| {
-                if (!std.mem.eql(u8, item.program.slice(), "aeroopt") or shown == 6) continue;
+                if (shown == 6) break;
                 var line: [200]u8 = undefined;
                 const text = widgets.format(&line, "{s} · de {s} · {s}", .{ item.room_name.slice(), item.host_name.slice(), item.version.slice() });
                 theme.text(ui.fonts.regular, text, inner.x + 10, y + 6, 14, theme.colors.ink);
-                if (!std.mem.eql(u8, item.version.slice(), build_info.versao))
-                    theme.text(ui.fonts.regular, "versão diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
+                // o mesmo teste da entrada: os fontes do build (dois builds de desenvolvimento da mesma versão diferem)
+                if (!item.sameCode(own_sources))
+                    theme.text(ui.fonts.regular, "código diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
                 if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 130, .y = y, .width = 120, .height = 28 }, "Entrar")) action = .{ .join = index };
                 y += 34;
                 shown += 1;
@@ -165,6 +169,7 @@ pub const Window = struct {
                 .refused => widgets.format(&line, "A sala «{s}» recusou: {s}", .{ helper.room_name.slice(), switch (helper.refusal) {
                     .password => "senha errada",
                     .version => "outra versão do aeroopt",
+                    .service => "a sala é de outro programa",
                     .full => "a sala está cheia",
                     .host => "o mestre recusou",
                     .blocked => "muitas senhas erradas; espere e tente de novo",
@@ -212,6 +217,7 @@ pub const Window = struct {
                 theme.text(ui.fonts.regular, widgets.format(&line, "A sala recusou: {s}", .{switch (helper.refusal) {
                     .password => "senha errada",
                     .version => "outra versão do aeroopt",
+                    .service => "a sala é de outro programa",
                     .full => "a sala está cheia",
                     .host => "o mestre recusou",
                     .blocked => "muitas senhas erradas; espere e tente de novo",
