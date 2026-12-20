@@ -278,8 +278,8 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T111 | Ligar os Projetos ao aerosim e ao aeroopt: os dois abrem e gravam o projeto da equipe (a pasta ou a variante), não só o `.aero`. Primeiro pensar como, porque hoje o aerosim tem o `.aero` como base | Fundação | T104 | alta | Não iniciado |
 | T112 | Visão do projeto com o avião em 3D e uma lista clicável dos componentes (asa, empenagem, motor…) que mostra o que já rodou em cada um | Interface | T103 | média | Não iniciado |
 | T113 | Aviões de exemplo completos: rodar todas as análises deles (só rodar, sem criar nada novo), gravar as entregas no `.aero` e criar variantes, para a visão dos Projetos ter o que mostrar. Ficam em `data/aircraft` mesmo (exceção à regra 7 dada pelo dono em 2026-12-20, por serem os exemplos) | Ferramenta | T112 | média | Não iniciado |
-| T114 | Suspeita: no carimbo da tela inicial, o texto longo (a versão "0.3.4 em desenvolvimento (…)") passa por cima da coluna do lado; cortar o texto na largura da célula | Interface | — | alta | Não iniciado |
-| T115 | Suspeita: no Debian do dono, "Abrir no navegador" do login do GitHub não abre nada (nem o link). Conferir os abridores (`xdg-open`, `gio`) e o ambiente do processo | Interface | — | alta | Não iniciado |
+| T114 | Suspeita: no carimbo da tela inicial, o texto longo (a versão "0.3.4 em desenvolvimento (…)") passa por cima da coluna do lado; cortar o texto na largura da célula | Interface | — | alta | Terminado (commit 6b49ed6) |
+| T115 | Suspeita: no Debian do dono, "Abrir no navegador" do login do GitHub não abre nada (nem o link). Conferir os abridores (`xdg-open`, `gio`) e o ambiente do processo | Interface | — | alta | Em andamento (o log e o aviso estão prontos; falta o navegador.log do PC do dono) |
 
 ---
 
