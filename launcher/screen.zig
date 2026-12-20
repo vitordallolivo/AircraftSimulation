@@ -287,7 +287,7 @@ pub const Screen = struct {
 
         // o recado e o carimbo
         theme.text(mono, std.mem.sliceTo(&screen.message, 0), left, frame.y + frame.height - 30, 13, blueprint.muted);
-        var version_buffer: [48:0]u8 = undefined;
+        var version_buffer: [96:0]u8 = undefined;
         var channel_buffer: [16:0]u8 = undefined;
         var sources_buffer: [24:0]u8 = undefined;
         var account_buffer: [64:0]u8 = undefined;
@@ -298,7 +298,7 @@ pub const Screen = struct {
             break :version widgets.format(&version_buffer, "{s}", .{if (current.owned) current.tag else build_info.nome});
         };
         const fields = [_]blueprint.Field{
-            .{ .label = "VERSÃO", .value = version_text },
+            .{ .label = "VERSÃO", .value = version_text, .width = 300 },
             .{ .label = "CANAL", .value = if (in_browser) "site" else widgets.format(&channel_buffer, "{s}", .{@tagName(screen.versions.channel)}) },
             .{ .label = "FONTES", .value = widgets.format(&sources_buffer, "{s}…{s}", .{ sources[0..6], sources[sources.len - 4 ..] }) },
             .{ .label = "CONTA", .value = widgets.format(&account_buffer, "{s}", .{if (screen.projects.login.len > 0) screen.projects.login else "—"}) },

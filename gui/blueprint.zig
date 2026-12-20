@@ -4,6 +4,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const theme = @import("theme.zig");
+const widgets = @import("widgets.zig");
 
 /// o azul da planta
 pub const ground = theme.hex(0x1d5fa6);
@@ -71,21 +72,26 @@ pub fn dashed(x0: f32, x1: f32, y: f32, color: rl.Color) void {
     while (x < x1) : (x += 6) rl.drawLineV(.{ .x = x, .y = y + 0.5 }, .{ .x = @min(x + 3, x1), .y = y + 0.5 }, color);
 }
 
-/// um campo do carimbo: o rótulo pequeno em cima e o valor embaixo
-pub const Field = struct { label: [:0]const u8, value: [:0]const u8 };
+/// um campo do carimbo: o rótulo pequeno em cima e o valor embaixo; `width` 0 usa a largura comum das células
+pub const Field = struct { label: [:0]const u8, value: [:0]const u8, width: f32 = 0 };
 
-/// o carimbo no canto de baixo à direita de `area`: uma caixa por campo, de `cell_width` px cada
+/// o carimbo no canto de baixo à direita de `area`: uma caixa por campo, de `cell_width` px cada (ou a do campo);
+/// o valor que não cabe na célula sai cortado com "…"
 pub fn titleBlock(font: rl.Font, area: rl.Rectangle, fields: []const Field, cell_width: f32) void {
     const height: f32 = 46;
-    const total = cell_width * @as(f32, @floatFromInt(fields.len));
+    var total: f32 = 0;
+    for (fields) |field| total += if (field.width > 0) field.width else cell_width;
     const box: rl.Rectangle = .{ .x = area.x + area.width - total, .y = area.y + area.height - height, .width = total, .height = height };
     rule(box.x, box.x + box.width, box.y, line);
     divider(box.x, box.y, box.y + height, line);
+    var x = box.x;
     for (fields, 0..) |field, index| {
-        const x = box.x + cell_width * @as(f32, @floatFromInt(index));
+        const width = if (field.width > 0) field.width else cell_width;
         if (index > 0) divider(x, box.y, box.y + height, line);
-        theme.text(font, field.label, x + 12, box.y + 7, 11, muted);
-        theme.text(font, field.value, x + 12, box.y + 23, 14, ink);
+        var buffer: [128]u8 = undefined;
+        theme.text(font, widgets.fitted(font, field.label, 11, width - 20, &buffer), x + 12, box.y + 7, 11, muted);
+        theme.text(font, widgets.fitted(font, field.value, 14, width - 20, &buffer), x + 12, box.y + 23, 14, ink);
+        x += width;
     }
 }
 
