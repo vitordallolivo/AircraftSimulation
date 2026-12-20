@@ -375,6 +375,26 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     };
     state.cases = cases.items;
     state.pending = pending.items;
+    // a sustentação ao longo de cada superfície vai para Estruturas (a Verificação carrega as longarinas com ela):
+    // a do primeiro método do núcleo, com a parte do n·W que cada superfície leva
+    if (cases.items.len > 0 and cases.items[0].surfaces.len > 0) {
+        const total = state.weight * state.load_factor;
+        for (cases.items[0].surfaces) |surface| {
+            const lift = surface.fields.get(.L);
+            var first: usize = 0;
+            const index = for (aircraft.surfaces, 0..) |plane_surface, k| {
+                if (std.mem.eql(u8, plane_surface.name, surface.name)) break k;
+            } else null;
+            const symmetric = if (index) |k| aircraft.surfaces[k].symmetric and !aircraft.surfaces[k].vertical else false;
+            // a metade direita (y ≥ 0) numa superfície simétrica, medida da raiz
+            if (symmetric) while (first < surface.position.len and surface.position[first] < 0) : (first += 1) {};
+            if (first == surface.position.len) continue;
+            const root = surface.position[first];
+            const positions = try memory.alloc(f64, surface.position.len - first);
+            for (positions, surface.position[first..]) |*out, position| out.* = position - root;
+            store.publishSpan(surface.name, positions, lift[first..], if (total > 0) surface.lift / total else 0);
+        }
+    }
     run.progress = if (pending.items.len > 0) 0.5 else 1;
 }
 

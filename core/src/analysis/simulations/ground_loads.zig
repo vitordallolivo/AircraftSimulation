@@ -232,6 +232,10 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     state.rows = try memory.alloc(Row, tables.case_count);
     const safety = values.number("safety", 1.5);
     var fresh: std.ArrayList(load_store.Case) = .empty;
+    // as reações de cada roda vão para Estruturas → Trem de pouso (cada perna recebe a da sua roda), no corpo
+    store.clearReactions();
+    const positions = try memory.alloc([3]f64, state.wheels.len);
+    for (positions, state.wheels) |*position, wheel| position.* = .{ wheel.position[0] + plane.center[0], wheel.position[1] + plane.center[1], wheel.position[2] + plane.center[2] };
     for (tables.cases[0..tables.case_count], state.rows) |case, *row| {
         var used = case;
         const landing = case.kind == .level_landing or case.kind == .tail_down or case.kind == .one_wheel;
@@ -242,6 +246,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         };
         row.* = .{ .case = used, .result = found, .ok = true };
         try fresh.append(memory, ground.toCase(used, found, plane.mass, safety));
+        store.publishReactions(fresh.items[fresh.items.len - 1].title(), positions, found.wheels[0..state.wheels.len]);
     }
     if (state.send) {
         store.publish(.ground, fresh.items) catch run.say("a lista de casos encheu", .{});

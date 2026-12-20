@@ -405,37 +405,6 @@ const criterion_labels = blk: {
     break :blk out;
 };
 
-/// como a sustentação se reparte ao longo do componente
-const Distribution = enum {
-    elliptic,
-    uniform,
-    schrenk,
-
-    pub fn label(distribution: Distribution) []const u8 {
-        return switch (distribution) {
-            .elliptic => "elíptica",
-            .uniform => "uniforme",
-            .schrenk => "Schrenk (média da elíptica e da uniforme)",
-        };
-    }
-
-    /// o peso da estação a `fraction` da raiz (0) à ponta (1), sem normalizar
-    fn weight(distribution: Distribution, fraction: f64) f64 {
-        const elliptic = @sqrt(@max(1 - fraction * fraction, 0));
-        return switch (distribution) {
-            .elliptic => elliptic,
-            .uniform => 1,
-            .schrenk => 0.5 * (elliptic + std.math.pi / 4.0),
-        };
-    }
-};
-
-const distribution_labels = blk: {
-    var out: [std.enums.values(Distribution).len][]const u8 = undefined;
-    for (std.enums.values(Distribution), 0..) |value, i| out[i] = value.label();
-    break :blk out;
-};
-
 const all_components = "todos";
 
 const verification_plots = [_]simulation.Plot{
@@ -457,8 +426,6 @@ fn verificationFields(workspace: *simulation.Workspace, out: *simulation.Writer,
     const params = [_]simulation.Param{
         .{ .key = "component", .label = "Componente", .kind = .choice, .default = .{ .text = all_components }, .choices = component_choices.items },
         .{ .key = "criterion", .label = "Critério de falha", .kind = .choice, .default = .{ .text = criterion_labels[0] }, .choices = &criterion_labels },
-        .{ .key = "distribution", .label = "Sustentação ao longo", .kind = .choice, .default = .{ .text = distribution_labels[2] }, .choices = &distribution_labels, .help = "a carga do caso repartida ao longo do componente" },
-        .{ .key = "share", .label = "fração do peso no componente", .default = .{ .number = 0.5 }, .minimum = 0, .maximum = 1, .help = "a semiasa de uma asa só leva 0,5 do n·W" },
         .{ .key = "margin_min", .label = "MS mínima", .default = .{ .number = 0 }, .minimum = -1, .maximum = 5 },
         .{ .key = "ultimate", .label = "usar o n último", .kind = .bool, .default = .{ .toggle = true }, .help = "falso: o n limite" },
     };
@@ -492,24 +459,29 @@ fn supportMasks(support: load_store.Support) [2]u8 {
     };
 }
 
-fn verifyOne(store: *const load_store.Store, memory: std.mem.Allocator, component: *const load_store.Component, case: load_store.Case, plane_mass: f64, values: simulation.Values, criterion: failure.Criterion) !?Check {
+fn verifyOne(store: *const load_store.Store, memory: std.mem.Allocator, component: *const load_store.Component, case: load_store.Case, plane_mass: f64, values: simulation.Values, criterion: failure.Criterion, aircraft: *const simulation.Aircraft) !?Check {
     const properties = propertiesOf(store, component) orelse return null;
     if (component.material >= store.materials.count or !(component.length > 0)) return null;
     const material = store.materials.view()[component.material];
     const count = @max(component.elements, 1);
     const nodes = try memory.alloc(beam.Node, count + 1);
     const elements = try memory.alloc(beam.Element, count);
-    const distribution = load_store.fromLabel(Distribution, values.text("distribution", distribution_labels[2])) orelse .schrenk;
+    // a carga do componente é a da superfície dele, como Cargas → Superfícies calculou: a forma da sustentação ao
+    // longo e a parte do n·W que a superfície leva (a metade, numa superfície simétrica: o componente é uma semiasa)
+    const span = store.findSpan(component.surfaceName()) orelse return null;
+    const symmetric = for (aircraft.surfaces) |surface| {
+        if (std.mem.eql(u8, surface.name, component.surfaceName())) break surface.symmetric and !surface.vertical;
+    } else false;
     const factor = if (values.toggle("ultimate", true)) case.ultimate else case.load_factor;
     const mass = if (case.mass > 0) case.mass else plane_mass;
-    const total = factor * mass * common.gravity * values.number("share", 0.5);
+    const total = factor * mass * common.gravity * span.share * (if (symmetric) @as(f64, 0.5) else 1);
     var weights_sum: f64 = 0;
-    for (0..count + 1) |i| weights_sum += distribution.weight(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(count)));
+    for (0..count + 1) |i| weights_sum += span.liftAt(component.length * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(count)));
     const step = component.length / @as(f64, @floatFromInt(count));
     const masks = supportMasks(component.support);
     for (nodes, 0..) |*node, i| {
         const fraction = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(count));
-        const lift = total * distribution.weight(fraction) / weights_sum;
+        const lift = if (weights_sum != 0) total * span.liftAt(fraction * component.length) / weights_sum else 0;
         const relief = factor * properties.mass_per_length * step * common.gravity;
         node.* = .{ .position = fraction * component.length, .force = lift - relief };
         if (i == 0) node.restraint = masks[0];
@@ -565,13 +537,16 @@ fn verificationStart(run: *simulation.Run, state: *VerificationState, values: si
         var any = false;
         for (store.cases()) |case| {
             if (case.enabled == 0 or case.source == .ground) continue;
-            if (try verifyOne(store, memory, component, case, plane.mass, values, state.criterion)) |found| {
+            if (try verifyOne(store, memory, component, case, plane.mass, values, state.criterion, run.aircraft)) |found| {
                 if (state.worst == null or found.worst < list.items[state.worst.?].worst) state.worst = list.items.len;
                 try list.append(memory, found);
                 any = true;
             }
         }
-        if (!any) try state.problems.append(memory, try text(memory, "{s}: sem material, sem medida ou sem caso de voo", .{component.title()}));
+        if (!any) try state.problems.append(memory, if (component.surfaceName().len > 0 and store.findSpan(component.surfaceName()) == null)
+            try text(memory, "{s}: rode Cargas → Superfícies antes (a sustentação ao longo de {s})", .{ component.title(), component.surfaceName() })
+        else
+            try text(memory, "{s}: sem material, sem medida ou sem caso de voo", .{component.title()}));
     }
     state.checks = list.items;
     run.progress = 1;
@@ -763,7 +738,6 @@ fn gearFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraf
     const params = [_]simulation.Param{
         .{ .key = "case", .label = "Caso de solo", .kind = .choice, .default = .{ .text = if (ground_cases.items.len > 0) ground_cases.items[0] else "" }, .choices = ground_cases.items, .help = "os casos que o Solo mandou" },
         .{ .key = "ultimate", .label = "usar o n último", .kind = .bool, .default = .{ .toggle = true } },
-        .{ .key = "share", .label = "fração do peso neste trem", .default = .{ .number = 1 }, .minimum = 0, .maximum = 1, .help = "1: a carga toda do caso nas rodas marcadas" },
     };
     const grids = try gearGrids(store, try workspace.tables(GearTables), memory);
     try simulation.writeSpecs(out, &params, &gear_plots, LandingGear.description, .{ .grids = &grids, .aircraft = aircraft });
@@ -785,7 +759,6 @@ fn gearStart(run: *simulation.Run, state: *GearState, values: simulation.Values)
         return error.Failed;
     };
     state.case_name = try memory.dupe(u8, chosen);
-    const plane = try common.build(run);
     const tables = try run.workspace.tables(GearTables);
     const nodes = try memory.dupe(gear.Node, tables.nodes[0..tables.node_count]);
     var wheels: usize = 0;
@@ -794,13 +767,17 @@ fn gearStart(run: *simulation.Run, state: *GearState, values: simulation.Values)
         run.fail("marque pelo menos um nó como roda", .{});
         return error.Failed;
     }
+    // cada nó de roda recebe a reação da roda do avião mais perto dele, como o Solo calculou (sem fração digitada)
+    const reactions = store.findReactions(chosen) orelse {
+        run.fail("rode o Solo em Cargas de novo: faltam as reações das rodas deste caso", .{});
+        return error.Failed;
+    };
     const factor = if (values.toggle("ultimate", true)) case.ultimate / @max(case.load_factor, 1e-9) else 1.0;
-    const weight = (if (case.mass > 0) case.mass else plane.mass) * common.gravity * values.number("share", 1) * factor;
     for (nodes, tables.wheel[0..tables.node_count]) |*node, wheel| {
         if (!wheel) continue;
-        const each = weight / @as(f64, @floatFromInt(wheels));
+        const load = reactions.nearest(node.position) orelse continue;
         // vertical para cima (−z), arrasto para trás (−x), lateral em y
-        node.force = .{ -case.load_factor_x * each, case.load_factor_y * each, -case.load_factor * each };
+        node.force = .{ -load.drag * factor, load.side * factor, -load.vertical * factor };
     }
     var materials_buffer: [load_store.max_materials]section.Material = undefined;
     const materials = store.materials.sectionMaterials(&materials_buffer);

@@ -15,6 +15,7 @@ const core = @import("aerosim");
 const simulation = @import("contract");
 
 const cases_mod = core.load_cases;
+const ground = core.ground_loads;
 const section = core.structures.section;
 const laminate = core.structures.laminate;
 const failure = core.structures.failure;
@@ -30,7 +31,63 @@ pub const max_listeners = 8;
 // ------------------------------------------------------------------ avisos (callbacks)
 
 /// o que mudou
-pub const Event = enum { cases, materials, components, aircraft };
+pub const Event = enum { cases, materials, components, aircraft, span };
+
+/// quantas superfícies e quantas estações cada uma guarda da última rodada das Superfícies
+pub const max_span_loads = 16;
+pub const max_span_stations = 128;
+
+/// as reações de cada roda num caso de solo, da última rodada de Cargas → Solo: a posição da roda no corpo (m, z para
+/// baixo) e a força (N, limite: o n do caso, sem o fator de segurança)
+pub const WheelReactions = struct {
+    case_name: [name_length]u8 = [_]u8{0} ** name_length,
+    count: usize = 0,
+    position: [ground.max_wheels][3]f64 = undefined,
+    load: [ground.max_wheels]ground.WheelLoad = undefined,
+
+    /// a roda mais perto de `point` no plano x-y (a perna do trem que chega nela)
+    pub fn nearest(reactions: *const WheelReactions, point: [3]f64) ?ground.WheelLoad {
+        var best: ?usize = null;
+        var best_distance = std.math.inf(f64);
+        for (reactions.position[0..reactions.count], 0..) |position, i| {
+            const dx = position[0] - point[0];
+            const dy = position[1] - point[1];
+            const distance = dx * dx + dy * dy;
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = i;
+            }
+        }
+        return if (best) |i| reactions.load[i] else null;
+    }
+};
+
+/// a sustentação ao longo de uma superfície na última rodada de Cargas → Superfícies: as estações da raiz para a
+/// ponta (m, só a metade direita ou a de cima) com a sustentação por metro (N/m), e a parte do n·W que ela leva
+pub const SpanLoad = struct {
+    surface: [name_length]u8 = [_]u8{0} ** name_length,
+    count: usize = 0,
+    position: [max_span_stations]f64 = undefined,
+    lift: [max_span_stations]f64 = undefined,
+    share: f64 = 0, // a sustentação da superfície inteira sobre n·W
+
+    pub fn surfaceName(load: *const SpanLoad) []const u8 {
+        return std.mem.sliceTo(&load.surface, 0);
+    }
+
+    /// a sustentação por metro na estação `position` (m da raiz), por interpolação linear (fora: a da ponta)
+    pub fn liftAt(load: *const SpanLoad, position: f64) f64 {
+        if (load.count == 0) return 0;
+        const stations = load.position[0..load.count];
+        if (position <= stations[0]) return load.lift[0];
+        for (1..load.count) |i| if (position <= stations[i]) {
+            const span = stations[i] - stations[i - 1];
+            const fraction = if (span > 0) (position - stations[i - 1]) / span else 0;
+            return load.lift[i - 1] + fraction * (load.lift[i] - load.lift[i - 1]);
+        };
+        return load.lift[load.count - 1];
+    }
+};
 
 /// quem quer saber: recebe o evento e o ponteiro que passou ao se inscrever
 pub const Listener = struct {
@@ -48,6 +105,60 @@ pub const Store = struct {
     case_list: cases_mod.List = .{},
     materials: Materials = .{},
     components: Components = .{},
+    /// a sustentação ao longo de cada superfície, da última rodada das Superfícies (resultado: não vai para o .aero)
+    span_loads: [max_span_loads]SpanLoad = undefined,
+    span_count: usize = 0,
+    /// as reações das rodas de cada caso de solo, da última rodada do Solo (resultado: não vai para o .aero)
+    wheel_reactions: [16]WheelReactions = undefined,
+    reaction_count: usize = 0,
+
+    /// troca as reações guardadas pelas desta rodada do Solo
+    pub fn clearReactions(store: *Store) void {
+        store.reaction_count = 0;
+    }
+
+    /// guarda as reações das rodas do caso `case_name` (posições no corpo); some se a lista está cheia
+    pub fn publishReactions(store: *Store, case_name: []const u8, positions: []const [3]f64, loads: []const ground.WheelLoad) void {
+        if (store.reaction_count == store.wheel_reactions.len) return;
+        const slot = &store.wheel_reactions[store.reaction_count];
+        slot.* = .{};
+        copyName(&slot.case_name, case_name);
+        slot.count = @min(positions.len, ground.max_wheels);
+        @memcpy(slot.position[0..slot.count], positions[0..slot.count]);
+        @memcpy(slot.load[0..slot.count], loads[0..slot.count]);
+        store.reaction_count += 1;
+    }
+
+    /// as reações das rodas no caso de solo `case_name`, se o Solo já rodou
+    pub fn findReactions(store: *const Store, case_name: []const u8) ?*const WheelReactions {
+        for (store.wheel_reactions[0..store.reaction_count]) |*reactions| if (std.mem.eql(u8, std.mem.sliceTo(&reactions.case_name, 0), case_name)) return reactions;
+        return null;
+    }
+
+    /// guarda a sustentação ao longo da superfície `surface` (troca a que havia); avisa quem quer saber
+    pub fn publishSpan(store: *Store, surface: []const u8, position: []const f64, lift: []const f64, share: f64) void {
+        var slot: ?*SpanLoad = null;
+        for (store.span_loads[0..store.span_count]) |*load| if (std.mem.eql(u8, load.surfaceName(), surface)) {
+            slot = load;
+        };
+        const load = slot orelse blk: {
+            if (store.span_count == max_span_loads) return;
+            store.span_count += 1;
+            break :blk &store.span_loads[store.span_count - 1];
+        };
+        load.* = .{ .share = share };
+        copyName(&load.surface, surface);
+        load.count = @min(position.len, max_span_stations);
+        @memcpy(load.position[0..load.count], position[0..load.count]);
+        @memcpy(load.lift[0..load.count], lift[0..load.count]);
+        store.notify(.span);
+    }
+
+    /// a sustentação ao longo da superfície `surface`, se as Superfícies já rodaram
+    pub fn findSpan(store: *const Store, surface: []const u8) ?*const SpanLoad {
+        for (store.span_loads[0..store.span_count]) |*load| if (std.mem.eql(u8, load.surfaceName(), surface)) return load;
+        return null;
+    }
 
     /// inscreve `listener` (uma vez; repetir a mesma função não duplica). Falso se a lista está cheia
     pub fn subscribe(store: *Store, listener: Listener) bool {
@@ -71,6 +182,8 @@ pub const Store = struct {
         store.case_list = .{};
         store.materials = .{};
         store.components = .{};
+        store.span_count = 0;
+        store.reaction_count = 0;
         store.components.fromAircraft(plane);
         store.notify(.aircraft);
     }

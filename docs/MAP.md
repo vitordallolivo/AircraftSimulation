@@ -162,8 +162,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
   fn `label:295`, `unit:300`, `help:305`, `choices:310`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
-  tipos `Event:33`, `Listener:36`, `Store:43`, `MaterialKind:185`, `Material:198`, `Materials:223`, `Shape:271`, `Support:286`, `Component:302`, `Components:360`
-  fn `save:149`, `restore:159`, `cellNumber:405`, `fromLabel:410`, `labels:416`
+  tipos `Event:34`, `WheelReactions:42`, `SpanLoad:67`, `Listener:93`, `Store:100`, `MaterialKind:298`, `Material:311`, `Materials:336`, `Shape:384`, `Support:399`, `Component:415`, `Components:473`
+  fn `save:262`, `restore:272`, `cellNumber:518`, `fromLabel:523`, `labels:529`
 - `core/src/analysis/manager.zig` — O manager das análises em Zig (o par de `manager.py`): a lista das análises, na ordem das subabas, e a busca pelo
   tipos `TabKind:68`, `Tab:73`, `Area:76`
   fn `find:127`
@@ -212,7 +212,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `DynamicStability:27`, `Tables:154`, `Stability:792`, `ControlRef:845`, `Configuration:849`, `TailVolumes:1065`
   fn `detectConfiguration:887`, `configurationSummary:953`, `general:989`, `tailVolumes:1069`
 - `core/src/analysis/simulations/structures.zig` — Estruturas: as quatro subabas (Materiais, Componentes, Verificação e Trem de pouso). Os materiais e os componentes
-  tipos `Materials:35`, `Components:221`, `Verification:390`, `LandingGear:626`
+  tipos `Materials:35`, `Components:221`, `Verification:390`, `LandingGear:601`
 - `core/src/analysis/simulations/thrust.zig` — Tração em Zig (o par de `thrust.py`): a tração, a potência elétrica, a corrente e a eficiência da hélice de cada
   tipos `Thrust:12`
 - `core/src/analysis/simulations/vn_loads.zig` — Cargas → V-n: o diagrama de manobra e de rajada do avião aberto pelo núcleo (`core/src/loads/vn.zig`), com o fator
