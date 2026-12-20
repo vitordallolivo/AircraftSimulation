@@ -3,7 +3,7 @@
 //! programa. Sem projeto para continuar, o programa não mostra esta janela (pede a pasta direto).
 //!
 //!     window.show("Albatroz", "2026-12-20 14:32");
-//!     if (window.draw(ui, width, height)) |choice| switch (choice) { ... }
+//!     if (window.draw(ui, "aerosim", width, height)) |choice| switch (choice) { ... }
 const std = @import("std");
 const rl = @import("raylib");
 const theme = @import("theme.zig");
@@ -27,7 +27,7 @@ pub const Window = struct {
 
     /// desenha a janela no meio da tela, por cima de tudo; a escolha fecha a janela (menos "Projetos da equipe",
     /// que abre outro programa e deixa esta aberta)
-    pub fn draw(window: *Window, ui: *widgets.Ui, width: f32, height: f32) ?Choice {
+    pub fn draw(window: *Window, ui: *widgets.Ui, program_name: [:0]const u8, width: f32, height: f32) ?Choice {
         if (!window.open) return null;
         rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, theme.withAlpha(theme.colors.ink, 0.35));
         const box_width = @min(520, width - 40);
@@ -35,7 +35,7 @@ pub const Window = struct {
         widgets.glow(box, 14);
         widgets.rounded(box, 12, theme.colors.panel);
         widgets.roundedLines(box, 12, theme.colors.line);
-        _ = widgets.programName(ui.fonts.bold, ui.program_name, box.x + 24, box.y + 18, 30);
+        _ = widgets.programName(ui.fonts.bold, program_name, box.x + 24, box.y + 18, 30);
         var choice: ?Choice = null;
         // "Continuar": o projeto em destaque e a data embaixo, no botão principal
         const main: rl.Rectangle = .{ .x = box.x + 24, .y = box.y + 72, .width = box.width - 48, .height = 74 };

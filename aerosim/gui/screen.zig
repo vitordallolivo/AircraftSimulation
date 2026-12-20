@@ -23,6 +23,7 @@ const zon_json = @import("aerosim").zon_json;
 const core_room = @import("aerosim").room;
 const room_panel = @import("room_panel.zig");
 const room_share = @import("room_share.zig");
+const places = @import("platform").places;
 
 const Page = page_mod.Page;
 const Json = std.json.Value;
@@ -111,6 +112,11 @@ pub const Screen = struct {
     room_window: room_panel.Panel = .{},
     applying_remote: bool = false, // a edição que está sendo aplicada veio da sala
     room_quiet: bool = false, // a edição é só o nome de uma variante nova: o `create` dela sai inteiro depois
+    // a tela de início: "Continuar <projeto>", Abrir…, Projetos da equipe, Novo projeto; e a pasta do projeto novo
+    start_window: ui_kit.start_window.Window = .{},
+    start_folder: ui_kit.native_dialog.Dialog = .{},
+    asking_start_folder: bool = false,
+    start_folder_answer: ?ui_kit.native_dialog.State = null,
 
     /// abre a subaba de número `index`, contando todas em ordem (a Montagem é a última), para os prints
     pub fn selectTab(screen: *Screen, index: usize) void {
@@ -133,10 +139,107 @@ pub const Screen = struct {
         screen.requirements.session = &screen.design_session;
         screen.sheet_window.importer.program_library = &screen.design_session.library;
         design.stages.connect(&screen.design_session, &screen.workspace, io());
-        // o avião do projeto (o último aberto), se ele já tiver um: a Montagem e as análises começam com ele
+        // com janela de verdade (não no print nem no navegador): a tela de início. Com um projeto da última vez,
+        // a janela "Continuar"; sem nenhum, pede a pasta do projeto novo
+        if (!ui_kit.system.in_browser and ui_kit.system.process_io != null) {
+            var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena.deinit();
+            if (design.stages.lastProjectPath(arena.allocator(), io())) |path| return screen.offerContinue(path);
+            return screen.askStartFolder();
+        }
+        screen.continueLast();
+    }
+
+    /// o avião do projeto aberto (o último), se ele já tiver um: a Montagem e as análises começam com ele
+    fn continueLast(screen: *Screen) void {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         if (design.stages.projectAircraft(&screen.design_session, io(), arena.allocator())) |path| screen.openAircraft(path);
+    }
+
+    /// a janela "Continuar <projeto> (data)": o nome é o da pasta (ou do .aero) e a data a da última mudança
+    fn offerContinue(screen: *Screen, path: []const u8) void {
+        const name = if (std.mem.endsWith(u8, path, ".aero")) std.fs.path.stem(path) else std.fs.path.basename(path);
+        var date_buffer: [40]u8 = undefined;
+        var date: []const u8 = "";
+        if (std.Io.Dir.cwd().statFile(io(), path, .{})) |stat| {
+            const seconds: u64 = @intCast(@max(@divFloor(stat.mtime.nanoseconds, std.time.ns_per_s), 0));
+            const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
+            const year_day = epoch.getEpochDay().calculateYearDay();
+            const month_day = year_day.calculateMonthDay();
+            date = std.fmt.bufPrint(&date_buffer, "{d:0>2}/{d:0>2}/{d}", .{ month_day.day_index + 1, month_day.month.numeric(), year_day.year }) catch "";
+        } else |_| {}
+        screen.start_window.show(name, date);
+    }
+
+    /// a pasta padrão dos projetos novos: `<Documentos>/AircraftSimulation/aerosim` (sem Documentos, a pasta pessoal)
+    fn defaultProjectsFolder(buffer: []u8) []const u8 {
+        const home = if (std.c.getenv("HOME") orelse std.c.getenv("USERPROFILE")) |value| std.mem.span(value) else ".";
+        var probe: [std.fs.max_path_bytes]u8 = undefined;
+        for ([_][]const u8{ "Documents", "Documentos" }) |documents| {
+            const folder = std.fmt.bufPrint(&probe, "{s}{c}{s}", .{ home, std.fs.path.sep, documents }) catch continue;
+            std.Io.Dir.cwd().access(io(), folder, .{}) catch continue;
+            return std.fmt.bufPrint(buffer, "{s}{c}AircraftSimulation{c}aerosim", .{ folder, std.fs.path.sep, std.fs.path.sep }) catch "aerosim";
+        }
+        return std.fmt.bufPrint(buffer, "{s}{c}AircraftSimulation{c}aerosim", .{ home, std.fs.path.sep, std.fs.path.sep }) catch "aerosim";
+    }
+
+    /// "Novo projeto" (ou o começo sem nada para continuar): a janela do sistema pede a pasta, começando na padrão
+    fn askStartFolder(screen: *Screen) void {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const folder = defaultProjectsFolder(&buffer);
+        std.Io.Dir.cwd().createDirPath(io(), folder) catch {};
+        screen.asking_start_folder = true;
+        if (!screen.start_folder.beginFolder("Escolha a pasta do projeto", folder)) screen.start_folder_answer = .failed;
+    }
+
+    /// a resposta da janela da pasta: escolheu, o projeto mora nela; cancelou (ou não há janela), numa pasta nova
+    /// dentro da padrão, e o aviso diz qual
+    fn finishStartFolder(screen: *Screen, answer: ui_kit.native_dialog.State) void {
+        screen.asking_start_folder = false;
+        screen.start_folder_answer = null;
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        var chosen_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const folder = if (answer == .chosen) screen.start_folder.path() else blk: {
+            const base = defaultProjectsFolder(&buffer);
+            const seconds: u64 = @intCast(@max(@divFloor(std.Io.Clock.real.now(io()).nanoseconds, std.time.ns_per_s), 0));
+            const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
+            const year_day = epoch.getEpochDay().calculateYearDay();
+            const month_day = year_day.calculateMonthDay();
+            const day = epoch.getDaySeconds();
+            break :blk std.fmt.bufPrint(&chosen_buffer, "{s}{c}projeto_{d}-{d:0>2}-{d:0>2}_{d:0>2}{d:0>2}{d:0>2}", .{ base, std.fs.path.sep, year_day.year, month_day.month.numeric(), month_day.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() }) catch base;
+        };
+        const said = design.stages.startIn(&screen.design_session, io(), folder) catch |err| @errorName(err);
+        for (screen.areas) |area| for (area.pages) |maybe| if (maybe) |p| if (p.kind == .stage) p.markStale();
+        if (answer != .chosen) {
+            var message = ui_kit.popup.Popup.init(.info, "Pasta do projeto", room_panel.Tag.notice);
+            message.addText(if (answer == .failed) "sem janela de pasta no sistema: o projeto fica em" else "nenhuma pasta escolhida: o projeto fica em");
+            message.addText(folder);
+            message.addButton("Fechar");
+            _ = ui_kit.popup.show(message);
+        } else _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s}", .{said}) catch {};
+    }
+
+    /// "Projetos da equipe": abre a tela inicial (ao lado do aerosim no pacote, ou a do repositório) já nos Projetos
+    fn openTeamProjects(screen: *Screen) void {
+        const gpa = std.heap.page_allocator;
+        const exe_dir = std.process.executableDirPathAlloc(io(), gpa) catch ".";
+        const root = places.dataRoot(gpa, io(), exe_dir);
+        const path = places.findLauncher(gpa, io(), exe_dir, root) orelse {
+            _ = std.fmt.bufPrintZ(&screen.assembly_note, "não achei a tela inicial ao lado do aerosim", .{}) catch {};
+            return;
+        };
+        _ = std.process.spawn(screen.io orelse io(), .{ .argv = &.{ path, "acao=projetos" } }) catch {};
+    }
+
+    /// o que a tela de início escolheu
+    fn startChoice(screen: *Screen, choice: ui_kit.start_window.Choice) void {
+        switch (choice) {
+            .continue_last => screen.continueLast(),
+            .open => screen.command("abrir"),
+            .team_projects => screen.openTeamProjects(),
+            .new_project => screen.askStartFolder(),
+        }
     }
 
     /// um comando pelo nome (`acao=` da linha de comando, para os prints): "abrir", "salvar", "rodar" (roda a análise
@@ -144,6 +247,10 @@ pub const Screen = struct {
     pub fn command(screen: *Screen, name: []const u8) void {
         if (std.mem.eql(u8, name, "novo")) {
             screen.newAircraft();
+        } else if (std.mem.eql(u8, name, "inicio")) { // a janela "Continuar" com o último projeto (prints)
+            var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena.deinit();
+            screen.offerContinue(design.stages.lastProjectPath(arena.allocator(), io()) orelse "projeto");
         } else if (std.mem.eql(u8, name, "abrir")) {
             var buffer: [256]u8 = undefined;
             var fixed = std.heap.FixedBufferAllocator.init(&buffer);
@@ -1095,6 +1202,7 @@ pub const Screen = struct {
     /// abre o arquivo `path`: um `.aero` é o avião (Montagem); um `.json` é o avião antigo ou um projeto da sprint; um `.dat` ou uma polar vão
     /// para a etapa Perfis
     pub fn openFile(screen: *Screen, path: []const u8) void {
+        screen.start_window.open = false; // um arquivo pedido (linha de comando, arrastado) passa na frente da tela de início
         const format = data_sources.Format.fromPath(path);
         // a janela "Planilha…" aberta: a planilha escolhida (no aparelho ou arrastada) vai para ela
         if (format == .xlsx and screen.sheet_window.open) return screen.sheet_window.openPath(path);
@@ -1552,7 +1660,7 @@ pub const Screen = struct {
         const page_modal = if (page) |p| p.modalOpen() else false;
         // "Exportar → Dados em Excel" dos gráficos e tabelas: a prévia monta a planilha antes de gravar
         ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
-        const modal = screen.files.open or screen.requirements_open or screen.sheet_window.open or screen.sheet_preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
+        const modal = screen.start_window.open or screen.asking_start_folder or screen.files.open or screen.requirements_open or screen.sheet_window.open or screen.sheet_preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
         const wheel = ui.wheel;
         if (modal) {
             ui.click_taken = true;
@@ -1667,6 +1775,13 @@ pub const Screen = struct {
             ui.wheel = wheel;
             const whole: rl.Rectangle = .{ .x = 0, .y = 0, .width = width, .height = height };
             if (page) |p| p.drawModal(ui, whole);
+            if (screen.start_window.draw(ui, "AeroSim", width, height)) |choice| screen.startChoice(choice);
+            if (screen.asking_start_folder) {
+                if (screen.start_folder_answer orelse screen.start_folder.finished()) |answer| screen.finishStartFolder(answer) else {
+                    ui.click_taken = true;
+                    rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 60 });
+                }
+            }
             if (screen.requirements_open) screen.drawRequirements(ui, whole);
             if (screen.areas.len > 0) screen.sheet_window.follow(screen.areas[screen.area].title);
             screen.sheet_window.draw(ui, whole);

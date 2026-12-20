@@ -27,6 +27,8 @@ pub const toast = @import("toast.zig");
 pub const sheet_window = @import("sheet_window.zig");
 /// a regra dos popups: título, gravidade, linhas (texto ou antes → depois), botões e uma fila de um por vez
 pub const popup = @import("popup.zig");
+/// a janela de início dos programas ("Continuar <projeto>", Abrir…, Projetos da equipe, Novo projeto)
+pub const start_window = @import("start_window.zig");
 pub const phone = @import("phone.zig");
 pub const pointer = @import("pointer.zig");
 /// o editor de blocos (qualquer biblioteca do `core.blocks`), quase em tela cheia; precisa do núcleo no módulo

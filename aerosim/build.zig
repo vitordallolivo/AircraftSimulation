@@ -74,6 +74,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib },
             .{ .name = "raygui", .module = raygui },
             .{ .name = "ui", .module = ui },
+            .{ .name = "platform", .module = core_package.module("platform") },
         },
     }) });
     const test_step = b.step("test", "Testes (sem janela)");
@@ -126,6 +127,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "design", .module = design },
             .{ .name = "document", .module = data_sources },
             .{ .name = "build_info", .module = info },
+            .{ .name = "platform", .module = core_package.module("platform") }, // achar a tela inicial (Projetos da equipe)
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);
