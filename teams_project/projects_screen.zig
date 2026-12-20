@@ -33,9 +33,6 @@ const bios_yellow = theme.hex(0xffd75e);
 const bios_red = theme.hex(0xff8a7a);
 
 // as cores das situações (a faixa das áreas, o grafo)
-const state_ok = theme.hex(0x2e9b4f);
-const state_old = theme.hex(0xe8a317);
-const state_missing = theme.hex(0xd04437);
 
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
 pub const folder_env = "AIRCRAFTSIM_PROJETOS";
@@ -602,7 +599,15 @@ pub const View = struct {
     }
 
     fn drawPanel(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
-        rl.clearBackground(theme.colors.background);
+        // o painel no desenho de planta: as cores do tema viram as da planta enquanto ele desenha
+        const kept_colors = theme.colors;
+        theme.colors = blueprint.palette;
+        widgets.show_mode_button = false;
+        defer {
+            theme.colors = kept_colors;
+            widgets.show_mode_button = true;
+        }
+        blueprint.background(width, height);
         const overview = view.overview orelse {
             view.open = false;
             return false;
@@ -644,7 +649,7 @@ pub const View = struct {
         var branch_buffer: [140:0]u8 = undefined;
         const branch_text = widgets.format(&branch_buffer, "variante: {s}", .{shortBranch(branch)});
         const branch_width = theme.textWidth(ui.fonts.regular, branch_text, 14) + 64;
-        const branch_rect: rl.Rectangle = .{ .x = width - 130 - branch_width, .y = 10, .width = branch_width, .height = widgets.header_height - 20 };
+        const branch_rect: rl.Rectangle = .{ .x = width - 14 - branch_width, .y = 10, .width = branch_width, .height = widgets.header_height - 20 };
         _ = dialogs.button(ui, branch_rect, branch_text);
         const arrow_x = branch_rect.x + branch_rect.width - 18;
         const arrow_y = branch_rect.y + branch_rect.height / 2;
@@ -731,7 +736,7 @@ pub const View = struct {
             .{ .name = "CG (x)", .value = overview.cg_x, .unit = "m", .origin = "Montagem" },
         };
         if (overview.plane != null) for (fixed) |number| {
-            numberCard(ui, cardRect(area.x, top, card_width, card_height, index), number.name, number.value, number.unit, number.origin, state_ok);
+            numberCard(ui, cardRect(area.x, top, card_width, card_height, index), number.name, number.value, number.unit, number.origin, theme.colors.ok);
             index += 1;
         };
         for (overview.areas) |summary| {
@@ -1031,9 +1036,9 @@ pub const View = struct {
                 const tag = widgets.format(&cell, "{s}", .{ref["tag: ".len..]});
                 const tag_width = theme.textWidth(ui.fonts.regular, tag, 13) + 18;
                 const tag_rect: rl.Rectangle = .{ .x = at.x - 10, .y = at.y - 52, .width = tag_width, .height = 24 };
-                widgets.rounded(tag_rect, 5, theme.withAlpha(state_ok, 0.15));
-                widgets.roundedLines(tag_rect, 5, state_ok);
-                rl.drawLineEx(.{ .x = at.x, .y = at.y - 12 }, .{ .x = at.x + 4, .y = at.y - 28 }, 1, state_ok);
+                widgets.rounded(tag_rect, 5, theme.withAlpha(theme.colors.ok, 0.15));
+                widgets.roundedLines(tag_rect, 5, theme.colors.ok);
+                rl.drawLineEx(.{ .x = at.x, .y = at.y - 12 }, .{ .x = at.x + 4, .y = at.y - 28 }, 1, theme.colors.ok);
                 theme.text(ui.fonts.regular, tag, tag_rect.x + 9, tag_rect.y + 5, 13, theme.colors.ink);
             };
             const hit: rl.Rectangle = .{ .x = at.x - 14, .y = at.y - 14, .width = 28, .height = 28 };
@@ -2126,9 +2131,9 @@ fn shortDay(stamp: []const u8) []const u8 {
 
 fn stateColor(state: team.AreaState) rl.Color {
     return switch (state) {
-        .definido => state_ok,
-        .desatualizado => state_old,
-        .falta => state_missing,
+        .definido => theme.colors.ok,
+        .desatualizado => theme.colors.warning,
+        .falta => theme.colors.failure,
     };
 }
 

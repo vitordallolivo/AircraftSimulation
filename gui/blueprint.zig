@@ -147,3 +147,31 @@ pub fn teamSymbol(x: f32, y: f32, size: f32) void {
         rl.drawCircleLinesV(node, 3.6 * unit, ink);
     }
 }
+
+/// as cores do tema no desenho de planta: com elas os widgets comuns (abas, botões, cartões, gráficos) saem em
+/// traço branco sobre o azul. Quem desenha troca `theme.colors` por esta e devolve a de antes no fim
+pub const palette: theme.Palette = .{
+    .background = ground,
+    .panel = theme.hex(0x1a5596),
+    .selected = theme.hex(0x3a74b3),
+    .hover = theme.hex(0x2c6aae),
+    .field = theme.hex(0x2366ad),
+    .line = theme.hex(0xa9c6e8),
+    .grid = theme.hex(0x3d77b6),
+    .ink = ink,
+    .label = ink,
+    .muted = muted,
+    .accent = ink,
+    .accent_hover = theme.hex(0xdde9f7),
+    .on_accent = ground,
+    .ok = theme.hex(0x8ce99a),
+    .warning = warning,
+    .failure = theme.hex(0xffa8a8),
+    .glow = .{ .r = 0xff, .g = 0xff, .b = 0xff, .a = 50 },
+    .note = theme.hex(0x2366ad),
+    .plot = .{
+        theme.hex(0xffffff), theme.hex(0xffd43b), theme.hex(0x8ce99a), theme.hex(0xffa8a8), theme.hex(0x99e9f2),
+        theme.hex(0xffc078), theme.hex(0xd0bfff), theme.hex(0xfaa2c1), theme.hex(0xc0eb75), theme.hex(0xe9ecef),
+    },
+    .groups = .{ theme.hex(0xffffff), theme.hex(0x8ce99a), theme.hex(0xd0bfff), theme.hex(0xffc078), theme.hex(0x99e9f2), theme.hex(0xe9ecef) },
+};

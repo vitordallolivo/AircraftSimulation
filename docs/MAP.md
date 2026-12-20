@@ -966,7 +966,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `build:14`
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
-- `launcher/screen.zig` — A tela inicial do programa instalado: a mesma do site (`web/index.html`), no estilo de uma BIOS (fundo azul,
+- `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
   tipos `Screen:45`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
@@ -981,7 +981,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **teams_project/**
 
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:121`
+  tipos `View:123`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -997,6 +997,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:23`, `Preview:26`, `Editor:42`
   fn `matches:1193`
+- `gui/blueprint.zig` — O desenho de planta (blueprint) da tela inicial e dos Projetos da equipe: o fundo azul com a grade fina e a grossa,
+  tipos `Field:75`, `Logos:107`
+  fn `rgba:26`, `background:33`, `sheet:52`, `rule:59`, `divider:64`, `dashed:69`, `titleBlock:78`, `button:93`, `teamSymbol:137`
 - `gui/browser_io.zig` — O `std.Io` dos programas no navegador (aerosim, aeroopt, AeroDrive). No Zig 0.16 o `std.Io.Threaded` não compila
 - `gui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`

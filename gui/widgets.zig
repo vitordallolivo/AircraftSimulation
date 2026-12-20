@@ -570,7 +570,7 @@ pub fn header(ui: *Ui, width: f32, program_name: [:0]const u8, buttons: []const 
     var after = x + 16;
     if (highlight.len > 0) after = shimmer(ui.fonts.bold, highlight, after, 16, 17) + 14;
     theme.text(ui.fonts.regular, subtitle, after, 18, 14, theme.colors.muted);
-    modeButton(ui, width - 14, 11, header_height - 22);
+    if (show_mode_button) modeButton(ui, width - 14, 11, header_height - 22);
     rl.drawRectangleRec(.{ .x = 0, .y = header_height - 1, .width = width, .height = 1 }, theme.colors.line);
     return pressed;
 }
@@ -664,6 +664,9 @@ pub fn switchMark(rect: rl.Rectangle, on: bool) void {
     const knob = rect.height / 2 - 3;
     rl.drawCircleV(.{ .x = if (on) rect.x + rect.width - knob - 3 else rect.x + knob + 3, .y = rect.y + rect.height / 2 }, knob, theme.hex(0xffffff));
 }
+
+/// o cabeçalho mostra o botão do modo das cores (a tela de planta dos Projetos, que tem cor própria, desliga)
+pub var show_mode_button: bool = true;
 
 /// o botão do modo das cores, encostado à direita de `right`: troca entre o claro e o escuro e grava a escolha
 pub fn modeButton(ui: *Ui, right: f32, y: f32, height: f32) void {
