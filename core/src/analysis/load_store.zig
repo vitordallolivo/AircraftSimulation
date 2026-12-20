@@ -135,6 +135,45 @@ pub const Store = struct {
     }
 };
 
+/// a parte do `.aero` com o que Cargas e Estruturas dividem (os casos, os materiais e os componentes)
+pub const part_name = "cargas.zon";
+
+/// o que vai para a parte `cargas.zon`: só as linhas que existem
+const Saved = struct {
+    cases: []const Case = &.{},
+    materials: []const Material = &.{},
+    components: []const Component = &.{},
+};
+
+/// o texto ZON da parte `cargas.zon`, na memória `memory`
+pub fn save(store: *const Store, memory: std.mem.Allocator) ![]const u8 {
+    @setEvalBranchQuota(100_000);
+    var out: std.Io.Writer.Allocating = .init(memory);
+    const saved: Saved = .{ .cases = store.case_list.view(), .materials = store.materials.view(), .components = store.components.view() };
+    try std.zon.stringify.serialize(saved, .{}, &out.writer);
+    return out.written();
+}
+
+/// põe no `store` o que estava na parte `cargas.zon` do avião `aircraft` (ao abrir o arquivo); o que não cabe fica
+/// de fora. Um texto que não abre deixa tudo como está
+pub fn restore(store: *Store, aircraft: *const simulation.Aircraft, text: []const u8) void {
+    @setEvalBranchQuota(100_000);
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const source = memory.dupeZ(u8, text) catch return;
+    const saved = std.zon.parse.fromSliceAlloc(Saved, memory, source, null, .{ .ignore_unknown_fields = true }) catch return;
+    store.owner = fingerprint(aircraft);
+    store.case_list = .{};
+    for (saved.cases[0..@min(saved.cases.len, cases_mod.max_cases)], 0..) |case, i| store.case_list.items[i] = case;
+    store.case_list.count = @min(saved.cases.len, cases_mod.max_cases);
+    store.materials.count = @min(saved.materials.len, max_materials);
+    @memcpy(store.materials.items[0..store.materials.count], saved.materials[0..store.materials.count]);
+    store.components.count = @min(saved.components.len, max_components);
+    @memcpy(store.components.items[0..store.components.count], saved.components[0..store.components.count]);
+    store.notify(.aircraft);
+}
+
 /// o que identifica o avião aberto (o nome)
 fn fingerprint(aircraft: *const simulation.Aircraft) u64 {
     return std.hash.Wyhash.hash(0, aircraft.name);

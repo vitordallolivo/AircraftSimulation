@@ -16,6 +16,7 @@ const assembly_mod = @import("assembly.zig");
 const config_tab = @import("tabs/config_tab.zig");
 const aircraft_model = @import("aircraft_model");
 const manager = @import("analysis");
+const load_store = manager.load_store;
 const design = @import("design");
 const sheet_window = ui_kit.sheet_window;
 const zon_json = @import("aerosim").zon_json;
@@ -693,7 +694,7 @@ pub const Screen = struct {
         const memory = arena.allocator();
         const stem = design.stages.projectFileStem(&screen.design_session) orelse std.fs.path.stem(std.fs.path.basename(opened.path));
         const name = std.fmt.allocPrint(memory, "{s}.aero", .{if (stem.len > 0) stem else "aviao"}) catch return;
-        const variants = screen.variantParts(memory) catch &.{};
+        const variants = screen.extraParts(memory) catch &.{};
         const bytes = aeroBytes(memory, name, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err|
             return roomSay("não montou o avião para enviar: {s}", .{@errorName(err)});
         const session = screen.room_window.live() orelse return;
@@ -1022,7 +1023,7 @@ pub const Screen = struct {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        const variants = screen.variantParts(memory) catch &.{};
+        const variants = screen.extraParts(memory) catch &.{};
         const data = aeroBytes(memory, path, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "não salvou '{s}': {s}", .{ std.fs.path.basename(path), @errorName(err) }) catch {};
             return;
@@ -1082,7 +1083,7 @@ pub const Screen = struct {
             if (k == 1 and aero_file.looksLike(bytes)) {
                 var diagnosis: aircraft_model.aircraft.Diag = .{};
                 if (aero_file.readDocument(memory, bytes, &diagnosis)) |document| {
-                    for (document.parts) |item| if (!std.mem.eql(u8, item.name, aero_file.project_part) and !std.mem.startsWith(u8, item.name, variant_prefix)) try parts.append(memory, item);
+                    for (document.parts) |item| if (!std.mem.eql(u8, item.name, aero_file.project_part) and !std.mem.startsWith(u8, item.name, variant_prefix) and !std.mem.eql(u8, item.name, load_store.part_name)) try parts.append(memory, item);
                 } else |_| {}
             }
         }
@@ -1259,6 +1260,11 @@ pub const Screen = struct {
         var diagnosis: aircraft_model.aircraft.Diag = .{};
         const document = aircraft_model.aero_file.readDocument(memory, bytes, &diagnosis) catch return;
         for (document.parts) |item| {
+            // o que Cargas e Estruturas guardaram com o avião
+            if (std.mem.eql(u8, item.name, load_store.part_name)) {
+                if (screen.workspace.tables(load_store.Store)) |store| load_store.restore(store, &opened.loaded.ac, item.data) else |_| {}
+                continue;
+            }
             if (!std.mem.startsWith(u8, item.name, variant_prefix) or screen.fleet_count >= max_fleet) continue;
             const json = zon_json.zonToJson(memory, item.data) catch continue;
             var variant = assembly_mod.fromBytes(std.heap.page_allocator, io(), opened.path, json, &diagnosis) catch continue;
@@ -1266,6 +1272,17 @@ pub const Screen = struct {
             screen.fleet[screen.fleet_count] = variant;
             screen.fleet_count += 1;
         }
+    }
+
+    /// as partes que o "Salvar" põe no `.aero` além do avião e do projeto: as variantes e o que Cargas e Estruturas
+    /// dividem (`cargas.zon`, se tem algo)
+    fn extraParts(screen: *Screen, memory: std.mem.Allocator) ![]const aircraft_model.aero_file.Part {
+        var parts: std.ArrayList(aircraft_model.aero_file.Part) = .empty;
+        try parts.appendSlice(memory, try screen.variantParts(memory));
+        const store = try screen.workspace.tables(load_store.Store);
+        if (store.cases().len + store.materials.count + store.components.count > 0)
+            try parts.append(memory, .{ .name = load_store.part_name, .data = try load_store.save(store, memory) });
+        return parts.items;
     }
 
     /// as variantes abertas como partes do `.aero` ("Salvar" leva o avião montado e todas as variantes juntos)

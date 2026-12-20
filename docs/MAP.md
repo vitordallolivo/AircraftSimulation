@@ -162,8 +162,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
   fn `label:295`, `unit:300`, `help:305`, `choices:310`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
-  tipos `Event:33`, `Listener:36`, `Store:43`, `MaterialKind:146`, `Material:159`, `Materials:184`, `Shape:232`, `Support:247`, `Component:263`, `Components:321`
-  fn `cellNumber:366`, `fromLabel:371`, `labels:377`
+  tipos `Event:33`, `Listener:36`, `Store:43`, `MaterialKind:185`, `Material:198`, `Materials:223`, `Shape:271`, `Support:286`, `Component:302`, `Components:360`
+  fn `save:149`, `restore:159`, `cellNumber:405`, `fromLabel:410`, `labels:416`
 - `core/src/analysis/manager.zig` — O manager das análises em Zig (o par de `manager.py`): a lista das análises, na ordem das subabas, e a busca pelo
   tipos `TabKind:68`, `Tab:73`, `Area:76`
   fn `find:127`
@@ -829,7 +829,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
-  tipos `Screen:40`
+  tipos `Screen:41`
 - `aerosim/gui/tests.zig` — Os testes sem janela da interface do aerosim: escalas dos gráficos, exportar, o toque (mouse e dedo) e a leitura
 
 **aerosim/gui/tabs/**
