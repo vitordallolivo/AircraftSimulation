@@ -9,6 +9,7 @@ const ui_kit = @import("ui");
 const aircraft_model = @import("aircraft");
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
+const blueprint = ui_kit.blueprint;
 const dialogs = ui_kit.dialogs;
 const plot = ui_kit.plot;
 const jobs = ui_kit.jobs;
@@ -22,10 +23,11 @@ const team_account = aircraft_model.team_account;
 const places = @import("platform").places;
 
 // as cores da tela inicial (a lista fica no estilo dela)
-const blue = theme.hex(0x0000aa);
-const gray = theme.hex(0xc0c0c0);
-const white = theme.hex(0xffffff);
-const faded = theme.hex(0x7f7fd4);
+// as cores da lista, no desenho de planta (a linha escolhida fica clara com o texto no azul)
+const blue = blueprint.ground;
+const gray = blueprint.muted;
+const white = blueprint.ink;
+const faded = theme.hex(0xaecbea);
 const bios_green = theme.hex(0x7fe08a);
 const bios_yellow = theme.hex(0xffd75e);
 const bios_red = theme.hex(0xff8a7a);
@@ -393,7 +395,7 @@ pub const View = struct {
     }
 
     fn drawList(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
-        rl.clearBackground(blue);
+        blueprint.background(width, height);
         const font = ui.fonts.mono;
         const modal = view.files.open or view.prompt.open or view.loggingIn();
         const rows = view.rowCount();
@@ -410,9 +412,8 @@ pub const View = struct {
         const host_height: f32 = if (view.host_info != null) 190 else 0;
         const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70 + host_height;
         const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
-        rl.drawRectangleLinesEx(box, 2, white);
-        rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
-        centered(font, "Projetos da equipe", box, box.y + 34, 26, white);
+        rl.drawRectangleLinesEx(box, 1.5, blueprint.line);
+        centered(font, "PROJETOS DA EQUIPE", box, box.y + 34, 26, white);
         var line_buffer: [400:0]u8 = undefined;
         var cell_account: [120:0]u8 = undefined;
         const account_text = if (view.login.len > 0) widgets.format(&cell_account, "conta: {s} (GitHub)", .{view.login}) else "sem conta do GitHub";
@@ -496,6 +497,62 @@ pub const View = struct {
     }
 
     // ------------------------------------------------------------------ projeto aberto
+
+    /// pede o nome de um projeto novo (o "+ Novo projeto" da tela inicial)
+    pub fn askNewProject(view: *View) void {
+        view.ensureStarted();
+        view.prompt_kind = .new_project;
+        view.prompt.show("Novo projeto", "nome do projeto", "");
+    }
+
+    /// lê a lista dos projetos na primeira vez (a tela inicial mostra a tabela antes de abrir a aba)
+    pub fn ensureStarted(view: *View) void {
+        if (view.started) return;
+        view.started = true;
+        view.reloadList();
+    }
+
+    /// a tabela dos projetos deste PC no desenho de planta, dentro de `area`; `highlighted` é a linha escolhida pelo
+    /// teclado. Devolve a linha clicada
+    pub fn drawTable(view: *View, ui: *widgets.Ui, area: rl.Rectangle, highlighted: ?usize) ?usize {
+        const font = ui.fonts.mono;
+        const columns = [_]f32{ 0, 0.27, 0.39, 0.47, 0.60, 0.84 };
+        const headers = [_][:0]const u8{ "PROJETO", "DONO", "VAR.", "ÁREAS", "ÚLTIMA ENTREGA", "ESTADO" };
+        const row_height: f32 = 40;
+        var y = area.y;
+        for (headers, columns) |caption, fraction| theme.text(font, caption, area.x + 10 + fraction * area.width, y, 12, blueprint.muted);
+        y += 22;
+        blueprint.rule(area.x, area.x + area.width, y, blueprint.ink);
+        var clicked: ?usize = null;
+        for (view.entries, 0..) |entry, row| {
+            if (y + row_height > area.y + area.height) break;
+            const rect: rl.Rectangle = .{ .x = area.x, .y = y + 1, .width = area.width, .height = row_height - 1 };
+            const lit = highlighted == row;
+            if (lit) rl.drawRectangleRec(rect, blueprint.chosen) else if (!ui.click_taken and ui.hovering(rect)) rl.drawRectangleRec(rect, blueprint.hover);
+            const text_y = y + (row_height - 15) / 2;
+            var cell: [200:0]u8 = undefined;
+            theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{entry.name}), area.x + 10, text_y, 15, blueprint.ink);
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{entry.owner}), area.x + 10 + columns[1] * area.width, text_y, 15, blueprint.ink);
+            theme.text(font, widgets.format(&cell, "{d}", .{entry.variants}), area.x + 10 + columns[2] * area.width, text_y, 15, blueprint.ink);
+            // uma casa por área: cheia entregue, vazia desatualizada, ponto faltando
+            var x = area.x + 10 + columns[3] * area.width;
+            for (entry.areas) |summary| {
+                switch (summary.state) {
+                    .definido => rl.drawRectangleRec(.{ .x = x, .y = text_y + 2, .width = 10, .height = 10 }, blueprint.ink),
+                    .desatualizado => rl.drawRectangleLinesEx(.{ .x = x, .y = text_y + 2, .width = 10, .height = 10 }, 1.2, blueprint.warning),
+                    .falta => rl.drawCircleV(.{ .x = x + 5, .y = text_y + 7 }, 1.6, blueprint.muted),
+                }
+                x += 15;
+            }
+            var fitted_buffer: [200]u8 = undefined;
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{entry.last}), 15, (columns[5] - columns[4]) * area.width - 16, &fitted_buffer), area.x + 10 + columns[4] * area.width, text_y, 15, blueprint.ink);
+            theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), area.x + 10 + columns[5] * area.width, text_y + 1, 13, blueprint.muted);
+            y += row_height;
+            blueprint.dashed(area.x, area.x + area.width, y, blueprint.faint);
+            if (ui.clickedIn(rect)) clicked = row;
+        }
+        return clicked;
+    }
 
     /// abre o painel do projeto da pasta `root`
     pub fn openProject(view: *View, root: []const u8) void {

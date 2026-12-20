@@ -1,5 +1,5 @@
-//! A tela inicial do programa instalado: a mesma do site (`web/index.html`), no estilo de uma BIOS (fundo azul,
-//! moldura dupla, letra de máquina de escrever), agora abrindo os programas do PC. Escolhe-se com as setas ou o
+//! A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
+//! carimbo no canto), abrindo os programas do PC e os projetos da equipe. Escolhe-se com as setas ou o
 //! mouse e abre-se com Enter ou clique: o aerosim, o aeroopt, o AeroDrive, o AeroDrive já com um avião (.aero) ou a
 //! documentação, no navegador.
 //! Os programas abrem em processos próprios, com a pasta dos dados (`data/`) como pasta de trabalho.
@@ -8,6 +8,7 @@ const rl = @import("raylib");
 const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
+const blueprint = ui_kit.blueprint;
 const places = @import("platform").places;
 const updater = @import("updater.zig");
 const versions_screen = @import("versions_screen.zig");
@@ -22,25 +23,24 @@ const faded = theme.hex(0x7f7fd4);
 
 const Action = enum { aerosim, aeroopt, aerodrive, projects, load, versions, docs, quit };
 
-const Item = struct {
-    caption: [:0]const u8,
-    help: [:0]const u8,
-    action: Action,
+/// um dos quatro programas no alto da tela
+const Tile = struct { caption: [:0]const u8, program: ?theme.Program, action: Action };
+
+const tiles = [_]Tile{
+    .{ .caption = "aeroopt", .program = .aeroopt, .action = .aeroopt },
+    .{ .caption = "aerosim", .program = .aerosim, .action = .aerosim },
+    .{ .caption = "AeroDrive", .program = .aerodrive, .action = .aerodrive },
+    .{ .caption = "Projetos da equipe", .program = null, .action = .projects },
 };
 
-const items = [_]Item{
-    .{ .caption = "aerosim — projetar", .help = "Projetar o avião: dimensionamento, aerodinâmica, estabilidade, desempenho e cargas.", .action = .aerosim },
-    .{ .caption = "aeroopt — otimizar", .help = "Otimização do projeto para a competição.", .action = .aeroopt },
-    .{ .caption = "AeroDrive — pilotar o avião", .help = "Simulação em tempo real: escolha um avião e pilote com teclado ou controle.", .action = .aerodrive },
-    .{ .caption = "Projetos da equipe", .help = "Os projetos da equipe: áreas, massas, variantes e evolução.", .action = .projects },
-    .{ .caption = "Carregar avião (.aero)", .help = "Escolha o .aero de um avião feito no aerosim; o AeroDrive abre já com ele.", .action = .load },
-    .{ .caption = "Versões (atualizar, beta, voltar)", .help = "Escolha o canal (oficial ou beta), baixe uma versão nova ou volte para uma anterior.", .action = .versions },
-    .{ .caption = "Documentação", .help = "Abre no navegador o livro com todos os .md, o mapa do código e o tracking.", .action = .docs },
-    .{ .caption = "Sair", .help = "Fecha a tela inicial (os programas abertos continuam).", .action = .quit },
+/// os atalhos do cabeçalho, da direita para a esquerda
+const links = [_]struct { caption: [:0]const u8, action: Action }{
+    .{ .caption = "SAIR", .action = .quit },
+    .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
+    .{ .caption = "VERSÕES", .action = .versions },
+    .{ .caption = "ABRIR .AERO NO AERODRIVE", .action = .load },
 };
 
-const row_height: f32 = 34;
-const font_size: f32 = 20;
 
 pub const Screen = struct {
     selected: usize = 0,
@@ -57,6 +57,7 @@ pub const Screen = struct {
     projects: projects_screen.View = .{},
     showing_projects: bool = false,
     update_notice: bool = false, // o aviso de versão nova já foi dado
+    logos: blueprint.Logos = .{},
 
     /// acha a pasta do executável e a dos dados
     pub fn start(screen: *Screen) void {
@@ -131,8 +132,8 @@ pub const Screen = struct {
         screen.setMessage("abrindo a documentação no navegador...", .{});
     }
 
-    fn activate(screen: *Screen, index: usize) void {
-        switch (items[index].action) {
+    fn activate(screen: *Screen, action: Action) void {
+        switch (action) {
             .aerosim => screen.launch(.aerosim, null),
             .aeroopt => screen.launch(.aeroopt, null),
             .aerodrive => screen.launch(.aerodrive, null),
@@ -151,66 +152,131 @@ pub const Screen = struct {
         }
     }
 
-    /// desenha a tela inicial e trata o teclado e o mouse
+    /// desenha a tela inicial (no desenho de planta) e trata o teclado e o mouse: os quatro programas em cima, os
+    /// projetos deste PC embaixo e o carimbo com a versão no canto
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
-        rl.clearBackground(blue);
-        const font = ui.fonts.mono;
         if (screen.showing_projects) {
             if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
             return;
         }
         if (screen.showing_versions) {
+            rl.clearBackground(blue);
             if (screen.versions.draw(ui, width, height)) screen.showing_versions = false;
             return;
         }
+        blueprint.background(width, height);
+        screen.projects.ensureStarted();
         screen.versions.poll();
         if (!screen.update_notice and screen.versions.fetched) {
             screen.update_notice = true;
             if (screen.versions.newer()) |tag| screen.setMessage("versão nova no canal {s}: {s} (abra Versões)", .{ @tagName(screen.versions.channel), tag });
         }
+        const mono = ui.fonts.mono;
+        const project_count = screen.projects.entries.len;
+        const choices = tiles.len + project_count;
+        if (screen.selected >= choices) screen.selected = 0;
         if (!screen.files.open) {
-            if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) screen.selected = (screen.selected + 1) % items.len;
-            if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) screen.selected = (screen.selected + items.len - 1) % items.len;
-            if (rl.isKeyPressed(.escape)) screen.selected = 0;
-            if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)) screen.activate(screen.selected);
-        }
-        // a moldura dupla, no meio da janela
-        const box_width = @min(width - 32, 760);
-        const box_height: f32 = 150 + row_height * @as(f32, @floatFromInt(items.len)) + 94;
-        const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
-        rl.drawRectangleLinesEx(box, 2, white);
-        rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
-        centered(font, "AircraftSimulation", box, box.y + 34, 26, white);
-        centered(font, "dimensionar uma aeronave e voar o resultado", box, box.y + 70, 17, gray);
-        var y = box.y + 118;
-        for (items, 0..) |item, k| {
-            const row: rl.Rectangle = .{ .x = box.x + 36, .y = y, .width = box.width - 72, .height = row_height };
-            if (!screen.files.open and ui.hovering(row) and (rl.getMouseDelta().x != 0 or rl.getMouseDelta().y != 0)) screen.selected = k;
-            const active = k == screen.selected;
-            if (active) rl.drawRectangleRec(row, gray);
-            var line: [96:0]u8 = undefined;
-            const text = widgets.format(&line, "{s}{s}", .{ if (active) "> " else "  ", item.caption });
-            theme.text(font, text, row.x + 10, row.y + (row_height - font_size) / 2, font_size, if (active) blue else gray);
-            if (!screen.files.open and ui.clickedIn(row)) {
-                screen.selected = k;
-                screen.activate(k);
+            const in_tiles = screen.selected < tiles.len;
+            if (rl.isKeyPressed(.right) or rl.isKeyPressedRepeat(.right)) {
+                if (in_tiles) screen.selected = (screen.selected + 1) % tiles.len;
             }
-            y += row_height;
+            if (rl.isKeyPressed(.left) or rl.isKeyPressedRepeat(.left)) {
+                if (in_tiles) screen.selected = (screen.selected + tiles.len - 1) % tiles.len;
+            }
+            if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) {
+                screen.selected = if (in_tiles) (if (project_count > 0) tiles.len else screen.selected) else @min(screen.selected + 1, choices - 1);
+            }
+            if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) {
+                if (!in_tiles) screen.selected = if (screen.selected == tiles.len) 0 else screen.selected - 1;
+            }
+            if (rl.isKeyPressed(.escape)) screen.selected = 0;
+            if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)) screen.choose(screen.selected);
         }
-        theme.text(font, items[screen.selected].help, box.x + 36, y + 22, 14, gray);
-        theme.text(font, std.mem.sliceTo(&screen.message, 0), box.x + 36, y + 46, 14, faded);
-        var version_line: [96:0]u8 = undefined;
+        const frame = blueprint.sheet(width, height, 24);
+        const left = frame.x + 28;
+        const right = frame.x + frame.width - 28;
+
+        // o cabeçalho: o nome e os atalhos à direita
+        const header_height: f32 = 64;
+        theme.text(ui.fonts.bold, "AIRCRAFTSIMULATION", left, frame.y + 20, 22, blueprint.ink);
+        var link_x = right;
+        for (links) |link| {
+            const link_width = theme.textWidth(mono, link.caption, 13);
+            link_x -= link_width;
+            const rect: rl.Rectangle = .{ .x = link_x - 8, .y = frame.y + 12, .width = link_width + 16, .height = 40 };
+            const hovered = !screen.files.open and ui.hovering(rect);
+            if (hovered) blueprint.rule(link_x, link_x + link_width, frame.y + 44, blueprint.ink);
+            theme.text(mono, link.caption, link_x, frame.y + 26, 13, if (hovered) blueprint.ink else blueprint.muted);
+            if (!screen.files.open and ui.clickedIn(rect)) screen.activate(link.action);
+            link_x -= 28;
+        }
+        blueprint.rule(frame.x, frame.x + frame.width, frame.y + header_height, blueprint.line);
+
+        // os quatro programas, com as logos
+        const tile_top = frame.y + header_height;
+        const tile_height: f32 = 128;
+        const tile_width = frame.width / @as(f32, @floatFromInt(tiles.len));
+        for (tiles, 0..) |tile, index| {
+            const rect: rl.Rectangle = .{ .x = frame.x + tile_width * @as(f32, @floatFromInt(index)), .y = tile_top, .width = tile_width, .height = tile_height };
+            const hovered = !screen.files.open and ui.hovering(rect);
+            if (index == screen.selected) {
+                rl.drawRectangleRec(rect, blueprint.chosen);
+                rl.drawRectangleRec(.{ .x = rect.x, .y = rect.y + rect.height - 3, .width = rect.width, .height = 3 }, blueprint.ink);
+            } else if (hovered) rl.drawRectangleRec(rect, blueprint.hover);
+            if (index > 0) blueprint.divider(rect.x, rect.y, rect.y + rect.height, blueprint.line);
+            const symbol: f32 = 80;
+            if (tile.program) |program| screen.logos.draw(program, rect.x + 24, rect.y + 24, symbol) else blueprint.teamSymbol(rect.x + 24, rect.y + 24, symbol);
+            var number: [8:0]u8 = undefined;
+            theme.text(mono, widgets.format(&number, "{d:0>2}", .{index + 1}), rect.x + 124, rect.y + 40, 12, blueprint.muted);
+            theme.text(ui.fonts.bold, tile.caption, rect.x + 124, rect.y + 60, 21, blueprint.ink);
+            if (!screen.files.open and ui.clickedIn(rect)) {
+                screen.selected = index;
+                screen.choose(index);
+            }
+        }
+        blueprint.rule(frame.x, frame.x + frame.width, tile_top + tile_height, blueprint.line);
+
+        // os projetos deste PC
+        const section_top = tile_top + tile_height + 24;
+        theme.text(mono, "PROJETOS", left, section_top + 12, 14, blueprint.ink);
+        const new_rect: rl.Rectangle = .{ .x = right - 170, .y = section_top, .width = 170, .height = 40 };
+        const all_rect: rl.Rectangle = .{ .x = new_rect.x - 12 - 200, .y = section_top, .width = 200, .height = 40 };
+        const modal = screen.files.open;
+        if (blueprint.button(mono, new_rect, "+ NOVO PROJETO", true, !modal and ui.hovering(new_rect), !modal and ui.clickedIn(new_rect))) {
+            screen.projects.askNewProject();
+            screen.showing_projects = true;
+        }
+        if (blueprint.button(mono, all_rect, "TODOS OS PROJETOS…", false, !modal and ui.hovering(all_rect), !modal and ui.clickedIn(all_rect))) screen.showing_projects = true;
+        const table: rl.Rectangle = .{ .x = left, .y = section_top + 64, .width = right - left, .height = frame.y + frame.height - 60 - (section_top + 64) };
+        const highlighted: ?usize = if (screen.selected >= tiles.len) screen.selected - tiles.len else null;
+        if (screen.projects.drawTable(ui, table, highlighted)) |row| screen.choose(tiles.len + row);
+
+        // o recado e o carimbo
+        theme.text(mono, std.mem.sliceTo(&screen.message, 0), left, frame.y + frame.height - 30, 13, blueprint.muted);
         const current = screen.versions.currentTag();
         defer if (current.owned) std.heap.page_allocator.free(current.tag);
-        const version_text = if (current.owned)
-            widgets.format(&version_line, "em uso: {s}  ·  tela inicial {s}", .{ current.tag, build_info.tag })
-        else
-            widgets.format(&version_line, "versão {s}", .{build_info.tag});
-        centered(font, version_text, box, box.y + box.height - 28, 13, faded);
-        // o rodapé com as teclas
-        const footer = "setas: escolher    Enter: abrir    Esc: voltar ao começo";
-        centered(font, footer, .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, gray);
+        var version_buffer: [48:0]u8 = undefined;
+        var channel_buffer: [16:0]u8 = undefined;
+        var sources_buffer: [24:0]u8 = undefined;
+        var account_buffer: [64:0]u8 = undefined;
+        const sources = build_info.fontes_sha256;
+        const fields = [_]blueprint.Field{
+            .{ .label = "VERSÃO", .value = widgets.format(&version_buffer, "{s}", .{if (current.owned) current.tag else build_info.tag}) },
+            .{ .label = "CANAL", .value = widgets.format(&channel_buffer, "{s}", .{@tagName(screen.versions.channel)}) },
+            .{ .label = "FONTES", .value = widgets.format(&sources_buffer, "{s}…{s}", .{ sources[0..6], sources[sources.len - 4 ..] }) },
+            .{ .label = "CONTA", .value = widgets.format(&account_buffer, "{s}", .{if (screen.projects.login.len > 0) screen.projects.login else "—"}) },
+        };
+        blueprint.titleBlock(mono, frame, &fields, 160);
         if (screen.files.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |path| screen.launch(.aerodrive, path);
+    }
+
+    /// a escolha `index`: um dos quatro programas ou, depois deles, um projeto da tabela
+    fn choose(screen: *Screen, index: usize) void {
+        if (index < tiles.len) return screen.activate(tiles[index].action);
+        const row = index - tiles.len;
+        if (row >= screen.projects.entries.len) return;
+        screen.projects.openProject(screen.projects.entries[row].root);
+        screen.showing_projects = true;
     }
 };
 
