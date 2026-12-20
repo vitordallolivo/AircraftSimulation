@@ -385,6 +385,29 @@ fn lastProject(memory: std.mem.Allocator, io: std.Io) !?[]const u8 {
     return null;
 }
 
+/// o último projeto aberto (a pasta ou o `.aero`), se ele ainda existe: a tela de início oferece "Continuar"
+pub fn lastProjectPath(memory: std.mem.Allocator, io: std.Io) ?[]const u8 {
+    return lastProject(memory, io) catch null;
+}
+
+/// a tela de início escolheu a pasta de um projeto novo: o projeto aberto (vazio) passa a gravar nela; uma pasta que
+/// já tem projeto abre ele, sem gravar por cima. Devolve o que dizer
+pub fn startIn(session: *Session, io: std.Io, folder: []const u8) ![]const u8 {
+    for ([_][]const u8{ store.main_name, store.legacy_name }) |name| {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const file = std.fmt.bufPrint(&buffer, "{s}{c}{s}", .{ folder, std.fs.path.sep, name }) catch continue;
+        std.Io.Dir.cwd().access(io, file, .{}) catch continue;
+        try openProject(session, io, folder);
+        return "projeto aberto";
+    }
+    try closeProject(session, io);
+    while (!session.lock.tryLock()) std.atomic.spinLoopHint();
+    defer session.lock.unlock();
+    const current = try opened(session, io);
+    std.Io.Dir.cwd().createDirPath(io, folder) catch {};
+    return nameProject(current, folder);
+}
+
 /// lembra a pasta do projeto para a próxima vez
 fn rememberProject(io: std.Io, folder: []const u8) void {
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);

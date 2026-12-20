@@ -38,6 +38,16 @@ pub fn find(gpa: std.mem.Allocator, io: std.Io, exe_dir: []const u8, root: ?[]co
     return firstExisting(gpa, io, candidates(gpa, exe_dir, root, program) catch return null);
 }
 
+/// a tela inicial (`aircraftsimulation`), vista de um programa: ao lado dele (o pacote) ou em
+/// `<raiz>/launcher/zig-out/bin` (o repositório); um programa a abre para ir aos Projetos da equipe
+pub fn findLauncher(gpa: std.mem.Allocator, io: std.Io, exe_dir: []const u8, root: ?[]const u8) ?[]const u8 {
+    const name = std.mem.concat(gpa, u8, &.{ "aircraftsimulation", exe_suffix }) catch return null;
+    defer gpa.free(name);
+    const beside = std.fs.path.join(gpa, &.{ exe_dir, name }) catch return null;
+    const in_repo = if (root) |folder| std.fs.path.join(gpa, &.{ folder, "launcher", "zig-out", "bin", name }) catch null else null;
+    return firstExisting(gpa, io, .{ beside, in_repo });
+}
+
 /// os lugares onde a página da documentação (`livro.html`) pode estar, na ordem de procura: em `site/` ao lado da
 /// tela inicial (o pacote) e em `zig-out/site` na raiz do repositório (o que o `zig build docs` monta)
 pub fn docsCandidates(gpa: std.mem.Allocator, exe_dir: []const u8, root: ?[]const u8) ![2]?[]const u8 {
