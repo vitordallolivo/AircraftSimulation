@@ -24,15 +24,6 @@ const aero_file = aircraft_model.aero_file;
 const team_account = aircraft_model.team_account;
 const places = @import("platform").places;
 
-// as cores da tela inicial (a lista fica no estilo dela)
-// as cores da lista, no desenho de planta (a linha escolhida fica clara com o texto no azul)
-const blue = blueprint.ground;
-const gray = blueprint.muted;
-const white = blueprint.ink;
-const faded = theme.hex(0xaecbea);
-const bios_green = theme.hex(0x7fe08a);
-const bios_yellow = theme.hex(0xffd75e);
-const bios_red = theme.hex(0xff8a7a);
 
 // as cores das situações (a faixa das áreas, o grafo)
 
@@ -292,19 +283,19 @@ pub const View = struct {
         };
         const status = overview.status;
         var state: []const u8 = "em dia";
-        var color = bios_green;
+        var color = theme.colors.ok;
         if (status.behind > 0) {
             state = "atrás do servidor";
-            color = bios_yellow;
+            color = theme.colors.warning;
         } else if (status.ahead > 0) {
             state = std.fmt.allocPrint(memory, "{d} para enviar", .{status.ahead}) catch "para enviar";
-            color = bios_yellow;
+            color = theme.colors.warning;
         } else if (outdated > 0) {
             state = std.fmt.allocPrint(memory, "{d} área{s} desatualizada{s}", .{ outdated, plural(outdated), plural(outdated) }) catch "desatualizado";
-            color = gray;
+            color = theme.colors.muted;
         } else if (!status.has_remote) {
             state = "sem servidor";
-            color = gray;
+            color = theme.colors.muted;
         }
         return .{
             .root = root,
@@ -396,8 +387,10 @@ pub const View = struct {
     }
 
     fn drawList(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
-        blueprint.background(width, height);
-        const font = ui.fonts.mono;
+        rl.clearBackground(theme.colors.background);
+        const font = ui.fonts.regular;
+        const ink_color = theme.colors.ink;
+        const muted = theme.colors.muted;
         const modal = view.files.open or view.prompt.open or view.loggingIn();
         const rows = view.rowCount();
         if (!modal) {
@@ -413,53 +406,54 @@ pub const View = struct {
         const host_height: f32 = if (view.host_info != null) 190 else 0;
         const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70 + host_height;
         const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
-        rl.drawRectangleLinesEx(box, 1.5, blueprint.line);
-        centered(font, "PROJETOS DA EQUIPE", box, box.y + 34, 26, white);
+        widgets.rounded(box, 12, theme.colors.panel);
+        widgets.roundedLines(box, 12, theme.colors.line);
+        centered(ui.fonts.bold, "Projetos da equipe", box, box.y + 34, 26, theme.colors.accent);
         var line_buffer: [400:0]u8 = undefined;
         var cell_account: [120:0]u8 = undefined;
         const account_text = if (view.login.len > 0) widgets.format(&cell_account, "conta: {s} (GitHub)", .{view.login}) else "sem conta do GitHub";
-        centered(font, widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) }), box, box.y + 70, 15, gray);
+        centered(font, widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) }), box, box.y + 70, 15, muted);
         const left = box.x + 30;
         const usable = box.width - 60;
         const columns = [_]f32{ 0, 0.26, 0.42, 0.52, 0.80 };
         const headers = [_][:0]const u8{ "projeto", "dono", "variantes", "última entrega", "estado" };
         var y = box.y + 112;
-        for (headers, columns) |caption, fraction| theme.text(font, caption, left + 10 + fraction * usable, y, 17, white);
+        for (headers, columns) |caption, fraction| theme.text(font, caption, left + 10 + fraction * usable, y, 17, ink_color);
         y += 30;
         for (0..rows) |row| {
             const rect: rl.Rectangle = .{ .x = left, .y = y, .width = usable, .height = row_height };
             if (!modal and ui.hovering(rect) and (rl.getMouseDelta().x != 0 or rl.getMouseDelta().y != 0)) view.selected = row;
             const active = row == view.selected;
-            if (active) rl.drawRectangleRec(rect, gray);
-            const ink = if (active) blue else gray;
+            if (active) widgets.rounded(rect, 6, theme.colors.selected);
+            const ink = ink_color;
             if (row < view.entries.len) {
                 const entry = view.entries[row];
                 var cell: [200:0]u8 = undefined;
-                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", entry.name }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{ entry.name }), left + 10, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{entry.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{d}", .{entry.variants}), left + 10 + columns[2] * usable, y + 8, 17, ink);
                 var fitted_buffer: [200]u8 = undefined;
                 theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else entry.state_color);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, entry.state_color);
             } else if (row >= view.entries.len + view.github_repos.len and row < view.entries.len + view.remoteRows()) {
                 const item = view.lan_projects[row - view.entries.len - view.github_repos.len];
                 var cell: [200:0]u8 = undefined;
-                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", item.name }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{ item.name }), left + 10, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{item.server}), left + 10 + columns[1] * usable, y + 8, 17, ink);
-                theme.text(font, "na rede local", left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else faded);
+                theme.text(font, "na rede local", left + 10 + columns[4] * usable, y + 8, 17, muted);
             } else if (row < view.entries.len + view.remoteRows()) {
                 const repo_item = view.github_repos[row - view.entries.len];
                 var cell: [200:0]u8 = undefined;
-                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", repo_item.name }), left + 10, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{ repo_item.name }), left + 10, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{repo_item.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
                 theme.text(font, widgets.format(&cell, "{s}", .{if (repo_item.pushed_at.len >= 10) shortDay(repo_item.pushed_at) else "—"}), left + 10 + columns[3] * usable, y + 8, 17, ink);
-                theme.text(font, "no GitHub", left + 10 + columns[4] * usable, y + 8, 17, if (active) blue else faded);
+                theme.text(font, "no GitHub", left + 10 + columns[4] * usable, y + 8, 17, muted);
             } else {
                 var cell: [120:0]u8 = undefined;
                 if (row == view.entries.len + view.remoteRows()) y += 12;
                 const shifted: rl.Rectangle = .{ .x = rect.x, .y = y, .width = rect.width, .height = row_height };
-                if (active) rl.drawRectangleRec(shifted, gray);
-                theme.text(font, widgets.format(&cell, "{s}{s}", .{ if (active) "> " else "  ", actionCaption(view.listActions()[row - view.entries.len - view.remoteRows()]) }), left + 10, y + 8, 17, ink);
+                if (active) widgets.rounded(shifted, 6, theme.colors.selected);
+                theme.text(font, widgets.format(&cell, "{s}", .{ actionCaption(view.listActions()[row - view.entries.len - view.remoteRows()]) }), left + 10, y + 8, 17, ink);
             }
             if (!modal and ui.clickedIn(.{ .x = rect.x, .y = y, .width = rect.width, .height = row_height })) {
                 view.selected = row;
@@ -472,10 +466,10 @@ pub const View = struct {
             const entry = view.entries[view.selected];
             var x = left;
             var cell: [120:0]u8 = undefined;
-            x += drawText(font, widgets.format(&cell, "{s}:", .{entry.name}), x, y + 18, 15, gray) + 12;
+            x += drawText(font, widgets.format(&cell, "{s}:", .{entry.name}), x, y + 18, 15, muted) + 12;
             for (entry.areas) |summary| {
-                x += drawText(font, widgets.format(&cell, "{s}", .{summary.area.label()}), x, y + 18, 15, gray) + 8;
-                rl.drawCircleV(.{ .x = x + 4, .y = y + 26 }, 5, biosState(summary.state));
+                x += drawText(font, widgets.format(&cell, "{s}", .{summary.area.label()}), x, y + 18, 15, muted) + 8;
+                rl.drawCircleV(.{ .x = x + 4, .y = y + 26 }, 5, areaStateColor(summary.state));
                 x += 22;
             }
         }
@@ -486,13 +480,13 @@ pub const View = struct {
             const qr_top = y + 50;
             const qr_size = widgets.qrCode(url, left, qr_top, 4);
             const text_left = left + qr_size + 24;
-            theme.text(font, widgets.format(&cell, "hospedando: {s}", .{host.name}), text_left, qr_top + 6, 17, white);
-            theme.text(font, widgets.format(&cell, "{s}", .{url}), text_left, qr_top + 36, 17, gray);
-            theme.text(font, widgets.format(&cell, "senha da equipe: {s}", .{host.password}), text_left, qr_top + 66, 17, bios_yellow);
-            theme.text(font, widgets.format(&cell, "{s}", .{host.folder}), text_left, qr_top + 96, 14, faded);
+            theme.text(font, widgets.format(&cell, "hospedando: {s}", .{host.name}), text_left, qr_top + 6, 17, ink_color);
+            theme.text(font, widgets.format(&cell, "{s}", .{url}), text_left, qr_top + 36, 17, muted);
+            theme.text(font, widgets.format(&cell, "senha da equipe: {s}", .{host.password}), text_left, qr_top + 66, 17, theme.colors.warning);
+            theme.text(font, widgets.format(&cell, "{s}", .{host.folder}), text_left, qr_top + 96, 14, muted);
         }
-        theme.text(font, std.mem.sliceTo(&view.message, 0), left, box.y + box.height - 34, 14, faded);
-        centered(font, "setas: escolher    Enter: abrir o painel    F5: reler    Esc: voltar", .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, gray);
+        theme.text(font, std.mem.sliceTo(&view.message, 0), left, box.y + box.height - 34, 14, muted);
+        centered(font, "setas: escolher    Enter: abrir o painel    F5: reler    Esc: voltar", .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, muted);
         view.drawWindows(ui, width, height);
         return false;
     }
@@ -641,15 +635,7 @@ pub const View = struct {
     }
 
     fn drawPanel(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
-        // o painel no desenho de planta: as cores do tema viram as da planta enquanto ele desenha
-        const kept_colors = theme.colors;
-        theme.colors = blueprint.palette;
-        widgets.show_mode_button = false;
-        defer {
-            theme.colors = kept_colors;
-            widgets.show_mode_button = true;
-        }
-        blueprint.background(width, height);
+        rl.clearBackground(theme.colors.background);
         const overview = view.overview orelse {
             view.open = false;
             return false;
@@ -2321,11 +2307,11 @@ fn stateColor(state: team.AreaState) rl.Color {
     };
 }
 
-fn biosState(state: team.AreaState) rl.Color {
+fn areaStateColor(state: team.AreaState) rl.Color {
     return switch (state) {
-        .definido => bios_green,
-        .desatualizado => bios_yellow,
-        .falta => bios_red,
+        .definido => theme.colors.ok,
+        .desatualizado => theme.colors.warning,
+        .falta => theme.colors.failure,
     };
 }
 
