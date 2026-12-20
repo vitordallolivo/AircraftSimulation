@@ -231,7 +231,7 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
         .{ .key = "lift_ratio", .label = "sustentação / peso no toque", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1, .group = group_drop },
         .{ .key = "drop_step", .label = "passo", .default = .{ .number = 5e-4 }, .minimum = 1e-6, .maximum = 0.01, .unit = "s", .group = group_drop },
         .{ .key = "drop_time", .label = "duração", .default = .{ .number = 0.5 }, .minimum = 0.05, .maximum = 5, .unit = "s", .group = group_drop },
-        .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_out },
+        .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_out, .shared = true },
         .{ .key = "send", .label = "Mandar para os casos", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
     };
     const grids = [_]simulation.Grid{ try wheelGrid(tables, memory), try caseGrid(tables, memory) };

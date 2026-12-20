@@ -132,6 +132,7 @@ const Param = struct {
     kind: ValueKind,
     options: []const []const u8 = &.{}, // escolha: o texto de cada opção (o índice fica no campo)
     rebuild: bool = false, // mudar este campo pede os campos de novo (análise)
+    shared: bool = false, // o mesmo valor em todas as abas com esta chave (`shared`)
 };
 
 /// um botão de uma etapa: `arg` diz o que se pede antes ("" nada, "text" um texto, "file" um arquivo)
@@ -1212,10 +1213,17 @@ pub const Page = struct {
         ui.wheel = 0;
     }
 
-    /// guarda os campos de refino desta página no refino compartilhado
+    /// o campo `index` vale para todas as abas (o refino e os campos marcados `shared`)
+    fn sharedField(page: *const Page, index: usize) bool {
+        return index >= page.refine_start or page.params[index].shared;
+    }
+
+    /// guarda os campos compartilhados desta página (o refino e os marcados) na tabela de todas as abas
     fn shareRefine(page: *Page) void {
         var changed = false;
-        for (page.params[page.refine_start..], page.fields[page.refine_start..]) |param, *field| changed = shared.put(param.key, field) or changed;
+        for (page.params, page.fields, 0..) |param, *field, index| {
+            if (page.sharedField(index)) changed = shared.put(param.key, field) or changed;
+        }
         if (changed) shared.version += 1;
         page.shared_seen = shared.version;
     }
@@ -1224,7 +1232,8 @@ pub const Page = struct {
     fn pullRefine(page: *Page) void {
         if (page.shared_seen == shared.version) return;
         page.shared_seen = shared.version;
-        for (page.params[page.refine_start..], page.fields[page.refine_start..]) |param, *field| {
+        for (page.params, page.fields, 0..) |param, *field, index| {
+            if (!page.sharedField(index)) continue;
             if (shared.find(param.key)) |entry| shared.into(entry, field);
         }
     }
@@ -1352,7 +1361,7 @@ pub const Page = struct {
                     .maximum = number(item.object.get("maximum")) orelse std.math.inf(f64),
                     .enabled = if (item.object.get("enabled")) |on| on != .bool or on.bool else true,
                 };
-                var param: Param = .{ .key = stringField(item, "key"), .kind = .real, .rebuild = flag(item, "rebuild") };
+                var param: Param = .{ .key = stringField(item, "key"), .kind = .real, .rebuild = flag(item, "rebuild"), .shared = flag(item, "shared") };
                 const default = item.object.get("default") orelse .null;
                 switch (value_kind) {
                     .float => field.number = number(default) orelse 0,
@@ -1397,7 +1406,7 @@ pub const Page = struct {
                     },
                 }
                 if (keep) page.keepValue(param, &field);
-                if (refined) {
+                if (refined or param.shared) {
                     // o valor de todas as telas ganha; o campo que ninguém mexeu ainda entra com o que veio
                     if (shared.find(param.key)) |entry| shared.into(entry, &field) else _ = shared.put(param.key, &field);
                 }
@@ -1558,8 +1567,8 @@ pub const Page = struct {
         var changed = false;
         var before: [128]i32 = undefined;
         for (page.params[0..@min(page.params.len, before.len)], 0..) |param, k| before[k] = if (param.rebuild) snapshot(&page.fields[k]) else 0;
+        if (page.kind == .simulation) page.pullRefine();
         if (page.kind == .simulation and page.refine_form.fields.len > 0) {
-            page.pullRefine();
             if (page.refine_wanted) {
                 page.refine_wanted = false;
                 page.refine_open = true;
@@ -1578,6 +1587,7 @@ pub const Page = struct {
         if (page.kind == .stage) y = page.drawKept(ui, x, y + 4, width);
         page.side.end(ui, body, y + 12);
         changed = page.form.drawOpen(ui) or changed;
+        if (changed and page.kind == .simulation) page.shareRefine();
         if (page.form.file_request) |index| {
             page.form.file_request = null;
             page.pending_file = index;

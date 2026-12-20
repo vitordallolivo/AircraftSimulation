@@ -8,6 +8,7 @@ const core = @import("aerosim");
 const simulation = @import("contract");
 const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
+const aircraft_model = @import("aircraft_model");
 
 const cases_mod = core.load_cases;
 const text = common.text;
@@ -58,20 +59,21 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
+    const known = common.Known.of(aircraft);
     const params = [_]simulation.Param{
-        .{ .key = "n_max", .label = "n máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .group = group_norm },
-        .{ .key = "n_min", .label = "n mínimo", .default = .{ .number = 0 }, .minimum = -10, .maximum = 0, .group = group_norm },
-        .{ .key = "V_C", .label = "V_C (cruzeiro)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm },
-        .{ .key = "V_D", .label = "V_D (mergulho)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 200, .unit = "m/s", .group = group_norm },
-        .{ .key = "U_c", .label = "rajada em V_C", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_norm },
-        .{ .key = "U_d", .label = "rajada em V_D", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_norm },
-        .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_norm },
+        .{ .key = "n_max", .label = "n máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .group = group_norm, .shared = true },
+        .{ .key = "n_min", .label = "n mínimo", .default = .{ .number = 0 }, .minimum = -10, .maximum = 0, .group = group_norm , .shared = true },
+        .{ .key = "V_C", .label = "V_C (cruzeiro)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm , .shared = true },
+        .{ .key = "V_D", .label = "V_D (mergulho)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 200, .unit = "m/s", .group = group_norm , .shared = true },
+        .{ .key = "gust_C", .label = "rajada em V_C", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_norm, .shared = true },
+        .{ .key = "gust_D", .label = "rajada em V_D", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_norm, .shared = true },
+        .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_norm , .shared = true },
         .{ .key = "alleviation", .label = "Alívio da rajada", .kind = .choice, .default = .{ .text = alleviation_labels[0] }, .choices = &alleviation_labels, .group = group_norm },
-        .{ .key = "CLmax", .label = "C_L máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 5, .group = group_plane, .help = "0: o máximo da varredura" },
-        .{ .key = "CLmin", .label = "C_L mínimo", .default = .{ .number = 0 }, .minimum = -5, .maximum = 0, .group = group_plane, .help = "0: o mínimo da varredura" },
-        .{ .key = "CLa", .label = "C_Lα", .default = .{ .number = 0 }, .minimum = 0, .maximum = 10, .unit = "/rad", .group = group_plane, .help = "0: a reta da varredura" },
-        .{ .key = "mass", .label = "massa", .default = .{ .number = 0 }, .minimum = 0, .maximum = 500, .unit = "kg", .group = group_plane, .help = "0: a do avião" },
-        .{ .key = "rho", .label = "ρ", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1.5, .unit = "kg/m³", .group = group_plane, .help = "0: a do avião" },
+        .{ .key = "mass", .label = "massa", .default = .{ .number = known.mass }, .minimum = 0, .maximum = 500, .unit = "kg", .group = group_plane, .help = "a do avião aberto (Montagem); 0: a do núcleo na rodada" },
+        .{ .key = "rho", .label = "ρ", .default = .{ .number = known.density }, .minimum = 0, .maximum = 1.5, .unit = "kg/m³", .group = group_plane, .help = "a do ambiente do avião" },
+        .{ .key = "CLmax", .label = "C_L máximo (0: da curva)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 5, .group = group_sweep, .help = "0: o máximo da curva C_L × α do avião inteiro, varrida com os campos abaixo" },
+        .{ .key = "CLmin", .label = "C_L mínimo (0: da curva)", .default = .{ .number = 0 }, .minimum = -5, .maximum = 0, .group = group_sweep, .help = "0: o mínimo da curva" },
+        .{ .key = "CLa", .label = "C_Lα (0: da curva)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 10, .unit = "/rad", .group = group_sweep, .help = "0: a reta da curva entre os dois α de C_Lα" },
         .{ .key = "points", .label = "pontos da curva", .kind = .int, .default = .{ .number = 200 }, .minimum = 20, .maximum = 2000, .group = group_out },
         .{ .key = "send", .label = "Mandar para os casos", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
     };
@@ -106,8 +108,8 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .n_min = values.number("n_min", 0),
         .cruise_speed = values.number("V_C", 0),
         .dive_speed = values.number("V_D", 0),
-        .cruise_gust = values.number("U_c", 0),
-        .dive_gust = values.number("U_d", 0),
+        .cruise_gust = values.number("gust_C", 0),
+        .dive_gust = values.number("gust_D", 0),
         .safety_factor = values.number("safety", 1.5),
     };
     state.method = load_store.fromLabel(cases_mod.Alleviation, values.text("alleviation", alleviation_labels[0])) orelse .pratt;

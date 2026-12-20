@@ -69,7 +69,7 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
         .{ .key = "V_from", .label = "V de", .default = .{ .number = 5 }, .minimum = 0.5, .maximum = 300, .unit = "m/s", .group = group_flutter },
         .{ .key = "V_to", .label = "V até", .default = .{ .number = 80 }, .minimum = 1, .maximum = 400, .unit = "m/s", .group = group_flutter },
         .{ .key = "V_steps", .label = "velocidades", .kind = .int, .default = .{ .number = 60 }, .minimum = 3, .maximum = 400, .group = group_flutter },
-        .{ .key = "rho", .label = "ρ", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1.5, .unit = "kg/m³", .group = group_flutter, .help = "0: a do avião" },
+        .{ .key = "rho", .label = "ρ", .default = .{ .number = if (aircraft) |plane| plane.environment.rho else 0 }, .minimum = 0, .maximum = 1.5, .unit = "kg/m³", .group = group_flutter, .help = "a do ambiente do avião; 0: a do avião na rodada" },
     };
     try simulation.writeSpecs(out, &params, &plots, Aeroelasticity.description, .{ .solvers = &.{.structures}, .aircraft = aircraft });
 }

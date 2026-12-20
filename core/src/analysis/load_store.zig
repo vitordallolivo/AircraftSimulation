@@ -10,6 +10,7 @@
 //! global: trocar de documento é trocar de `Store`. É memória de tamanho fixo, como no núcleo: nada aqui aloca, a
 //! não ser as listas de texto que a tela pede (na memória que ela passa).
 const std = @import("std");
+const aircraft_model = @import("aircraft_model");
 const core = @import("aerosim");
 const simulation = @import("contract");
 
@@ -70,6 +71,7 @@ pub const Store = struct {
         store.case_list = .{};
         store.materials = .{};
         store.components = .{};
+        store.components.fromAircraft(plane);
         store.notify(.aircraft);
     }
 
@@ -335,6 +337,20 @@ pub const Components = struct {
         list.items[list.count] = fresh;
         list.count += 1;
         return true;
+    }
+
+    /// um componente por superfície ligada do avião (a longarina dela, engastada na raiz, do tamanho da semienvergadura),
+    /// no lugar dos que existem; a seção e o material ficam para o usuário (o avião não diz)
+    pub fn fromAircraft(list: *Components, aircraft: *const simulation.Aircraft) void {
+        list.count = 0;
+        for (aircraft.surfaces) |*surface| {
+            if (!surface.enabled or list.count >= max_components) continue;
+            var fresh: Component = .{ .length = aircraft_model.aircraft.semispan(surface) };
+            fresh.rename(surface.name);
+            fresh.setSurface(surface.name);
+            list.items[list.count] = fresh;
+            list.count += 1;
+        }
     }
 
     pub fn remove(list: *Components, row: usize) void {

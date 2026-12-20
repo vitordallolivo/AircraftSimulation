@@ -285,6 +285,7 @@ fn componentGrid(store: *const load_store.Store, memory: std.mem.Allocator, airc
     return .{ .name = "components", .title = "Componentes", .columns = try componentColumns(store, memory, aircraft), .rows = rows, .buttons = &.{
         .{ .operation = "add", .label = "+ componente", .help = "copia o selecionado" },
         .{ .operation = "delete", .label = "− componente" },
+        .{ .operation = "reset", .label = "como no avião", .help = "uma longarina por superfície do avião, do tamanho da semienvergadura" },
     } };
 }
 
@@ -292,9 +293,10 @@ fn componentEdit(workspace: *simulation.Workspace, aircraft: ?*const simulation.
     const store = try workspace.tables(load_store.Store);
     store.sync(aircraft);
     if (!std.mem.eql(u8, change.grid, "components")) return;
-    const operation = std.meta.stringToEnum(enum { set, add, delete }, change.operation) orelse return;
+    const operation = std.meta.stringToEnum(enum { set, add, delete, reset }, change.operation) orelse return;
     switch (operation) {
         .add => _ = store.components.add(change.row),
+        .reset => if (aircraft) |plane| store.components.fromAircraft(plane),
         .delete => if (change.row) |row| store.components.remove(row),
         .set => if (change.row) |row| if (row < store.components.count) {
             const component = &store.components.slice()[row];

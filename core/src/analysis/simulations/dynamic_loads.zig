@@ -165,20 +165,21 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
+    const known = common.Known.of(aircraft);
     const params = [_]simulation.Param{
         .{ .key = "origin", .label = "Manobras", .kind = .choice, .default = .{ .text = origin_choices[0] }, .choices = &origin_choices, .help = "da norma: refaz a tabela com os campos; da tabela: voa o que está nela" },
         .{ .key = "V_A", .label = "V_A (manobra)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm },
-        .{ .key = "V_C", .label = "V_C (cruzeiro)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm },
-        .{ .key = "V_D", .label = "V_D (mergulho)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 200, .unit = "m/s", .group = group_norm },
-        .{ .key = "n_max", .label = "n máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .group = group_norm },
+        .{ .key = "V_C", .label = "V_C (cruzeiro)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm, .shared = true },
+        .{ .key = "V_D", .label = "V_D (mergulho)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 200, .unit = "m/s", .group = group_norm, .shared = true },
+        .{ .key = "n_max", .label = "n máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .group = group_norm, .shared = true },
         .{ .key = "roll_fraction", .label = "fração de n no rolamento", .default = .{ .number = 2.0 / 3.0 }, .minimum = 0, .maximum = 1, .group = group_norm },
         .{ .key = "dive_roll_fraction", .label = "fração da taxa em V_D", .default = .{ .number = 1.0 / 3.0 }, .minimum = 0, .maximum = 1, .group = group_norm },
-        .{ .key = "de_max", .label = "profundor máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm },
-        .{ .key = "da_max", .label = "aileron máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm },
-        .{ .key = "dr_max", .label = "leme máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm },
-        .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_norm },
-        .{ .key = "gust_C", .label = "rajada em V_C", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust, .help = "0: sem rajada vertical em V_C" },
-        .{ .key = "gust_D", .label = "rajada em V_D", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust },
+        .{ .key = "de_max", .label = "profundor máximo", .default = .{ .number = known.elevator_travel }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm, .help = "o curso do arquivo do avião (Montagem → comandos); 0 sem curso" },
+        .{ .key = "da_max", .label = "aileron máximo", .default = .{ .number = known.aileron_travel }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm, .help = "o curso do arquivo do avião (Montagem → comandos); 0 sem curso" },
+        .{ .key = "dr_max", .label = "leme máximo", .default = .{ .number = known.rudder_travel }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm, .help = "o curso do arquivo do avião (Montagem → comandos); 0 sem curso" },
+        .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_norm, .shared = true },
+        .{ .key = "gust_C", .label = "rajada em V_C", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust, .help = "0: sem rajada vertical em V_C", .shared = true },
+        .{ .key = "gust_D", .label = "rajada em V_D", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust, .shared = true },
         .{ .key = "gust_lateral", .label = "rajada lateral em V_C", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust },
         .{ .key = "gust_T", .label = "duração da rajada", .default = .{ .number = 0.5 }, .minimum = 0.05, .maximum = 10, .unit = "s", .group = group_gust },
         .{ .key = "t_start", .label = "começa em", .default = .{ .number = 1 }, .minimum = 0, .maximum = 20, .unit = "s", .group = group_time },

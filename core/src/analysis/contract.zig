@@ -438,6 +438,9 @@ pub const Param = struct {
     group: []const u8 = "",
     help: []const u8 = "",
     rebuild: bool = false,
+    /// o mesmo número em todas as abas que têm um campo com esta chave (a norma do V-n e do Voo dinâmico, o fator
+    /// de segurança): mexer numa muda nas outras. O dono é a tela; a análise só marca o campo
+    shared: bool = false,
 };
 
 /// um gráfico (`PlotSpec`): só o título e os eixos; as curvas vêm no resultado
@@ -831,7 +834,7 @@ fn writeParams(out: *Writer, params: []const Param, disabled: []const []const u8
         }
         var enabled = true;
         for (disabled) |key| enabled = enabled and !std.mem.eql(u8, key, param.key);
-        try out.print("], \"group\": {f}, \"help\": {f}, \"rebuild\": {}, \"enabled\": {}}}", .{ str(param.group), str(param.help), param.rebuild, enabled });
+        try out.print("], \"group\": {f}, \"help\": {f}, \"rebuild\": {}, \"shared\": {}, \"enabled\": {}}}", .{ str(param.group), str(param.help), param.rebuild, param.shared, enabled });
     }
 }
 

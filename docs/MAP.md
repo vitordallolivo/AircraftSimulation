@@ -114,8 +114,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
-  tipos `MeanChord:18`, `Model:54`
-  fn `chordAndStation:25`, `meanChord:44`, `revision:95`
+  tipos `MeanChord:18`, `Model:54`, `CommandAxis:92`
+  fn `chordAndStation:25`, `meanChord:44`, `commandTravel:96`, `revision:116`
 - `core/src/aircraft/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
   tipos `Channel:12`, `Features:28`, `Focus:162`
   fn `detect:64`, `controlLimit:98`, `stallLimit:146`, `focus:164`
@@ -152,8 +152,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Info:11`
   fn `Combined:21`
 - `core/src/analysis/contract.zig` — O contrato das análises em Zig (o par de `simulation.py`): a página da tela (`aerosim/gui/page.zig`) pede os
-  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:444`, `Curve:455`, `Guide:480`, `TrackLine:491`, `Figures:505`, `Check:665`, `Column:677`, `Cell:686`, `Button:689`, `Grid:692`, `Mesh:703`, `Focus:710`, `View:713`, `Extras:720`, `StageAction:841`, `Table:844`, `StagePage:848`, `LoadsField:1017`, `LoadsVectors:1019`, `LoadsMesh:1023`, `LoadsView:1027`
-  fn `check:162`, `register:189`, `writeTrack:561`, `withGuides:624`, `useNumerics:775`, `applyNumerics:780`, `writeSpecs:793`, `writeStagePage:878`, `beginResult:999`, `writeLoads:1054`, `writePlot:1112`, `endResult:1146`
+  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:447`, `Curve:458`, `Guide:483`, `TrackLine:494`, `Figures:508`, `Check:668`, `Column:680`, `Cell:689`, `Button:692`, `Grid:695`, `Mesh:706`, `Focus:713`, `View:716`, `Extras:723`, `StageAction:844`, `Table:847`, `StagePage:851`, `LoadsField:1020`, `LoadsVectors:1022`, `LoadsMesh:1026`, `LoadsView:1030`
+  fn `check:162`, `register:189`, `writeTrack:564`, `withGuides:627`, `useNumerics:778`, `applyNumerics:783`, `writeSpecs:796`, `writeStagePage:881`, `beginResult:1002`, `writeLoads:1057`, `writePlot:1115`, `endResult:1149`
 - `core/src/analysis/exemplo.zig` — O exemplo do README de `manager/`: o envelope de voo do avião de exemplo, pedido pelo nome da análise.
   fn `main:8`
 - `core/src/analysis/flightplots.zig` — Gráficos de um voo simulado em Zig (o par de `flightplots.py`), no estilo do simulador original em C: uma cor por
@@ -162,8 +162,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
   fn `label:295`, `unit:300`, `help:305`, `choices:310`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
-  tipos `Event:32`, `Listener:35`, `Store:42`, `MaterialKind:144`, `Material:157`, `Materials:182`, `Shape:230`, `Support:245`, `Component:261`, `Components:319`
-  fn `cellNumber:350`, `fromLabel:355`, `labels:361`
+  tipos `Event:33`, `Listener:36`, `Store:43`, `MaterialKind:146`, `Material:159`, `Materials:184`, `Shape:232`, `Support:247`, `Component:263`, `Components:321`
+  fn `cellNumber:366`, `fromLabel:371`, `labels:377`
 - `core/src/analysis/manager.zig` — O manager das análises em Zig (o par de `manager.py`): a lista das análises, na ordem das subabas, e a busca pelo
   tipos `TabKind:68`, `Tab:71`, `Area:74`
   fn `find:125`
@@ -193,8 +193,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/simulations/load_cases.zig` — Cargas → Casos de carga: a lista única de casos que as outras subabas mandam (V-n, Voo dinâmico, Solo) e que o
   tipos `LoadCases:12`
 - `core/src/analysis/simulations/load_common.zig` — O que as subabas de Cargas e de Estruturas tiram do avião aberto, uma vez por rodada: a instância do núcleo montada,
-  tipos `Sweep:14`, `Plane:48`
-  fn `sweepParams:24`, `sweepFrom:36`, `freshInstance:67`, `build:83`, `text:125`
+  tipos `Sweep:14`, `Known:48`, `Plane:71`
+  fn `sweepParams:24`, `sweepFrom:36`, `freshInstance:90`, `build:106`, `text:148`
 - `core/src/analysis/simulations/loads.zig` — Cargas em Zig (o par de `loads.py`): a carga aerodinâmica ao longo de cada superfície num ponto de voo (V, fator
   tipos `Loads:27`
 - `core/src/analysis/simulations/mdo.zig` — Mini-MDO em Zig (o par de `design/mdo.py`): o dimensionamento inicial como otimização. A geometria da asa
@@ -212,11 +212,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `DynamicStability:27`, `Tables:154`, `Stability:792`, `ControlRef:845`, `Configuration:849`, `TailVolumes:1065`
   fn `detectConfiguration:887`, `configurationSummary:953`, `general:989`, `tailVolumes:1069`
 - `core/src/analysis/simulations/structures.zig` — Estruturas: as quatro subabas (Materiais, Componentes, Verificação e Trem de pouso). Os materiais e os componentes
-  tipos `Materials:35`, `Components:221`, `Verification:388`, `LandingGear:624`
+  tipos `Materials:35`, `Components:221`, `Verification:390`, `LandingGear:626`
 - `core/src/analysis/simulations/thrust.zig` — Tração em Zig (o par de `thrust.py`): a tração, a potência elétrica, a corrente e a eficiência da hélice de cada
   tipos `Thrust:12`
 - `core/src/analysis/simulations/vn_loads.zig` — Cargas → V-n: o diagrama de manobra e de rajada do avião aberto pelo núcleo (`core/src/loads/vn.zig`), com o fator
-  tipos `VnLoads:15`
+  tipos `VnLoads:16`
 - `core/src/analysis/simulations/wings.zig` — Analisar em Zig (o par de `wings.py`): a aerodinâmica só das superfícies escolhidas do avião aberto (uma asa, um
   tipos `Wings:28`, `LoadMethod:56`, `SurfaceSheet:547`, `ExternalReply:902`, `ExternalSurface:941`, `ExternalPoint:956`
   fn `refined:332`, `fits:387`, `fitted:394`, `configure:411`, `surfaceSheet:563`, `askExternal:906`, `aircraftJson:917`, `numbers:922`, `numberOf:931`, `externalLoads:967`
@@ -819,7 +819,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `buildMesh:150`, `balance:248`, `loadAircraft:260`, `loadAircraftText:268`, `readAircraftText:277`, `load:299`, `fromBytes:307`, `fillAirfoilFiles:325`, `parseDat:360`, `findExample:392`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
-  tipos `Kind:39`, `shared:44`, `Page:400`
+  tipos `Kind:39`, `shared:44`, `Page:401`
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está

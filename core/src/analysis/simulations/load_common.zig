@@ -44,6 +44,29 @@ pub fn sweepFrom(values: simulation.Values) Sweep {
     };
 }
 
+/// o que o avião aberto já diz, sem montar o núcleo: os valores iniciais dos campos (o usuário pode trocar)
+pub const Known = struct {
+    mass: f64 = 0, // kg, a soma dos itens de massa (`derived.Model`)
+    density: f64 = 0, // kg/m³, a do ambiente do avião
+    /// o curso de cada comando (graus), do arquivo; 0 sem curso
+    elevator_travel: f64 = 0,
+    aileron_travel: f64 = 0,
+    rudder_travel: f64 = 0,
+
+    /// do avião `aircraft` (zeros sem avião)
+    pub fn of(aircraft: ?*const simulation.Aircraft) Known {
+        const plane = aircraft orelse return .{};
+        const derived = aircraft_model.derived;
+        return .{
+            .mass = derived.Model.derive(plane).mass,
+            .density = plane.environment.rho,
+            .elevator_travel = derived.commandTravel(plane, .pitch) orelse 0,
+            .aileron_travel = derived.commandTravel(plane, .roll) orelse 0,
+            .rudder_travel = derived.commandTravel(plane, .yaw) orelse 0,
+        };
+    }
+};
+
 /// o avião no núcleo e o que as cargas pedem dele
 pub const Plane = struct {
     instance: *core.runner.Instance,
