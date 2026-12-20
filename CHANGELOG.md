@@ -16,6 +16,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Antes, as janelas de nome e de token fechavam no mesmo clique que as abria; agora ficam abertas até o OK ou o Enter. O endereço e a senha de quem hospeda se copiam com um clique.
 - Entrar no GitHub ficou como no git: o programa mostra um código, o navegador abre e basta aceitar, sem criar token à mão.
 - Enviar um projeto para o GitHub abre uma janela que pergunta onde criar (a sua conta ou uma organização), o nome e se é privado; nada vai para lá sem confirmar. Um projeto apagado no GitHub aparece marcado na lista e pergunta se sai da lista, fica só no PC ou abre.
+- No Cronograma e na Equipe, tarefa, reunião, prazo e convite ganharam uma janela com um campo para cada coisa, as datas em dia, mês e ano e um calendário ao lado (a tarefa marca nele o início e o fim). A aba Equipe mostra cada pessoa num cartão e as reuniões num calendário.
 - A tela Versões ganhou o desenho de planta e mostra o nome da versão em uso em palavras ("0.3.4 em desenvolvimento").
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
