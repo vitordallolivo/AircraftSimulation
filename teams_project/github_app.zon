@@ -1,0 +1,6 @@
+// O aplicativo do GitHub dos Projetos da equipe (OAuth App com "device flow"), registrado pelo dono do projeto em
+// github.com/settings/developers. O client id é público (não é senha nem segredo). Vazio: entra-se colando um token.
+// Para usar outro aplicativo sem recompilar, a variável de ambiente AIRCRAFTSIM_GITHUB_CLIENT_ID passa por cima.
+.{
+    .client_id = "Ov23liGAAW9ElvOlncpJ",
+}

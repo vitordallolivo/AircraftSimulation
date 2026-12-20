@@ -83,6 +83,9 @@ fn actionCaption(action: ListAction) [:0]const u8 {
 /// a variável de ambiente com o identificador do aplicativo do GitHub (enquanto o do projeto não está no código)
 pub const client_id_env = "AIRCRAFTSIM_GITHUB_CLIENT_ID";
 
+/// o aplicativo do GitHub do projeto (`github_app.zon`, ao lado): a configuração fica no arquivo, não no código
+const github_app: struct { client_id: []const u8 } = @import("github_app.zon");
+
 /// a página do GitHub que cria o token já com o nome e as permissões do projeto (repositórios, conteúdo e chaves de
 /// assinatura); a lista de parâmetros é a da documentação "Managing your personal access tokens" do GitHub
 pub const token_page = "https://github.com/settings/personal-access-tokens/new?name=AircraftSimulation" ++
@@ -207,7 +210,7 @@ pub const View = struct {
     web_name: [48]u8 = undefined,
     web_name_len: usize = 0,
     signer: []const u8 = "",
-    client_id: []const u8 = team_account.default_client_id,
+    client_id: []const u8 = github_app.client_id,
     github_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     github_repos: []const team_account.Repo = &.{},
     device_ready: std.atomic.Value(bool) = .init(false),

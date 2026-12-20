@@ -147,8 +147,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
-  tipos `Paths:33`, `Reply:186`, `DeviceCode:229`, `Poll:247`, `User:263`, `Repo:274`
-  fn `paths:43`, `ensureKey:65`, `saveToken:82`, `loadToken:94`, `forgetToken:115`, `call:189`, `startDevice:232`, `pollDevice:250`, `user:266`, `projects:278`, `createRepo:317`, `addSigningKey:331`, `credentialReply:340`
+  tipos `Paths:30`, `Reply:183`, `DeviceCode:226`, `Poll:244`, `User:260`, `Repo:271`
+  fn `paths:40`, `ensureKey:62`, `saveToken:79`, `loadToken:91`, `forgetToken:112`, `call:186`, `startDevice:229`, `pollDevice:247`, `user:263`, `projects:275`, `createRepo:314`, `addSigningKey:328`, `credentialReply:337`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
@@ -988,7 +988,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:15`, `State:29`
   fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:155`
+  tipos `View:158`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`

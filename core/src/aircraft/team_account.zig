@@ -16,9 +16,6 @@ const ssh_signature = @import("ssh_signature.zig");
 
 /// a API do GitHub
 pub const api = "https://api.github.com";
-/// o identificador público do aplicativo do projeto no GitHub (OAuth App com "device flow"); vazio até o dono
-/// registrar o aplicativo (a conferir) — sem ele, entra-se colando um token "fine-grained"
-pub const default_client_id = "";
 /// o que o programa pede: os repositórios, as organizações (para listar os da equipe) e cadastrar a chave de assinatura
 pub const scopes = "repo read:org admin:ssh_signing_key";
 /// o tópico que marca um repositório como projeto (além do arquivo da marca)
