@@ -2,6 +2,7 @@
 //! avança 5 s · barra embaixo: clicar pula para o instante · B / Esc: volta.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const vp = @import("../record/video_player.zig");
 const theme = @import("../ui/theme.zig");
@@ -72,8 +73,8 @@ pub const VideoView = struct {
     }
 
     pub fn frame(v: *VideoView, app: *App, dt: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         rl.clearBackground(.{ .r = 16, .g = 18, .b = 22, .a = 255 });
         if (app.ui.back()) {
             v.close(app);

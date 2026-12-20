@@ -1,8 +1,8 @@
 //! Minimapa (vista de cima, plano XY): escolhe a escala para caber o percurso, o rastro e o avião
 //! num quadrado da tela, com o norte para cima. Só as contas; `ui/minimap_view.zig` desenha.
 const std = @import("std");
-const v3 = @import("../math/vec3.zig");
-const fz = @import("../util/fuzz.zig");
+const v3 = @import("aircraft").vec3;
+const fz = @import("aircraft").fuzz;
 
 pub const Map = struct {
     cn: f64 = 0, // centro (n, e) no mundo

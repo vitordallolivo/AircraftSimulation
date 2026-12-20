@@ -2,6 +2,7 @@
 //! inicial; a prévia mostra o avião voando sobre a pista exatamente como vai ficar.
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const settings = @import("../app/settings.zig");
 const cam = @import("../camera/camera.zig");
@@ -27,10 +28,9 @@ pub const CameraMenu = struct {
     }
 
     pub fn frame(m: *CameraMenu, app: *App, dt: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         m.t += dt;
-        rl.clearBackground(theme.panel);
         widgets.header(&app.fonts, "Câmera", "perseguição: atrás e acima do avião, seguindo a proa");
         var own = app.plane_cfg.own_camera;
         var col0: widgets.Column = .{ .x = 40, .y = 120, .w = @min(560, W * 0.4), .gap = 8 };
@@ -50,8 +50,8 @@ pub const CameraMenu = struct {
         if (app.ui.button(col.next(44), "Restaurar padrão", false)) c.* = .{ .start = c.start };
         col.space(8);
         var buf: [96]u8 = undefined;
-        if (app.plane) |p| app.fonts.draw(std.fmt.bufPrintZ(&buf, "× = envergaduras ({d:.2} m neste avião)", .{p.span}) catch "", col.x + 14, col.next(24).y, 16, theme.muted);
-        app.fonts.draw("No voo: B / C troca a câmera; roda do mouse aproxima", col.x + 14, col.next(24).y, 16, theme.muted);
+        if (app.plane) |p| app.fonts.draw(std.fmt.bufPrintZ(&buf, "× = envergaduras ({d:.2} m neste avião)", .{p.span}) catch "", col.x + 14, col.next(24).y, 16, theme.muted());
+        app.fonts.draw("No voo: B / C troca a câmera; roda do mouse aproxima", col.x + 14, col.next(24).y, 16, theme.muted());
 
         // prévia: o avião em curva suave a 12 m sobre a pista
         const r: rl.Rectangle = .{ .x = col.x + lw + 30, .y = 120, .width = W - (col.x + lw + 30) - 40, .height = H - 180 };
@@ -69,7 +69,7 @@ pub const CameraMenu = struct {
                 }
             }.f);
             m.preview.blit(r);
-            rl.drawRectangleLinesEx(r, 1, theme.muted_light);
+            rl.drawRectangleLinesEx(r, 1, theme.muted_light());
         };
         widgets.footer(&app.fonts, &.{ widgets.nav, widgets.change, widgets.back_hint });
         return if (app.ui.back()) .back else .stay;

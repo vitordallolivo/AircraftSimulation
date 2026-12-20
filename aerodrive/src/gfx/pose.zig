@@ -3,9 +3,9 @@
 //!
 //! Sistemas: corpo (x frente, y direita, z baixo) -> NED (n, e, d) pela atitude e posição.
 const std = @import("std");
-const fz = @import("../util/fuzz.zig");
-const v3 = @import("../math/vec3.zig");
-const sk = @import("../model/skeleton.zig");
+const fz = @import("aircraft").fuzz;
+const v3 = @import("aircraft").vec3;
+const sk = @import("aircraft").skeleton;
 
 const V3 = v3.V3;
 const M3 = v3.M3;

@@ -10,7 +10,7 @@
 //!   const v = st.loadValue(T, gpa, chave) orelse padrão;
 const std = @import("std");
 const storage = @import("storage.zig");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const Store = struct {
     ptr: *anyopaque,
@@ -62,6 +62,7 @@ pub fn decode(comptime T: type, memory: std.mem.Allocator, bytes: []const u8) !T
 
 /// `value` em ZON (o chamador libera com `gpa`)
 pub fn encode(gpa: std.mem.Allocator, value: anytype) ![]u8 {
+    @setEvalBranchQuota(20_000); // o perfil de controle (teclas e botões de cada ação) é uma árvore de tipos funda
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
     try std.zon.stringify.serialize(value, .{}, &out.writer);

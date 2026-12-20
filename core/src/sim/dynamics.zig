@@ -65,18 +65,20 @@ pub const Out = struct {
 /// comandos de fora no lugar dos do piloto; os integradores do piloto ficam parados (sem acumular
 /// erro enquanto ele não manda) — ao voltar para o automático, `runner.handover` sincroniza
 fn manual(params: *const types.Params, cmd: *autopilot.Cmd, state_rates: []f64) void {
-    const gains = &params.ap;
     const pilot = &params.pilot;
     const ok = struct {
-        fn finiteOrZero(value: f64, limit: f64) f64 {
-            return if (std.math.isFinite(value)) fmath.sat(value, limit) else 0.0;
+        fn finiteOrZero(value: f64) f64 {
+            return if (std.math.isFinite(value)) fmath.sat(value, 0.5 * std.math.pi) else 0.0;
         }
     }.finiteOrZero;
-    cmd.de = ok(pilot.de, gains.de_max);
-    cmd.da = ok(pilot.da, gains.da_max);
-    cmd.dr = ok(pilot.dr, gains.dr_max);
+    // o piloto não passa pelo limite do piloto automático: cada painel corta no próprio curso
+    // (`Surface.deflection`); aqui só o que não é número vira zero, e um comando passa de 90° nenhum (nenhum curso
+    // chega lá, e um número enorme estourava a conta)
+    cmd.de = ok(pilot.de);
+    cmd.da = ok(pilot.da);
+    cmd.dr = ok(pilot.dr);
     cmd.thr = if (std.math.isFinite(pilot.thr)) fmath.lim(pilot.thr, 0.0, 1.0) else 0.0;
-    cmd.dw = fmath.sat(-cmd.dr * params.steer_sign, 20.0 * std.math.rad_per_deg); // roda direcionável segue o leme
+    cmd.dw = fmath.sat(-cmd.dr * params.steer_sign, params.steer_max); // roda direcionável segue o leme
     state_rates[state.index(.int_height)] = 0.0;
     state_rates[state.index(.int_speed)] = 0.0;
     state_rates[state.index(.int_alpha)] = 0.0;

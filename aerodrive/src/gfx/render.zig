@@ -7,8 +7,8 @@
 //! luz presa à câmera, cor × (0,45 + 0,6 |n·L|).
 const std = @import("std");
 const rl = @import("raylib");
-const v3 = @import("../math/vec3.zig");
-const sk = @import("../model/skeleton.zig");
+const v3 = @import("aircraft").vec3;
+const sk = @import("aircraft").skeleton;
 const pose = @import("pose.zig");
 const cam = @import("../camera/camera.zig");
 const field = @import("../world/field.zig");

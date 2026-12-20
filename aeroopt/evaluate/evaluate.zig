@@ -5,12 +5,13 @@
 //! função é pura: o mesmo candidato dá o mesmo resultado em qualquer máquina (o que a sala P2P vai precisar).
 const std = @import("std");
 const design = @import("design");
+const catalog = @import("aircraft_model").catalog;
 const inputs = @import("../problem/inputs.zig");
 const aircraft_values = @import("aircraft_values.zig");
 const geometry_check = @import("geometry_check.zig");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
-const manager = @import("manager");
+const manager = @import("analysis");
 
 const store = design.store;
 const stages = design.stages;
@@ -107,14 +108,14 @@ pub const Designed = struct {
 };
 
 /// monta um candidato sobre uma cópia de `base` e guarda o avião montado (a memória fica em `Designed`)
-pub fn assemble(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment) !Designed {
+pub fn assemble(items: *const catalog.Catalog, gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment) !Designed {
     var designed: Designed = .{ .project = try store.empty(gpa, "") };
     errdefer designed.project.deinit();
     designed.project.root = try stages.clone(designed.project.memory(), base);
     if (designed.project.root != .object) return error.NotProject;
     try designed.project.reserve();
     try assign(&designed.project, values);
-    var context: stages.Context = .{ .project = designed.project, .io = io, .named = false };
+    var context: stages.Context = .{ .project = designed.project, .io = io, .named = false, .catalog = items };
     const scratch = designed.project.memory();
     // a asa e o conjunto dos rascunhos viram os guardados que a montagem lê (o `candidate` do Python)
     _ = try stages.find("asa").?.apply(&context, scratch, .{ .do = "keep" });
@@ -201,14 +202,14 @@ pub const Limit = struct {
 
 /// avalia um candidato sobre uma cópia de `base` (a raiz do projeto, que não muda); `memory` guarda o resultado.
 /// `path_values[k]` recebe o número do avião montado no caminho `paths[k]` (NaN se não montou ou não existe)
-pub fn point(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64) !Point {
-    return pointWith(gpa, io, base, values, memory, paths, path_values, .{});
+pub fn point(items: *const catalog.Catalog, gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64) !Point {
+    return pointWith(items, gpa, io, base, values, memory, paths, path_values, .{});
 }
 
 /// `point` com as conferências de `checks` (só num avião que fecha no resto: é a parte cara)
-pub fn pointWith(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64, checks: Checks) !Point {
+pub fn pointWith(items: *const catalog.Catalog, gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, paths: []const []const u8, path_values: []f64, checks: Checks) !Point {
     @memset(path_values, std.math.nan(f64));
-    var designed = try assemble(gpa, io, base, values);
+    var designed = try assemble(items, gpa, io, base, values);
     defer designed.deinit();
     if (designed.plane) |plane| for (paths, path_values) |path, *out| {
         out.* = aircraft_values.lookup(plane, path) orelse std.math.nan(f64);
@@ -447,14 +448,14 @@ pub const Flight = struct {
 /// a etapa Voa de um candidato: monta o avião na massa dos requisitos e soma o que ele viola para voar (as escalas
 /// de `violation_terms` do Python antigo: rotação 1, trim de picar 1, EH no estol pela distância à faixa, lastro a
 /// cada 50 g, margem a cada 5 %), mais a estabilidade com `checks.stability_level`
-pub fn flight(gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, checks: Checks) !Flight {
+pub fn flight(items: *const catalog.Catalog, gpa: std.mem.Allocator, io: std.Io, base: Value, values: []const Assignment, memory: std.mem.Allocator, checks: Checks) !Flight {
     var project = try store.empty(gpa, "");
     errdefer project.deinit();
     project.root = try stages.clone(project.memory(), base);
     if (project.root != .object) return error.NotProject;
     try project.reserve();
     try assign(&project, values);
-    var context: stages.Context = .{ .project = project, .io = io, .named = false };
+    var context: stages.Context = .{ .project = project, .io = io, .named = false, .catalog = items };
     defer context.project.deinit();
     const scratch = context.project.memory();
     _ = try stages.find("asa").?.apply(&context, scratch, .{ .do = "keep" });
@@ -493,7 +494,7 @@ test "um candidato do projeto de exemplo" {
     var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();
     const values = [_]Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
-    const result = try point(std.heap.page_allocator, io, project.root, &values, arena.allocator(), &.{}, &.{});
+    const result = try point(&catalog.builtin, std.heap.page_allocator, io, project.root, &values, arena.allocator(), &.{}, &.{});
     // o projeto de exemplo com b = 2 m e S = 0,6 m²: MTOW 7,4156 kg, vazio 3,4553 kg, duas baterias de 0,4 kg;
     // não fecha porque a restrição de estol do projeto (≤ 11 m/s) pede mais área
     try std.testing.expectApproxEqAbs(@as(f64, 7.4156), result.mtow, 1e-4);
@@ -507,7 +508,7 @@ test "um projeto em branco também monta um avião (o regulamento acabou de sair
     const io = std.testing.io;
     var blank = try store.empty(std.heap.page_allocator, "");
     defer blank.deinit();
-    var designed = try assemble(std.heap.page_allocator, io, blank.root, &.{});
+    var designed = try assemble(&catalog.builtin, std.heap.page_allocator, io, blank.root, &.{});
     defer designed.deinit();
     try std.testing.expect(designed.plane != null);
     try std.testing.expect(designed.result.mtow > 0);
@@ -521,7 +522,7 @@ test "a categoria monta o avião: biplano e tandem com duas asas, asa voadora se
     const wings_expected = [_]usize{ 1, 2, 2, 1 };
     for (kinds, wings_expected) |kind, expected| {
         const values = [_]Assignment{ .{ .key = "wing.category", .value = .{ .string = kind } }, .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
-        var designed = try assemble(std.heap.page_allocator, io, project.root, &values);
+        var designed = try assemble(&catalog.builtin, std.heap.page_allocator, io, project.root, &values);
         defer designed.deinit();
         const plane = designed.plane orelse return error.TestUnexpectedResult;
         var wings: usize = 0;
@@ -544,8 +545,8 @@ test "a etapa Voa confere o avião na massa de projeto, com e sem a estabilidade
     var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();
     const values = [_]Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
-    const plain = try flight(std.heap.page_allocator, io, project.root, &values, arena.allocator(), .{});
-    const strict = try flight(std.heap.page_allocator, io, project.root, &values, arena.allocator(), .{ .stability_level = 1 });
+    const plain = try flight(&catalog.builtin, std.heap.page_allocator, io, project.root, &values, arena.allocator(), .{});
+    const strict = try flight(&catalog.builtin, std.heap.page_allocator, io, project.root, &values, arena.allocator(), .{ .stability_level = 1 });
     // voa na massa de projeto; no nível 1 da MIL-F-8785C o rolamento fica no 3 e a espiral no 4: 2 + 3 níveis a mais
     try std.testing.expectEqual(@as(f64, 0), plain.violation);
     try std.testing.expectEqual(@as(f64, 5), strict.violation);
@@ -557,12 +558,9 @@ test "a decolagem no 6GDL do avião montado" {
     var project = store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();
     const values = [_]Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.2 } }, .{ .key = "wing.area", .value = .{ .float = 0.8 } } };
-    var designed = try assemble(std.heap.page_allocator, io, project.root, &values);
+    var designed = try assemble(&catalog.builtin, std.heap.page_allocator, io, project.root, &values);
     defer designed.deinit();
     const plane = designed.plane.?;
     // vazio (3,78 kg) decola no voo simulado; com o MTOW da pista (8,61 kg) não (a conta é longa: fica fora do teste)
     try std.testing.expect(takesOff(&plane.plane, designed.result.empty));
 }
-
-
-

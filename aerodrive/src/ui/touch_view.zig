@@ -2,6 +2,7 @@
 //! onde o dedo está, a marca do acelerador e os botões (manual/automático, pausa, câmera, LAPES).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const touch = @import("../input/touch.zig");
 const theme = @import("theme.zig");
 
@@ -12,7 +13,7 @@ const pressed_fill: rl.Color = .{ .r = 242, .g = 166, .b = 38, .a = 200 };
 
 /// manches e os botões de `shown` na posição de `touch.layout` para a tela atual
 pub fn draw(fonts: *const theme.Fonts, state: touch.State, shown: std.EnumSet(touch.Button)) void {
-    const area = touch.layout(@floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()));
+    const area = touch.layout(@floatFromInt(display.width()), @floatFromInt(display.height()));
     drawStick(fonts, area.left, state.left_knob, "motor · leme");
     drawStick(fonts, area.right, state.right_knob, "arfagem · rolagem");
     // acelerador: a altura da bolinha fica; uma barra ao lado mostra quanto

@@ -2,10 +2,22 @@
 
 Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
-## v0.3.3 (na `0.3_dev`, em andamento)
+## v0.3.4 (na `0.3_dev`, em andamento)
 
-- Correção: o site não montava, porque o aeroopt no navegador tentava abrir threads, que o navegador de hoje não tem. Agora o mesmo código usa threads no app instalado e roda em série no navegador.
-- Correção: um pull request agora confere se o site, o Windows e o Linux compilam, sem montar os pacotes; antes o erro só aparecia na hora de publicar.
+- Ainda sem mudanças.
+
+## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
+
+- Cada análise ganhou "Entregar…": o resultado vai junto do avião, com quem entregou e quando, e quem abre em outro PC vê se a entrega está em dia ou desatualizada. O Desempenho e a Missão usam a polar entregue sem rodar a Aerodinâmica de novo.
+- A tela inicial ganhou "Projetos da equipe": cada avião vira um repositório git, com a situação de cada área, as massas, o grafo das variantes, a evolução e o Juntar. Os projetos ficam só no PC, no GitHub ou num servidor da rede local que qualquer PC hospeda.
+- As salas do aerosim e do aeroopt aceitam quem está no navegador (endereço e QR code), a do aerosim compartilha o avião inteiro, e a senha não pode mais ser repetida por quem escuta a rede.
+- Cargas virou seis subabas e surgiu a área Estruturas. As duas pedem só o que é delas, pegam o resto do avião e vão salvas dentro do .aero.
+- Cada comando de superfície tem o curso para cima e para baixo, e a trimagem, o piloto automático e o manche do AeroDrive respeitam esse curso.
+- No AeroDrive, a física roda em passos fixos de 1/120 s, numa thread própria, e não depende mais do fps. O voo ganhou um horizonte artificial, os menus ficaram no padrão novo, com modo escuro, e a tela "Teclado e controle" troca tudo ali mesmo.
+- O aeroopt pergunta em que pasta gravar as rodadas, grava todos os aviões tentados e exporta para o Excel com prévia.
+- No navegador, a imagem não fica mais borrada no celular, o "Salvar" do aerosim pergunta onde gravar e o site voltou a montar. No Windows, os programas não abrem mais a janela preta do terminal.
+- Correções: o Dimensionamento não apaga mais o que foi mudado na Montagem, a Missão refaz as contas quando o avião muda, e o refino gravado no avião sempre entra nas telas.
+- Por dentro: a atmosfera, a gravidade e a corda média passaram a ter uma conta só, as partes comuns foram para o núcleo e para a pasta das telas, e lançar uma versão é só dar merge na `main`.
 
 ## v0.3.2 (na `0.3_dev`, fechada em 2026-12-07)
 

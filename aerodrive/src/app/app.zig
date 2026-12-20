@@ -7,12 +7,14 @@
 //! Nenhuma tela conhece as outras: elas pedem `.{ .open = .aircraft }`, `.back`, `.home`, `.quit`.
 const std = @import("std");
 const rl = @import("raylib");
-const model = @import("../model/aircraft.zig");
-const sk = @import("../model/skeleton.zig");
-const features = @import("../model/features.zig");
+const display = @import("../ui/display.zig");
+const model = @import("aircraft").aircraft;
+const sk = @import("aircraft").skeleton;
+const features = @import("aircraft").features;
 const render = @import("../gfx/render.zig");
 const theme = @import("../ui/theme.zig");
 const widgets = @import("../ui/widgets.zig");
+const gui = @import("ui");
 const settings_mod = @import("settings.zig");
 const store_mod = @import("store.zig");
 const storage = @import("storage.zig");
@@ -24,12 +26,14 @@ const stats = @import("../sys/stats.zig");
 const gamepad = @import("../input/gamepad.zig");
 const ch = @import("../input/channels.zig");
 const dm_mod = @import("../sim/drive_manager.zig");
+const realtime = @import("../sim/realtime.zig");
 const recorder = @import("../record/recorder.zig");
 
 const main_menu = @import("../screens/main_menu.zig");
 const aircraft_menu = @import("../screens/aircraft_menu.zig");
 const fly_menu = @import("../screens/fly_menu.zig");
 const control_menu = @import("../screens/control_menu.zig");
+const keys_menu = @import("../screens/keys_menu.zig");
 const camera_menu = @import("../screens/camera_menu.zig");
 const sound_menu = @import("../screens/sound_menu.zig");
 const recordings_menu = @import("../screens/recordings_menu.zig");
@@ -43,14 +47,14 @@ const dev_overlay = @import("../ui/dev_overlay.zig");
 const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
 
-const logo_png = @embedFile("../assets/aerodrive_claro.png");
+const gui_theme = @import("ui").theme;
 /// o ícone da janela (barra de tarefas): a logo na versão escura, que se destaca em qualquer fundo
-pub const icon_png = @embedFile("../assets/aerodrive_escuro.png");
+pub const icon_png = gui_theme.Logo.png(.aerodrive, .dark);
 /// o maior .json de avião que se lê (disco, navegador ou arquivo arrastado)
 pub const max_plane_bytes = 64 << 20;
 const video_fps = 30;
 
-pub const Id = enum { main, aircraft, fly, options, control, camera, sound, recordings, viewer, video, flight, pause };
+pub const Id = enum { main, aircraft, fly, options, keys, control, camera, sound, recordings, viewer, video, flight, pause };
 
 pub const Next = union(enum) {
     stay,
@@ -85,6 +89,7 @@ pub const Screens = struct {
     aircraft: aircraft_menu.AircraftMenu = .{},
     fly: fly_menu.FlyMenu = .{},
     options: options_menu.OptionsMenu = .{},
+    keys: keys_menu.KeysMenu = .{},
     control: control_menu.ControlMenu = .{},
     camera: camera_menu.CameraMenu = .{},
     sound: sound_menu.SoundMenu = .{},
@@ -100,6 +105,8 @@ pub const App = struct {
     gpa: std.mem.Allocator,
     fonts: theme.Fonts,
     ui: widgets.Ui,
+    // as peças de tela da capacidade gui (o gráfico dos voos gravados); as fontes do jogo são as dela
+    chart: gui.widgets.Ui,
     settings: settings_mod.Settings, // gerais (último avião, controle e câmera gerais, som, fps)
     paths: paths_mod.Paths,
     files: storage.Storage, // disco no nativo, IndexedDB no navegador
@@ -110,13 +117,14 @@ pub const App = struct {
     plane_error: [256]u8 = undefined,
     plane_error_len: usize = 0,
     audio: Player,
-    logo: ?rl.Texture2D = null,
+    logo: ?gui_theme.Logo = null, // as duas versões (modo claro e escuro), as mesmas do aerosim e do aeroopt
     sampler: stats.Sampler = .{},
     keep_awake: KeepAwake = .{}, // a tela não escurece com o jogo aberto
     reader: gamepad.Reader = .{},
     channel_state: ch.State = .{},
     // voo em andamento
     dm: ?dm_mod.DriveManager = null,
+    physics: realtime.Realtime = .{}, // a thread da física enquanto a tela de voo está aberta (no PC)
     flight_ac: model.Aircraft = .{},
     rec: ?recorder.Recorder = null,
     browser_video: bool = false, // o MediaRecorder da página está gravando o vídeo desta gravação
@@ -141,8 +149,9 @@ pub const App = struct {
         app.* = .{
             .io = io,
             .gpa = gpa,
-            .fonts = theme.Fonts.load(),
+            .fonts = undefined,
             .ui = undefined,
+            .chart = try gui.widgets.Ui.init(.aerodrive),
             .settings = settings_mod.Settings.load(files, gpa, paths.config),
             .paths = paths,
             .files = files,
@@ -150,22 +159,14 @@ pub const App = struct {
             .lib = library.scan(files, gpa, &paths.examples, paths.mine) catch .{ .arena = .init(gpa) },
             .audio = Player.init(),
         };
+        app.fonts = .{ .shared = app.chart.fonts };
         app.ui = .{ .fonts = &app.fonts };
         app.keep_awake = KeepAwake.start(io);
         if (app.settings.fullscreen) {
             app.settings.fullscreen = false;
             app.setFullscreen(true);
         }
-        if (rl.loadImageFromMemory(".png", logo_png)) |img| {
-            defer rl.unloadImage(img);
-            app.logo = rl.loadTextureFromImage(img) catch null;
-            if (app.logo) |t| {
-                var texture = t;
-                rl.genTextureMipmaps(&texture);
-                rl.setTextureFilter(texture, .trilinear);
-                app.logo = texture;
-            }
-        } else |_| {}
+        app.logo = gui_theme.Logo.load(.aerodrive) catch null;
         return app;
     }
 
@@ -177,11 +178,11 @@ pub const App = struct {
             if (@hasDecl(f.type, "deinit")) @field(app.screens, f.name).deinit(app);
         }
         if (app.plane) |*p| p.deinit(app.gpa);
-        if (app.logo) |t| rl.unloadTexture(t);
+        if (app.logo) |*logo| logo.deinit();
         app.audio.deinit();
         app.keep_awake.stop(app.io);
         app.lib.deinit();
-        app.fonts.deinit();
+        app.chart.deinit(); // as fontes do jogo são as do `chart`
         app.gpa.destroy(app);
     }
 
@@ -228,7 +229,8 @@ pub const App = struct {
         return p.stall[@intFromEnum(c)];
     }
 
-    /// o controle como vai para as superfícies: a deflexão máxima escolhida, nunca além do estol
+    /// o controle como vai para as superfícies: a deflexão máxima escolhida, nunca além do curso do avião (o do arquivo,
+    /// ou o estol da superfície sem curso)
     pub fn effectiveProfile(app: *App) ch.Profile {
         var p = app.profile().*;
         if (app.stallLimit(.elevator)) |l| p.de_max = @min(p.de_max, l);
@@ -348,7 +350,7 @@ pub const App = struct {
         const name = try app.gpa.dupeZ(u8, loaded.ac.name);
         errdefer app.gpa.free(name);
         var pl: Plane = .{ .loaded = loaded, .skel = skel, .scene = scene, .feats = features.detect(&loaded.ac), .name = name, .path = try app.gpa.dupe(u8, path), .span = 2 * skel.radius() };
-        inline for (@typeInfo(features.Channel).@"enum".fields) |f| pl.stall[f.value] = features.stallLimit(&pl.loaded.ac, @enumFromInt(f.value));
+        inline for (@typeInfo(features.Channel).@"enum".fields) |f| pl.stall[f.value] = features.controlLimit(&pl.loaded.ac, @enumFromInt(f.value)); // o curso do arquivo, ou o estol
         return pl;
     }
 
@@ -371,6 +373,7 @@ pub const App = struct {
     }
 
     pub fn endFlight(app: *App) void {
+        app.physics.stop();
         app.stopRecording();
         if (app.dm) |*d| d.deinit();
         app.dm = null;
@@ -511,13 +514,15 @@ pub const App = struct {
     pub fn step(app: *App, dt: f64) void {
         app.time += dt;
         app.sampler.update(app.io, dt);
-        if (rl.isKeyPressed(.f3)) app.settings.dev_overlay = !app.settings.dev_overlay;
-        if (rl.isKeyPressed(.f11)) app.setFullscreen(!app.settings.fullscreen);
+        if (gamepad.devToggle(app.profile().keys)) app.settings.dev_overlay = !app.settings.dev_overlay;
+        if (gamepad.keyPressed(app.profile().keys, .fullscreen)) app.setFullscreen(!app.settings.fullscreen);
         app.keep_awake.tick(app.io, dt);
         app.ui.stick_nav = app.top() != .control; // no menu de controle o analógico mexe o ponto
         app.reader.touch_enabled = app.top() == .flight; // manches por toque só no voo (nos menus, toque = clique)
         app.ui.begin(dt);
         rl.beginDrawing();
+        display.restoreScale();
+        if (app.top() != .flight) app.physics.stop(); // pausa ou outra tela: a física para junto
         const next = app.frameOf(app.top(), dt);
         if (app.top() == .flight) app.captureFrame(dt);
         if (app.settings.dev_overlay) dev_overlay.draw(app);
@@ -535,6 +540,7 @@ pub const App = struct {
 
     /// abre o último avião (ou o Convencional) e o menu inicial: o que vem antes do laço
     pub fn begin(app: *App) void {
+        theme.setDark(app.settings.dark_mode);
         if (app.settings.aircraft().len > 0) _ = app.loadPlane(app.settings.aircraft());
         if (app.plane == null and app.lib.entries.len > 0) {
             // o Convencional, se existir; senão o primeiro da lista

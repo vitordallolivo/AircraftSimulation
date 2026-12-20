@@ -1,9 +1,9 @@
 //! AeroDrive: abre o menu inicial com o avião (o último escolhido, ou o do argumento).
 //!
 //!   aerodrive [avião.aero] [fps=30|60]
-//!   aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=NOME] [voo=SEG] [modo=manual|auto]
-//!             [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle]
-//!     tela: inicio, aeronave, voar, opcoes, controle, camera, som, voos, dados, video, voo, pausa
+//!   aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=NOME] [peca=ls|a|dpad…] [repetida] [voo=SEG] [modo=manual|auto]
+//!             [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle] [tema=escuro]
+//!     tela: inicio, aeronave, voar, opcoes, teclas, controle, camera, som, voos, dados, video, voo, pausa
 //!
 //! No modo --shot nada é lido nem gravado nas configurações (fotos sempre iguais).
 //!
@@ -17,13 +17,14 @@ const settings = @import("app/settings.zig");
 const storage = @import("app/storage.zig");
 const platform = @import("sys/platform.zig");
 const browser = @import("sys/browser.zig");
-const browser_io = @import("sys/browser_io.zig");
+const system = @import("ui").system;
+const display = @import("ui/display.zig");
 
 pub const main = if (platform.in_browser) browserMain else nativeMain;
 
 // a `Io` do std.debug (print, panes): no navegador a nossa (o `std.Io.Threaded` do Zig 0.16 não
-// compila para emscripten, ver sys/browser_io.zig); no nativo o mesmo padrão de sempre do std
-pub const std_options_debug_io: std.Io = if (platform.in_browser) browser_io.io else std.Io.Threaded.global_single_threaded.io();
+// compila para emscripten, ver gui/browser_io.zig); no nativo o mesmo padrão de sempre do std
+pub const std_options_debug_io: std.Io = system.io();
 pub const std_options_debug_threaded_io: ?*std.Io.Threaded = if (platform.in_browser) null else std.Io.Threaded.global_single_threaded;
 
 const Args = struct {
@@ -31,7 +32,6 @@ const Args = struct {
     path: ?[]const u8 = null,
     w: i32 = 1280,
     h: i32 = 720,
-    fps: ?u32 = null,
     screen: app_mod.Id = .main,
     fly_s: ?f64 = null,
     mode_auto: bool = true,
@@ -40,7 +40,10 @@ const Args = struct {
     data_dir: ?[]const u8 = null,
     record: bool = false,
     dev: bool = false,
+    dark: bool = false, // tema=escuro: o print no modo escuro
     channel: usize = 0, // tela=controle: qual canal mostrar
+    part: ?@import("input/mapping.zig").Part = null, // tela=teclas peca=ls: a janela de troca da peça aberta
+    repeated: bool = false, // repetida: W também troca a câmera (o aviso vermelho no print)
 };
 
 fn parseArgs(argv: []const [:0]const u8) !Args {
@@ -53,7 +56,7 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
             if (i >= argv.len) return error.BadArgs;
             a.shot = argv[i];
         } else if (std.mem.startsWith(u8, s, "tela=")) {
-            const names = .{ .{ "inicio", .main }, .{ "aeronave", .aircraft }, .{ "voar", .fly }, .{ "controle", .control }, .{ "camera", .camera }, .{ "som", .sound }, .{ "voos", .recordings }, .{ "dados", .viewer }, .{ "video", .video }, .{ "opcoes", .options }, .{ "voo", .flight }, .{ "pausa", .pause } };
+            const names = .{ .{ "inicio", .main }, .{ "aeronave", .aircraft }, .{ "voar", .fly }, .{ "teclas", .keys }, .{ "controle", .control }, .{ "camera", .camera }, .{ "som", .sound }, .{ "voos", .recordings }, .{ "dados", .viewer }, .{ "video", .video }, .{ "opcoes", .options }, .{ "voo", .flight }, .{ "pausa", .pause } };
             var ok = false;
             inline for (names) |n| if (std.mem.eql(u8, s[5..], n[0])) {
                 a.screen = n[1];
@@ -70,20 +73,22 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
             a.cam = if (std.mem.eql(u8, c, "chao")) .ground else if (std.mem.eql(u8, c, "seguir")) .chase else if (std.mem.eql(u8, c, "livre")) .orbit else return error.BadArgs;
         } else if (std.mem.startsWith(u8, s, "canal=")) {
             a.channel = std.fmt.parseInt(usize, s[6..], 10) catch return error.BadArgs;
+        } else if (std.mem.startsWith(u8, s, "peca=")) {
+            a.part = std.meta.stringToEnum(@import("input/mapping.zig").Part, s[5..]) orelse return error.BadArgs;
+        } else if (std.mem.eql(u8, s, "repetida")) {
+            a.repeated = true;
         } else if (std.mem.eql(u8, s, "controle")) {
             @import("ui/glyphs.zig").force_pad = true;
         } else if (std.mem.eql(u8, s, "f3")) {
             a.dev = true;
+        } else if (std.mem.eql(u8, s, "tema=escuro")) {
+            a.dark = true;
         } else if (std.mem.eql(u8, s, "gravar")) {
             a.record = true;
         } else if (std.mem.eql(u8, s, "mesa")) {
             a.table = true;
         } else if (std.mem.startsWith(u8, s, "dados=")) {
             a.data_dir = s[6..];
-        } else if (std.mem.startsWith(u8, s, "fps=")) {
-            const f = std.fmt.parseInt(u32, s[4..], 10) catch return error.BadArgs;
-            if (f != 30 and f != 60) return error.BadArgs;
-            a.fps = f;
         } else if (s.len > 0 and std.ascii.isDigit(s[0]) and std.mem.indexOfScalar(u8, s, 'x') != null) {
             var it = std.mem.splitScalar(u8, s, 'x');
             a.w = std.fmt.parseInt(i32, it.next().?, 10) catch return error.BadArgs;
@@ -102,7 +107,7 @@ fn nativeMain(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const argv = try init.minimal.args.toSlice(arena);
     const args = parseArgs(argv) catch {
-        std.debug.print("uso: aerodrive [avião.aero] [fps=30|60]\n     aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=inicio|aeronave|voar|opcoes|controle|camera|som|voos|dados|video|voo|pausa] [voo=SEG] [modo=manual|auto] [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle]\n", .{});
+        std.debug.print("uso: aerodrive [avião.aero]\n     aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=inicio|aeronave|voar|opcoes|controle|camera|som|voos|dados|video|voo|pausa] [voo=SEG] [modo=manual|auto] [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle] [tema=escuro]\n", .{});
         std.process.exit(2);
     };
     var paths = try paths_mod.resolve(arena, init.environ_map);
@@ -112,7 +117,7 @@ fn nativeMain(init: std.process.Init) !void {
         paths.planes = "/dev/null/aerodrive-sem-avioes";
     }
 
-    rl.setTraceLogLevel(.warning);
+    rl.setTraceLogLevel(.err); // como o aerosim e o aeroopt: os avisos de cada tamanho de fonte carregado não vão para o terminal
     rl.setConfigFlags(.{ .msaa_4x_hint = true, .window_resizable = true, .vsync_hint = !shot });
     rl.initWindow(args.w, args.h, "AeroDrive");
     setIcon();
@@ -122,8 +127,7 @@ fn nativeMain(init: std.process.Init) !void {
     var disk: storage.DiskStorage = .{ .io = init.io };
     const app = try app_mod.App.init(init.io, gpa, paths, disk.storage());
     defer app.deinit();
-    if (args.fps) |f| app.settings.fps = f;
-    rl.setTargetFPS(@intCast(app.settings.fps));
+    rl.setTargetFPS(0); // fps livre: a física anda em tiques fixos, a tela desenha o quanto puder
     if (args.path) |p| _ = app.loadPlane(p);
 
     if (!shot) {
@@ -139,9 +143,14 @@ fn nativeMain(init: std.process.Init) !void {
         }
         return;
     }
+    app.physics.threaded = false; // a foto precisa do mesmo voo sempre: a física no laço da tela
     if (args.table) app.session().scenario = .table;
     app.settings.dev_overlay = args.dev;
+    app.settings.dark_mode = args.dark;
+    @import("ui/theme.zig").setDark(args.dark);
     app.screens.control.channel = args.channel;
+    app.screens.keys.open_part = args.part;
+    if (args.repeated) app.profile().keys.set(.camera, 1, app.profile().keys.throttle_up[0]);
     app.session().start_mode = if (args.mode_auto) .autopilot else .manual;
     if (args.cam) |c| app.camera().start = c;
     if (args.data_dir) |d| {
@@ -189,7 +198,7 @@ var browser_storage: storage.BrowserStorage = .{};
 /// carregou /aerodrive antes do `main`), e o laço entregue ao navegador
 fn browserMain() !void {
     const gpa = std.heap.c_allocator;
-    rl.setTraceLogLevel(.warning);
+    rl.setTraceLogLevel(.err); // como o aerosim e o aeroopt: os avisos de cada tamanho de fonte carregado não vão para o terminal
     // sem window_resizable: o raylib poria o canvas no tamanho da página; quem acompanha a página é
     // `followViewport`, com a área lógica de `browser.viewportSize`
     rl.setConfigFlags(.{ .msaa_4x_hint = true });
@@ -197,19 +206,30 @@ fn browserMain() !void {
     rl.initWindow(size.width, size.height, "AeroDrive");
     setIcon();
     rl.setExitKey(.null); // Esc é "voltar"/pausa
-    const app = try app_mod.App.init(browser_io.io, gpa, paths_mod.browser, browser_storage.storage());
+    followViewport(); // o fator da tela antes das fontes: elas já nascem no tamanho ampliado
+    const app = try app_mod.App.init(system.io(), gpa, paths_mod.browser, browser_storage.storage());
     browser_app = app;
     app.begin();
-    browser.setFrameRate(app.settings.fps);
     // 0 = no ritmo da tela (requestAnimationFrame); 1 = não volta daqui (o main "fica rodando")
     std.os.emscripten.emscripten_set_main_loop(browserFrame, 0, 1);
 }
 
+/// o maior fator entre os pixels da tela e os do desenho: acima disso o quadro fica caro e a
+/// diferença não se vê
+const max_display_scale = 3;
+
 /// a janela do jogo acompanha a página: celular girado, tela cheia ligada ou desligada, barra do
-/// navegador aparecendo
+/// navegador aparecendo. O jogo desenha na área lógica de `browser.viewportSize`, e o canvas tem
+/// os pixels de verdade da tela embaixo dele: o desenho é ampliado pelo fator entre os dois
+/// (`display.scale`) em vez de o navegador esticar uma imagem pequena (o que borrava no celular)
 fn followViewport() void {
     const size = browser.viewportSize();
-    if (size.width != rl.getScreenWidth() or size.height != rl.getScreenHeight()) rl.setWindowSize(size.width, size.height);
+    const screen = browser.screenPixels();
+    const ratio: f32 = if (screen.height < 1) 1 else @floatCast(std.math.clamp(screen.height / @as(f64, @floatFromInt(size.height)), 0.25, max_display_scale));
+    if (ratio != display.scale()) display.setScale(ratio);
+    const width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size.width)) * ratio));
+    const height: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size.height)) * ratio));
+    if (width != rl.getScreenWidth() or height != rl.getScreenHeight()) rl.setWindowSize(width, height);
 }
 
 /// um quadro no navegador: o .json que chegou da página (se houver) e o jogo

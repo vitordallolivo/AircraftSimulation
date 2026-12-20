@@ -31,4 +31,5 @@ pub inline fn groupIndex(group: Group) usize {
     return @intCast(@intFromEnum(group));
 }
 
-pub const g0 = 9.80665;
+/// a gravidade padrão (a fonte está em `constants.zig`)
+pub const g0 = @import("constants.zig").gravity;

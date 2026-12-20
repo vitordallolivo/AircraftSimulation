@@ -5,7 +5,7 @@
 const std = @import("std");
 const design = @import("design");
 const registry = design.registry;
-const catalog = @import("catalog");
+const catalog = @import("aircraft_model").catalog;
 const problem_mod = @import("problem.zig");
 const inputs = @import("inputs.zig");
 
@@ -54,12 +54,12 @@ pub fn valueNumber(project: *store.Project, item: *const inputs.Input) ?f64 {
 
 /// tudo o que uma variável de lista pode escolher: os perfis do projeto e da biblioteca, os itens do catálogo, ou as
 /// escolhas fixas do campo
-pub fn available(memory: std.mem.Allocator, io: std.Io, project: ?*store.Project, item: *const inputs.Input) ![]const []const u8 {
+pub fn available(items: *const catalog.Catalog, memory: std.mem.Allocator, io: std.Io, project: ?*store.Project, item: *const inputs.Input) ![]const []const u8 {
     return switch (item.source) {
         .choices, .yes_no, .none => item.choices,
-        .motors => try catalog.motorNames(memory),
-        .propellers => try catalog.propellerNames(memory),
-        .batteries => try catalog.batteryNames(memory),
+        .motors => try items.motorNames(memory),
+        .propellers => try items.propellerNames(memory),
+        .batteries => try items.batteryNames(memory),
         .configurations => try configurationNames(memory, project),
         .airfoils => try airfoilNames(memory, io, project),
     };
@@ -232,6 +232,6 @@ test "problema a partir do projeto, limites das restrições e valor do avião" 
     try std.testing.expectEqualStrings("NACA 2412", valueText(&buffer, &project, inputs.find("wing.airfoil").?));
     try std.testing.expectEqualStrings("não", valueText(&buffer, &project, inputs.find("tail.wing2_join").?));
     try std.testing.expectEqualStrings("—", valueText(&buffer, &project, inputs.find("wing.taper").?));
-    const motors = try available(memory, std.testing.io, null, inputs.find("power.motor").?);
+    const motors = try available(&catalog.builtin, memory, std.testing.io, null, inputs.find("power.motor").?);
     try std.testing.expect(motors.len >= 2);
 }

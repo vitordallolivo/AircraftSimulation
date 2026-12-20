@@ -3,7 +3,7 @@
 //! (por coluna, para os gráficos) e aceita arquivo truncado ou estranho sem travar.
 const std = @import("std");
 const core = @import("aerosim");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 const Row = core.types.LogRow;
 

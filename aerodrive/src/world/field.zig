@@ -3,8 +3,8 @@
 //! Só dados (NED); o `gfx/render.zig` desenha. Testável sem janela.
 const std = @import("std");
 const core = @import("aerosim");
-const v3 = @import("../math/vec3.zig");
-const fz = @import("../util/fuzz.zig");
+const v3 = @import("aircraft").vec3;
+const fz = @import("aircraft").fuzz;
 
 const types = core.types;
 const V3 = v3.V3;

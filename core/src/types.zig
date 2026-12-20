@@ -4,7 +4,9 @@
 //! `abi.zig` gera em comptime um esquema (nome, tipo, offset) que o lado Python lê
 //! para montar as estruturas ctypes. Campos marcados "derivado" são calculados em
 //! `init` a partir dos demais e podem ser lidos de volta.
+const std = @import("std");
 const limits = @import("limits.zig");
+const numerics_mod = @import("numerics.zig");
 const poly = @import("math/poly.zig");
 const modifier_types = @import("modifiers/types.zig");
 pub const Modifier = modifier_types.Modifier;
@@ -90,6 +92,10 @@ pub const Surface = extern struct {
     Cmac: f64 = 0,
     tau: f64 = 0,
     mix: [3]f64 = .{ 0, 0, 0 },
+    // o curso do comando do painel (rad, positivos): até onde a soma mix · (δe, δa, δr) vai para baixo (bordo de
+    // fuga descendo, mais sustentação) e para cima. Infinito: sem limite (o de antes)
+    deflection_down: f64 = std.math.inf(f64),
+    deflection_up: f64 = std.math.inf(f64),
     eta: f64 = 1,
     eps0: f64 = 0,
     depsda: f64 = 0,
@@ -109,6 +115,15 @@ pub const Surface = extern struct {
     ex: [3]f64 = .{ 0, 0, 0 },
     ey: [3]f64 = .{ 0, 0, 0 },
     ez: [3]f64 = .{ 0, 0, 0 },
+
+    /// a deflexão do painel (rad, + bordo de fuga para baixo) pelos comandos (δe, δa, δr): a mistura `mix` cortada no
+    /// curso `deflection_down`/`deflection_up`. Sem curso (infinito) é a mistura de sempre, bit a bit
+    pub fn deflection(surface: *const Surface, commands: @Vector(3, f64)) f64 {
+        const mixed = @reduce(.Add, @as(@Vector(3, f64), surface.mix) * commands);
+        if (mixed > surface.deflection_down) return surface.deflection_down;
+        if (mixed < -surface.deflection_up) return -surface.deflection_up;
+        return mixed;
+    }
 };
 
 /// como a tabela do efeito solo (`GroundTable`) é montada: a malha do VLM, as alturas e os α. Vem do modificador
@@ -426,6 +441,9 @@ pub const LltCache = extern struct {
     stall: [limits.max_surfaces]f64 = [_]f64{0} ** limits.max_surfaces, // ângulo de estol da seção de cada painel (rad)
 };
 
+/// os três comandos das superfícies, na ordem de `Surface.mix` e dos vetores (δe, δa, δr)
+pub const Command = enum(u2) { elevator = 0, aileron = 1, rudder = 2 };
+
 pub const Params = extern struct {
     // massa seca: inércia no CG dela, posição desse CG
     m_dry: f64 = 1,
@@ -504,7 +522,12 @@ pub const Params = extern struct {
     refinement: Refinement = .{},
     // derivados
     steer_sign: f64 = 1, // −1 se a roda direcionável está atrás das principais (convencional)
+    steer_max: f64 = 20.0 * std.math.rad_per_deg, // o maior ângulo da roda direcionável (rad; `Gear.steer_max`)
     alpha_guard_lim: f64 = 0, // α da proteção de α na decolagem (rad; `runner.guardAlpha`); 0: ap.alpha_max
+
+    // refino dos solvers (iterações, tolerâncias, passos) deste avião: cada instância leva o seu, então duas
+    // threads com aviões diferentes não trocam o refino uma da outra
+    numerics: numerics_mod.Numerics = .{},
 
     /// a junta das pernas que a linha sustentadora usa (fração da corda; 0 fora do Goates e Hunsaker)
     pub inline fn lltJoint(self: *const Params) f64 {
@@ -514,6 +537,23 @@ pub const Params = extern struct {
     /// a distância de mistura da linha efetiva (fração da semienvergadura; 0 fora do Goates e Hunsaker)
     pub inline fn lltBlend(self: *const Params) f64 {
         return if (self.llt_method == .goates_hunsaker) self.llt_blend else 0;
+    }
+
+    /// a faixa do comando `channel` (δe, δa ou δr; rad) em que nenhum painel que ele mexe passa do próprio curso
+    /// (`Surface.deflection_down`/`deflection_up`): o curso de cada painel dividido pela mistura dele, o mais apertado.
+    /// Sem curso no arquivo é (−∞, +∞), e quem corta por ela fica bit a bit igual
+    pub fn commandRange(self: *const Params, channel: Command) [2]f64 {
+        var range = [2]f64{ -std.math.inf(f64), std.math.inf(f64) };
+        for (self.surf[0..@intCast(@max(self.n_surf, 0))]) |surface| {
+            const mix = surface.mix[@intFromEnum(channel)];
+            if (mix == 0 or !std.math.isFinite(mix)) continue;
+            // mix·comando ∈ [−up, down]
+            const low = if (mix > 0) -surface.deflection_up / mix else surface.deflection_down / mix;
+            const high = if (mix > 0) surface.deflection_down / mix else -surface.deflection_up / mix;
+            range[0] = @max(range[0], low);
+            range[1] = @min(range[1], high);
+        }
+        return range;
     }
 
     /// a linha sustentadora resolve com o estol de cada seção?
@@ -794,3 +834,24 @@ pub const PerfRow = extern struct {
     R_sust: f64 = 0,
     phi_sust: f64 = 0,
 };
+
+test "faixa do comando: o curso mais apertado entre os painéis, dividido pela mistura" {
+    const testing = std.testing;
+    var params: Params = .{};
+    try testing.expectEqual(-std.math.inf(f64), params.commandRange(.elevator)[0]); // sem painel: sem limite
+    params.n_surf = 2;
+    // profundor: 10° para baixo, 4° para cima
+    params.surf[0].mix = .{ 1, 0, 0 };
+    params.surf[0].deflection_down = std.math.degreesToRadians(10.0);
+    params.surf[0].deflection_up = std.math.degreesToRadians(4.0);
+    // elevon com mistura −0,5 no profundor e curso de 6° para os dois lados
+    params.surf[1].mix = .{ -0.5, 1, 0 };
+    params.surf[1].deflection_down = std.math.degreesToRadians(6.0);
+    params.surf[1].deflection_up = std.math.degreesToRadians(6.0);
+    const range = params.commandRange(.elevator);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(-4.0), range[0], 1e-12);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(10.0), range[1], 1e-12); // o elevon dá 12°
+    const roll = params.commandRange(.aileron);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(6.0), roll[1], 1e-12);
+    try testing.expectEqual(std.math.inf(f64), params.commandRange(.rudder)[1]);
+}

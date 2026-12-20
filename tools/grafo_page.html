@@ -160,15 +160,29 @@ function iniciar(json) {
     .force('x', d3.forceX().strength(0.045))
     .force('y', d3.forceY().strength(0.045))
     .force('colisao', d3.forceCollide(d => d.r + 3))
+    // mais atrito e um esfriamento mais rápido: os pontos assentam em vez de ficar boiando
+    .velocityDecay(0.55)
+    .alphaDecay(0.035)
     .on('tick', desenhar);
   reiniciar();
 
-  const zoom = d3.zoom().scaleExtent([0.08, 8]).on('zoom', e => { transform = e.transform; desenhar(); });
+  // a roda aproxima em volta do mouse, em passos menores que os do d3 (um dente da roda ≈ ×1,1), e o arrasto de um
+  // ponto não vira zoom
+  const zoom = d3.zoom().scaleExtent([0.08, 8])
+    .wheelDelta(e => -e.deltaY * (e.deltaMode === 1 ? 0.04 : e.deltaMode ? 0.8 : 0.0015) * (e.ctrlKey ? 10 : 1))
+    .filter(e => (!e.ctrlKey || e.type === 'wheel') && !e.button && !(e.type === 'mousedown' && achar(e.offsetX, e.offsetY)))
+    .on('zoom', e => { transform = e.transform; desenhar(); });
   d3.select(canvas)
     .call(d3.drag().container(canvas).subject(e => achar(e.x, e.y))
-      .on('start', e => { if (!e.active) sim.alphaTarget(0.2).restart(); e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; })
-      .on('drag', e => { const [x, y] = transform.invert([e.x, e.y]); e.subject.fx = x; e.subject.fy = y; })
-      .on('end', e => { if (!e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; }))
+      // um clique não esquenta o grafo: só quando o ponto sai do lugar a física volta, e fraca (só os vizinhos acompanham)
+      .on('start', e => { e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; e.subject.arrastou = false; })
+      .on('drag', e => {
+        if (!e.subject.arrastou) { e.subject.arrastou = true; if (!e.active) sim.alphaTarget(0.06).restart(); }
+        // a posição do mouse no canvas (o e.x do d3 já vem somado à posição do ponto, que está nas coordenadas do
+        // grafo, e converter de novo deixava o ponto longe do mouse)
+        const [x, y] = transform.invert(d3.pointer(e.sourceEvent, canvas)); e.subject.fx = x; e.subject.fy = y; desenhar();
+      })
+      .on('end', e => { if (e.subject.arrastou && !e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; }))
     .call(zoom)
     .on('dblclick.zoom', null);
   canvas.addEventListener('mousemove', e => {
@@ -185,7 +199,7 @@ function iniciar(json) {
   d3.select(canvas).call(zoom.transform, inicial);
   window.irPara = (no, escala) => {
     const k = Math.max(transform.k, escala || 1.3);
-    d3.select(canvas).transition().duration(600).call(zoom.transform,
+    d3.select(canvas).transition().duration(350).call(zoom.transform,
       d3.zoomIdentity.translate(canvas.clientWidth / 2 - no.x * k, canvas.clientHeight / 2 - no.y * k).scale(k));
   };
   buscaPronta();
@@ -233,7 +247,14 @@ function vizinhos(no) {
   return vizCache.get(no.id);
 }
 
+// um desenho por quadro da tela: o mouse, o zoom e a física pedem, e o navegador desenha uma vez só
+let desenhoPedido = false;
 function desenhar() {
+  if (desenhoPedido) return;
+  desenhoPedido = true;
+  requestAnimationFrame(() => { desenhoPedido = false; desenharAgora(); });
+}
+function desenharAgora() {
   if (!sim) return;
   const dpr = window.devicePixelRatio || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -241,14 +262,24 @@ function desenhar() {
   ctx.translate(transform.x, transform.y);
   ctx.scale(transform.k, transform.k);
   const k = transform.k;
+  // as linhas em poucos traços: uma por estilo (cor, opacidade, espessura em 4 degraus), não uma por ligação
+  const tracos = new Map();
   for (const l of sim.force('link').links()) {
-    let cor = '#9a9ab0', alfa = foco || sobre ? 0.06 : 0.22, largura = 0.6 + Math.log1p(l.n) * 0.35;
+    let cor = '#9a9ab0', alfa = foco || sobre ? 0.06 : 0.22;
     if (foco) {
       if (l.source.id === foco.modulo && foco.chama.has(l.target.id)) { cor = getCss('--chama'); alfa = 0.85; }
       else if (l.target.id === foco.modulo && foco.chamado.has(l.source.id)) { cor = getCss('--chamado'); alfa = 0.85; }
     } else if (sobre && (l.source === sobre || l.target === sobre)) { alfa = 0.7; cor = '#55556a'; }
-    ctx.globalAlpha = alfa; ctx.strokeStyle = cor; ctx.lineWidth = largura / Math.sqrt(k);
-    ctx.beginPath(); ctx.moveTo(l.source.x, l.source.y); ctx.lineTo(l.target.x, l.target.y); ctx.stroke();
+    const degrau = Math.min(3, Math.round(Math.log1p(l.n)));
+    const chave = cor + '|' + alfa + '|' + degrau;
+    let traco = tracos.get(chave);
+    if (!traco) { traco = { cor, alfa, largura: 0.6 + degrau * 0.35, caminho: new Path2D() }; tracos.set(chave, traco); }
+    traco.caminho.moveTo(l.source.x, l.source.y); traco.caminho.lineTo(l.target.x, l.target.y);
+  }
+  // os destacados por último, por cima dos apagados
+  for (const t of [...tracos.values()].sort((a, b) => a.alfa - b.alfa)) {
+    ctx.globalAlpha = t.alfa; ctx.strokeStyle = t.cor; ctx.lineWidth = t.largura / Math.sqrt(k);
+    ctx.stroke(t.caminho);
   }
   for (const n of sim.nodes()) {
     ctx.globalAlpha = destaque(n);
@@ -264,12 +295,18 @@ function desenhar() {
     }
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  // só os nomes que caem na tela (a área visível nas coordenadas do grafo)
+  let fonteAtual = '';
+  const [x0, y0] = transform.invert([0, 0]);
+  const [x1, y1] = transform.invert([canvas.clientWidth, canvas.clientHeight]);
   for (const n of sim.nodes()) {
+    if (n.x < x0 - 80 / k || n.x > x1 + 80 / k || n.y < y0 - 40 / k || n.y > y1 + 20 / k) continue;
     const realce = destaque(n);
     const mostrar = n === sobre || (foco && realce === 1) || k > 1.6 || (k > 0.7 && (n.grau || 0) > 14) || (k > 0.35 && (n.grau || 0) > 30);
     if (!mostrar) continue;
     const tam = Math.max(10, 12 / k) * (n === sobre || (foco && n.id === foco.modulo) ? 1.15 : 1);
-    ctx.font = `${n === sobre || (foco && n.id === foco.modulo) ? 600 : 400} ${tam}px system-ui, sans-serif`;
+    const fonte = `${n === sobre || (foco && n.id === foco.modulo) ? 600 : 400} ${tam}px system-ui, sans-serif`;
+    if (fonte !== fonteAtual) { ctx.font = fonte; fonteAtual = fonte; } // trocar a fonte do canvas custa caro
     ctx.globalAlpha = Math.max(realce, 0.5);
     const texto = n.nome.split('.').slice(1).join('.') || n.nome;
     ctx.lineWidth = 3 / k; ctx.strokeStyle = '#f4f4f7'; ctx.strokeText(texto, n.x, n.y + n.r + 2 / k);

@@ -7,6 +7,7 @@
 //! lugar a um botão "← voltar" (as teclas não existem no celular).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("display.zig");
 const theme = @import("theme.zig");
 const glyphs = @import("glyphs.zig");
 const platform = @import("../sys/platform.zig");
@@ -22,7 +23,7 @@ pub fn touchMode() bool {
 
 /// onde fica o botão "← voltar" do rodapé (com toque)
 fn backButtonRect() Rect {
-    const H: f32 = @floatFromInt(rl.getScreenHeight());
+    const H: f32 = @floatFromInt(display.height());
     return .{ .x = 16, .y = H - 60, .width = 170, .height = 48 };
 }
 pub const Hint = glyphs.Hint;
@@ -37,6 +38,12 @@ pub const Nav = struct {
     accept: bool = false,
     back: bool = false,
 };
+
+/// o texto e os destaques dos itens sobre um painel escuro (`Ui.dark`)
+const dark_ink = rl.Color{ .r = 228, .g = 231, .b = 237, .a = 255 };
+const dark_hint = rl.Color{ .r = 150, .g = 156, .b = 168, .a = 255 };
+const dark_selected = rl.Color{ .r = 255, .g = 255, .b = 255, .a = 34 };
+const dark_hover = rl.Color{ .r = 255, .g = 255, .b = 255, .a = 18 };
 
 pub const Ui = struct {
     fonts: *const theme.Fonts,
@@ -54,6 +61,8 @@ pub const Ui = struct {
     dragging: ?usize = null,
     hovering: bool = false,
     feedback: bool = false, // algo foi apertado neste quadro (o App toca o clique)
+    /// os itens estão sobre um painel escuro (a pausa do voo): texto claro e destaque claro
+    dark: bool = false,
 
     pub fn begin(u: *Ui, dt: f64) void {
         u.count = 0;
@@ -147,20 +156,39 @@ pub const Ui = struct {
         return .{ .id = id, .focused = focused, .hovered = hovered, .activated = activated };
     }
 
-    fn highlight(r: Rect, it: Item) void {
+    /// as cores do texto dos itens: no painel claro (o padrão) ou no escuro (`dark`)
+    fn ink(u: *const Ui) rl.Color {
+        return if (u.dark) dark_ink else theme.text();
+    }
+    fn focusInk(u: *const Ui) rl.Color {
+        return if (u.dark) rl.Color.white else theme.title();
+    }
+    fn hintInk(u: *const Ui) rl.Color {
+        return if (u.dark) dark_hint else theme.muted();
+    }
+
+    fn highlight(u: *const Ui, r: Rect, it: Item) void {
         if (it.focused) {
-            rl.drawRectangleRounded(r, 0.22, 6, theme.selected);
-            rl.drawRectangleRounded(.{ .x = r.x, .y = r.y + 6, .width = 4, .height = r.height - 12 }, 1, 4, theme.title);
-        } else if (it.hovered) rl.drawRectangleRounded(r, 0.22, 6, theme.hover);
+            rl.drawRectangleRounded(r, 0.5, 8, if (u.dark) dark_selected else theme.selected());
+            rl.drawRectangleRounded(.{ .x = r.x, .y = r.y + 8, .width = 4, .height = r.height - 16 }, 1, 4, if (u.dark) theme.accent else theme.title());
+        } else if (it.hovered) rl.drawRectangleRounded(r, 0.5, 8, if (u.dark) dark_hover else theme.hover());
+    }
+
+    /// uma área clicável qualquer (um rótulo do desenho do controle, uma tecla da legenda): entra na navegação como os
+    /// itens, com o destaque de foco e de passar o mouse; quem chama desenha o que vai dentro
+    pub fn spot(u: *Ui, r: Rect) Item {
+        const it = u.item(r);
+        u.highlight(r, it);
+        return it;
     }
 
     /// item de menu (texto grande; `hint` pequeno à direita)
     pub fn menuItem(u: *Ui, r: Rect, label: [:0]const u8, hint: ?[:0]const u8) bool {
         const it = u.item(r);
-        highlight(r, it);
+        u.highlight(r, it);
         const size = @min(26, r.height * 0.58);
-        u.fonts.draw(label, r.x + 18, r.y + (r.height - size) / 2, size, if (it.focused) theme.title else theme.text);
-        if (hint) |h| u.fonts.draw(h, r.x + r.width - u.fonts.width(h, 15) - 14, r.y + (r.height - 15) / 2, 15, theme.muted);
+        u.fonts.draw(label, r.x + 18, r.y + (r.height - size) / 2, size, if (it.focused) u.focusInk() else u.ink());
+        if (hint) |h| u.fonts.draw(h, r.x + r.width - u.fonts.width(h, 15) - 14, r.y + (r.height - 15) / 2, 15, u.hintInk());
         return it.activated;
     }
 
@@ -176,23 +204,23 @@ pub const Ui = struct {
 
     pub fn button(u: *Ui, r: Rect, label: [:0]const u8, primary: bool) bool {
         const it = u.item(r);
-        const bg = if (primary) (if (it.focused or it.hovered) theme.title_hi else theme.title) else (if (it.focused) theme.selected else if (it.hovered) theme.hover else theme.panel_alt);
+        const bg = if (primary) (if (it.focused or it.hovered) theme.title_hi() else theme.title()) else (if (it.focused) theme.selected() else if (it.hovered) theme.hover() else theme.panel_alt());
         rl.drawRectangleRounded(r, 0.3, 6, bg);
-        if (it.focused) rl.drawRectangleRoundedLinesEx(r, 0.3, 6, 2, theme.title);
+        if (it.focused) rl.drawRectangleRoundedLinesEx(r, 0.3, 6, 2, theme.title());
         const size = @min(22, r.height * 0.5);
-        u.fonts.draw(label, r.x + (r.width - u.fonts.width(label, size)) / 2, r.y + (r.height - size) / 2, size, if (primary) rl.Color.white else theme.text);
+        u.fonts.draw(label, r.x + (r.width - u.fonts.width(label, size)) / 2, r.y + (r.height - size) / 2, size, if (primary) rl.Color.white else theme.text());
         return it.activated;
     }
 
     /// liga/desliga (Enter, clique, ← →)
     pub fn toggle(u: *Ui, r: Rect, label: [:0]const u8, v: *bool) bool {
         const it = u.item(r);
-        highlight(r, it);
+        u.highlight(r, it);
         const changed = it.activated or (it.focused and (u.nav.left or u.nav.right));
         if (changed) v.* = !v.*;
-        u.fonts.draw(label, r.x + 14, r.y + (r.height - 19) / 2, 19, theme.text);
+        u.fonts.draw(label, r.x + 14, r.y + (r.height - 19) / 2, 19, if (it.focused) u.focusInk() else u.ink());
         const sw: Rect = .{ .x = r.x + r.width - 62, .y = r.y + (r.height - 24) / 2, .width = 46, .height = 24 };
-        rl.drawRectangleRounded(sw, 1, 8, if (v.*) theme.ok else theme.muted_light);
+        rl.drawRectangleRounded(sw, 1, 8, if (v.*) theme.ok() else theme.muted_light());
         rl.drawCircleV(.{ .x = if (v.*) sw.x + sw.width - 12 else sw.x + 12, .y = sw.y + 12 }, 9, .white);
         return changed;
     }
@@ -200,7 +228,7 @@ pub const Ui = struct {
     /// deslizador: ← → anda `step`; arrastar a barra com o mouse
     pub fn slider(u: *Ui, r: Rect, label: [:0]const u8, v: *f64, lo: f64, hi: f64, step: f64, comptime fmt: []const u8, scale: f64) bool {
         const it = u.item(r);
-        highlight(r, it);
+        u.highlight(r, it);
         const old = v.*;
         if (!std.math.isFinite(v.*)) v.* = lo;
         if (it.focused and u.nav.left) v.* -= step;
@@ -215,46 +243,46 @@ pub const Ui = struct {
             if (step > 0) v.* = lo + @round((v.* - lo) / step) * step;
         }
         v.* = std.math.clamp(v.*, lo, hi);
-        u.fonts.draw(label, r.x + 14, r.y + (r.height - 19) / 2, 19, theme.text);
-        rl.drawRectangleRounded(bar, 1, 6, theme.muted_light);
+        u.fonts.draw(label, r.x + 14, r.y + (r.height - 19) / 2, 19, theme.text());
+        rl.drawRectangleRounded(bar, 1, 6, theme.muted_light());
         const frac: f32 = @floatCast(if (hi > lo) (v.* - lo) / (hi - lo) else 0);
-        rl.drawRectangleRounded(.{ .x = bar.x, .y = bar.y, .width = frac * bar.width, .height = bar.height }, 1, 6, theme.title);
-        rl.drawCircleV(.{ .x = bar.x + frac * bar.width, .y = bar.y + 4 }, if (it.focused or u.dragging == it.id) 10 else 8, if (it.focused) theme.title else theme.title_hi);
+        rl.drawRectangleRounded(.{ .x = bar.x, .y = bar.y, .width = frac * bar.width, .height = bar.height }, 1, 6, theme.title());
+        rl.drawCircleV(.{ .x = bar.x + frac * bar.width, .y = bar.y + 4 }, if (it.focused or u.dragging == it.id) 10 else 8, if (it.focused) theme.title() else theme.title_hi());
         var buf: [32]u8 = undefined;
         const txt = std.fmt.bufPrintZ(&buf, fmt, .{v.* * scale}) catch "";
-        u.fonts.draw(txt, r.x + r.width - 80, r.y + (r.height - 18) / 2, 18, theme.muted);
+        u.fonts.draw(txt, r.x + r.width - 80, r.y + (r.height - 18) / 2, 18, theme.muted());
         return v.* != old;
     }
 
     /// escolha entre opções: ← → (ou clique) passa para a próxima
     pub fn choice(u: *Ui, r: Rect, label: [:0]const u8, idx: *usize, options: []const [:0]const u8) bool {
         const it = u.item(r);
-        highlight(r, it);
+        u.highlight(r, it);
         if (options.len == 0) return false;
         const old = idx.*;
         if (idx.* >= options.len) idx.* = 0;
         if (it.focused and u.nav.left) idx.* = (idx.* + options.len - 1) % options.len;
         if ((it.focused and u.nav.right) or it.activated) idx.* = (idx.* + 1) % options.len;
-        u.fonts.draw(label, r.x + 14, r.y + (r.height - 19) / 2, 19, theme.text);
+        u.fonts.draw(label, r.x + 14, r.y + (r.height - 19) / 2, 19, theme.text());
         const opt = options[idx.*];
         const ow = u.fonts.width(opt, 19);
         const right = r.x + r.width - 16;
-        u.fonts.draw("‹", right - ow - 26, r.y + (r.height - 20) / 2, 20, theme.muted);
-        u.fonts.draw(opt, right - ow - 10, r.y + (r.height - 19) / 2, 19, theme.title);
-        u.fonts.draw("›", right - 4, r.y + (r.height - 20) / 2, 20, theme.muted);
+        u.fonts.draw("‹", right - ow - 26, r.y + (r.height - 20) / 2, 20, theme.muted());
+        u.fonts.draw(opt, right - ow - 10, r.y + (r.height - 19) / 2, 19, theme.title());
+        u.fonts.draw("›", right - 4, r.y + (r.height - 20) / 2, 20, theme.muted());
         return idx.* != old;
     }
 
     /// linha de lista (selecionável); `selected` = a escolhida no momento
     pub fn listRow(u: *Ui, r: Rect, label: [:0]const u8, selected: bool, note: ?[:0]const u8) bool {
         const it = u.item(r);
-        highlight(r, it);
+        u.highlight(r, it);
         if (selected) rl.drawCircleV(.{ .x = r.x + 14, .y = r.y + r.height / 2 }, 5, theme.accent);
         var size: f32 = 19;
         const room = r.width - 40 - if (note) |n| u.fonts.width(n, 14) + 12 else 0;
         while (size > 12 and u.fonts.width(label, size) > room) size -= 1;
-        u.fonts.draw(label, r.x + 28, r.y + (r.height - size) / 2, size, if (selected) theme.title else theme.text);
-        if (note) |n| u.fonts.draw(n, r.x + r.width - u.fonts.width(n, 14) - 10, r.y + (r.height - 14) / 2, 14, theme.muted);
+        u.fonts.draw(label, r.x + 28, r.y + (r.height - size) / 2, size, if (selected) theme.title() else theme.text());
+        if (note) |n| u.fonts.draw(n, r.x + r.width - u.fonts.width(n, 14) - 10, r.y + (r.height - 14) / 2, 14, theme.muted());
         return it.activated;
     }
 
@@ -320,7 +348,7 @@ pub const ScrollList = struct {
             const visible = i >= sl.scroll and i < sl.scroll + fit;
             const r: Rect = .{ .x = area.x, .y = area.y + @as(f32, @floatFromInt(i -| sl.scroll)) * row_h, .width = area.width - 10, .height = row_h - 2 };
             if (rw.header) {
-                if (visible) u.fonts.draw(rw.text, r.x + 10, r.y + r.height - 20, 16, theme.muted);
+                if (visible) u.fonts.draw(rw.text, r.x + 10, r.y + r.height - 20, 16, theme.muted());
                 continue;
             }
             if (visible) {
@@ -330,7 +358,7 @@ pub const ScrollList = struct {
         if (n > fit) { // barra de rolagem
             const fr = @as(f32, @floatFromInt(fit)) / @as(f32, @floatFromInt(n));
             const off = @as(f32, @floatFromInt(sl.scroll)) / @as(f32, @floatFromInt(n));
-            rl.drawRectangleRounded(.{ .x = area.x + area.width - 5, .y = area.y + off * area.height, .width = 4, .height = fr * area.height }, 1, 4, theme.muted_light);
+            rl.drawRectangleRounded(.{ .x = area.x + area.width - 5, .y = area.y + off * area.height, .width = 4, .height = fr * area.height }, 1, 4, theme.muted_light());
         }
         return hit;
     }
@@ -354,10 +382,20 @@ pub const Column = struct {
     }
 };
 
-/// título de tela + dica de teclas embaixo (o padrão de todos os menus)
+/// a margem do cartão das telas de menu até a borda, e a faixa das dicas embaixo dele
+const card_margin: f32 = 20;
+const card_footer: f32 = 48;
+
+/// o começo de toda tela de menu: o fundo, o cartão redondo (claro ou escuro, pelo modo; o mesmo do menu inicial)
+/// e, nele, o título e a linha de baixo; as dicas das teclas (`footer`) ficam embaixo do cartão
 pub fn header(f: *const theme.Fonts, title: [:0]const u8, sub: ?[:0]const u8) void {
-    f.draw(title, 40, 30, 38, theme.title);
-    if (sub) |s| f.draw(s, 42, 76, 17, theme.muted);
+    const W: f32 = @floatFromInt(display.width());
+    const H: f32 = @floatFromInt(display.height());
+    rl.clearBackground(theme.bg());
+    const card: Rect = .{ .x = card_margin, .y = card_margin, .width = W - 2 * card_margin, .height = H - card_margin - card_footer };
+    rl.drawRectangleRounded(card, 24 / @min(card.width, card.height), 12, theme.card());
+    f.draw(title, 40, 30, 38, theme.title());
+    if (sub) |s| f.draw(s, 42, 76, 17, theme.muted());
 }
 
 /// dicas no rodapé, com o símbolo do botão do controle (ou a tecla, sem controle)
@@ -367,15 +405,15 @@ pub fn footer(f: *const theme.Fonts, items: []const Hint) void {
             if (item.btn != back_hint.btn or !std.mem.eql(u8, item.key, back_hint.key)) continue;
             const area = backButtonRect();
             const pressed = rl.isMouseButtonDown(.left) and rl.checkCollisionPointRec(rl.getMousePosition(), area);
-            rl.drawRectangleRounded(area, 0.3, 8, if (pressed) theme.accent else theme.title);
+            rl.drawRectangleRounded(area, 0.3, 8, if (pressed) theme.accent else theme.title());
             const label = "← voltar";
             f.draw(label, area.x + 0.5 * (area.width - f.width(label, 22)), area.y + 12, 22, .white);
             back_button_shown = true;
         }
         return;
     }
-    const H: f32 = @floatFromInt(rl.getScreenHeight());
-    _ = glyphs.hints(f, 40, H - 38, items, theme.muted);
+    const H: f32 = @floatFromInt(display.height());
+    _ = glyphs.hints(f, 40, H - 38, items, theme.muted());
 }
 
 /// as dicas de sempre dos menus

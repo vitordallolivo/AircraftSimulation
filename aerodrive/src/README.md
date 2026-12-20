@@ -7,12 +7,12 @@ por `zig build test`); só `gfx/render`, `ui/`, `screens/`, `audio/player`, `inp
 
 ```mermaid
 flowchart LR
-    F[("avião .json<br/>(salvo pela GUI)")] --> P["model/aircraft<br/>parse + validate"]
-    P --> FE["model/features<br/>canais, LAPES, tanques"]
-    P --> SK["model/skeleton<br/>peças + drivers"]
+    F[("avião .json<br/>(salvo pela GUI)")] --> P["aircraft/aircraft<br/>parse + validate"]
+    P --> FE["aircraft/features<br/>canais, LAPES, tanques"]
+    P --> SK["aircraft/skeleton<br/>peças + drivers"]
     SK --> SC["gfx/render<br/>Scene (GPU)"]
     P --> SE["sim/session<br/>cenário, vento, LAPES"]
-    SE --> PA["sim/params<br/>parâmetros + calibração"]
+    SE --> PA["aircraft/params<br/>parâmetros + calibração"]
     PA --> DM["sim/drive_manager<br/>manual | automático"]
     CORE["core/ (física)"] --> DM
     GP["input/gamepad"] --> CH["input/channels<br/>curvas"]
@@ -117,7 +117,7 @@ if (lista.draw(&app.ui, area, 38, n, ctx, linha)) |i| ...   // ScrollList: rolag
 - `preview.zig`: 3D numa textura (prévia da câmera). `plot.zig`: gráfico com marcas redondas e valores
   sob o mouse. `minimap_view.zig`: plano XY. `dev_overlay.zig`: painel F3. `theme.zig`: cores e fonte.
 
-## model/aircraft.zig — ler o avião
+## aircraft/aircraft.zig — ler o avião (`core/src/aircraft`)
 
 ```zig
 var diag: aircraft.Diag = .{};
@@ -128,7 +128,7 @@ defer loaded.deinit();
 `parse` = JSON → `Aircraft` (campos desconhecidos ignorados) → `validate` (números finitos, medidas
 positivas, até ±50 m, limites de quantidade).
 
-## model/features.zig — o que o avião tem
+## aircraft/features.zig — o que o avião tem
 
 ```zig
 const f = features.detect(ac);          // f.has(.rudder), f.channels(&buf), f.payload, f.tanks
@@ -141,7 +141,7 @@ no máximo 30°). O `App.effectiveProfile()` nunca deixa o controle passar dela.
 Canais pelos comandos das superfícies: aileron/elevon → rolagem; profundor/elevon/ruddervator →
 arfagem; leme/ruddervator → guinada; motor se houver hélice.
 
-## model/airfoil.zig · model/skeleton.zig · gfx/pose.zig · gfx/render.zig
+## aircraft/airfoil.zig · aircraft/skeleton.zig · gfx/pose.zig · gfx/render.zig
 
 ```zig
 var sk = try skeleton.build(gpa, ac, &diag);      // peças: malha, cor, driver (hinge, spin, liquid, payload)
@@ -176,7 +176,7 @@ Avança o núcleo até o tempo do quadro (passo de 1 ms). No manual o núcleo us
 no automático, o piloto do núcleo segue o percurso da GUI. `dm.last` é a última linha do registro
 (o que a gravação guarda).
 
-## sim/params.zig · sim/mission.zig
+## aircraft/params.zig · aircraft/mission.zig
 
 Porta do caminho da GUI (avião → parâmetros do núcleo → calibração), testado igual à GUI até 10⁻⁶;
 percurso em pernas (reta/arco), mesa e plataforma.

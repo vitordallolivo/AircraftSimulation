@@ -240,6 +240,8 @@ checkpoints/
 *.ckpt
 # Zig: pacotes baixados e caches (também do aerodrive)
 zig-pkg/
+# o mesmo nome como link simbólico (sem a barra, o git ignora também o link)
+zig-pkg
 .zig-cache/
 zig-out/
 # gravações e configurações locais do AeroDrive, se apontadas para dentro do repositório

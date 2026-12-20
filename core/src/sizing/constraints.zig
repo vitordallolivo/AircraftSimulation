@@ -15,9 +15,11 @@
 //!   estol:                    W/S ≤ ½ ρ V_S² C_Lmax
 //!   corrida de pouso S_L:     W/S ≤ ρ C_Lmax g μ_f S_L / 1,15² (toque a 1,15 V_S, sem arrasto na frenagem)
 const std = @import("std");
+const constants = @import("../constants.zig");
+const atmosphere = @import("../physics/atmosphere.zig");
 const numerics = @import("../numerics.zig");
 
-pub const g0 = 9.80665;
+pub const g0 = constants.gravity;
 
 /// a interpolação linear com as pontas presas (a mesma do `np.interp`)
 pub const interp = @import("ground.zig").interp;
@@ -43,7 +45,7 @@ pub fn estimatePolar(wetted_ratio: f64, skin_friction: f64, aspect_ratio: f64, o
 
 /// os requisitos; um 0 desliga o que é opcional
 pub const Requirements = struct {
-    rho: f64 = 1.225,
+    rho: f64 = constants.isa.sea_level_density,
     V_stall: f64 = 11.0, // V_S máxima (m/s)
     S_G: f64 = 50.0, // corrida de decolagem máxima (m)
     S_L: f64 = 0.0, // corrida de pouso máxima (m); 0: não confere
@@ -58,6 +60,7 @@ pub const Requirements = struct {
     h_ceiling: f64 = 0.0, // teto pedido (m); 0: não confere
     roc_ceiling: f64 = 0.5,
     thrust_rho_exp: f64 = 1.0, // T ∝ (ρ/ρ0)^m
+    refinement: *const numerics.Numerics = &numerics.defaults, // o refino da grade e da decolagem
 };
 
 /// as curvas de T/W, na ordem do diagrama
@@ -112,20 +115,16 @@ fn dynamicPressure(rho: f64, speed: f64) f64 {
     return 0.5 * rho * speed * speed;
 }
 
-/// a densidade da atmosfera padrão na altitude `height` (m)
-pub fn isaRho(height: f64) f64 {
-    return 1.225 * std.math.pow(f64, 1 - 2.25577e-5 * height, 4.2559);
-}
 
 /// a velocidade em que o requisito acontece (para a tração da hélice e para P/W)
 pub fn conditionSpeed(kind: Kind, wing_loading: f64, requirements: Requirements, polar: ParabolicPolar) f64 {
     return switch (kind) {
-        .decolagem => numerics.active.liftoff_speed_factor * @sqrt(2 * wing_loading / (requirements.rho * polar.CLmax)) / @sqrt(2.0),
+        .decolagem => requirements.refinement.liftoff_speed_factor * @sqrt(2 * wing_loading / (requirements.rho * polar.CLmax)) / @sqrt(2.0),
         .subida, .gradiente => requirements.V_climb,
         .cruzeiro => requirements.V_cruise,
         .vmax => requirements.V_max,
         .curva => requirements.V_turn,
-        .teto => @sqrt(2 * wing_loading / (isaRho(requirements.h_ceiling) * @sqrt(3 * polar.CD0 / polar.k))),
+        .teto => @sqrt(2 * wing_loading / (atmosphere.density(requirements.h_ceiling) * @sqrt(3 * polar.CD0 / polar.k))),
     };
 }
 
@@ -148,12 +147,12 @@ pub fn requiredThrustWeight(kind: Kind, wing_loading: f64, requirements: Require
         },
         .decolagem => {
             const stall = @sqrt(2 * wing_loading / (r.rho * polar.CLmax));
-            const liftoff = numerics.active.liftoff_speed_factor * stall;
+            const liftoff = r.refinement.liftoff_speed_factor * stall;
             const q = dynamicPressure(r.rho, liftoff / @sqrt(2.0));
             return liftoff * liftoff / (2 * g0 * r.S_G) + q * polar.CD_TO / wing_loading + polar.mu * (1 - q * polar.CL_TO / wing_loading);
         },
         .teto => {
-            const rho_h = isaRho(r.h_ceiling);
+            const rho_h = atmosphere.density(r.h_ceiling);
             const speed = @sqrt(2 * wing_loading / (rho_h * @sqrt(3 * polar.CD0 / polar.k))); // V da subida máxima (aprox.)
             const q = dynamicPressure(rho_h, speed);
             const at_height = r.roc_ceiling / speed + q * polar.CD0 / wing_loading + polar.k * wing_loading / q;
@@ -198,9 +197,9 @@ pub const DesignPoint = struct {
 
 const max_grid_points = 4096;
 
-/// quantos pontos a grade de `designPoint` tem agora
-fn gridPoints() usize {
-    return std.math.clamp(numerics.count(numerics.active.design_grid_points), 2, max_grid_points);
+/// quantos pontos a grade de `designPoint` tem com o refino `refinement`
+fn gridPoints(refinement: *const numerics.Numerics) usize {
+    return std.math.clamp(numerics.count(refinement.design_grid_points), 2, max_grid_points);
 }
 
 /// o ponto de projeto numa grade de W/S (600 pontos por padrão) de 3 % do limite até o limite (como `design_point` do Python)
@@ -211,7 +210,7 @@ pub fn designPoint(requirements: Requirements, polar: ParabolicPolar, tolerance:
     const limiter: Limit = if (landing < stall) .pouso else .estol;
     var lowest: f64 = std.math.inf(f64);
     var lowest_index: usize = 0;
-    const grid_points = gridPoints();
+    const grid_points = gridPoints(requirements.refinement);
     var buffer: [max_grid_points]f64 = undefined;
     const curve = buffer[0..grid_points];
     for (curve, 0..) |*value, i| {
@@ -257,7 +256,9 @@ test "constraints: a polar estimada, as curvas e o ponto de projeto batem com o 
     const expected = [_][2]f64{
         .{ 0.33881980332956346, 11.878883437432856 }, .{ 0.26992886009932926, 13 }, .{ 0.1660827062531754, 13 },
         .{ 0.08636393742885408, 16 },                 .{ 0.07041926297085863, 25 }, .{ 0.37430100983238035, 14 },
-        .{ 0.1183821327570421, 18.056564114950415 },
+        // o teto: o Python usava o expoente 4,2559 na densidade; a atmosfera única do núcleo usa 4,25588 (a da
+        // `physics/atmosphere.zig`), e a densidade a 1000 m sobe 4,6e-7 em relação à do Python
+        .{ 0.11838208569906715, 18.05655999516215 },
     };
     for (std.enums.values(Kind), expected) |kind, numbers| {
         try testing.expectApproxEqAbs(numbers[0], requiredThrustWeight(kind, 200, requirements, polar), 1e-12);

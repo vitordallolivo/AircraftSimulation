@@ -80,6 +80,13 @@ para pilotar deitado</div>
 
   picker.addEventListener('change', () => { sendFile(picker.files[0]); picker.value = ''; });
 
+  // atalhos do jogo que o navegador tomaria (F3 = buscar na página, Ctrl+Shift+D = favoritos):
+  // só bloqueia a ação do navegador; a tecla continua chegando ao jogo
+  window.addEventListener('keydown', (event) => {
+    const devKey = event.key === 'F3' || (event.ctrlKey && event.shiftKey && event.code === 'KeyD');
+    if (devKey || event.key === 'F11') event.preventDefault();
+  }, true);
+
   // arrastar para qualquer lugar da página (na fase de captura: o canvas não recebe)
   let dragDepth = 0;
   window.addEventListener('dragenter', (event) => { event.preventDefault(); dragDepth++; dropHint.style.display = 'flex'; }, true);

@@ -4,5 +4,5 @@
     .minimum_zig_version = "0.16.0",
     .fingerprint = 0xd948493eb087e897,
     .dependencies = .{},
-    .paths = .{ "build.zig", "build.zig.zon", "src" },
+    .paths = .{ "build.zig", "build.zig.zon", "build_info.zig", "src" },
 }

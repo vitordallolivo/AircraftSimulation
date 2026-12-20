@@ -11,7 +11,7 @@ const core = @import("aerosim");
 const datalog = @import("datalog.zig");
 const video_mod = @import("video.zig");
 const storage = @import("../app/storage.zig");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 /// o que a lista mostra de uma gravação (o avião e a duração)
 pub const Info = struct {

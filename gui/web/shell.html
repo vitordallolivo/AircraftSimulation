@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AircraftSimulation</title>
+<!--
+  Página do aerosim e do aeroopt no navegador (o emcc troca o marcador SCRIPT pelo <programa>.js; a mesma página
+  serve aos dois). O que ela faz, além de mostrar o canvas no tamanho da janela:
+    - "abrir do computador" e arrastar um arquivo para a página: o arquivo vai para /entrada na memória do programa
+      e a tela abre pelo `app_open_file` (ui/app.zig), como o arquivo da linha de comando no PC
+    - downloadFile(caminho): o programa grava na memória e chama isto; a página pergunta onde gravar no computador ou
+      baixa o arquivo (ui/system.zig)
+    - o link de volta à tela inicial (index.html); no celular em pé a barra some e o "Abrir" da tela chama pickFile;
+      no aerosim a barra não aparece (o cabeçalho dele tem "Abrir…" e "Início")
+    - no aerosim, os métodos de fora do núcleo (aerosim-python.html, num iframe), baixados só quando um deles é pedido
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #e9ebef; overflow: hidden; }
+  /* touch-action: o dedo vai para a tela (rolar, puxar a folha), não para o navegador (zoom, rolar a página) */
+  /* o canvas ocupa a página; os pixels dele são os da tela (página × devicePixelRatio, em ui/app.zig), por isso o
+     tamanho na página vem daqui e não do tamanho do canvas */
+  canvas { display: block; position: fixed; inset: 0; width: 100% !important; height: 100% !important; outline: none; touch-action: none; }
+  #bar {
+    position: fixed; top: 4px; right: 8px; z-index: 2; display: flex; gap: 6px;
+    font: 12px/1.4 ui-monospace, "DejaVu Sans Mono", Consolas, monospace;
+  }
+  #bar a, #bar button {
+    padding: 2px 8px; color: #1f2d4d; background: rgba(255, 255, 255, 0.85); border: 1px solid #9aa3b5;
+    border-radius: 3px; text-decoration: none; cursor: pointer; font: inherit;
+  }
+  #bar a:hover, #bar button:hover { background: #1f4fa8; color: #fff; }
+  /* celular em pé: a tela tem o próprio "Abrir" no cabeçalho (abre o mesmo seletor, Module.pickFile) */
+  @media (max-width: 719px) { #bar { display: none; } }
+  #loading {
+    position: fixed; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center;
+    background: #1f2d4d; color: #fff; font: 16px/1.5 ui-monospace, "DejaVu Sans Mono", Consolas, monospace;
+    white-space: pre; text-align: center;
+  }
+  #drop {
+    position: fixed; inset: 12px; z-index: 4; display: none; align-items: center; justify-content: center;
+    border: 3px dashed #1f4fa8; background: rgba(233, 235, 239, 0.85); color: #1f4fa8;
+    font: 20px ui-monospace, "DejaVu Sans Mono", Consolas, monospace; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="bar">
+  <button id="open" type="button" title="Abrir um avião (.aero), um perfil (.dat) ou uma polar">abrir do computador</button>
+  <a href="index.html" title="Voltar à tela inicial">◄ início</a>
+</div>
+<div id="loading">carregando...</div>
+<div id="drop">solte o arquivo</div>
+<input id="picker" type="file" accept=".aero,.json,.cfg,.ini,.xlsx,.dat,.txt,.csv,.pol" hidden>
+<script>
+  'use strict';
+  const program = (location.pathname.split('/').pop() || 'aerosim.html').replace(/\.html$/, '');
+  document.title = program + ' · AircraftSimulation';
+  const canvas = document.getElementById('canvas');
+  const picker = document.getElementById('picker');
+  const loading = document.getElementById('loading');
+  const dropHint = document.getElementById('drop');
+  loading.textContent = program + '\ncarregando...';
+  // o aerosim tem "Abrir…" (o seletor do computador) e "Início" no próprio cabeçalho: a barra da página cobriria os
+  // botões da direita dele
+  if (program === 'aerosim') document.getElementById('bar').style.display = 'none';
+
+  // o arquivo vai para /entrada (na memória do programa) e a tela abre no próximo quadro
+  async function sendFile(file) {
+    if (!file) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    try { FS.mkdir('/entrada'); } catch (error) { }
+    const name = file.name.replace(/[\/\\']/g, '_');
+    FS.writeFile('/entrada/' + name, bytes);
+    const pointer = stringToNewUTF8('/entrada/' + name);
+    Module._app_open_file(pointer);
+    Module._free(pointer);
+    canvas.focus();
+  }
+
+  document.getElementById('open').addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => { sendFile(picker.files[0]); picker.value = ''; });
+
+  // arrastar para qualquer lugar da página (na fase de captura: o canvas não recebe)
+  let dragDepth = 0;
+  window.addEventListener('dragenter', (event) => { event.preventDefault(); dragDepth++; dropHint.style.display = 'flex'; }, true);
+  window.addEventListener('dragleave', (event) => { if (--dragDepth <= 0) { dragDepth = 0; dropHint.style.display = 'none'; } }, true);
+  window.addEventListener('dragover', (event) => { event.preventDefault(); event.stopPropagation(); }, true);
+  window.addEventListener('drop', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth = 0;
+    dropHint.style.display = 'none';
+    sendFile(event.dataTransfer.files[0]);
+  }, true);
+
+  var Module = {
+    canvas: canvas,
+    print: (text) => console.log(text),
+    printErr: (text) => console.warn(text),
+    // o programa gravou `path` na memória: a página pergunta onde gravar no computador (Chrome e Edge); nos outros
+    // navegadores, ou se a janela não abrir, baixa o arquivo
+    downloadFile: async (path) => {
+      const bytes = FS.readFile(path);
+      const name = path.split('/').pop();
+      if (window.showSaveFilePicker) {
+        const extension = name.includes('.') ? name.slice(name.lastIndexOf('.')) : '';
+        try {
+          const handle = await window.showSaveFilePicker({ suggestedName: name, types: extension ? [{ description: extension, accept: { 'application/octet-stream': [extension] } }] : [] });
+          const writable = await handle.createWritable();
+          await writable.write(bytes);
+          await writable.close();
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return; // cancelou a janela
+        }
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes]));
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 60000);
+    },
+    // o "Abrir" da tela no celular: o seletor de arquivos do aparelho (logo depois do toque, que ainda vale como gesto)
+    pickFile: () => picker.click(),
+    postRun: [() => { loading.remove(); canvas.focus(); }],
+    setStatus: (text) => { if (text) loading.textContent = program + '\n' + text.replace('Downloading data...', 'baixando...'); },
+  };
+  window.addEventListener('error', (event) => { loading.textContent = program + '\nerro: ' + event.message; });
+  // Os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL) rodam no adaptador em Python (aerosim/bridge.py), num
+  // iframe escondido (aerosim-python.html, de aerosim/gui/web/python.html). O iframe só é criado quando a tela pede um
+  // desses métodos pela primeira vez (Module.pythonState); antes disso nada do Pyodide é baixado. O pedido leva o
+  // avião inteiro em JSON, então nenhum arquivo precisa passar de um lado para o outro.
+  if (program === 'aerosim') {
+    let frame = null;
+    const python = () => {
+      if (!frame) {
+        frame = document.createElement('iframe');
+        frame.src = 'aerosim-python.html';
+        frame.hidden = true;
+        document.body.appendChild(frame);
+      }
+      return frame.contentWindow;
+    };
+    Module.pythonState = () => (python() && python().pythonState ? python().pythonState() : 0);
+    Module.pythonCall = (request) => python().pythonCall(JSON.stringify(request));
+  }
+  // A sala pelo navegador (core/src/room/browser.zig): quando o app mestre serve esta página, ela volta para ele por
+  // um WebSocket no mesmo endereço (/sala). Cada mensagem é um pacote da sala. O programa pergunta a cada quadro
+  // (salaTake) e a página copia os bytes direto na memória do wasm; nada chama o programa de volta.
+  {
+    let socket = null;
+    const arrived = [];
+    Module.salaName = () => {
+      const found = /(?:^#|&)sala=([^&]*)/.exec(location.hash);
+      return found ? decodeURIComponent(found[1]) : '';
+    };
+    Module.salaOpen = () => {
+      if (socket) socket.close();
+      arrived.length = 0;
+      socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/sala');
+      socket.binaryType = 'arraybuffer';
+      // a fila tem limite: um mestre que manda sem parar não enche a memória da página
+      socket.onmessage = (event) => {
+        if (!(event.data instanceof ArrayBuffer)) return;
+        if (arrived.length >= 4096) { socket.close(); return; }
+        arrived.push(new Uint8Array(event.data));
+      };
+    };
+    Module.salaState = () => {
+      if (!socket || socket.readyState >= WebSocket.CLOSING) return arrived.length ? 'open' : 'closed';
+      return socket.readyState === WebSocket.OPEN ? 'open' : 'connecting';
+    };
+    Module.salaTake = (pointer, capacity) => {
+      if (!arrived.length) return 0;
+      // maior que o pacote da sala: não é do mestre de verdade; fecha em vez de travar a fila
+      if (arrived[0].length > capacity) { arrived.length = 0; if (socket) socket.close(); socket = null; return 0; }
+      const bytes = arrived.shift();
+      Module.HEAPU8.set(bytes, pointer);
+      return bytes.length;
+    };
+    Module.salaSend = (pointer, length) => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return 0;
+      socket.send(Module.HEAPU8.slice(pointer, pointer + length));
+      return 1;
+    };
+    Module.salaClose = () => { if (socket) socket.close(); socket = null; };
+  }
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

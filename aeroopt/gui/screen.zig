@@ -5,6 +5,7 @@
 //! a vista 3D. Clicar num avião do mapa ou da tabela seleciona. A rodada anda fora do laço da tela; cada quadro lê o
 //! que ela já avaliou. Os avisos (a rodada que não começa, o fim) vão pelos popups comuns (`ui.popup`).
 const std = @import("std");
+const equipment = @import("aircraft_model").catalog;
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const design = @import("design");
@@ -25,7 +26,7 @@ const best_plots_mod = @import("viewer/best_plots.zig");
 const sensitivity_tab = @import("sensitivity/sensitivity_tab.zig");
 const sensitivity_mod = @import("../run/sensitivity.zig");
 const outputs = @import("../run/outputs.zig");
-const places = @import("places");
+const places = @import("platform").places;
 
 const panel_mod = @import("optimize/problem_panel.zig");
 const room_work = @import("room_work.zig");
@@ -59,6 +60,8 @@ pub const Screen = struct {
     job: jobs.Job = .{},
     help_thread: ?std.Thread = null, // esta máquina ajudando a sala de outra (Entrar, na janela Sala…)
     room_window: room_window_mod.Window = .{},
+    /// a prévia de "Exportar → Dados em Excel" (botão direito dos gráficos e tabelas) e das variáveis, a mesma do aerosim
+    sheet_preview: ui_kit.sheet_window.SheetWindow = ui_kit.sheet_window.previewWindow(),
     scroll: f32 = 0,
     plots: ui_kit.scroll.ScrollArea = .{}, // a coluna dos gráficos
     generations_override: usize = 0, // gerações pedidas na linha de comando (prints curtos)
@@ -70,13 +73,68 @@ pub const Screen = struct {
     best_plots: best_plots_mod.BestPlots = .{},
     sensitivity: sensitivity_tab.Tab = .{},
     run_folder: outputs.RunFolder = .{}, // onde a rodada grava os CSV e os projetos
+    trials: outputs.TrialsLog = .{}, // os aviões tentados dentro das etapas e das partes, linha a linha
+    saved_rows: usize = 0, // quantas linhas o CSV da otimização já tem gravadas
+    saved_at: i96 = 0, // quando o CSV da otimização foi regravado (ns)
+    runs_root: [std.fs.max_path_bytes]u8 = undefined, // a pasta das rodadas (escolhida ao abrir ou a padrão)
+    runs_root_len: usize = 0,
+    folder_dialog: ui_kit.native_dialog.Dialog = .{}, // a janela do sistema que escolhe a pasta das rodadas, ao abrir
+    folder_answer: ?ui_kit.native_dialog.State = null, // a resposta já sabida (sem janela do sistema: .failed)
+    asking_folder: bool = false,
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
         // a biblioteca do programa (os motores, as hélices e as baterias do usuário, as mesmas do aerosim)
-        design.library.reload(ui_kit.system.io());
+        design.library.reload(&screen.panel.library, ui_kit.system.io());
+        screen.panel.flow_editor.items = &screen.panel.library.catalog;
+        screen.panel.score_editor.items = &screen.panel.library.catalog;
         // começa com um problema novo sobre o avião em branco: dá para mexer em tudo e otimizar sem abrir nada
         screen.panel.newProblem();
+        // a pasta das rodadas: a padrão até a pessoa escolher; no PC, a escolha abre logo (no print, só com acao=pasta)
+        var home_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const home = if (ui_kit.system.in_browser) "" else dialogs.home(&home_buffer);
+        var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        screen.setRunsRoot(outputs.defaultRoot(ui_kit.system.io(), &root_buffer, if (std.mem.eql(u8, home, ".")) "" else home));
+        if (!ui_kit.system.in_browser and !jobs.synchronous) screen.askRunsFolder();
+    }
+
+    fn setRunsRoot(screen: *Screen, folder: []const u8) void {
+        const length = @min(folder.len, screen.runs_root.len);
+        std.mem.copyForwards(u8, screen.runs_root[0..length], folder[0..length]);
+        screen.runs_root_len = length;
+    }
+
+    /// a pasta das rodadas
+    fn runsRoot(screen: *const Screen) []const u8 {
+        return screen.runs_root[0..screen.runs_root_len];
+    }
+
+    /// abre a janela do sistema de escolher pasta para as rodadas, começando na padrão (criada antes, para a janela
+    /// abrir nela). Sem janela do sistema (zenity ou kdialog faltando no Linux), não há escolha: o aviso diz a padrão
+    fn askRunsFolder(screen: *Screen) void {
+        std.Io.Dir.cwd().createDirPath(ui_kit.system.io(), screen.runsRoot()) catch {};
+        screen.asking_folder = true;
+        if (!screen.folder_dialog.beginFolder("Escolha a pasta onde o aeroopt grava as rodadas", screen.runsRoot())) screen.folder_answer = .failed;
+    }
+
+    /// a resposta da janela da pasta: escolheu, fica nela; cancelou (ou não há janela), o aviso diz a pasta padrão
+    fn drawFolderPicker(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
+        if (!screen.asking_folder) return;
+        const answer = screen.folder_answer orelse screen.folder_dialog.finished() orelse {
+            // a janela do sistema está aberta: a tela fica escurecida e sem reagir até ela fechar
+            ui.click_taken = true;
+            ui.wheel = 0;
+            rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 60 });
+            return;
+        };
+        screen.folder_answer = null;
+        screen.asking_folder = false;
+        if (answer == .chosen) return screen.setRunsRoot(screen.folder_dialog.path());
+        var message = popup.Popup.init(.info, "Pasta das rodadas", popup_tag);
+        message.addText(if (answer == .failed) "sem janela de pasta no sistema: as rodadas vão para" else "nenhuma pasta escolhida: as rodadas vão para");
+        message.addText(screen.runsRoot());
+        message.addButton("Fechar");
+        _ = popup.show(message);
     }
 
     /// abre um problema (`.opt.json`) ou um projeto da sprint pela linha de comando ou pela página
@@ -101,12 +159,19 @@ pub const Screen = struct {
         if (std.mem.eql(u8, action, "biblioteca")) screen.panel.openLibrary(); // a aba Biblioteca das Variáveis
         if (std.mem.startsWith(u8, action, "exportar=")) screen.panel.exportVariables(action[9..]); // a planilha das variáveis
         if (std.mem.startsWith(u8, action, "importar=")) screen.panel.importVariables(action[9..]);
+        if (std.mem.eql(u8, action, "previa_variaveis")) { // a prévia do Excel das variáveis
+            screen.panel.preview = &screen.sheet_preview;
+            screen.panel.previewVariables();
+        }
+        if (std.mem.startsWith(u8, action, "salvar_dados=")) screen.sheet_preview.saveWhenReady(action[13..]); // grava a prévia aberta
         if (std.mem.startsWith(u8, action, "lista:")) screen.panel.openListByKey(action[6..]); // a lista marcável de uma variável
         if (std.mem.startsWith(u8, action, "geracoes=")) screen.generations_override = std.fmt.parseInt(usize, action[9..], 10) catch 0;
         if (std.mem.startsWith(u8, action, "problema=")) screen.panel.openFile(action[9..]); // o .opt.json, com o projeto já aberto
         if (std.mem.startsWith(u8, action, "eixo_x=")) screen.axis_x = std.fmt.parseInt(usize, action[7..], 10) catch 0;
         if (std.mem.startsWith(u8, action, "eixo_y=")) screen.axis_y = std.fmt.parseInt(usize, action[7..], 10) catch 1;
         if (std.mem.eql(u8, action, "otimizar")) screen.optimize();
+        if (std.mem.eql(u8, action, "pasta")) screen.askRunsFolder(); // a escolha da pasta das rodadas
+        if (std.mem.eql(u8, action, "pasta_cancelar")) screen.folder_answer = .cancelled; // a pessoa cancelou
         if (std.mem.eql(u8, action, "melhor")) screen.select_best = true;
         if (std.mem.eql(u8, action, "sensibilidade")) screen.tab = 1;
         if (std.mem.eql(u8, action, "blocos")) screen.panel.openScoreEditor(); // o editor de blocos da pontuação
@@ -143,9 +208,10 @@ pub const Screen = struct {
     /// as opções das variáveis de lista (os perfis, motores, hélices... do projeto e do catálogo)
     const Lists = struct {
         project: ?*design.store.Project,
+        items: *const equipment.Catalog,
         pub fn optionsOf(lists: Lists, memory: std.mem.Allocator, key: []const u8) ![]const []const u8 {
             const item = inputs.find(key) orelse return &.{};
-            return link.available(memory, ui_kit.system.io(), lists.project, item);
+            return link.available(lists.items, memory, ui_kit.system.io(), lists.project, item);
         }
     };
 
@@ -166,6 +232,7 @@ pub const Screen = struct {
         if (screen.run == null) {
             screen.run = std.heap.page_allocator.create(run_mod.Run) catch return;
             screen.run.?.* = .{};
+            screen.run.?.items = &screen.panel.library.catalog;
             screen.columns = std.heap.page_allocator.create(Columns) catch return;
             screen.columns.?.* = .{};
         }
@@ -174,7 +241,7 @@ pub const Screen = struct {
         screen.sensitivity.cancel();
         screen.selected = null;
         const run = screen.run.?;
-        run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project }) catch |failure| {
+        run_mod.prepare(run, ui_kit.system.io(), problem, project.root, Lists{ .project = project, .items = &screen.panel.library.catalog }) catch |failure| {
             warn("A rodada não começou", switch (failure) {
                 error.NoProject => "sem projeto",
                 error.NoFreeVariable => "nenhuma variável livre: marque as que a busca pode mudar em Variáveis",
@@ -187,9 +254,17 @@ pub const Screen = struct {
         };
         if (screen.generations_override > 0) run.generations = screen.generations_override;
         const problem_name = if (problem.name.len > 0) problem.name else if (panel.path_len > 0) panel.fileName()[0 .. std.mem.indexOf(u8, panel.fileName(), ".opt") orelse panel.fileName().len] else "rodada";
-        screen.run_folder.begin(ui_kit.system.io(), problem_name) catch {
+        screen.trials.end(ui_kit.system.io());
+        run.trials = null;
+        screen.saved_rows = 0;
+        if (screen.run_folder.begin(ui_kit.system.io(), screen.runsRoot(), problem_name)) |_| {
+            if (screen.trials.begin(ui_kit.system.io(), &screen.run_folder, run)) |_| {
+                run.trials = screen.trials.sink();
+            } else |_| {}
+        } else |_| {
             screen.run_folder.path_len = 0;
-        };
+            warn("A pasta da rodada não foi criada", screen.runsRoot());
+        }
         // os eixos do mapa: as duas primeiras contínuas, ou PV × carga paga
         var continuous: [2]?usize = .{ null, null };
         for (run.genes[0..run.gene_count], 0..) |gene, j| {
@@ -208,10 +283,10 @@ pub const Screen = struct {
         _ = widgets.format(&panel.message, "rodando: {d} variáveis, {d} aviões por geração, {d} gerações", .{ run.gene_count, run.population, run.totalGenerations() });
         // com a sala aberta, os computadores dela recebem o contexto desta rodada e ajudam nas contas
         run.remote = null;
-        if (comptime room_work.available) if (room_work.own_room.open()) {
+        if (comptime room_work.available) if (screen.room_window.live()) |rooms| if (rooms.own_room.open()) {
             if (context_mod.write(run.arena.allocator(), ui_kit.system.io(), run, problem, project.root)) |bytes| {
-                room_work.own_room.setContext(bytes);
-                run.remote = room_work.own_room.remote();
+                rooms.own_room.setContext(bytes);
+                run.remote = rooms.own_room.remote();
             } else |_| {}
         };
         _ = screen.job.start(run_mod.execute, .{ run, ui_kit.system.io() });
@@ -219,31 +294,38 @@ pub const Screen = struct {
 
     /// o que a pessoa pediu na janela Sala…: criar a sala daqui, entrar para ajudar a de outro computador, sair
     fn roomAction(screen: *Screen, action: room_window_mod.Action) void {
-        if (comptime !room_work.available) return;
         const window = &screen.room_window;
-        const name = std.mem.sliceTo(&window.name, 0);
-        const password = std.mem.sliceTo(&window.password, 0);
+        const name = window.lobby.nameText();
+        const password = window.lobby.passwordText();
+        const rooms = window.rooms() orelse return window.say("sem memória para a sala", .{});
+        if (comptime room_work.in_page) switch (action) {
+            .help_page => if (!rooms.page_helper.start(password, name)) window.say("não deu para entrar na sala", .{}),
+            .leave => rooms.page_helper.stop(),
+            else => {},
+        };
+        if (comptime !room_work.available) return;
         switch (action) {
             .create => {
-                const room_name = std.mem.sliceTo(&window.room_name, 0);
+                const room_name = window.lobby.roomNameText();
                 if (room_name.len == 0) return window.say("dê um nome à sala", .{});
-                window.finder.stop(); // a sala daqui anuncia; não precisa mais procurar
-                room_work.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});
+                // a procura continua: o anúncio da própria sala diz o endereço desta máquina na rede (para o navegador)
+                rooms.own_room.start(ui_kit.system.io(), room_name, password, name) catch window.say("não deu para abrir a sala nesta rede", .{});
             },
+            .help_page => {},
             .join => |index| {
                 const found = window.found(index) orelse return;
-                window.finder.stop();
-                room_work.assistant.choose(found, password, name);
-                screen.help_thread = core.parallel.spawn(room_work.Helper.help, .{ &room_work.assistant, ui_kit.system.io(), null });
+                rooms.own_room.session.finder.stop();
+                rooms.assistant.choose(found, password, name);
+                screen.help_thread = core.parallel.spawn(room_work.Helper.help, .{ &rooms.assistant, ui_kit.system.io(), null });
             },
             .leave => {
-                if (room_work.own_room.open()) room_work.own_room.stop();
+                if (rooms.own_room.open()) rooms.own_room.stop();
                 if (screen.help_thread) |thread| {
-                    room_work.assistant.stop.store(true, .release);
+                    rooms.assistant.stop.store(true, .release);
                     thread.join();
                     screen.help_thread = null;
                 }
-                window.finder.start(ui_kit.system.io(), @import("aerosim").room.lan.announce_port) catch {};
+                rooms.own_room.session.find(ui_kit.system.io()) catch {};
             },
             .close => {},
         }
@@ -251,14 +333,26 @@ pub const Screen = struct {
 
     /// a cada quadro: a sala recebe o que chegou e a coluna da esquerda mostra como ela está
     fn roomTick(screen: *Screen) void {
-        if (comptime !room_work.available) return;
         const panel = &screen.panel;
-        room_work.own_room.tick();
+        if (comptime room_work.in_page) {
+            var name: [64]u8 = undefined;
+            panel.room_available = room_work.PageHelper.pageRoom(&name) != null;
+            const rooms = screen.room_window.live() orelse return;
+            const helper = &rooms.page_helper;
+            helper.step(ui_kit.system.io());
+            panel.room_helping = helper.status != .stopped and helper.status != .refused;
+            panel.room_done = helper.done;
+            return;
+        }
+        if (comptime !room_work.available) return;
         panel.room_available = true;
-        panel.room_hosting = room_work.own_room.open();
-        panel.room_helpers = room_work.own_room.helpers().count;
-        panel.room_helping = room_work.assistant.status.load(.acquire) != .stopped;
-        panel.room_done = room_work.assistant.done.load(.monotonic);
+        // as salas só existem depois que a janela Sala… abriu pela primeira vez
+        const rooms = screen.room_window.live() orelse return;
+        rooms.own_room.tick();
+        panel.room_hosting = rooms.own_room.open();
+        panel.room_helpers = rooms.own_room.helpers().count;
+        panel.room_helping = rooms.assistant.status.load(.acquire) != .stopped;
+        panel.room_done = rooms.assistant.done.load(.monotonic);
     }
 
     /// acompanha a rodada: o andamento na esquerda e o fim
@@ -273,6 +367,17 @@ pub const Screen = struct {
         const done = run.evaluated.load(.acquire);
         if (screen.job.running()) {
             panel.progress = @as(f32, @floatFromInt(done)) / @as(f32, @floatFromInt(@max(run.total(), 1)));
+            // durante a rodada: os aviões tentados vão para o arquivo a cada quadro, e o CSV da otimização é
+            // regravado a cada segundo com os que já acabaram (uma rodada parada no meio não perde nada)
+            screen.trials.flush(ui_kit.system.io());
+            const now = std.Io.Clock.real.now(ui_kit.system.io()).nanoseconds;
+            if (screen.run_folder.path_len > 0 and done > screen.saved_rows and now - screen.saved_at >= std.time.ns_per_s) {
+                var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |_| {
+                    screen.saved_rows = done;
+                } else |_| {}
+                screen.saved_at = now;
+            }
         }
         if (screen.job.finished()) {
             panel.running = false;
@@ -293,10 +398,15 @@ pub const Screen = struct {
             } else {
                 _ = widgets.format(&panel.message, "{s}: {d} aviões, nenhum se montou", .{ if (stopped) "parada" else "fim", done });
             }
+            screen.trials.end(ui_kit.system.io());
+            run.trials = null;
             if (screen.run_folder.path_len > 0) {
-                var path_buffer: [300]u8 = undefined;
-                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |path| {
-                    summary.addText(std.fmt.bufPrint(&line, "CSV: {s}", .{path[0..@min(path.len, 100)]}) catch "");
+                var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+                if (outputs.saveRunCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, done)) |_| {
+                    screen.saved_rows = done;
+                    summary.addText("pasta da rodada:");
+                    summary.addText(screen.run_folder.folder());
+                    summary.addText(std.fmt.bufPrint(&line, "{d} aviões da busca e {d} tentados dentro das etapas gravados", .{ done, screen.trials.count }) catch "");
                 } else |_| summary.addText("o CSV da rodada não foi gravado");
             }
             summary.addButton("Fechar");
@@ -309,7 +419,7 @@ pub const Screen = struct {
         const result = screen.sensitivity.result orelse return;
         screen.sensitivity.saved[0] = 0;
         if (screen.run_folder.path_len == 0 or result.row_count == 0) return;
-        var path_buffer: [300]u8 = undefined;
+        var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = outputs.saveSensitivityCsv(ui_kit.system.io(), &screen.run_folder, &path_buffer, run, result) catch return;
         _ = widgets.format(&screen.sensitivity.saved, "{s}", .{path});
     }
@@ -318,7 +428,7 @@ pub const Screen = struct {
     fn saveProject(screen: *Screen, i: usize, buffer: []u8) ?[]const u8 {
         const run = screen.run orelse return null;
         if (screen.run_folder.path_len == 0) return null;
-        var folder_buffer: [300]u8 = undefined;
+        var folder_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const folder = std.fmt.bufPrint(&folder_buffer, "{s}/aviao{d}", .{ screen.run_folder.folder(), i + 1 }) catch return null;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
@@ -331,7 +441,7 @@ pub const Screen = struct {
 
     /// "Gravar projeto com este avião": o projeto vai para a pasta da rodada e o aviso diz onde
     fn keepProject(screen: *Screen, i: usize) void {
-        var buffer: [300]u8 = undefined;
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = screen.saveProject(i, &buffer) orelse return;
         var message = popup.Popup.init(.info, "Projeto gravado", popup_tag);
         message.addText(path);
@@ -342,7 +452,7 @@ pub const Screen = struct {
 
     /// "Abrir no aerosim": grava o projeto do avião e abre o aerosim com ele (todas as análises)
     fn openInAerosim(screen: *Screen, i: usize) void {
-        var buffer: [300]u8 = undefined;
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = screen.saveProject(i, &buffer) orelse return;
         const gpa = std.heap.page_allocator;
         const io = ui_kit.system.io();
@@ -371,7 +481,9 @@ pub const Screen = struct {
         screen.follow();
         rl.clearBackground(theme.colors.background);
         // com um submenu, um popup ou a janela de arquivo aberta, a tela de baixo não recebe o clique nem a roda
-        const modal = screen.panel.modal() or screen.room_window.open or popup.active();
+        ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
+        screen.panel.preview = &screen.sheet_preview;
+        const modal = screen.panel.modal() or screen.room_window.open or screen.sheet_preview.open or popup.active() or screen.asking_folder;
         const clicked = ui.clicked;
         const wheel = ui.wheel;
         if (modal) {
@@ -414,8 +526,20 @@ pub const Screen = struct {
             ui.clicked = clicked;
             ui.wheel = wheel;
         }
+        // a prévia fica por cima de tudo (ela abre de dentro das Variáveis): com ela aberta, o de baixo não recebe o clique
+        const covered = screen.sheet_preview.open;
+        if (covered) {
+            ui.clicked = false;
+            ui.wheel = 0;
+        }
         screen.panel.drawModal(ui, .{ .x = 0, .y = 0, .width = width, .height = height });
         if (screen.room_window.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |action| screen.roomAction(action);
+        if (covered) {
+            ui.clicked = clicked;
+            ui.wheel = wheel;
+        }
+        screen.sheet_preview.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height });
+        screen.drawFolderPicker(ui, width, height);
         if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |_| {}
     }
 
@@ -561,7 +685,7 @@ pub const Screen = struct {
             if (dialogs.button(ui, .{ .x = x0, .y = y, .width = button_width, .height = 36 }, "Gravar projeto com este avião")) screen.keepProject(i);
             if (!ui_kit.system.in_browser and dialogs.button(ui, .{ .x = x0 + button_width + gap, .y = y, .width = button_width, .height = 36 }, "Abrir no aerosim (todas as análises)")) screen.openInAerosim(i);
             if (screen.run_folder.path_len > 0) {
-                var folder_text: [300:0]u8 = undefined;
+                var folder_text: [std.fs.max_path_bytes + 100:0]u8 = undefined;
                 theme.text(ui.fonts.regular, widgets.format(&folder_text, "pasta da rodada (os CSV da otimização e da sensibilidade e os projetos): {s}", .{screen.run_folder.folder()}), x0, y + 44, 13, theme.colors.muted);
             }
         };
@@ -620,7 +744,7 @@ pub const Screen = struct {
         x_range = padded(x_range, 0.05);
         y_range = padded(y_range, 0.06);
         const frame = plot.drawFrame(ui, area, .{ .title = "", .x_label = x_label, .y_label = y_label }, x_range, y_range, 0, false);
-        rl.beginScissorMode(@intFromFloat(frame.area.x), @intFromFloat(frame.area.y), @intFromFloat(frame.area.width), @intFromFloat(frame.area.height));
+        ui.pushClip(frame.area); // o recorte da Ui conta o fator da tela do celular
         if (ee_lines) for ([_]f64{ 0.5, 1.0, 1.5, 2.0, 3.0 }) |ee| {
             const end = frame.toScreen(x_range.high, ee * x_range.high);
             rl.drawLineEx(frame.toScreen(0, 0), end, 1, theme.colors.grid);
@@ -655,7 +779,7 @@ pub const Screen = struct {
             var text: [16:0]u8 = undefined;
             theme.text(ui.fonts.mono, widgets.format(&text, "nº {d}", .{i + 1}), at.x + 12, at.y - 6, 12, color);
         };
-        rl.endScissorMode();
+        ui.popClip();
         if (nearest) |i| if (ui.hovering(frame.area)) {
             var tip: [96:0]u8 = undefined;
             const text = widgets.format(&tip, "nº {d} · nota {d:.2} · MTOW {d:.3} kg", .{ i + 1, run.nota[i], run.mtow[i] });

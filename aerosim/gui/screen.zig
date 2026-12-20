@@ -7,17 +7,18 @@ const ui_kit = @import("ui");
 const theme = ui_kit.theme;
 const widgets = ui_kit.widgets;
 const view3d = ui_kit.view3d;
-const templates = @import("templates");
+const templates = @import("aircraft_model").templates;
 const jobs = ui_kit.jobs;
 const page_mod = @import("page.zig");
 const python_bridge = @import("python_bridge.zig");
-const data_sources = @import("data_sources");
+const data_sources = @import("document");
 const assembly_mod = @import("assembly.zig");
 const config_tab = @import("tabs/config_tab.zig");
 const aircraft_model = @import("aircraft_model");
-const manager = @import("manager");
+const manager = @import("analysis");
+const load_store = manager.load_store;
 const design = @import("design");
-const sheet_window = @import("sheet_window.zig");
+const sheet_window = ui_kit.sheet_window;
 const zon_json = @import("aerosim").zon_json;
 const core_room = @import("aerosim").room;
 const room_panel = @import("room_panel.zig");
@@ -42,6 +43,11 @@ pub const Screen = struct {
     scroll: f32 = 0, // rolagem inicial (prints), passada à página aberta
     io: ?std.Io = null, // a `Io` do processo (o programa a passa em `ui/app.zig`): a ponte abre o Python com ela
     bridge: python_bridge.Bridge = .{},
+    /// o projeto aberto das etapas (o Dimensionamento): um só desta janela, passado às páginas
+    design_session: design.stages.Session = .{},
+    /// o que as análises guardam entre uma rodada e outra (as tabelas da Missão, dos tanques, das cargas...): fica
+    /// com esta janela, e cada análise acerta o dela quando o avião muda
+    workspace: manager.Workspace = .init(std.heap.page_allocator),
     layout_memory: std.heap.ArenaAllocator = std.heap.ArenaAllocator.init(std.heap.page_allocator), // as áreas e os títulos
     areas: []Area = &.{},
     area_labels: []const [:0]const u8 = &waiting_labels,
@@ -49,6 +55,8 @@ pub const Screen = struct {
     requirements: Page = .{ .kind = .stage, .name = "requisitos", .title = "Condições e restrições", .grids_beside = true },
     requirements_open: bool = false,
     sheet_window: sheet_window.SheetWindow = .{}, // a janela "Planilha…" da área aberta
+    /// a prévia de "Exportar → Dados em Excel" e do "Exportar…" das áreas (desta janela)
+    sheet_preview: sheet_window.SheetWindow = sheet_window.previewWindow(),
     // o jeito celular (janela estreita, `ui/phone.zig`): as fichas das subabas e a lista do "Mais" da barra de baixo
     area_chips: ui_kit.phone.Chips = .{},
     more_open: bool = false,
@@ -121,11 +129,14 @@ pub const Screen = struct {
     /// "Abrir" traz um avião ou um projeto da sprint
     pub fn start(screen: *Screen) void {
         screen.requirements.bridge = &screen.bridge;
-        design.stages.connect(io());
+        screen.requirements.workspace = &screen.workspace;
+        screen.requirements.session = &screen.design_session;
+        screen.sheet_window.importer.program_library = &screen.design_session.library;
+        design.stages.connect(&screen.design_session, &screen.workspace, io());
         // o avião do projeto (o último aberto), se ele já tiver um: a Montagem e as análises começam com ele
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        if (design.stages.projectAircraft(io(), arena.allocator())) |path| screen.openAircraft(path);
+        if (design.stages.projectAircraft(&screen.design_session, io(), arena.allocator())) |path| screen.openAircraft(path);
     }
 
     /// um comando pelo nome (`acao=` da linha de comando, para os prints): "abrir", "salvar", "rodar" (roda a análise
@@ -139,6 +150,7 @@ pub const Screen = struct {
             const folder = if (screen.assembly) |*opened| std.fs.path.dirname(opened.path) orelse "." else exampleFolder(fixed.allocator());
             screen.files.show("Abrir avião (.aero, .json, .cfg ou .xlsx)", folder, &data_sources.aircraft_extensions);
         } else if (std.mem.eql(u8, name, "salvar")) {
+            if (ui_kit.system.in_browser) return screen.saveToDevice();
             const opened = &(screen.assembly orelse {
                 _ = std.fmt.bufPrintZ(&screen.assembly_note, "nenhum avião aberto para salvar", .{}) catch {};
                 return;
@@ -147,7 +159,9 @@ pub const Screen = struct {
             var name_buffer: [256]u8 = undefined;
             const base = std.fs.path.basename(opened.path);
             const aero_name = if (data_sources.Format.fromPath(base) == .aero) base else std.fmt.bufPrint(&name_buffer, "{s}.aero", .{std.fs.path.stem(base)}) catch base;
-            screen.files.showSave("Salvar avião (.aero)", std.fs.path.dirname(opened.path) orelse ".", &.{".aero"}, aero_name);
+            var folder_memory: [3 * std.fs.max_path_bytes]u8 = undefined;
+            var folder_fixed = std.heap.FixedBufferAllocator.init(&folder_memory);
+            screen.files.showSave("Salvar avião (.aero)", saveFolder(folder_fixed.allocator(), opened.path), &.{".aero"}, aero_name);
         } else if (std.mem.eql(u8, name, "rodar")) {
             screen.pending_run = true;
         } else if (std.mem.startsWith(u8, name, "etapa:") or std.mem.startsWith(u8, name, "campo:")) {
@@ -165,35 +179,35 @@ pub const Screen = struct {
             screen.openSheetWindow();
             screen.sheet_window.openPath(name["planilha:".len..]);
         } else if (std.mem.startsWith(u8, name, "bloco:")) { // marca o bloco da planilha aberta (prints)
-            design.sheets.setRange(name["bloco:".len..]);
+            design.sheets.setRange(&screen.sheet_window.importer, name["bloco:".len..]);
         } else if (std.mem.startsWith(u8, name, "salvar_em:")) { // salva o avião aberto no caminho (prints)
             screen.save(name["salvar_em:".len..]);
         } else if (std.mem.eql(u8, name, "exportar")) { // "Exportar…": a prévia da planilha de desempenho, e dela se grava
             screen.pending_export = true;
         } else if (std.mem.startsWith(u8, name, "exportar_em:")) { // a prévia, gravada no caminho assim que montar (prints)
             screen.pending_export = true;
-            sheet_window.saveWhenReady(name["exportar_em:".len..]);
+            screen.sheet_preview.saveWhenReady(name["exportar_em:".len..]);
         } else if (std.mem.eql(u8, name, "fechar_planilha")) {
             screen.sheet_window.open = false;
         } else if (std.mem.eql(u8, name, "usar_polinomio")) { // "Usar no motor do avião" (prints)
             screen.usePolynomial();
         } else if (std.mem.startsWith(u8, name, "tipo:")) { // a aba do tipo do bloco, pelo nome interno (prints)
-            if (std.meta.stringToEnum(design.sheets.Kind, name["tipo:".len..])) |kind| design.sheets.setKind(kind);
+            if (std.meta.stringToEnum(design.sheets.Kind, name["tipo:".len..])) |kind| design.sheets.setKind(&screen.sheet_window.importer, kind);
         } else if (std.mem.startsWith(u8, name, "dados_excel:")) { // "Exportar → Dados em Excel" do gráfico com esse título (prints)
             ui_kit.plot.requestExport(name["dados_excel:".len..], .xlsx);
         } else if (std.mem.startsWith(u8, name, "salvar_dados:")) { // grava a prévia dos dados no caminho (prints)
-            sheet_window.saveWhenReady(name["salvar_dados:".len..]);
+            screen.sheet_preview.saveWhenReady(name["salvar_dados:".len..]);
         } else if (std.mem.startsWith(u8, name, "desmarcar:")) { // tira o conjunto N (de 0) da prévia da exportação (prints)
             const index = std.fmt.parseInt(usize, name["desmarcar:".len..], 10) catch 0;
-            if (index < sheet_window.max_choices) sheet_window.pending_unchecked[index] = true;
+            if (index < sheet_window.max_choices) screen.sheet_preview.pending_unchecked[index] = true;
         } else if (std.mem.startsWith(u8, name, "aba_previa:")) { // a aba mostrada na prévia da exportação, de 0 (prints)
-            sheet_window.preview.export_data.sheet = std.fmt.parseInt(usize, name["aba_previa:".len..], 10) catch 0;
+            screen.sheet_preview.export_data.sheet = std.fmt.parseInt(usize, name["aba_previa:".len..], 10) catch 0;
         } else if (std.mem.startsWith(u8, name, "rolar:")) { // a primeira linha e coluna à vista na planilha: rolar:linha.coluna (prints)
             var parts = std.mem.splitScalar(u8, name["rolar:".len..], '.');
             const row = std.fmt.parseInt(u32, parts.next() orelse "1", 10) catch 1;
             screen.sheet_window.pending_scroll = .{ .row = row, .column = std.fmt.parseInt(u32, parts.next() orelse "1", 10) catch 1 };
         } else if (std.mem.startsWith(u8, name, "folha:")) { // a aba da planilha, de 0 (prints)
-            design.sheets.selectSheet(std.fmt.parseInt(usize, name["folha:".len..], 10) catch 0);
+            design.sheets.selectSheet(&screen.sheet_window.importer, std.fmt.parseInt(usize, name["folha:".len..], 10) catch 0);
         } else if (std.mem.eql(u8, name, "condicoes")) {
             screen.requirements_open = true;
         } else if (std.mem.startsWith(u8, name, "projeto:")) { // abre um projeto da sprint (prints)
@@ -207,10 +221,10 @@ pub const Screen = struct {
     fn usePolynomial(screen: *Screen) void {
         const window = &screen.sheet_window;
         const opened = &(screen.assembly orelse return window.say("abra um avião antes (ou rode Motores e montagem): o polinômio vai para os motores dele", .{}));
-        const polynomial = design.sheets.markedPolynomial() catch return window.say("o polinômio marcado não vale: marque os coeficientes e as células de T0 e da rotação", .{});
+        const polynomial = design.sheets.markedPolynomial(&screen.sheet_window.importer) catch return window.say("o polinômio marcado não vale: marque os coeficientes e as células de T0 e da rotação", .{});
         const memory = opened.document_arena.allocator();
-        const name = design.sheets.comboName();
-        const source = design.sheets.markedSource(memory) catch "";
+        const name = design.sheets.comboName(&screen.sheet_window.importer);
+        const source = design.sheets.markedSource(&screen.sheet_window.importer, memory) catch "";
         const count = design.sheets.putPolynomial(memory, &opened.document, polynomial, if (name.len > 0) name else "da planilha", source) catch 0;
         if (count == 0) return window.say("o avião aberto não tem motor para receber o polinômio", .{});
         screen.commitDocument(null);
@@ -233,7 +247,7 @@ pub const Screen = struct {
         };
         var name_buffer: [256]u8 = undefined;
         const file_name = std.fmt.bufPrint(&name_buffer, "{s}_desempenho.xlsx", .{std.fs.path.stem(opened.path)}) catch "desempenho.xlsx";
-        sheet_window.previewWorkbook("Desempenho", file_name, bytes);
+        screen.sheet_preview.previewWorkbook("Desempenho", file_name, bytes);
     }
 
     /// a planilha de aerodinâmica (um bloco por asa) na prévia, com a lista das superfícies para escolher
@@ -242,7 +256,7 @@ pub const Screen = struct {
         var name_buffer: [256]u8 = undefined;
         const file_name = std.fmt.bufPrint(&name_buffer, "{s}_aerodinamica.xlsx", .{std.fs.path.stem(opened.path)}) catch "aerodinamica.xlsx";
         sheet_export.start(&opened.loaded.ac, .aerodynamics);
-        sheet_window.previewWorkbookWithChoices("Aerodinâmica", file_name, sheet_export.labels(), sheet_export.rebuild);
+        screen.sheet_preview.previewWorkbookWithChoices("Aerodinâmica", file_name, sheet_export.labels(), sheet_export.rebuild);
     }
 
     /// a prévia da planilha de estabilidade e controle (no formato da Outputs), com a lista das superfícies
@@ -251,7 +265,7 @@ pub const Screen = struct {
         var name_buffer: [256]u8 = undefined;
         const file_name = std.fmt.bufPrint(&name_buffer, "{s}_estabilidade.xlsx", .{std.fs.path.stem(opened.path)}) catch "estabilidade.xlsx";
         sheet_export.start(&opened.loaded.ac, .stability);
-        sheet_window.previewWorkbookWithChoices("Estabilidade", file_name, sheet_export.labels(), sheet_export.rebuild);
+        screen.sheet_preview.previewWorkbookWithChoices("Estabilidade", file_name, sheet_export.labels(), sheet_export.rebuild);
     }
 
     /// a janela "Planilha…" para a área aberta
@@ -262,7 +276,7 @@ pub const Screen = struct {
 
     /// abre o projeto da sprint em `path` no lugar do aberto; as etapas pedem a página de novo
     fn openProject(screen: *Screen, path: []const u8) void {
-        design.stages.openProject(io(), path) catch |err| {
+        design.stages.openProject(&screen.design_session, io(), path) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.message, "não abriu o projeto '{s}': {s}", .{ std.fs.path.basename(path), @errorName(err) }) catch {};
             return;
         };
@@ -272,7 +286,7 @@ pub const Screen = struct {
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "projeto aberto: {s}", .{path}) catch {};
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        if (design.stages.projectAircraft(io(), arena.allocator())) |aircraft_path| {
+        if (design.stages.projectAircraft(&screen.design_session, io(), arena.allocator())) |aircraft_path| {
             // o avião que o projeto montou: abre sem trocar o projeto
             screen.fresh_open = true;
             screen.openAircraft(aircraft_path);
@@ -433,9 +447,7 @@ pub const Screen = struct {
 
     /// verdadeiro com a sala aberta (ou entrada): a edição vai para a lista "a transmitir"
     fn roomActive(screen: *const Screen) bool {
-        _ = screen;
-        if (comptime !room_panel.available) return false;
-        return room_panel.session.status == .hosting or room_panel.session.status == .joined;
+        return screen.room_window.active();
     }
 
     /// o avião aberto de número `index` (o atual está em `assembly`, os outros em `fleet`)
@@ -526,46 +538,48 @@ pub const Screen = struct {
 
     /// o que mudou entre `before_text` e o avião `opened` entra na lista "a transmitir", com o nome `element` de antes
     fn roomRecord(screen: *Screen, before_text: []const u8, element: []const u8, opened: *const assembly_mod.Assembly) void {
-        _ = screen;
         if (comptime !room_panel.available) return;
+        const session = screen.room_window.live() orelse return;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const before = std.json.parseFromSliceLeaky(Json, arena.allocator(), before_text, .{}) catch return;
         const Sink = struct {
             element: []const u8,
+            room: *core_room.Room,
             full: bool = false,
             fn emit(sink: *@This(), path: []const u8, was: core_room.Value, now: core_room.Value) void {
                 const change = core_room.Change.set(shared_kind, sink.element, path, was, now) catch return;
-                room_panel.session.room.record(change) catch {
+                sink.room.record(change) catch {
                     sink.full = true;
                 };
             }
         };
-        var sink: Sink = .{ .element = element };
+        var sink: Sink = .{ .element = element, .room = &session.room };
         _ = room_share.diff(before, opened.document, &sink, Sink.emit);
         if (sink.full) ui_kit.toast.show("a lista de mudanças da sala está cheia: transmita ou descarte");
     }
 
     /// uma variante nova inteira (o `create` e todas as folhas) entra na lista "a transmitir"
     fn roomShareElement(screen: *Screen, opened: *const assembly_mod.Assembly) void {
-        _ = screen;
         if (comptime !room_panel.available) return;
+        const session = screen.room_window.live() orelse return;
         const name = opened.loaded.ac.name;
         const kind = core_room.changes.KindName.from(shared_kind) catch return;
         const element = core_room.changes.ElementName.from(name) catch {
             ui_kit.toast.show("o nome da variante é grande demais para a sala (até 48 letras)");
             return;
         };
-        room_panel.session.room.record(.{ .action = .create, .kind = kind, .element = element }) catch return;
+        session.room.record(.{ .action = .create, .kind = kind, .element = element }) catch return;
         const Emit = struct {
             kind: core_room.changes.KindName,
             element: core_room.changes.ElementName,
+            room: *core_room.Room,
             fn leaf(emit: @This(), path: []const u8, value: core_room.Value) void {
                 const field = core_room.changes.FieldPath.from(path) catch return;
-                room_panel.session.room.record(.{ .kind = emit.kind, .element = emit.element, .field = field, .after = value }) catch {};
+                emit.room.record(.{ .kind = emit.kind, .element = emit.element, .field = field, .after = value }) catch {};
             }
         };
-        _ = room_share.forEachLeaf(opened.document, Emit{ .kind = kind, .element = element }, Emit.leaf);
+        _ = room_share.forEachLeaf(opened.document, Emit{ .kind = kind, .element = element, .room = &session.room }, Emit.leaf);
     }
 
     /// as folhas que chegaram da sala viram avião de novo: o atual pela Montagem (3D, resumo e formulário), os outros
@@ -599,15 +613,14 @@ pub const Screen = struct {
     /// a cada quadro: recebe o que chegou da sala, reage aos avisos e relê os aviões que mudaram
     fn roomTick(screen: *Screen) void {
         if (comptime !room_panel.available) return;
-        const session = &room_panel.session;
-        session.poll();
-        while (session.nextEvent()) |event| screen.roomEvent(event);
+        if (screen.room_window.live()) |session| {
+            session.poll();
+            while (session.nextEvent()) |event| roomEvent(session, event);
+        }
         screen.refreshShared();
     }
 
-    fn roomEvent(screen: *Screen, event: core_room.Event) void {
-        _ = screen;
-        const session = &room_panel.session;
+    fn roomEvent(session: *room_panel.Session, event: core_room.Event) void {
         const members = &session.room.members;
         switch (event) {
             .join_request => |id| _ = ui_kit.popup.show(room_panel.joinPopup(id, members[id].name.slice(), members[id].program.slice())),
@@ -625,28 +638,42 @@ pub const Screen = struct {
             .member_joined => |id| if (id != session.room.self_id) roomSay("{s} entrou na sala", .{members[id].name.slice()}),
             .member_left => |id| if (id == 0 and session.room.role == .guest) roomSay("a sala foi fechada pelo mestre", .{}) else roomSay("um participante saiu da sala", .{}),
             .bad_packet => roomSay("um pacote com defeito foi recusado e a conexão foi fechada", .{}),
+            .file_received => |id| if (session.room.receivedFile()) |file| {
+                const author = if (id < members.len and members[id].state == .accepted) members[id].name.slice() else "alguém";
+                _ = ui_kit.popup.show(room_panel.filePopup(author, file.name));
+            },
         }
     }
 
     /// o que a pessoa pediu na janela da sala
     fn roomAction(screen: *Screen, action: room_panel.Action) void {
         if (comptime !room_panel.available) return;
-        const session = &room_panel.session;
         const panel = &screen.room_window;
-        panel.note = [_:0]u8{0} ** 160;
+        const session = panel.session() orelse return panel.say("sem memória para a sala", .{});
+        panel.lobby.clearNote();
         switch (action) {
-            .open_room => {
+            .open_room => if (comptime !room_panel.in_page) {
                 if (screen.assembly == null) return panel.say("abra um avião (ou use Novo) antes de abrir uma sala", .{});
-                session.host(io(), screen.roomBorder(), std.mem.sliceTo(&panel.room_name, 0), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
-                    panel.say("não abriu a sala: {s}", .{@errorName(err)});
+                session.host(io(), screen.roomBorder(), panel.lobby.roomNameText(), panel.lobby.passwordText(), panel.identity()) catch |err|
+                    return panel.say("não abriu a sala: {s}", .{@errorName(err)});
+                // a página do aerosim vai junto, para quem entra pelo navegador
+                _ = session.servePage(io(), room_panel.page);
             },
-            .join => |index| {
-                if (screen.assembly == null) return panel.say("abra um avião (ou use Novo) antes de entrar numa sala", .{});
-                const found = session.finder.list();
+            // quem entra sem avião aberto recebe o do mestre logo depois de aceito
+            .join => |index| if (comptime !room_panel.in_page) {
+                var found_buffer: [16]room_panel.FoundRoom = undefined;
+                const found = panel.rooms(&found_buffer);
                 if (index >= found.len) return;
-                session.join(io(), found[index], screen.roomBorder(), std.mem.sliceTo(&panel.password, 0), panel.identity()) catch |err|
+                session.join(io(), found[index], screen.roomBorder(), panel.lobby.passwordText(), panel.identity()) catch |err|
                     panel.say("não entrou na sala: {s}", .{@errorName(err)});
             },
+            .join_page => if (comptime room_panel.in_page) {
+                var name_buffer: [96]u8 = undefined;
+                const name = room_panel.pageRoomName(&name_buffer) orelse return;
+                session.join(screen.roomBorder(), name, panel.lobby.passwordText(), panel.identity()) catch |err|
+                    panel.say("não entrou na sala: {s}", .{@errorName(err)});
+            },
+            .send_aircraft => screen.sendAircraft(null),
             .leave => {
                 session.leave();
                 ui_kit.popup.clear();
@@ -658,14 +685,59 @@ pub const Screen = struct {
         }
     }
 
+    /// manda o avião aberto, o `.aero` inteiro como o "Salvar" grava, a todos da sala ou só a `to` (quem acabou de
+    /// entrar)
+    fn sendAircraft(screen: *Screen, to: ?u16) void {
+        const opened = &(screen.assembly orelse return roomSay("nenhum avião aberto para enviar", .{}));
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const stem = design.stages.projectFileStem(&screen.design_session) orelse std.fs.path.stem(std.fs.path.basename(opened.path));
+        const name = std.fmt.allocPrint(memory, "{s}.aero", .{if (stem.len > 0) stem else "aviao"}) catch return;
+        const variants = screen.extraParts(memory) catch &.{};
+        const bytes = aeroBytes(memory, name, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err|
+            return roomSay("não montou o avião para enviar: {s}", .{@errorName(err)});
+        const session = screen.room_window.live() orelse return;
+        session.room.sendFile(name, bytes, to) catch |err| return roomSay("não enviou o avião: {s}", .{@errorName(err)});
+        if (to == null) roomSay("{s} enviado à sala", .{name});
+    }
+
+    /// abre o avião que chegou pela sala: ele é gravado na pasta "recebidos" (no navegador, na memória da página) e
+    /// aberto como qualquer `.aero`; o "Salvar" grava onde a pessoa quiser
+    fn openReceived(screen: *Screen) void {
+        const session = screen.room_window.live() orelse return;
+        const file = session.room.receivedFile() orelse return;
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const root = design.stages.projectsRoot(memory) catch return;
+        const folder = std.fs.path.join(memory, &.{ root, "recebidos" }) catch return;
+        std.Io.Dir.cwd().createDirPath(io(), folder) catch {};
+        var safe = memory.dupe(u8, std.fs.path.basename(file.name)) catch return;
+        for (safe) |*char| if (char.* == '\'' or char.* == '\\' or char.* == '/') {
+            char.* = '_';
+        };
+        if (safe.len == 0) safe = memory.dupe(u8, "recebido.aero") catch return;
+        const path = std.fs.path.join(memory, &.{ folder, safe }) catch return;
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = file.bytes }) catch |err| return roomSay("não gravou o avião recebido: {s}", .{@errorName(err)});
+        screen.openFile(path);
+    }
+
     /// a resposta de um popup da sala
     fn roomAnswer(screen: *Screen, answer: ui_kit.popup.Answer) void {
-        _ = screen;
         if (comptime !room_panel.available) return;
-        const session = &room_panel.session;
+        const session = screen.room_window.live() orelse return;
         if (answer.tag >= room_panel.Tag.join) {
             const member_id: u16 = @intCast(answer.tag - room_panel.Tag.join);
-            if (answer.button == 1) session.room.accept(member_id) catch |err| roomSay("não deu para aceitar: {s}", .{@errorName(err)}) else session.room.refuse(member_id) catch {};
+            if (answer.button == 1) {
+                session.room.accept(member_id) catch |err| return roomSay("não deu para aceitar: {s}", .{@errorName(err)});
+                // quem entra recebe o avião aberto inteiro (com o projeto, os perfis e as hélices)
+                screen.sendAircraft(member_id);
+            } else session.room.refuse(member_id) catch {};
+            return;
+        }
+        if (answer.tag == room_panel.Tag.file) {
+            if (answer.button == 1) screen.openReceived();
             return;
         }
         if (answer.tag != room_panel.Tag.review) return;
@@ -951,8 +1023,8 @@ pub const Screen = struct {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        const variants = screen.variantParts(memory) catch &.{};
-        const data = aeroBytes(memory, path, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(memory), variants) catch |err| {
+        const variants = screen.extraParts(memory) catch &.{};
+        const data = aeroBytes(memory, path, opened.path, screen.baseSource() orelse opened.source, design.stages.projectPart(&screen.design_session, memory), variants) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "não salvou '{s}': {s}", .{ std.fs.path.basename(path), @errorName(err) }) catch {};
             return;
         };
@@ -963,7 +1035,7 @@ pub const Screen = struct {
         ui_kit.system.offerDownload(path);
         // o arquivo salvo é o aberto daqui em diante: o projeto passa a gravar nele, e ele volta na próxima vez
         if (data_sources.Format.fromPath(path) == .aero) {
-            design.stages.adoptDocument(io(), path);
+            design.stages.adoptDocument(&screen.design_session, io(), path);
             opened.path = opened.document_arena.allocator().dupe(u8, path) catch opened.path;
             for (screen.fleet[0..screen.fleet_count]) |*slot| if (slot.*) |*other| {
                 other.path = other.document_arena.allocator().dupe(u8, path) catch other.path;
@@ -971,6 +1043,30 @@ pub const Screen = struct {
             screen.shareAircraft();
         }
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo em {s}", .{path}) catch {};
+    }
+
+    /// "Salvar" no navegador: o arquivo vai para o computador (a página pergunta onde gravar, ou baixa), sem passar
+    /// pela pasta da memória da página. Sem avião aberto, vai o projeto das etapas com o avião que elas já montam
+    fn saveToDevice(screen: *Screen) void {
+        const folder = "/salvos";
+        std.Io.Dir.cwd().createDirPath(io(), folder) catch {};
+        var path_buffer: [512]u8 = undefined;
+        // o nome é o do projeto (o arquivo de onde ele veio); um avião aberto sem projeto fica com o nome dele
+        const project_stem = design.stages.projectFileStem(&screen.design_session);
+        if (screen.assembly) |*opened| {
+            const stem = project_stem orelse std.fs.path.stem(std.fs.path.basename(opened.path));
+            const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}.aero", .{ folder, if (stem.len > 0) stem else "aviao" }) catch return;
+            return screen.save(path);
+        }
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const bytes = (design.stages.projectDocument(&screen.design_session, arena.allocator()) catch null) orelse return ui_kit.toast.show("nada para salvar");
+        const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}.aero", .{ folder, project_stem orelse "projeto" }) catch return;
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = bytes }) catch |err| {
+            var text: [160]u8 = undefined;
+            return ui_kit.toast.show(std.fmt.bufPrint(&text, "não salvou: {s}", .{@errorName(err)}) catch "não salvou");
+        };
+        ui_kit.system.offerDownload(path);
     }
 
     /// os bytes a gravar em `path`: o `.aero` com a data de agora e a de criação do arquivo que já estava lá (ou do
@@ -987,7 +1083,7 @@ pub const Screen = struct {
             if (k == 1 and aero_file.looksLike(bytes)) {
                 var diagnosis: aircraft_model.aircraft.Diag = .{};
                 if (aero_file.readDocument(memory, bytes, &diagnosis)) |document| {
-                    for (document.parts) |item| if (!std.mem.eql(u8, item.name, aero_file.project_part) and !std.mem.startsWith(u8, item.name, variant_prefix)) try parts.append(memory, item);
+                    for (document.parts) |item| if (!std.mem.eql(u8, item.name, aero_file.project_part) and !std.mem.startsWith(u8, item.name, variant_prefix) and !std.mem.eql(u8, item.name, load_store.part_name) and !std.mem.startsWith(u8, item.name, aircraft_model.delivery.folder ++ "/")) try parts.append(memory, item);
                 } else |_| {}
             }
         }
@@ -1086,9 +1182,9 @@ pub const Screen = struct {
     fn openAircraftFresh(screen: *Screen, path: []const u8) void {
         // uma coisa aberta por vez: o `.aero` traz o projeto dele (ou nenhum), e o projeto de antes fecha
         if (data_sources.Format.fromPath(path) == .aero) {
-            design.stages.openDocument(io(), path) catch {};
+            design.stages.openDocument(&screen.design_session, io(), path) catch {};
         } else {
-            design.stages.closeProject(io()) catch {};
+            design.stages.closeProject(&screen.design_session, io()) catch {};
         }
         screen.markStagesStale();
         screen.fresh_open = true;
@@ -1155,6 +1251,7 @@ pub const Screen = struct {
 
     /// as variantes guardadas no `.aero` aberto (as partes `variantes/`) entram na lista, depois do avião montado
     fn loadVariants(screen: *Screen) void {
+        if (screen.workspace.tables(aircraft_model.delivery.Store)) |store| store.clear() else |_| {}
         const opened = &(screen.assembly orelse return);
         if (data_sources.Format.fromPath(opened.path) != .aero) return;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -1163,7 +1260,14 @@ pub const Screen = struct {
         const bytes = std.Io.Dir.cwd().readFileAlloc(io(), opened.path, memory, .limited(assembly_mod.max_file_bytes)) catch return;
         var diagnosis: aircraft_model.aircraft.Diag = .{};
         const document = aircraft_model.aero_file.readDocument(memory, bytes, &diagnosis) catch return;
+        // as entregas das áreas que vieram no arquivo
+        if (screen.workspace.tables(aircraft_model.delivery.Store)) |store| store.restore(document.parts) catch {} else |_| {}
         for (document.parts) |item| {
+            // o que Cargas e Estruturas guardaram com o avião
+            if (std.mem.eql(u8, item.name, load_store.part_name)) {
+                if (screen.workspace.tables(load_store.Store)) |store| load_store.restore(store, &opened.loaded.ac, item.data) else |_| {}
+                continue;
+            }
             if (!std.mem.startsWith(u8, item.name, variant_prefix) or screen.fleet_count >= max_fleet) continue;
             const json = zon_json.zonToJson(memory, item.data) catch continue;
             var variant = assembly_mod.fromBytes(std.heap.page_allocator, io(), opened.path, json, &diagnosis) catch continue;
@@ -1171,6 +1275,19 @@ pub const Screen = struct {
             screen.fleet[screen.fleet_count] = variant;
             screen.fleet_count += 1;
         }
+    }
+
+    /// as partes que o "Salvar" põe no `.aero` além do avião e do projeto: as variantes, as entregas das áreas e o que
+    /// Cargas e Estruturas dividem (`cargas.zon`, se tem algo)
+    fn extraParts(screen: *Screen, memory: std.mem.Allocator) ![]const aircraft_model.aero_file.Part {
+        var parts: std.ArrayList(aircraft_model.aero_file.Part) = .empty;
+        try parts.appendSlice(memory, try screen.variantParts(memory));
+        const deliveries = try screen.workspace.tables(aircraft_model.delivery.Store);
+        try parts.appendSlice(memory, try deliveries.parts(memory));
+        const store = try screen.workspace.tables(load_store.Store);
+        if (store.cases().len + store.materials.count + store.components.count > 0)
+            try parts.append(memory, .{ .name = load_store.part_name, .data = try load_store.save(store, memory) });
+        return parts.items;
     }
 
     /// as variantes abertas como partes do `.aero` ("Salvar" leva o avião montado e todas as variantes juntos)
@@ -1199,7 +1316,7 @@ pub const Screen = struct {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "o avião novo não abriu: {s}", .{if (diagnosis.len > 0) diagnosis.text() else @errorName(err)}) catch {};
             return;
         };
-        design.stages.closeProject(io()) catch {};
+        design.stages.closeProject(&screen.design_session, io()) catch {};
         screen.markStagesStale();
         screen.fresh_open = true;
         screen.adoptAircraft(loaded);
@@ -1245,7 +1362,7 @@ pub const Screen = struct {
     fn noteInUse(screen: *Screen) void {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
-        const project = design.stages.projectName(arena.allocator());
+        const project = design.stages.projectName(&screen.design_session, arena.allocator());
         const opened = &(screen.assembly orelse return);
         _ = std.fmt.bufPrintZ(&screen.in_use_name, "{s}", .{opened.loaded.ac.name}) catch {};
         _ = (if (project.len > 0)
@@ -1341,6 +1458,8 @@ pub const Screen = struct {
             .name = tab.name,
             .title = tab.title,
             .bridge = &screen.bridge,
+            .workspace = &screen.workspace,
+            .session = &screen.design_session,
             .analysis = in_zig, // já portada para o Zig: roda sem o Python
             .grids_beside = grids_beside,
         };
@@ -1362,7 +1481,7 @@ pub const Screen = struct {
             const pages = try memory.alloc(?*Page, area.tabs.len + zig_analyses);
             for (area.tabs, 0..) |tab, k| {
                 tab_labels[k] = tab.title;
-                pages[k] = try screen.newPage(tab, path, false);
+                pages[k] = try screen.newPage(tab, path, tab.grids_beside);
             }
             var slot = area.tabs.len;
             for (&manager.all) |*simulation| if (appended(simulation, area)) {
@@ -1432,8 +1551,8 @@ pub const Screen = struct {
         // com uma janela aberta (seletor de arquivo, pergunta, condições), a tela de baixo não recebe o clique nem a roda
         const page_modal = if (page) |p| p.modalOpen() else false;
         // "Exportar → Dados em Excel" dos gráficos e tabelas: a prévia monta a planilha antes de gravar
-        ui_kit.plot.data_export = sheet_window.previewData;
-        const modal = screen.files.open or screen.requirements_open or screen.sheet_window.open or sheet_window.preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
+        ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
+        const modal = screen.files.open or screen.requirements_open or screen.sheet_window.open or screen.sheet_preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
         const wheel = ui.wheel;
         if (modal) {
             ui.click_taken = true;
@@ -1509,16 +1628,23 @@ pub const Screen = struct {
             }
             _ = ui_kit.phone.bottomBar(ui, .{ .x = 0, .y = height - bottom, .width = width, .height = bottom }, screen.area_labels, marked, &screen.area, &screen.more_open);
         } else {
-            const header_buttons: []const [:0]const u8 = if (comptime room_panel.available) &.{ "Novo", "Abrir…", "Salvar", "Sala…" } else &.{ "Novo", "Abrir…", "Salvar" };
+            // no navegador, "Sala…" só aparece na página servida pelo aerosim que abriu a sala (o endereço traz o nome)
+            var page_room: [96]u8 = undefined;
+            const header_buttons: []const [:0]const u8 = if (comptime !ui_kit.system.in_browser)
+                &.{ "Novo", "Abrir…", "Salvar", "Sala…" }
+            else if (room_panel.pageRoomName(&page_room) != null)
+                &.{ "Novo", "Abrir…", "Salvar", "Sala…", "Início" }
+            else
+                &.{ "Novo", "Abrir…", "Salvar", "Início" };
             if (widgets.header(ui, width, "AeroSim", header_buttons, &screen.in_use_name, &screen.in_use)) |button| {
                 // no navegador, "Abrir" pega o arquivo do computador (o seletor do sistema), não a pasta da página
                 switch (button) {
                     0 => screen.command("novo"),
                     1 => if (!ui_kit.system.pickFromDevice()) screen.command("abrir"),
                     2 => screen.command("salvar"),
-                    else => if (comptime room_panel.available) {
+                    else => if (std.mem.eql(u8, header_buttons[button], "Início")) ui_kit.system.goHome() else {
                         screen.room_window.open = true;
-                        room_panel.session.find(io()) catch {};
+                        if (comptime !room_panel.in_page) if (screen.room_window.session()) |session| session.find(io()) catch {};
                     },
                 }
             }
@@ -1544,7 +1670,7 @@ pub const Screen = struct {
             if (screen.requirements_open) screen.drawRequirements(ui, whole);
             if (screen.areas.len > 0) screen.sheet_window.follow(screen.areas[screen.area].title);
             screen.sheet_window.draw(ui, whole);
-            sheet_window.preview.draw(ui, whole);
+            screen.sheet_preview.draw(ui, whole);
             if (screen.sheet_window.wants_aircraft) {
                 screen.sheet_window.wants_aircraft = false;
                 screen.usePolynomial();
@@ -1890,6 +2016,7 @@ fn areaMarks(labels: []const [:0]const u8, marks: *[16]ui_kit.phone.Mark) []cons
         .{ .title = "Estabilidade", .mark = .{ .symbol = .stability, .color = theme.hex(0x2b8a3e) } },
         .{ .title = "Desempenho", .mark = .{ .symbol = .performance, .color = theme.hex(0xe67700) } },
         .{ .title = "Cargas", .mark = .{ .symbol = .loads, .color = theme.hex(0xc92a2a) } },
+        .{ .title = "Estruturas", .mark = .{ .symbol = .generic, .color = theme.hex(0x5f3dc4) } },
         .{ .title = "Montagem", .mark = .{ .symbol = .assembly, .color = theme.hex(0xa61e4d) } },
     };
     const count = @min(labels.len, marks.len);
@@ -2173,6 +2300,24 @@ const Loading = struct {
 };
 
 /// a pasta dos aviões de exemplo (`data/aircraft`), perto da atual
+/// a pasta que o "Salvar" sugere para o avião em `path`: a dele, menos quando ele está na pasta `data` do programa
+/// (os exemplos, dentro da versão instalada, que some ao trocar de versão ou desinstalar); aí
+/// `<pasta dos projetos>/avioes`, fora das versões
+fn saveFolder(memory: std.mem.Allocator, path: []const u8) []const u8 {
+    const folder = std.fs.path.dirname(path) orelse ".";
+    const example = assembly_mod.findExample(memory, io()) orelse return folder;
+    const data = std.fs.path.dirname(std.fs.path.dirname(example) orelse return folder) orelse return folder;
+    var data_real: [std.fs.max_path_bytes]u8 = undefined;
+    var folder_real: [std.fs.max_path_bytes]u8 = undefined;
+    const data_length = std.Io.Dir.cwd().realPathFile(io(), data, &data_real) catch return folder;
+    const folder_length = std.Io.Dir.cwd().realPathFile(io(), folder, &folder_real) catch return folder;
+    if (!std.mem.startsWith(u8, folder_real[0..folder_length], data_real[0..data_length])) return folder;
+    const root = design.stages.projectsRoot(memory) catch return folder;
+    const own = std.fs.path.join(memory, &.{ root, "avioes" }) catch return folder;
+    std.Io.Dir.cwd().createDirPath(io(), own) catch return folder;
+    return own;
+}
+
 fn exampleFolder(memory: std.mem.Allocator) []const u8 {
     const example = assembly_mod.findExample(memory, io()) orelse return ".";
     return std.fs.path.dirname(example) orelse ".";

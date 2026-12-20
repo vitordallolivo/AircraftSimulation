@@ -23,7 +23,7 @@ test "os caminhos do avião de exemplo: campos, listas pelo papel e pelo índice
     var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
     defer project.deinit();
     const values = [_]evaluate.Assignment{ .{ .key = "wing.span", .value = .{ .float = 2.0 } }, .{ .key = "wing.area", .value = .{ .float = 0.6 } } };
-    var designed = try evaluate.assemble(std.heap.page_allocator, io, project.root, &values);
+    var designed = try evaluate.assemble(&@import("aircraft_model").catalog.builtin, std.heap.page_allocator, io, project.root, &values);
     defer designed.deinit();
     const plane = designed.plane orelse return error.SkipZigTest;
     try std.testing.expectEqual(plane.stall_speed, lookup(plane, "stall_speed").?);
@@ -47,4 +47,3 @@ test "os caminhos do avião de exemplo: campos, listas pelo papel e pelo índice
         try std.testing.expect(back == entry.value or (std.math.isNan(back) and std.math.isNan(entry.value)));
     }
 }
-

@@ -1,11 +1,10 @@
 //! O refino numérico dos solvers do núcleo num lugar só: quantas iterações, que tolerância, que passo.
 //!
-//! Antes cada número ficava fixo dentro da função que o usava. Agora quem chama o núcleo (a GUI, pelo arquivo do
-//! avião, `Aircraft.numerics`, e pelo "Refino dos Solvers" de cada análise) escreve em `active` antes de rodar, e cada solver lê daqui. O padrão de cada campo é o
-//! valor de sempre, então um avião sem a chave no arquivo, o AeroDrive e a regressão dão o mesmo resultado, bit a bit.
-//!
-//! `active` vale para o programa todo (como a memória estática do núcleo): trocar no meio de uma conta de outra
-//! thread muda o refino dela a partir dali, sem estragar memória.
+//! Antes cada número ficava fixo dentro da função que o usava. Agora o refino vai junto da conta: no simulador, como
+//! o campo `numerics` de `types.Params` (preenchido do arquivo do avião, `Aircraft.numerics`); nas contas soltas
+//! (dimensionamento, perfis, estruturas), como argumento. Não há refino global: duas threads com aviões diferentes
+//! não trocam o refino uma da outra. O padrão de cada campo é o valor de sempre, então um avião sem a chave no
+//! arquivo, o AeroDrive e a regressão dão o mesmo resultado, bit a bit.
 const std = @import("std");
 
 /// o refino de cada solver; os campos são `i32` (contagens) e `f64`, com os mesmos nomes no arquivo do avião
@@ -84,6 +83,12 @@ pub const Numerics = extern struct {
     /// passo da varredura de α (graus), de 0 a 30°
     guard_alpha_step: f64 = 0.25,
 
+    // limite de estol dos comandos (aircraft/features.zig): o manche a 100 % quando o arquivo não dá o curso
+    /// α de estol da seção do comando (graus): a deflexão limite é ele sobre a efetividade τ
+    stall_section_angle: f64 = 12,
+    /// a maior deflexão que esse limite chega a dar (graus)
+    stall_deflection_cap: f64 = 30,
+
     // linha sustentadora (loads/llt.zig)
     /// iterações do Newton da linha sustentadora não linear
     llt_newton_iterations: i32 = 50,
@@ -149,8 +154,16 @@ pub const Numerics = extern struct {
     chain_bisections: i32 = 40,
     /// pontos da grade de carga alar em que o ponto de projeto é procurado (até 4096)
     design_grid_points: i32 = 600,
+    /// pontos na meia envergadura da integral da corda média (CMA) das dimensões do projeto (até 2001)
+    planform_samples: i32 = 201,
     /// velocidade de decolagem dividida pela de estol
     liftoff_speed_factor: f64 = 1.1,
+
+    // tempo real (AeroDrive, sim/drive_manager.zig)
+    /// tiques da física por segundo: cada tique lê os comandos uma vez e avança o núcleo 1/taxa s
+    drive_tick_rate: f64 = 120,
+    /// tiques no máximo por quadro da tela; o atraso além disso é descartado (o voo não acelera para alcançar)
+    drive_max_ticks: i32 = 30,
 
     // estruturas e cargas
     /// meias-ondas testadas em cada direção na flambagem
@@ -160,7 +173,7 @@ pub const Numerics = extern struct {
 };
 
 /// o solver de cada campo do refino: é por ele que a tela junta os campos e decide em que análise cada um aparece
-pub const Solver = enum { trim, equilibrium, static, envelope, gust, stall_guard, lifting_line, stall_curve, propulsion, control_moment, sizing, structures };
+pub const Solver = enum { trim, equilibrium, static, envelope, gust, stall_guard, lifting_line, stall_curve, propulsion, control_moment, sizing, realtime, structures };
 
 /// o nome do solver na tela
 pub fn solverTitle(solver: Solver) []const u8 {
@@ -176,6 +189,7 @@ pub fn solverTitle(solver: Solver) []const u8 {
         .propulsion => "hélice e motor",
         .control_moment => "momento do comando",
         .sizing => "dimensionamento",
+        .realtime => "tempo real (AeroDrive)",
         .structures => "estruturas e cargas",
     };
 }
@@ -216,6 +230,8 @@ pub const info = [_]Info{
     .{ .field = "settle_liquid", .solver = .gust, .label = "variação do líquido (°)", .help = "variação máxima de cada pêndulo do líquido (graus); padrão 0.1" },
     .{ .field = "settle_cg", .solver = .gust, .label = "variação do xCG (m)", .help = "variação máxima do xCG (m); padrão 0.05e-3" },
     .{ .field = "guard_alpha_step", .solver = .stall_guard, .label = "passo de α (°)", .help = "passo da varredura de α (graus), de 0 a 30°; padrão 0.25" },
+    .{ .field = "stall_section_angle", .solver = .stall_guard, .label = "estol da seção do comando (°)", .help = "α de estol da seção de um comando; a deflexão limite do manche (sem curso no arquivo) é ele sobre a efetividade τ; padrão 12°" },
+    .{ .field = "stall_deflection_cap", .solver = .stall_guard, .label = "teto da deflexão (°)", .help = "a maior deflexão que o limite de estol do manche chega a dar; padrão 30°" },
     .{ .field = "llt_newton_iterations", .solver = .lifting_line, .label = "iterações (Newton)", .help = "iterações do Newton da linha sustentadora não linear; padrão 50" },
     .{ .field = "llt_step_halvings", .solver = .lifting_line, .label = "cortes do passo", .help = "cortes do passo ao meio em cada iteração; padrão 11" },
     .{ .field = "llt_pseudo_iterations", .solver = .lifting_line, .label = "iterações pós-estol", .help = "iterações da continuação em pseudo-tempo (depois do estol); padrão 300" },
@@ -244,7 +260,10 @@ pub const info = [_]Info{
     .{ .field = "tail_span_strips", .solver = .sizing, .label = "faixas da empenagem", .help = "faixas da integração na envergadura da empenagem; padrão 60" },
     .{ .field = "chain_bisections", .solver = .sizing, .label = "bisseções da cadeia", .help = "bisseções da cadeia de dimensionamento; padrão 40" },
     .{ .field = "design_grid_points", .solver = .sizing, .label = "pontos da grade de W/S", .help = "pontos de carga alar em que o ponto de projeto é procurado; padrão 600, até 4096" },
+    .{ .field = "planform_samples", .solver = .sizing, .label = "pontos da CMA", .help = "pontos na meia envergadura da integral da corda média nas dimensões do projeto; padrão 201, até 2001" },
     .{ .field = "liftoff_speed_factor", .solver = .sizing, .label = "V de decolagem / V de estol", .help = "a decolagem do diagrama de restrições acontece a este fator vezes a velocidade de estol; padrão 1,1" },
+    .{ .field = "drive_tick_rate", .solver = .realtime, .label = "tiques por segundo", .help = "tiques da física por segundo no voo em tempo real; os comandos são lidos uma vez por tique; padrão 120" },
+    .{ .field = "drive_max_ticks", .solver = .realtime, .label = "tiques por quadro", .help = "tiques no máximo por quadro da tela; o atraso além disso é descartado e aparece o aviso de simulação atrasada; padrão 30 (0,25 s a 120 por segundo)" },
     .{ .field = "buckling_waves", .solver = .structures, .label = "meias-ondas da flambagem", .help = "meias-ondas testadas em cada direção na flambagem; padrão 12" },
     .{ .field = "flutter_iterations", .solver = .structures, .label = "iterações do flutter", .help = "iterações do p-k do flutter em cada modo; padrão 60" },
 };
@@ -256,8 +275,8 @@ comptime { // todo campo tem o rótulo dele, na mesma ordem
     for (fields, info) |field, described| if (!std.mem.eql(u8, field.name, described.field)) @compileError("numerics.info fora de ordem em " ++ field.name);
 }
 
-/// o refino em uso
-pub var active: Numerics = .{};
+/// o refino padrão (o de sempre), para quem roda sem um avião: cada conta recebe o refino pelos parâmetros
+pub const defaults: Numerics = .{};
 
 /// uma contagem do refino como `usize` (no mínimo 1)
 pub inline fn count(value: i32) usize {
@@ -265,7 +284,6 @@ pub inline fn count(value: i32) usize {
 }
 
 test "o padrão é o de sempre" {
-    const defaults: Numerics = .{};
     try std.testing.expectEqual(@as(usize, 120), count(defaults.trim_iterations));
     try std.testing.expectEqual(@as(usize, 1), count(0));
 }

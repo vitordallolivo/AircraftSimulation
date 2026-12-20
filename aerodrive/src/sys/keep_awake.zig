@@ -63,7 +63,7 @@ pub const KeepAwake = struct {
 
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 fn fuzzTick(_: void, src: *fz.Src) anyerror!void {
     var k: KeepAwake = .{}; // só as contas do relógio (sem chamar processos)

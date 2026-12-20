@@ -3,8 +3,8 @@
 //! câmera de um ponto (o zoom numa superfície no menu de controle).
 const std = @import("std");
 const rl = @import("raylib");
-const v3 = @import("../math/vec3.zig");
-const sk = @import("../model/skeleton.zig");
+const v3 = @import("aircraft").vec3;
+const sk = @import("aircraft").skeleton;
 const pose = @import("../gfx/pose.zig");
 const render = @import("../gfx/render.zig");
 const cam = @import("../camera/camera.zig");
@@ -82,7 +82,7 @@ pub const Showcase = struct {
 
     pub fn draw(s: *Showcase, r: rl.Rectangle, scene: *const render.Scene, st: pose.DriveState) void {
         const Ctx = struct { s: *Showcase, scene: *const render.Scene, st: pose.DriveState };
-        s.preview.render(r, theme.bg, s.orbit.view(), Ctx{ .s = s, .scene = scene, .st = st }, struct {
+        s.preview.render(r, theme.bg(), s.orbit.view(), Ctx{ .s = s, .scene = scene, .st = st }, struct {
             fn f(c: Ctx) void {
                 render.hangarGrid(c.s.center, c.s.below);
                 c.scene.draw(.{}, c.st, null);

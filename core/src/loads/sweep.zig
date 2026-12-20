@@ -12,6 +12,7 @@
 //! `reynolds` dá o número de Reynolds de uma corda, com a viscosidade do ar pela lei de Sutherland na temperatura da
 //! atmosfera padrão.
 const std = @import("std");
+const atmosphere = @import("../physics/atmosphere.zig");
 const limits = @import("../limits.zig");
 const types = @import("../types.zig");
 const fmath = @import("../math/fmath.zig");
@@ -137,11 +138,6 @@ pub fn summarize(owner_lift: []const f64, owner_area: []const f64, dynamic_press
     return summary;
 }
 
-/// temperatura da atmosfera padrão na troposfera (K) na altitude `altitude` (m): T = T₀ − λ h, T₀ = 288,15 K,
-/// λ = 0,0065 K/m (ICAO, Manual of the ICAO Standard Atmosphere, Doc 7488 — a conferir no PDF)
-pub fn isaTemperature(altitude: f64) f64 {
-    return 288.15 - 0.0065 * altitude;
-}
 
 /// viscosidade dinâmica do ar (Pa·s) pela lei de Sutherland: μ = μ₀ (T/T₀)^{3/2} (T₀ + S)/(T + S), μ₀ = 1,716e-5 Pa·s,
 /// T₀ = 273,15 K, S = 110,4 K (White, Viscous Fluid Flow, 3ª ed., eq. 1-36 e tabela 1-2 — a conferir no PDF)
@@ -155,7 +151,7 @@ pub fn airViscosity(temperature: f64) f64 {
 
 /// número de Reynolds Re = ρ V c / μ de uma corda `chord` (m), com μ da atmosfera padrão na `altitude` (m)
 pub fn reynolds(density: f64, airspeed: f64, chord: f64, altitude: f64) f64 {
-    return density * airspeed * chord / airViscosity(isaTemperature(altitude));
+    return density * airspeed * chord / airViscosity(atmosphere.temperature(altitude));
 }
 
 // ---------------------------------------------------------------------------------------------------------- testes
@@ -261,7 +257,7 @@ test "resumo: pico no último α não tem início de estol" {
 
 test "Reynolds: viscosidade de Sutherland e Re de uma corda ao nível do mar" {
     // μ(288,15 K) = 1,789e-5 Pa·s na atmosfera padrão (ICAO Doc 7488, tabela — a conferir no PDF)
-    try testing.expectApproxEqRel(1.789e-5, airViscosity(isaTemperature(0)), 2e-3);
+    try testing.expectApproxEqRel(1.789e-5, airViscosity(atmosphere.temperature(0)), 2e-3);
     try testing.expectApproxEqRel(1.716e-5, airViscosity(273.15), 1e-12);
     // ρ V c / μ: 1,225 · 10 · 0,3 / 1,789e-5 ≈ 2,05e5
     try testing.expectApproxEqRel(2.054e5, reynolds(1.225, 10, 0.3, 0), 2e-3);

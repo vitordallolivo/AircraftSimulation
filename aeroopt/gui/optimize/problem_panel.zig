@@ -57,9 +57,13 @@ pub const Panel = struct {
     project: [std.fs.max_path_bytes]u8 = undefined,
     project_len: usize = 0,
     picker: dialogs.FilePicker = .{},
+    /// a prévia do Excel do programa (a tela liga): exportar as variáveis em .xlsx passa por ela, como no aerosim
+    preview: ?*ui_kit.sheet_window.SheetWindow = null,
     pending: enum { none, open_problem, save_problem, export_variables, import_variables, add_library } = .none,
     /// a aba Biblioteca das Variáveis (perfis, motores, hélices, baterias e equipamentos)
     library_tab: LibraryTab = .{},
+    /// a biblioteca do programa (os motores, as hélices e as baterias do usuário, as mesmas do aerosim)
+    library: design.library.Library = .{},
     library_kind: design.library.Kind = .airfoils, // o que o arquivo escolhido vai ser na biblioteca
     // o que o regulamento da pontuação muda nas etapas, em texto (lido de novo só quando a pontuação muda)
     rules_for: [160]u8 = undefined,
@@ -161,6 +165,17 @@ pub const Panel = struct {
         @memcpy(panel.path[0..length], path[0..length]);
         panel.path_len = length;
         panel.say("gravado em {s}", .{std.fs.path.basename(path)});
+    }
+
+    /// monta a planilha das variáveis, das restrições e das massas padrão e abre a prévia (de lá se grava)
+    pub fn previewVariables(panel: *Panel) void {
+        const opened = &(panel.problem orelse return);
+        const window = panel.preview orelse return panel.say("{s}", .{"a prévia da planilha não está ligada"});
+        const bytes = variables_io.exportBytes(panel.memory(), ui_kit.system.io(), opened, panel.projectPointer(), .xlsx) catch {
+            panel.say("não deu para montar a planilha das variáveis", .{});
+            return;
+        };
+        window.previewWorkbook("Variáveis", "variaveis.xlsx", bytes);
     }
 
     /// grava as variáveis, as restrições e as massas padrão por ano numa planilha ou num JSON (pela extensão)
@@ -389,7 +404,7 @@ pub const Panel = struct {
                 .save_problem => panel.saveFile(path),
                 .export_variables => panel.exportVariables(path),
                 .import_variables => panel.importVariables(path),
-                .add_library => panel.library_tab.addFile(panel.memory(), panel.library_kind, path),
+                .add_library => panel.library_tab.addFile(&panel.library, panel.memory(), panel.library_kind, path),
                 .none => {},
             }
         }
@@ -561,9 +576,10 @@ pub const Panel = struct {
                 panel.pending = .import_variables;
                 panel.picker.show("Importar variáveis (.xlsx ou .json)", "data", &.{ ".xlsx", ".json" });
             }
-            if (dialogs.button(ui, .{ .x = box.x + 160, .y = box.y + box.height - 46, .width = 130, .height = 32 }, "Exportar…")) {
+            if (dialogs.button(ui, .{ .x = box.x + 160, .y = box.y + box.height - 46, .width = 150, .height = 32 }, "Exportar Excel…")) panel.previewVariables();
+            if (dialogs.button(ui, .{ .x = box.x + 320, .y = box.y + box.height - 46, .width = 150, .height = 32 }, "Exportar JSON…")) {
                 panel.pending = .export_variables;
-                panel.picker.showSave("Exportar variáveis, restrições e massas (.xlsx ou .json)", "data", &.{ ".xlsx", ".json" }, "variaveis.xlsx");
+                panel.picker.showSave("Exportar variáveis, restrições e massas (.json)", "data", &.{".json"}, "variaveis.json");
             }
         }
         if (part != .variables) _ = panel.menu_form.drawOpen(ui);
@@ -583,7 +599,7 @@ pub const Panel = struct {
     }
 
     fn openList(panel: *Panel, opened: *Problem, item: *const inputs.Input) void {
-        const names = link.available(panel.memory(), ui_kit.system.io(), panel.projectPointer(), item) catch &.{};
+        const names = link.available(&panel.library.catalog, panel.memory(), ui_kit.system.io(), panel.projectPointer(), item) catch &.{};
         panel.list_names = names[0..@min(names.len, max_list)];
         const variable = opened.variable(item.key);
         for (panel.list_names, 0..) |name, i| {
@@ -669,7 +685,7 @@ pub const Panel = struct {
         const below: rl.Rectangle = .{ .x = body.x, .y = y + 80, .width = body.width, .height = body.y + body.height - (y + 80) };
         if (panel.group_tab == group_count) return panel.drawConstraints(ui, below, opened);
         if (panel.group_tab == group_count + 1) {
-            switch (panel.library_tab.draw(ui, below, panel.memory(), opened, panel.projectPointer())) {
+            switch (panel.library_tab.draw(&panel.library, ui, below, panel.memory(), opened, panel.projectPointer())) {
                 .add_file => |kind| {
                     panel.pending = .add_library;
                     panel.library_kind = kind;
@@ -849,7 +865,7 @@ pub const Panel = struct {
     /// o avião de partida montado uma vez (a lista das grandezas e o valor inicial de uma restrição nova)
     fn samplePlane(panel: *Panel) ?*const aircraft_values.Root {
         if (panel.picker_plane == null) if (panel.project_data) |project| {
-            panel.picker_plane = evaluate.assemble(std.heap.page_allocator, ui_kit.system.io(), project.root, &.{}) catch null;
+            panel.picker_plane = evaluate.assemble(&panel.library.catalog, std.heap.page_allocator, ui_kit.system.io(), project.root, &.{}) catch null;
         };
         return if (panel.picker_plane) |designed| designed.plane else null;
     }

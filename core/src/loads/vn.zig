@@ -12,8 +12,9 @@
 //! O n_max, o n_min, as rajadas U_c e U_d, as velocidades V_C e V_D e o fator de segurança vêm sempre do usuário (a
 //! norma ou o regulamento que ele escolhe). O núcleo não tem valor padrão.
 const std = @import("std");
+const constants = @import("../constants.zig");
 
-const gravity = 9.80665;
+const gravity = constants.gravity;
 
 /// o que a norma escolhida pelo usuário pede: fatores de carga, velocidades de projeto (m/s), rajadas (m/s) e o fator de
 /// segurança que multiplica os casos (carga limite → carga última)

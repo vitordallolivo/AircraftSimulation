@@ -3,7 +3,7 @@
 //! vento. Só aparecem as páginas cujas colunas existem no arquivo. `ticks` dá as marcas dos eixos.
 const std = @import("std");
 const datalog = @import("datalog.zig");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 const deg = 180.0 / std.math.pi;
 

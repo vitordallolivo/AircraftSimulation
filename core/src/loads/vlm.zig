@@ -29,7 +29,7 @@
 //!
 //! Nada aloca: quem chama passa a malha, a matriz e os vetores (`Buffers`), com o tamanho de `panelCount`.
 const std = @import("std");
-const numerics = @import("../numerics.zig");
+const constants = @import("../constants.zig");
 const types = @import("../types.zig");
 const limits = @import("../limits.zig");
 const vec = @import("../math/vec.zig");
@@ -51,6 +51,8 @@ pub const Panel = struct {
     group: limits.Group,
     chord: f64, // corda da faixa ali (o núcleo dos vórtices entre grupos)
     strip: usize, // a faixa de onde veio (o comando dela)
+    core_fraction: f64, // raio do núcleo visto de outro grupo, em fração de `chord` (`Params.numerics`)
+    leg_length: f64, // comprimento das pernas que fazem o papel de infinito (m; `Params.numerics`)
 
     /// a normal girada por α0 e pelo comando: V_r · n = |V| sen(α_g − α0 + τ δ) (placa plana equivalente)
     pub fn normal(panel: *const Panel, control: f64) V3 {
@@ -126,7 +128,7 @@ fn stripNodes(surface: *const types.Surface) struct { a: V3, b: V3 } {
 
 /// a corda no nó `point`: a média das faixas que têm um nó ali, ou da reta pela corda média se só esta tem
 fn nodeChord(params: *const types.Params, own: usize, point: V3, other: V3) f64 {
-    const tolerance = 1e-9;
+    const tolerance = constants.node_match_distance;
     const n_surf: usize = @intCast(@max(params.n_surf, 0));
     var total: f64 = 0;
     var count: f64 = 0;
@@ -198,6 +200,8 @@ pub fn lattice(params: *const types.Params, grid: Grid, out: []Panel) Error![]Pa
                     .group = surface.group,
                     .chord = 0.5 * (ca + cb),
                     .strip = strip,
+                    .core_fraction = params.numerics.vortex_core_fraction,
+                    .leg_length = params.numerics.vortex_leg_length,
                 };
                 index += 1;
             }
@@ -211,15 +215,15 @@ const trailing = V3{ -1, 0, 0 };
 
 /// o núcleo de Scully entre grupos diferentes (`llt.core_frac` da corda de quem solta)
 fn coreRadius(target: *const Panel, source: *const Panel) f64 {
-    return if (target.group != source.group) numerics.active.vortex_core_fraction * source.chord else 0;
+    return if (target.group != source.group) source.core_fraction * source.chord else 0;
 }
 
 /// a ferradura `source` (Γ = 1) induzida em `point`; com o chão em z = `ground_z` (corpo girado, z para baixo), soma a
 /// imagem: os nós espelhados no plano e a circulação trocada de sinal
 fn influence(point: V3, source: *const Panel, include_bound: bool, core_radius: f64, ground_z: ?f64) V3 {
-    const induced = llt.horseshoe(point, source.a, source.b, trailing, include_bound, core_radius);
+    const induced = llt.horseshoe(point, source.a, source.b, trailing, include_bound, core_radius, source.leg_length);
     const plane = ground_z orelse return induced;
-    return induced - llt.horseshoe(point, mirror(source.a, plane), mirror(source.b, plane), trailing, true, core_radius);
+    return induced - llt.horseshoe(point, mirror(source.a, plane), mirror(source.b, plane), trailing, true, core_radius, source.leg_length);
 }
 
 /// o ponto espelhado no plano z = `plane`
@@ -271,7 +275,7 @@ pub fn solve(params: *const types.Params, panels: []const Panel, matrix: []const
     for (panels, 0..) |*panel, i| {
         const surface = &params.surf[panel.strip];
         // o comando entra como um α0 a menos (τ δ); a matriz fica a de δ = 0 (ângulo pequeno)
-        const control = surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        const control = surface.tau * surface.deflection(deflections);
         gamma[i] = vec.dot(velocity, panel.normal(control));
     }
     substitute(matrix, pivots, gamma[0..count]);
@@ -289,6 +293,74 @@ pub fn substitute(matrix: []const f64, pivots: []const usize, gamma: []f64) void
         row -= 1;
         for (row + 1..count) |k| gamma[row] -= matrix[row * count + k] * gamma[k];
         gamma[row] /= matrix[row * count + row];
+    }
+}
+
+/// a superfície móvel de cada faixa para `solveHinged` e `hingeMoments`: a fração da corda atrás da dobradiça
+/// (c_f/c, 0 = sem superfície móvel) e a mistura dos comandos (graus de δe, δa, δr por grau de comando, como `mix`)
+pub const Hinge = struct {
+    chord_fraction: f64 = 0,
+    mix: [3]f64 = .{ 0, 0, 0 },
+};
+
+/// o painel `index` (na ordem de `lattice`, com `chordwise` painéis por estação) fica atrás da dobradiça?
+/// Conta o painel inteiro se o ponto de controle dele (a 3/4) passa da linha da dobradiça
+pub fn behindHinge(index: usize, chordwise: usize, chord_fraction: f64) bool {
+    if (chord_fraction <= 0) return false;
+    const per_station = @max(chordwise, 1);
+    const row = index % per_station;
+    const check_point = (@as(f64, @floatFromInt(row)) + 0.75) / @as(f64, @floatFromInt(per_station));
+    return check_point > 1 - chord_fraction;
+}
+
+/// `solve` com o comando dobrando só os painéis atrás da dobradiça, pelo ângulo de verdade (sem τ): a normal desses
+/// painéis gira por δ e a dos da frente não (Katz e Plotkin, seção 12.3, superfície de comando na malha; a conferir
+/// no PDF). Precisa de uma malha com vários painéis na corda para a dobradiça cair entre eles. `hinges` tem uma
+/// entrada por faixa de `params.surf` (vazio: igual a `solve`)
+pub fn solveHinged(params: *const types.Params, panels: []const Panel, chordwise: usize, hinges: []const Hinge, matrix: []const f64, pivots: []const usize, velocity: V3, deflections: V3, gamma: []f64) void {
+    if (hinges.len == 0) return solve(params, panels, matrix, pivots, velocity, deflections, gamma);
+    for (panels, 0..) |*panel, i| {
+        const hinge = if (panel.strip < hinges.len) hinges[panel.strip] else Hinge{};
+        const control = if (behindHinge(i, chordwise, hinge.chord_fraction)) vec.dot(vec.v3(hinge.mix), deflections) else 0;
+        gamma[i] = vec.dot(velocity, panel.normal(control));
+    }
+    substitute(matrix, pivots, gamma[0..panels.len]);
+}
+
+/// o momento de dobradiça de cada faixa (ρ = 1, |V| = 1; multiplicar por q = ρV²/2 · 2 = ρV² para N·m) e o C_h
+/// dela: H = Σ (força normal do painel) × (distância da dobradiça até o segmento ligado), só nos painéis atrás da
+/// dobradiça; positivo quando a força puxa o bordo de fuga para baixo (convenção de Etkin, C_h = H/(q S_f c_f); a
+/// conferir no PDF). Só com a velocidade do voo no segmento ligado, como `stationLift`. `moments` e `coefficients`
+/// têm uma entrada por faixa (as faixas sem superfície móvel ficam com 0)
+pub fn hingeMoments(panels: []const Panel, gamma: []const f64, velocity: V3, chordwise: usize, hinges: []const Hinge, moments: []f64, hinge_coefficients: []f64) void {
+    @memset(moments, 0);
+    @memset(hinge_coefficients, 0);
+    const per_station = @max(chordwise, 1);
+    var areas: [limits.max_surfaces]f64 = [_]f64{0} ** limits.max_surfaces;
+    var chords: [limits.max_surfaces]f64 = [_]f64{0} ** limits.max_surfaces;
+    for (panels, 0..) |*panel, i| {
+        if (panel.strip >= hinges.len or panel.strip >= moments.len) continue;
+        const fraction = hinges[panel.strip].chord_fraction;
+        if (!behindHinge(i, per_station, fraction)) continue;
+        const force = vec.cross(-velocity, panel.b - panel.a) * vec.splat(gamma[i]);
+        const normal_force = vec.dot(force, panel.up);
+        // a dobradiça fica a (1 − c_f/c) da corda a partir do bordo de ataque; o segmento ligado do painel da fila k está
+        // a (k + 1/4)/n da corda; o braço vai da dobradiça para trás
+        const row = i % per_station;
+        const bound = (@as(f64, @floatFromInt(row)) + 0.25) / @as(f64, @floatFromInt(per_station));
+        const arm = (bound - (1 - fraction)) * panel.chord;
+        moments[panel.strip] += -normal_force * arm;
+        if (panel.strip < areas.len and row == per_station - 1) {
+            const flap_chord = fraction * panel.chord;
+            areas[panel.strip] += flap_chord * stationWidth(panel);
+            chords[panel.strip] = flap_chord;
+        }
+    }
+    for (moments, hinge_coefficients, 0..) |moment, *coefficient, strip| {
+        if (strip >= areas.len) break;
+        // H foi feito com ρ = 1 e |V| = 1, ou seja q = 1/2
+        const reference = 0.5 * areas[strip] * chords[strip];
+        coefficient.* = if (reference > 0) moment / reference else 0;
     }
 }
 

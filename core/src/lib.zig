@@ -2,8 +2,12 @@
 //! que a ABI C de `root.zig` usa, sem passar pela ABI.
 pub const types = @import("types.zig");
 pub const limits = @import("limits.zig");
+/// as constantes físicas com fonte (gravidade, atmosfera padrão)
+pub const constants = @import("constants.zig");
+/// a atmosfera padrão (densidade, altitude-densidade, temperatura) e o vento
+pub const atmosphere = @import("physics/atmosphere.zig");
 pub const methods = @import("methods.zig");
-/// o refino numérico dos solvers (iterações, tolerâncias, passos): `numerics.active`
+/// o refino numérico dos solvers (iterações, tolerâncias, passos): vai em `Params.numerics` ou como argumento
 pub const numerics = @import("numerics.zig");
 pub const interface = @import("interface.zig");
 pub const runner = @import("sim/runner.zig");
@@ -34,9 +38,16 @@ pub const vn = @import("loads/vn.zig");
 pub const internal_loads = @import("loads/internal.zig");
 pub const aeroelastic = @import("loads/aeroelastic.zig");
 pub const flutter = @import("loads/flutter.zig");
+/// casos de carga (lista fixa), manobras da norma e picos do voo 6GDL
+pub const load_cases = @import("loads/cases.zig");
+pub const maneuver = @import("loads/maneuver.zig");
+/// cargas no solo: as reações de cada roda nos casos de pouso e rolagem
+pub const ground_loads = @import("loads/ground.zig");
 /// estol por estação: o VLM com a polar 2D de cada estação no seu Reynolds (correção de α)
 pub const stall = @import("loads/stall.zig");
 pub const vec = @import("math/vec.zig");
+/// atitude em quatérnio: Euler ↔ quatérnio e a interpolação esférica (slerp)
+pub const rotation = @import("math/rotation.zig");
 /// álgebra linear de tamanho fixo (LU, Cholesky, autovalores)
 pub const linalg = @import("math/linalg.zig");
 /// integral numérica por Gauss-Legendre (pontos e pesos calculados pelo compilador)
@@ -57,6 +68,8 @@ pub const xflr5 = @import("util/xflr5.zig");
 pub const paths = @import("util/paths.zig");
 /// diagrama de blocos ligados (qualquer biblioteca de blocos): ligar, ordem de cálculo, fórmula, gravar e abrir
 pub const blocks = @import("util/blocks.zig");
+/// QR code de um texto curto (o endereço da sala para o celular abrir)
+pub const qr = @import("util/qr.zig");
 /// trabalho em paralelo onde o alvo tem threads, em série onde não tem (o navegador)
 pub const parallel = @import("util/parallel.zig");
 /// como uma fórmula escrita é lida (as partes para pintar e a árvore da conta), sem calcular
@@ -74,6 +87,12 @@ pub const structures = struct {
     pub const section = @import("structures/section.zig");
     pub const buckling = @import("structures/buckling.zig");
     pub const gear = @import("structures/gear.zig");
+    /// viga de elementos finitos (flexão e torção) com apoios quaisquer
+    pub const beam = @import("structures/beam.zig");
+    /// critérios de falha (von Mises, Rankine, Tsai-Hill, Tsai-Wu) e a margem
+    pub const failure = @import("structures/failure.zig");
+    /// laminado de compósito (A, B, D e a tensão de cada camada)
+    pub const laminate = @import("structures/laminate.zig");
 };
 /// as buscas do núcleo: as do aeroopt e as de uma variável que os managers usam (bisseção, seção áurea, secante)
 pub const optim = struct {

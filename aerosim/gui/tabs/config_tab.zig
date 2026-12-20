@@ -7,14 +7,14 @@
 const std = @import("std");
 const core = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
-const manager = @import("manager");
+const manager = @import("analysis");
 const dims = @import("design");
 
 const model = aircraft_model.aircraft;
 const params = aircraft_model.params;
 const Aircraft = model.Aircraft;
 const geometry = manager.stability;
-const gravity = 9.80665;
+const gravity = core.constants.gravity;
 
 /// uma linha do painel; `warning` pinta o valor de vermelho
 pub const Row = struct { item: []const u8, value: []const u8, warning: bool = false };
@@ -903,7 +903,7 @@ pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, component: Co
         };
         try node.put(memory, spec.name, value);
         if (component.part == .environment and std.mem.eql(u8, spec.name, "density_altitude"))
-            try node.put(memory, "rho", .{ .float = model.Environment.densityAt(spec.number) });
+            try node.put(memory, "rho", .{ .float = core.atmosphere.density(spec.number) });
     }
 }
 

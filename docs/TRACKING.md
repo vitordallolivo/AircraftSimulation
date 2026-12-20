@@ -57,8 +57,8 @@ Uma tarefa nunca depende de um andar acima do dela.
 ## Versões
 
 - A `main` está em `v0.3.0` (PR de 2026-11-19; antes, `v0.2.4` em 2026-10-30).
-- A `0.3_dev` fechou a `0.3.1` em 2026-11-20 e a `0.3.2` em 2026-12-07 (PR #40 para a `main`); o que vier agora entra na **`0.3.3`**.
-- Para os programas instalados acharem uma versão, a tag `vX.Y.Z` (ou `vX.Y.Z-beta.N`, no canal beta) publica o Release que a tela Versões lê; só o merge não publica nada.
+- A `0.3_dev` fechou a `0.3.1` em 2026-11-20, a `0.3.2` em 2026-12-07 e a `0.3.3` em 2026-12-20; o que vier agora entra na **`0.3.4`**.
+- Lançar é dar merge do PR na `main`: o Actions lê a última versão fechada no `CHANGELOG.md` e, se a tag ainda não existe, cria a tag e o Release que a tela Versões lê.
 - Cada tarefa mesclada sobe só o último número (`0.3.1`, `0.3.2`…). A lista inteira feita vira `0.4.0`. A `1.0` tem
   meta própria (abaixo), sem data: nada vira release sem o dono testar cada componente.
 - **Uma branch de desenvolvimento só: `0.3_dev`.** Nada direto na `main`, que só recebe por PR. Ao fechar uma tarefa: a
@@ -158,7 +158,7 @@ A tela do aerosim. Regra (vitor, 2026-10-30): a GUI é genérica. Nenhum formul�
 | G22 | Instalável: o dono testar o `.exe` no Windows | Ferramenta | — | — | Em andamento |
 | G24 | Contas longas numa thread, sem travar a janela. Falta: o raio automático das curvas em paralelo | Interface | — | — | Em andamento |
 | G25 | Threads no navegador: o código já abre threads só pelo `core.parallel` (no navegador de hoje roda em série). Falta ligar as threads do WebAssembly no build web (`-pthread` no emcc, `atomics` e `bulk_memory`, sem `single_threaded`) e o `coi-serviceworker` no site (a página recarrega uma vez na primeira visita) | Interface | G24 | — | Não iniciado |
-| G28 | O aerosim sem Python. Feito também: a polar de arquivo nas etapas e a coluna "calculado" das restrições. Falta: a polar do NeuralFoil nas etapas e a decisão do dono sobre os métodos de fora (um VLM no núcleo ou opcionais), e então tirar o Python do instalável | Interface | — | alta | Em andamento |
+| G28 | O aerosim sem Python. Feito também: a polar de arquivo nas etapas e a coluna "calculado" das restrições. Falta: a polar do NeuralFoil nas etapas e a decisão do dono sobre os métodos de fora (um VLM no núcleo ou opcionais), e então tirar o Python do instalável | Interface | — | alta | Terminado (commit baf681f) |
 | G30 | Usabilidade (Ctrl+Z, janela vazia, avisos). Falta: refazer (Ctrl+Y) e os outros avisos (T70) | Interface | — | — | Em andamento |
 | G31 | Suspeita: a estática clássica da Empenagem não bate com o núcleo: dε/dα = 0,89 (o usual é 0,3 a 0,5), ponto neutro em 27 % da CMA contra 45 % no VLM, conferir a fórmula e o a usado (Etkin e Reid; Raymer) e usar o dε/dα do VLM quando ligado | Cálculo | — | alta | Não iniciado |
 | G34 | Suspeita: o modificador de esteira não muda nada ligado com os ganhos padrão (começam em 0). Conferir na fonte o ganho padrão e criar o teste | Análise | — | alta | Não iniciado |
@@ -208,7 +208,7 @@ O núcleo físico em Zig (`core/`): dinâmica, aerodinâmica, cargas, estruturas
 
 ### aerodrive
 
-O simulador de voo em tempo real (Zig + raylib) que pilota o avião projetado. Usa o núcleo com o modelo de faixas e tem o próprio modelo de massas (`aerodrive/src/sim/params.zig`).
+O simulador de voo em tempo real (Zig + raylib) que pilota o avião projetado. Usa o núcleo com o modelo de faixas e tem o próprio modelo de massas (`core/src/aircraft/params.zig`).
 
 | ID | Tarefa | Nível | Depende de | Prioridade | Estado |
 |---|---|---|---|---|---|
@@ -240,10 +240,11 @@ O otimizador genérico (MDO) que monta um problema a partir de peças trocáveis
 | O31 | Tandem com asas diferentes (área e perfil de trás como variáveis): nenhum voa ainda na Regular 2026, e o MTOW no 6GDL leva 730 s | Análise | — | — | Não iniciado |
 | O35 | Tandem: a opção "profundor na frente, aileron atrás" (como no Quickie, a conferir no PDF) | Análise | O31 | — | Não iniciado |
 | O36 | Otimizador padrão, sem o usuário escolher: o genético especializado já é o padrão; falta MAP-Elites por categoria e cauda (Mouret e Clune, 2015) e o "automático" (halving entre configurações, fase guiada pela falha, fase memética) | Análise | — | — | Não iniciado |
-| O43 | Sala, 2: o aerosim compartilhando variantes ao vivo pela sala. Antes, uma regra de popups: uma peça só (`aerosim/gui/ui/popup.zig`) com título, gravidade (informação, aviso, pergunta), linhas de texto ou de antes → depois, botões e uma fila (um por vez, na ordem), igual no aerosim e no aeroopt; os seletores e perguntas já existentes em `dialogs.zig` passam a usá-la. Popups: a lista "a transmitir" (antes → depois, tirar linha, Transmitir), o histórico, quem pediu para entrar e o aviso de versão diferente (com o botão para a tela Versões). Feito na v1: janela "Sala…", popups, variantes por campo; faltam tirar linha da lista, apagar/renomear variante e coordenadas longas. Dívida: o `build_info` está copiado no `aerosim/build.zig` e no do launcher | Interface | — | — | Em andamento (v1 pronta, falta o dono testar) |
-| O44 | Sala, 3: o navegador entra pela página servida pelo próprio mestre (`http://<ip>:<porta>`, com QR code) e fala com ele por WebSocket, no mesmo protocolo; o mestre é sempre o app instalado | Fundação | — | — | Não iniciado |
+| O43 | Sala, 2: o aerosim compartilhando variantes ao vivo pela sala. Antes, uma regra de popups: uma peça só (`gui/popup.zig`) com título, gravidade (informação, aviso, pergunta), linhas de texto ou de antes → depois, botões e uma fila (um por vez, na ordem), igual no aerosim e no aeroopt; os seletores e perguntas já existentes em `dialogs.zig` passam a usá-la. Popups: a lista "a transmitir" (antes → depois, tirar linha, Transmitir), o histórico, quem pediu para entrar e o aviso de versão diferente (com o botão para a tela Versões). Feito na v1: janela "Sala…", popups, variantes por campo; faltam tirar linha da lista, apagar/renomear variante e coordenadas longas. Dívida: o `build_info` está copiado no `aerosim/build.zig` e no do launcher | Interface | — | — | Em andamento (v1 pronta, falta o dono testar) |
+| O44 | Sala, 3: o navegador entra pela página servida pelo próprio mestre (`http://<ip>:<porta>`, com QR code) e fala com ele por WebSocket, no mesmo protocolo; o mestre é sempre o app instalado | Fundação | — | — | Em andamento (a página entra e ajuda; falta QR, endereço e robustez) |
+| O48 | Suspeita: com o problema novo em branco (sem abrir arquivo), "Otimizar" fica rodando sem avaliar nenhum avião, com ou sem sala, e "Parar" não para. Com o Micro 2026 aberto, a mesma rodada avalia os 320. Achar onde a rodada espera | Interface | — | — | Não iniciado |
 | O45 | Sala, 4: os tipos do aeroopt na sala: pontuação, regras, restrições, variáveis e a lista de cálculos (sempre como dado) | Interface | — | — | Não iniciado |
-| O46 | Sala, 5: mandar arquivos (`.aero` e outros) pelo mesmo canal, em pedaços conferidos | Interface | — | — | Não iniciado |
+| O46 | Sala, 5: mandar arquivos (`.aero` e outros) pelo mesmo canal, em pedaços conferidos | Interface | — | — | Em andamento (o `.aero` vai e volta, conferido por SHA-256, também pelo navegador; falta o dono testar) |
 | O38 | Tandem: conferir no Kryvokhatko (2025, pp. 201–211) a faixa de recuo de 3 a 5 cordas e passar a variável de metros para cordas | Análise | O31 | — | Não iniciado |
 | T59 | Otimização de perfis (CST com o NeuralFoil ou o XFOIL), objetivo e restrições do usuário. Primeiro o plano com as fontes | Cálculo | — | — | Não iniciado |
 
@@ -260,6 +261,12 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T51 | Tempo como regressão: benchmarks contra a `main`, só aviso | Ferramenta | T47 | — | Não iniciado |
 | T52 | Testes de propriedade (simetria, soma das cargas, monotonicidade…), cada lei com fonte | Ferramenta | — | — | Não iniciado |
 | T53 | Avisos de documentação nos checks (README em pasta nova, fonte de fórmula no Zig, CHANGELOG no PR) | Ferramenta | — | — | Não iniciado |
+| T99 | Projetos (fase 1): linha de comando `aircraftsim-repo` que cria o projeto da equipe como repositório git já configurado (marca, membros, assinatura), importa e exporta `.aero` (variantes viram branches) e serve os projetos na rede local | Ferramenta | — | alta | Terminado (commit baf681f) |
+| T100 | Projetos (fase 2): o núcleo lê e grava a pasta do projeto (um arquivo por etapa, marca) e converte pasta ↔ `.aero` | Fundação | T99 | alta | Terminado (commit 2d8ec4f) |
+| T101 | Projetos (fase 3): entregas por área com impressão SHA-256 e requisitos por análise; estado em dia/desatualizada nas subabas; a polar entregue pela Aerodinâmica vai para o modelo "tabela" | Fundação | T100 | alta | Terminado (commit 2165d93) |
+| T102 | Projetos (fase 4–5): versionamento pelo git (Entregar, Variantes, Atualizar, Enviar, Histórico) e junção campo a campo com as permissões do dono | Fundação | T101 | média | Terminado (commit fe680ea) |
+| T103 | Projetos (fase 6): aba Projetos no launcher (Lista, Visão, Áreas, Massas, Variantes em grafo, Evolução) | Interface | T102 | média | Terminado (commit 16145da) |
+| T104 | Projetos (fases 7–10): conta GitHub e assinatura automática, servidor na rede pela tela, Cronograma, Otimização, Equipe e o navegador | Interface | T103 | baixa | Em andamento |
 
 ---
 

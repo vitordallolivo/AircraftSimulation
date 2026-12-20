@@ -6,6 +6,7 @@
 //!   v_painel = V_ar + ω × r + Σ v_induzida(r)        (só se houver modificador ligado: `p.n_mod > 0`)
 //!   C_Di ← φ_solo(h) C_Di                            (método escolhido em `p.ground`)
 const std = @import("std");
+const numerics = @import("../numerics.zig");
 const limits = @import("../limits.zig");
 const vec = @import("../math/vec.zig");
 const V3 = vec.V3;
@@ -100,7 +101,7 @@ pub fn flapCm(params: *const core_types.Params, i: usize, surface: *const core_t
     const n_mods: usize = @intCast(params.n_mod);
     for (params.mods[0..n_mods]) |*modifier| {
         if (!modifier.isOn(.flap_moment) or !modifier.affectsPanel(i)) continue;
-        delta_cm += flapmoment.cmDelta(surface.tau, modifier.settings(types.FlapMomentSettings).factor) * vec.dot(vec.v3(surface.mix), deflections);
+        delta_cm += flapmoment.cmDelta(surface.tau, modifier.settings(types.FlapMomentSettings).factor, numerics.count(params.numerics.flap_theta_bisections)) * surface.deflection(deflections);
     }
     return delta_cm;
 }

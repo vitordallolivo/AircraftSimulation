@@ -106,6 +106,7 @@ pub fn Chain(comptime AircraftKind: type, comptime ThrustProvider: type) type {
             curve: stages.Curve,
             ms: stages.Mass,
             tilt: f64,
+            refinement: *const numerics.Numerics, // o refino das contas da corrida e do teto
         };
 
         /// grandezas que dependem da massa
@@ -120,13 +121,13 @@ pub fn Chain(comptime AircraftKind: type, comptime ThrustProvider: type) type {
             quantities[sizing_types.quantity(.thrust_to_weight)] = env_point.TW;
             quantities[sizing_types.quantity(.best_glide_speed)] = env_point.V_LD;
             quantities[sizing_types.quantity(.max_lift_to_drag)] = env_point.LD;
-            quantities[sizing_types.quantity(.takeoff_run)] = if (hovers) 0.0 else if (AircraftKind.hover == .required) std.math.inf(f64) else stages.takeoffRun(model.pol, &model.curve, mass, model.geo.S, cfg.rho, cfg.mu, model.tilt);
+            quantities[sizing_types.quantity(.takeoff_run)] = if (hovers) 0.0 else if (AircraftKind.hover == .required) std.math.inf(f64) else stages.takeoffRun(model.pol, &model.curve, mass, model.geo.S, cfg.rho, cfg.mu, model.tilt, model.refinement);
             const turn_speed = if (cfg.V_turn > 0) cfg.V_turn else 1.5 * env_point.Vs;
             quantities[sizing_types.quantity(.turn_load_factor)] = stages.sustainedN(model.pol, &model.curve, weight, model.geo.S, cfg.rho, turn_speed);
             quantities[sizing_types.quantity(.climb_gradient)] = 100.0 * env_point.grad;
             quantities[sizing_types.quantity(.landing_run)] = if (hovers) 0.0 else stages.landingRun(model.pol, weight, model.geo.S, cfg.rho, cfg.mu_brake);
             // o teto custa uma bisseção de envelopes: só quando alguém pede (restrição dele ou o resultado final)
-            quantities[sizing_types.quantity(.ceiling)] = if (with_ceiling) stages.ceiling(model.pol, &model.curve, weight, model.geo.S, cfg.rho, cfg.roc_ceiling) else std.math.nan(f64);
+            quantities[sizing_types.quantity(.ceiling)] = if (with_ceiling) stages.ceiling(model.pol, &model.curve, weight, model.geo.S, cfg.rho, cfg.roc_ceiling, model.refinement) else std.math.nan(f64);
             if (env) |env_out| env_out.* = env_point;
         }
 
@@ -146,8 +147,14 @@ pub fn Chain(comptime AircraftKind: type, comptime ThrustProvider: type) type {
             return true;
         }
 
-        /// avalia um projeto: decodifica, monta geometria, polar e tração, acha o MTOW e confere as restrições
+        /// avalia um projeto com o refino padrão (`evalWith`)
         pub fn eval(cfg: *const sizing_types.SizingCfg, thrust: *ThrustProvider, design_vars: []const f64) sizing_types.SizingOut {
+            return evalWith(cfg, thrust, design_vars, &numerics.defaults);
+        }
+
+        /// avalia um projeto: decodifica, monta geometria, polar e tração, acha o MTOW e confere as restrições, com o
+        /// refino `refinement`
+        pub fn evalWith(cfg: *const sizing_types.SizingCfg, thrust: *ThrustProvider, design_vars: []const f64, refinement: *const numerics.Numerics) sizing_types.SizingOut {
             var out: sizing_types.SizingOut = .{};
             decode(cfg, design_vars, &out.x);
             const af = stages.blendAirfoils(cfg.airfoils[@intFromFloat(out.x[sizing_types.variable(.airfoil)])], cfg.airfoils[@intFromFloat(out.x[sizing_types.variable(.airfoil_tip)])], out.x[sizing_types.variable(.taper)]);
@@ -161,6 +168,7 @@ pub fn Chain(comptime AircraftKind: type, comptime ThrustProvider: type) type {
             for (&model.curve.T) |*thrust_value| thrust_value.* *= std.math.clamp(lay.thrust_factor, 0.0, 1.5); // instalação do arranjo
             model.ms = stages.emptyMass(AircraftKind, cfg, model.geo, set.mass + @max(lay.mass_per_motor, 0.0), n_motor);
             model.tilt = std.math.degreesToRadians(out.x[sizing_types.variable(.tilt)]);
+            model.refinement = refinement;
             const pv = model.ms.pv;
             // MTOW: bisseção na massa (as restrições de massa pioram com a massa)
             const top = @max(cfg.m_max, pv);
@@ -172,7 +180,7 @@ pub fn Chain(comptime AircraftKind: type, comptime ThrustProvider: type) type {
                 } else {
                     var lo = pv;
                     var hi = top;
-                    for (0..numerics.count(numerics.active.chain_bisections)) |_| {
+                    for (0..numerics.count(refinement.chain_bisections)) |_| {
                         const mid = 0.5 * (lo + hi);
                         if (massFeasible(cfg, &model, mid)) lo = mid else hi = mid;
                         if (hi - lo < 1e-4 * hi) break;

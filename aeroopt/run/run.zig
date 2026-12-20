@@ -12,6 +12,7 @@ const core = @import("aerosim");
 const evaluate = @import("../evaluate/evaluate.zig");
 const aircraft_values = @import("../evaluate/aircraft_values.zig");
 const catalog = @import("../evaluate/catalog.zig");
+const equipment = @import("aircraft_model").catalog;
 const inputs = @import("../problem/inputs.zig");
 const problem_mod = @import("../problem/problem.zig");
 const design = @import("design");
@@ -227,6 +228,8 @@ pub const Run = struct {
     genes: [max_genes]Gene = undefined,
     gene_count: usize = 0,
     base: Value = .null, // a raiz do projeto da sprint (só lida)
+    /// o catálogo de motores, hélices e baterias (com a biblioteca do usuário) que os candidatos usam
+    items: *const equipment.Catalog = &equipment.builtin,
     population: usize = 16,
     generations: usize = 20,
     seed: i32 = 1,
@@ -290,6 +293,7 @@ pub const Run = struct {
     generations_done: std.atomic.Value(usize) = .init(0),
     stop: std.atomic.Value(bool) = .init(false),
     failed: [160]u8 = [_]u8{0} ** 160, // erro que parou a rodada (vazio: nenhum)
+    trials: ?TrialSink = null, // quem recebe cada avião tentado dentro das etapas e das partes (a tela grava)
 
     /// quantas avaliações a rodada vai fazer
     pub fn total(run: *const Run) usize {
@@ -337,6 +341,56 @@ pub const Run = struct {
         };
     }
 };
+
+/// a etapa em que um avião foi tentado dentro de um candidato da busca
+pub const TrialStage = enum {
+    voa, // a etapa Voa procurando um ponto que voa
+    superficies, // a etapa Superfícies procurando a maior nota
+    parte, // a busca de uma parte otimizada
+
+    /// o nome na planilha
+    pub fn label(stage: TrialStage) []const u8 {
+        return switch (stage) {
+            .voa => "Voa",
+            .superficies => "Superfícies",
+            .parte => "Parte otimizada",
+        };
+    }
+};
+
+/// um avião tentado dentro de um candidato: as etapas e as partes montam vários e o candidato fica só com o melhor;
+/// estes são todos os outros
+pub const Trial = struct {
+    candidate: usize, // a avaliação da busca (a linha da tabela) em que ele foi tentado
+    stage: TrialStage,
+    values: []const f64, // os valores dos genes (lista: o índice da opção; NaN: o valor do avião)
+    mtow: f64 = std.math.nan(f64),
+    empty: f64 = std.math.nan(f64),
+    nota: f64 = std.math.nan(f64),
+    score: f64 = std.math.nan(f64),
+    ok: bool = false,
+    why: []const u8 = "",
+
+    /// o avião tentado com a nota que ele tirou
+    pub fn graded(candidate: usize, stage: TrialStage, values: []const f64, result: Graded) Trial {
+        return .{ .candidate = candidate, .stage = stage, .values = values, .mtow = result.point.mtow, .empty = result.point.empty, .nota = result.nota, .score = result.score, .ok = result.ok, .why = result.why };
+    }
+
+    /// o avião tentado só para ver se voa (sem nota)
+    pub fn flown(candidate: usize, stage: TrialStage, values: []const f64, found: evaluate.Flight) Trial {
+        return .{ .candidate = candidate, .stage = stage, .values = values, .ok = found.violation <= 0, .why = if (found.violation <= 0 and found.why.len == 0) "voa" else found.why };
+    }
+};
+
+/// quem recebe os aviões tentados; `record` é chamado das threads da rodada, ao mesmo tempo
+pub const TrialSink = struct {
+    context: *anyopaque,
+    record: *const fn (context: *anyopaque, run: *const Run, trial: Trial) void,
+};
+
+fn recordTrial(run: *const Run, trial: Trial) void {
+    if (run.trials) |sink| sink.record(sink.context, run, trial);
+}
 
 pub const PrepareError = error{ NoProject, NoFreeVariable, TooManyVariables, EmptyList, NoScoring, OutOfMemory };
 
@@ -1424,7 +1478,7 @@ pub fn gradeWith(run: *const Run, io: std.Io, values: []const f64, memory: std.m
     var listed: [max_genes]evaluate.Assignment = undefined;
     var path_values: [core.optim.types.max_slots]f64 = undefined;
     const paths = scoring.path_names[0..@min(scoring.path_names.len, path_values.len)];
-    const result = evaluate.pointWith(std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len], run.checks) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
+    const result = evaluate.pointWith(run.items, std.heap.page_allocator, io, run.base, assignmentsOf(run, values, &listed), memory, paths, path_values[0..paths.len], run.checks) catch |failure| evaluate.Point{ .why = @errorName(failure), .violation = 1 };
     const quantities = quantitiesOf(result);
     const graded = scoring.evaluate(quantities, path_values[0..paths.len]);
     var why: std.ArrayList(u8) = .empty;
@@ -1493,16 +1547,16 @@ pub fn evaluateFresh(run: *Run, io: std.Io, i: usize) void {
     // vêm antes do Voa rodam antes da conferência
     for (run.parts[0..run.part_count]) |*part| {
         if (!part.before_fly or part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
-        optimizePart(run, io, part, &run.values[i]);
+        optimizePart(run, io, part, &run.values[i], i);
     }
     // Voa: confere se voa (os arquivos de antes ainda podem pedir que procure); se não voa, o candidato morre aqui
     if (run.fly) |fly| if (!flyStage(run, io, fly, i)) return;
     for (run.parts[0..run.part_count]) |*part| {
         if (part.before_fly or part.phase != run.phase_of[i] or run.stop.load(.acquire)) continue;
-        optimizePart(run, io, part, &run.values[i]);
+        optimizePart(run, io, part, &run.values[i], i);
     }
     // Superfícies: o ponto de maior nota nas contínuas da busca, partindo do que voou
-    if (run.surfaces) |surfaces| surfaceStage(run, io, surfaces, &run.values[i]);
+    if (run.surfaces) |surfaces| surfaceStage(run, io, surfaces, &run.values[i], i);
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const graded = grade(run, io, run.values[i][0..run.gene_count], scratch.allocator());
@@ -1526,6 +1580,7 @@ const PartObjective = struct {
     io: std.Io,
     part: *const Part,
     values: *[max_genes]f64,
+    candidate: usize,
 
     fn place(objective: PartObjective, point: []const f64) void {
         const part = objective.part;
@@ -1547,16 +1602,19 @@ const PartObjective = struct {
         if (objective.part.goal == .fly) {
             var listed: [max_genes]evaluate.Assignment = undefined;
             const run = objective.run;
-            const found = evaluate.flight(std.heap.page_allocator, objective.io, run.base, assignmentsOf(run, objective.values[0..run.gene_count], &listed), scratch.allocator(), run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+            const found = evaluate.flight(run.items, std.heap.page_allocator, objective.io, run.base, assignmentsOf(run, objective.values[0..run.gene_count], &listed), scratch.allocator(), run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+            recordTrial(run, .flown(objective.candidate, .parte, objective.values[0..run.gene_count], found));
             return -found.violation;
         }
-        return gradeWith(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator(), &objective.part.scoring, objective.part.penalty).score;
+        const result = gradeWith(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator(), &objective.part.scoring, objective.part.penalty);
+        recordTrial(objective.run, .graded(objective.candidate, .parte, objective.values[0..objective.run.gene_count], result));
+        return result.score;
     }
 };
 
 /// roda a busca de uma parte dentro do candidato `values`, partindo dos valores dele (o gene sem valor parte do meio
 /// da faixa), e deixa nele o melhor que ela achou
-fn optimizePart(run: *const Run, io: std.Io, part: *const Part, values: *[max_genes]f64) void {
+fn optimizePart(run: *const Run, io: std.Io, part: *const Part, values: *[max_genes]f64, candidate: usize) void {
     var start: [max_genes]f64 = undefined;
     for (part.genes[0..part.gene_count], 0..) |gene_index, k| {
         const gene = run.genes[gene_index];
@@ -1566,7 +1624,7 @@ fn optimizePart(run: *const Run, io: std.Io, part: *const Part, values: *[max_ge
             .continuous, .integer => if (part.upper[k] > part.lower[k]) (value - part.lower[k]) / (part.upper[k] - part.lower[k]) else 0.5,
         };
     }
-    const objective: PartObjective = .{ .run = run, .io = io, .part = part, .values = values };
+    const objective: PartObjective = .{ .run = run, .io = io, .part = part, .values = values, .candidate = candidate };
     var best: [max_genes]f64 = undefined;
     _ = maximize.maximize(objective, start[0..part.gene_count], part.settings, best[0..part.gene_count]);
     objective.place(best[0..part.gene_count]);
@@ -1612,6 +1670,7 @@ const FlyObjective = struct {
     values: *[max_genes]f64,
     why: *[why_length]u8,
     why_len: *u8,
+    candidate: usize,
 
     pub fn score(objective: FlyObjective, point: []const f64) f64 {
         if (objective.run.stop.load(.acquire)) return std.math.nan(f64);
@@ -1619,10 +1678,11 @@ const FlyObjective = struct {
         var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer scratch.deinit();
         var listed: [max_genes]evaluate.Assignment = undefined;
-        const found = evaluate.flight(std.heap.page_allocator, objective.io, objective.run.base, assignmentsOf(objective.run, objective.values[0..objective.run.gene_count], &listed), scratch.allocator(), objective.run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
+        const found = evaluate.flight(objective.run.items, std.heap.page_allocator, objective.io, objective.run.base, assignmentsOf(objective.run, objective.values[0..objective.run.gene_count], &listed), scratch.allocator(), objective.run.checks) catch |failure| evaluate.Flight{ .why = @errorName(failure) };
         const length = @min(found.why.len, why_length);
         @memcpy(objective.why[0..length], found.why[0..length]);
         objective.why_len.* = @intCast(length);
+        recordTrial(objective.run, .flown(objective.candidate, .voa, objective.values[0..objective.run.gene_count], found));
         return -found.violation;
     }
 };
@@ -1636,7 +1696,7 @@ fn flyStage(run: *Run, io: std.Io, fly: Stage, i: usize) bool {
     continuous.unit(run, &run.values[i], &start);
     var why: [why_length]u8 = undefined;
     var why_len: u8 = 0;
-    const objective: FlyObjective = .{ .run = run, .io = io, .continuous = &continuous, .values = &run.values[i], .why = &why, .why_len = &why_len };
+    const objective: FlyObjective = .{ .run = run, .io = io, .continuous = &continuous, .values = &run.values[i], .why = &why, .why_len = &why_len, .candidate = i };
     var settings = fly.settings;
     if (fly.check_only or continuous.count == 0) settings.generations = 0;
     var best: [max_genes]f64 = undefined;
@@ -1667,24 +1727,27 @@ const SurfaceObjective = struct {
     io: std.Io,
     continuous: *const Continuous,
     values: *[max_genes]f64,
+    candidate: usize,
 
     pub fn score(objective: SurfaceObjective, point: []const f64) f64 {
         if (objective.run.stop.load(.acquire)) return std.math.nan(f64);
         objective.continuous.place(objective.run, point, objective.values);
         var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer scratch.deinit();
-        return grade(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator()).score;
+        const result = grade(objective.run, objective.io, objective.values[0..objective.run.gene_count], scratch.allocator());
+        recordTrial(objective.run, .graded(objective.candidate, .superficies, objective.values[0..objective.run.gene_count], result));
+        return result.score;
     }
 };
 
 /// a etapa Superfícies: procura nas contínuas da busca o ponto de maior nota, partindo dos valores do candidato
-fn surfaceStage(run: *const Run, io: std.Io, surfaces: Stage, values: *[max_genes]f64) void {
+fn surfaceStage(run: *const Run, io: std.Io, surfaces: Stage, values: *[max_genes]f64, candidate: usize) void {
     const continuous = Continuous.of(run);
     if (continuous.count == 0) return;
     var start: [max_genes]f64 = undefined;
     continuous.unit(run, values, &start);
     var best: [max_genes]f64 = undefined;
-    const objective: SurfaceObjective = .{ .run = run, .io = io, .continuous = &continuous, .values = values };
+    const objective: SurfaceObjective = .{ .run = run, .io = io, .continuous = &continuous, .values = values, .candidate = candidate };
     _ = maximize.maximize(objective, start[0..continuous.count], surfaces.settings, best[0..continuous.count]);
     continuous.place(run, best[0..continuous.count], values);
 }

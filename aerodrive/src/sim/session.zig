@@ -1,8 +1,8 @@
 //! Sessão de voo: o que o jogador escolhe nos menus antes de voar (cenário, modo, vento, sloshing,
 //! LAPES) e como isso muda a cópia do avião que vai para o núcleo. O arquivo do avião não muda.
 const std = @import("std");
-const model = @import("../model/aircraft.zig");
-const fz = @import("../util/fuzz.zig");
+const model = @import("aircraft").aircraft;
+const fz = @import("aircraft").fuzz;
 
 pub const Scenario = enum {
     ground,

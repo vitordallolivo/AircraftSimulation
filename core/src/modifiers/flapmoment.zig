@@ -13,12 +13,13 @@ const std = @import("std");
 const numerics = @import("../numerics.zig");
 const fmath = @import("../math/fmath.zig");
 
-/// θ_f (rad) do flape simples cujo τ (com o fator empírico `factor`) é `tau`: bisseção em [0, π], onde τ cai com θ_f
-pub fn thetaOf(tau: f64, factor: f64) f64 {
+/// θ_f (rad) do flape simples cujo τ (com o fator empírico `factor`) é `tau`: `bisections` bisseções em [0, π], onde
+/// τ cai com θ_f
+pub fn thetaOf(tau: f64, factor: f64, bisections: usize) f64 {
     const target = @min(@max(tau / factor, 0.0), 1.0);
     var lo: f64 = 0.0;
     var hi: f64 = fmath.pi;
-    for (0..numerics.count(numerics.active.flap_theta_bisections)) |_| {
+    for (0..bisections) |_| {
         const mid = 0.5 * (lo + hi);
         const tau_mid = 1.0 - (mid - @sin(mid)) / fmath.pi;
         if (tau_mid > target) lo = mid else hi = mid;
@@ -26,22 +27,23 @@ pub fn thetaOf(tau: f64, factor: f64) f64 {
     return 0.5 * (lo + hi);
 }
 
-/// dΔc_m,c/4 / dδ (por rad) da faixa com efetividade `tau`; 0 sem comando
-pub fn cmDelta(tau: f64, factor: f64) f64 {
+/// dΔc_m,c/4 / dδ (por rad) da faixa com efetividade `tau`; 0 sem comando (`bisections`: as do θ_f)
+pub fn cmDelta(tau: f64, factor: f64, bisections: usize) f64 {
     if (tau <= 0 or factor <= 0) return 0.0;
-    const theta = thetaOf(tau, factor);
+    const theta = thetaOf(tau, factor, bisections);
     return -factor * 0.5 * @sin(theta) * (1.0 - @cos(theta));
 }
 
 const testing = std.testing;
+const default_bisections = numerics.count(numerics.defaults.flap_theta_bisections);
 
 test "flape de 25 % e de 50 % da corda: θ_f e Δc_m do perfil fino" {
     // c_f/c = 0,25: cos θ_f = −0,5, θ_f = 2π/3; τ = 1 − (2π/3 − √3/2)/π = 0,6090; Δc_m = −½ (√3/2)(1,5) = −0,6495
     const tau25 = 1.0 - (2.0 * fmath.pi / 3.0 - @sqrt(3.0) / 2.0) / fmath.pi;
-    try testing.expectApproxEqAbs(2.0 * fmath.pi / 3.0, thetaOf(tau25, 1.0), 1e-9);
-    try testing.expectApproxEqAbs(-0.6495190528, cmDelta(tau25, 1.0), 1e-8);
+    try testing.expectApproxEqAbs(2.0 * fmath.pi / 3.0, thetaOf(tau25, 1.0, default_bisections), 1e-9);
+    try testing.expectApproxEqAbs(-0.6495190528, cmDelta(tau25, 1.0, default_bisections), 1e-8);
     // c_f/c = 0,5: θ_f = π/2; τ = 1 − (π/2 − 1)/π = 0,8183; Δc_m = −½; com k = 0,85 o τ e o Δc_m levam o fator
     const tau50 = 0.85 * (1.0 - (fmath.pi / 2.0 - 1.0) / fmath.pi);
-    try testing.expectApproxEqAbs(-0.85 * 0.5, cmDelta(tau50, 0.85), 1e-8);
-    try testing.expectEqual(@as(f64, 0.0), cmDelta(0.0, 0.85));
+    try testing.expectApproxEqAbs(-0.85 * 0.5, cmDelta(tau50, 0.85, default_bisections), 1e-8);
+    try testing.expectEqual(@as(f64, 0.0), cmDelta(0.0, 0.85, default_bisections));
 }

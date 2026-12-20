@@ -3,6 +3,7 @@
 //! apagar o vídeo ou a gravação inteira (aperta duas vezes para confirmar).
 const std = @import("std");
 const rl = @import("raylib");
+const display = @import("../ui/display.zig");
 const app_mod = @import("../app/app.zig");
 const recorder = @import("../record/recorder.zig");
 const platform = @import("../sys/platform.zig");
@@ -37,15 +38,14 @@ pub const RecordingsMenu = struct {
     }
 
     pub fn frame(m: *RecordingsMenu, app: *App, _: f64) Next {
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
-        rl.clearBackground(theme.panel);
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         var buf: [1200]u8 = undefined;
         widgets.header(&app.fonts, "Voos gravados", std.fmt.bufPrintZ(&buf, "pasta: {s}", .{app.paths.recordings}) catch null);
         const entries = if (m.cat) |c| c.entries else &.{};
         const lw = @max(360, W * 0.5);
         if (entries.len == 0) {
-            app.fonts.draw("Nenhum voo gravado ainda. No voo, aperte Back (ou G) para gravar e de novo para parar.", 40, 130, 18, theme.muted);
+            app.fonts.draw("Nenhum voo gravado ainda. No voo, aperte Back (ou G) para gravar e de novo para parar.", 40, 130, 18, theme.muted());
         } else if (m.list.draw(&app.ui, .{ .x = 28, .y = 110, .width = lw, .height = H - 160 }, 40, entries.len, m, row)) |i| {
             m.sel = i;
             m.confirm = null;
@@ -55,7 +55,7 @@ pub const RecordingsMenu = struct {
         if (m.sel) |s| if (s < entries.len) {
             const e = entries[s];
             var col: widgets.Column = .{ .x = 28 + lw + 30, .y = 120, .w = W - (28 + lw + 30) - 40, .gap = 10 };
-            app.fonts.draw(e.name, col.x, col.next(30).y, 18, theme.title);
+            app.fonts.draw(e.name, col.x, col.next(30).y, 18, theme.title());
             const pick = struct {
                 fn f(a: *App, dir: []const u8) void {
                     const n = @min(dir.len, a.viewer_dir.len);

@@ -5,7 +5,8 @@
 //! câmera, recomeçar.
 const std = @import("std");
 const rl = @import("raylib");
-const v3 = @import("../math/vec3.zig");
+const display = @import("../ui/display.zig");
+const v3 = @import("aircraft").vec3;
 const app_mod = @import("../app/app.zig");
 const settings = @import("../app/settings.zig");
 const pose = @import("../gfx/pose.zig");
@@ -17,8 +18,11 @@ const minimap = @import("../ui/minimap_view.zig");
 const touch_view = @import("../ui/touch_view.zig");
 const touch = @import("../input/touch.zig");
 const dm_mod = @import("../sim/drive_manager.zig");
+const types = @import("aerosim").types;
 const ch = @import("../input/channels.zig");
+const gamepad = @import("../input/gamepad.zig");
 const glyphs = @import("../ui/glyphs.zig");
+const attitude = @import("../ui/attitude.zig");
 
 fn short(a: ch.Action) [:0]const u8 {
     return switch (a) {
@@ -35,6 +39,18 @@ const App = app_mod.App;
 const Next = app_mod.Next;
 
 const max_trail = 6000;
+/// por quanto tempo (s do voo) o aviso de simulação atrasada fica na tela depois do último atraso descartado
+const late_notice_seconds = 2.0;
+/// o HUD de baixo (pixels da tela): o horizonte, o painel dos comandos ao lado e a faixa das dicas embaixo
+const hud_dial_size: f32 = 150;
+const hud_bars_width: f32 = 300;
+const hud_bars_height: f32 = 176;
+const hud_hints_height: f32 = 34;
+const hud_gap: f32 = 12;
+/// a folga do painel dos comandos até a borda da tela
+const hud_edge: f32 = 6;
+/// o desenho do horizonte artificial
+const hud_attitude_style: attitude.Style = .smoke;
 const kinds = [_]settings.CameraKind{ .chase, .ground, .orbit };
 
 pub const Flight = struct {
@@ -46,6 +62,8 @@ pub const Flight = struct {
     trail_t: f64 = 0,
     wind_t: f64 = 0,
     wind_lines: [600]field.Line = undefined,
+    shown: dm_mod.Frame = .{}, // o estado desenhado no último quadro (a pausa desenha este, parado)
+    behind_at: ?f64 = null, // o tempo da física do último atraso descartado (o aviso)
 
     /// novo voo (o drive_manager já foi montado)
     pub fn begin(fl: *Flight, app: *App) void {
@@ -65,7 +83,8 @@ pub const Flight = struct {
         fl.applyCamera(app);
         fl.n_trail = 0;
         fl.trail_t = 0;
-        _ = dm.step(0);
+        fl.shown = dm.step(0).*;
+        fl.behind_at = null;
     }
 
     /// distância/altura/fov da perseguição vindos das configurações
@@ -83,13 +102,15 @@ pub const Flight = struct {
 
     pub fn restart(fl: *Flight, app: *App) void {
         const dm = &(app.dm orelse return);
+        app.physics.stop(); // o DriveManager volta a ser só da tela
         app.stopRecording();
         dm.mode = app.session().start_mode;
         dm.restart() catch {};
         app.channel_state = .{};
         fl.n_trail = 0;
         fl.trail_t = 0;
-        _ = dm.step(0);
+        fl.shown = dm.step(0).*;
+        fl.behind_at = null;
     }
 
     fn camIndex(fl: *const Flight) usize {
@@ -101,32 +122,79 @@ pub const Flight = struct {
     }
 
     fn record(fl: *Flight, f: *const dm_mod.Frame) void {
-        if (f.t - fl.trail_t >= 0.1 and fl.n_trail < max_trail) {
-            fl.trail[fl.n_trail] = f.pos_ned;
+        fl.recordPoint(f.t, f.pos_ned);
+    }
+
+    /// um ponto do rastro a cada 0,1 s de voo
+    fn recordPoint(fl: *Flight, t: f64, pos_ned: v3.V3) void {
+        if (t - fl.trail_t >= 0.1 and fl.n_trail < max_trail) {
+            fl.trail[fl.n_trail] = pos_ned;
             fl.n_trail += 1;
-            fl.trail_t = f.t;
+            fl.trail_t = t;
         }
     }
 
-    /// só avança (sem desenhar) — para pular para um instante (fotos)
+    /// só avança (sem desenhar) — para pular para um instante (fotos); pelos mesmos tiques do voo
     pub fn advance(fl: *Flight, app: *App, dt: f64) void {
         const dm = &(app.dm orelse return);
-        fl.record(dm.step(dt));
-        if (app.rec) |*r| if (dm.last) |row| r.addRow(&row);
+        var cockpit: Cockpit = .{ .flight = fl, .app = app };
+        _ = dm.advance(dt, cockpit.pilot());
     }
+
+    /// quem pilota a cada tique da física: o controle (no manual) e o rastro e a gravação depois do tique
+    const Cockpit = struct {
+        flight: *Flight,
+        app: *App,
+
+        fn pilot(cockpit: *Cockpit) dm_mod.Pilot {
+            return .{ .context = cockpit, .command = command, .ticked = ticked };
+        }
+
+        /// os comandos do tique: o controle lido agora, com as curvas e a rampa do perfil (no automático o
+        /// controle fica parado, mas a rampa acompanha)
+        fn command(context: *anyopaque, tick_seconds: f64) ?dm_mod.Commands {
+            const cockpit: *Cockpit = @ptrCast(@alignCast(context));
+            const app = cockpit.app;
+            const cmd = app.channel_state.step(app.effectiveProfile(), app.reader.raw(app.profile().keys, tick_seconds), tick_seconds);
+            const dm = &(app.dm orelse return null);
+            if (dm.mode != .manual) return null;
+            return .{ .de = cmd.de, .da = cmd.da, .dr = cmd.dr, .thr = cmd.thr };
+        }
+
+        /// uma linha de um tique da thread da física: o rastro e a gravação
+        fn threadRow(cockpit: *Cockpit, line: *const types.LogRow) void {
+            cockpit.flight.recordPoint(line.t, .{ line.n, line.e, -line.h });
+            if (cockpit.app.rec) |*recording| recording.addRow(line);
+        }
+
+        /// depois de cada tique: o rastro e a linha da gravação (a gravação fica com todos os tiques)
+        fn ticked(context: *anyopaque, frame_after: *const dm_mod.Frame, row: ?*const types.LogRow) void {
+            const cockpit: *Cockpit = @ptrCast(@alignCast(context));
+            cockpit.flight.record(frame_after);
+            if (cockpit.app.rec) |*recording| if (row) |line| recording.addRow(line);
+        }
+    };
 
     pub fn frame(fl: *Flight, app: *App, dt_in: f64) Next {
         const dm = &(app.dm orelse return .home);
-        const dt = if (std.math.isFinite(dt_in)) std.math.clamp(dt_in, 0, 0.05) else 0;
+        // o tempo do quadro inteiro vai para a física (`advance` corta o atraso grande); as câmeras e o som usam o
+        // mesmo tempo
+        const dt = if (std.math.isFinite(dt_in)) @max(dt_in, 0) else 0;
         const prof = app.profile();
-        const act = app.reader.actions(prof.buttons);
+        const act = app.reader.actions(prof.*);
         if (act.pause) return .{ .open = .pause };
         if (act.restart) {
             fl.restart(app);
             return .stay;
         }
-        if (act.toggle_mode) dm.toggleMode();
-        if (act.drop) dm.dropPayload();
+        // no PC a física roda na thread dela (`sim/realtime.zig`): os pedidos vão por mensagem
+        const threaded = app.physics.ensure(app.io, dm, &app.channel_state);
+        if (act.toggle_mode) {
+            if (threaded) app.physics.requestToggleMode() else dm.toggleMode();
+        }
+        if (act.drop) {
+            if (threaded) app.physics.requestDrop() else dm.dropPayload();
+        }
         if (act.camera) {
             fl.cam_kind = kinds[(fl.camIndex() + 1) % kinds.len];
         }
@@ -134,12 +202,19 @@ pub const Flight = struct {
             if (app.recording()) app.stopRecording() else app.startRecording();
         }
 
-        // comandos do piloto (no automático o controle fica parado, mas a rampa acompanha)
-        const cmd = app.channel_state.step(app.effectiveProfile(), app.reader.raw(dt), dt);
-        if (dm.mode == .manual) dm.setCommands(.{ .de = cmd.de, .da = cmd.da, .dr = cmd.dr, .thr = cmd.thr });
-        const f = dm.step(dt);
-        fl.record(f);
-        if (app.rec) |*r| if (dm.last) |row| r.addRow(&row);
+        // a física em tiques fixos, com os comandos lidos em cada tique; `f` é o estado entre os dois últimos
+        var cockpit: Cockpit = .{ .flight = fl, .app = app };
+        if (threaded) {
+            app.physics.post(.{ .raw = app.reader.raw(app.profile().keys, dt), .profile = app.effectiveProfile() });
+            app.physics.drainRows(&cockpit, Cockpit.threadRow);
+            const snapshot = app.physics.latest();
+            fl.shown = dm_mod.blend(&snapshot.previous, &snapshot.current, app.physics.fraction(snapshot), dm.tick_seconds);
+            fl.behind_at = snapshot.behind_at;
+        } else {
+            fl.shown = dm.advance(dt, cockpit.pilot()).*;
+            fl.behind_at = dm.behind_at;
+        }
+        const f = &fl.shown;
         app.audio.update(if (f.phase == .landed or f.phase == .crashed) 0 else f.thr, app.settings.volume, dt);
         app.audio.updateWind(f.Va, app.settings.volume);
 
@@ -164,14 +239,14 @@ pub const Flight = struct {
 
     /// o último quadro, sem avançar (atrás da pausa)
     pub fn drawFrozen(fl: *Flight, app: *App) void {
-        const dm = &(app.dm orelse return);
-        fl.draw(app, &dm.frame);
+        if (app.dm == null) return;
+        fl.draw(app, &fl.shown);
     }
 
     fn draw(fl: *Flight, app: *App, f: *const dm_mod.Frame) void {
         const plane = &(app.plane orelse return);
-        const W = rl.getScreenWidth();
-        const H = rl.getScreenHeight();
+        const W = display.width();
+        const H = display.height();
         rl.clearBackground(theme.sky);
         rl.drawRectangleGradientV(0, 0, W, H, theme.sky, theme.sky_low);
         rl.beginMode3D(render.camera3d(fl.cams[fl.camIndex()].view()));
@@ -187,51 +262,25 @@ pub const Flight = struct {
         }
         plane.scene.draw(pose.body(f.pos_ned, f.phi, f.theta, f.psi), f.drive, payload);
         rl.endMode3D();
+        display.restoreScale();
         fl.hud(app, f);
     }
 
     fn hud(fl: *const Flight, app: *App, f: *const dm_mod.Frame) void {
         const ft = &app.fonts;
-        const W: f32 = @floatFromInt(rl.getScreenWidth());
-        const H: f32 = @floatFromInt(rl.getScreenHeight());
+        const W: f32 = @floatFromInt(display.width());
+        const H: f32 = @floatFromInt(display.height());
         const dm = &app.dm.?;
         var buf: [128]u8 = undefined;
 
         // com toque (celular): painel e minimapa menores, os manches no lugar do painel de comandos e
         // das dicas de teclas, e o modo e o LAPES viram botões
         const touched = app.reader.touchActive();
-        const feats = if (app.plane) |p| p.feats else @import("../model/features.zig").Features{};
+        const feats = if (app.plane) |p| p.feats else @import("aircraft").features.Features{};
         const can_drop = feats.payload and dm.hasPayload() and f.payload_ned == null;
 
-        // canto superior esquerdo: quem pilota, etapa, t, V, h
         const manual = f.mode == .manual;
-        const legs = app.flight_ac.mission.legs;
-        const stage: []const u8 = if (f.phase == .ground_run) "na pista" else if (manual) "voo livre" else if (f.seg < legs.len) legs[f.seg].name else "rolagem";
-        const ph: struct { [:0]const u8, rl.Color } = switch (f.phase) {
-            .ground_run => .{ "na pista", theme.muted },
-            .flying => .{ "voando", theme.ok },
-            .landed => .{ "pousou e parou", theme.ok },
-            .crashed => .{ "caiu — recomece", theme.danger },
-            .timeout => .{ "tempo máximo", theme.muted },
-        };
-        if (touched) {
-            rl.drawRectangleRounded(.{ .x = 8, .y = 8, .width = 236, .height = 74 }, 0.12, 6, theme.panel_glass);
-            ft.draw(std.fmt.bufPrintZ(&buf, "{s} · {s} · t = {d:.0} s", .{ if (manual) "manual" else "automático", stage, f.t }) catch "", 16, 14, 15, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s   h = {d:.1} m", .{ f.Va, -f.pos_ned[2] }) catch "", 16, 36, 15, theme.text);
-            ft.draw(ph[0], 16, 58, 15, ph[1]);
-        } else {
-            rl.drawRectangleRounded(.{ .x = 12, .y = 12, .width = 340, .height = 156 }, 0.08, 6, theme.panel_glass);
-            const badge: rl.Rectangle = .{ .x = 24, .y = 22, .width = if (manual) 110 else 190, .height = 30 };
-            rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title);
-            ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 12, badge.y + 5, 19, .white);
-            _ = glyphs.hints(ft, badge.x + badge.width + 10, badge.y + 4, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.mode), .key = "M", .label = "trocar" }}, theme.muted);
-            ft.draw(std.fmt.bufPrintZ(&buf, "{s} · t = {d:.1} s", .{ stage, f.t }) catch "", 26, 60, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "V = {d:.1} m/s", .{f.Va}) catch "", 26, 86, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "h = {d:.1} m", .{-f.pos_ned[2]}) catch "", 186, 86, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "α = {d:.1}°", .{std.math.radiansToDegrees(f.alpha)}) catch "", 26, 110, 18, theme.text);
-            ft.draw(std.fmt.bufPrintZ(&buf, "n = {d:.2}", .{f.nz}) catch "", 186, 110, 18, theme.text);
-            ft.draw(ph[0], 26, 136, 18, ph[1]);
-        }
+        // no celular (com toque) não há painel: a tela fica para o voo e os manches
 
         if (touched) {
             var shown = std.EnumSet(touch.Button).initFull();
@@ -239,27 +288,44 @@ pub const Flight = struct {
             touch_view.draw(ft, app.reader.touch_state, shown);
         }
 
-        // canto inferior esquerdo: o que vai para as superfícies
-        if (!touched) rl.drawRectangleRounded(.{ .x = 12, .y = H - 150, .width = 340, .height = 138 }, 0.08, 6, theme.panel_glass);
+        // canto inferior esquerdo, um painel só: o horizonte artificial, quem pilota e o estado do voo, e o que vai
+        // para as superfícies
         const ap = &dm.inst.p.ap;
         const pr = app.effectiveProfile();
         const de_max = if (manual) pr.de_max else ap.de_max;
         const da_max = if (manual) pr.da_max else ap.da_max;
         const dr_max = if (manual) pr.dr_max else ap.dr_max;
-        var y = H - 140;
-        if (!touched and feats.has(.elevator)) {
-            theme.commandBar(ft, "profundor", f.drive.de, de_max, true, 26, y, 310);
-            y += 30;
+        if (!touched) {
+            // como a barra de itens de um jogo: o horizonte no meio, embaixo; os comandos no canto de baixo à esquerda, quem
+            // pilota no alto deles e as dicas dos botões logo abaixo, centradas
+            const dial: rl.Rectangle = .{ .x = W / 2 - hud_dial_size / 2, .y = H - hud_hints_height - hud_dial_size - hud_gap, .width = hud_dial_size, .height = hud_dial_size };
+            attitude.draw(dial, f.phi, f.theta, hud_attitude_style);
+            // a física descartou atraso há pouco (a máquina não deu conta dos tiques): o único recado do HUD
+            if (fl.behind_at) |at| if (f.t - at < late_notice_seconds) {
+                const notice: [:0]const u8 = "simulação atrasada";
+                ft.draw(notice, W / 2 - ft.width(notice, 16) / 2, dial.y - 24, 16, theme.danger());
+            };
+            const bars: rl.Rectangle = .{ .x = hud_edge, .y = H - hud_edge - hud_bars_height, .width = hud_bars_width, .height = hud_bars_height };
+            rl.drawRectangleRounded(bars, 0.3, 12, theme.panel_dark);
+            // quem pilota, no alto do painel dos comandos
+            const badge: rl.Rectangle = .{ .x = bars.x + 14, .y = bars.y + 12, .width = if (manual) 110 else 160, .height = 28 };
+            rl.drawRectangleRounded(badge, 0.5, 6, if (manual) theme.accent else theme.title());
+            ft.draw(if (manual) "MANUAL" else "AUTOMÁTICO", badge.x + 12, badge.y + 4, 17, .white);
+            var y = badge.y + badge.height + 12;
+            if (feats.has(.elevator)) {
+                theme.commandBarColored(ft, theme.bar_on_dark, "profundor", f.drive.de, de_max, true, bars.x + 12, y, bars.width - 20);
+                y += 30;
+            }
+            if (feats.has(.aileron)) {
+                theme.commandBarColored(ft, theme.bar_on_dark, "aileron", f.drive.da, da_max, true, bars.x + 12, y, bars.width - 20);
+                y += 30;
+            }
+            if (feats.has(.rudder)) {
+                theme.commandBarColored(ft, theme.bar_on_dark, "leme", f.drive.dr, dr_max, true, bars.x + 12, y, bars.width - 20);
+                y += 30;
+            }
+            if (feats.has(.throttle)) theme.commandBarColored(ft, theme.bar_on_dark, "motor", f.thr, 1, false, bars.x + 12, y, bars.width - 20);
         }
-        if (!touched and feats.has(.aileron)) {
-            theme.commandBar(ft, "aileron", f.drive.da, da_max, true, 26, y, 310);
-            y += 30;
-        }
-        if (!touched and feats.has(.rudder)) {
-            theme.commandBar(ft, "leme", f.drive.dr, dr_max, true, 26, y, 310);
-            y += 30;
-        }
-        if (!touched and feats.has(.throttle)) theme.commandBar(ft, "motor", f.thr, 1, false, 26, y, 310);
 
         // canto superior direito: minimapa
         const ms: f32 = if (touched) @min(W, H) * 0.2 else @min(240, @min(W, H) * 0.32);
@@ -270,23 +336,24 @@ pub const Flight = struct {
         var ry = 14 + ms + 12;
         if (app.rec) |r| {
             const blink = @mod(app.time, 1.0) < 0.6;
-            if (blink) rl.drawCircleV(.{ .x = W - ms, .y = ry + 10 }, 7, theme.danger);
+            if (blink) rl.drawCircleV(.{ .x = W - ms, .y = ry + 10 }, 7, theme.danger());
             const dur = r.t_last - (r.t0 orelse r.t_last);
-            ft.draw(std.fmt.bufPrintZ(&buf, "gravando {d:.0} s{s}", .{ dur, if (r.video == null and !app.browser_video) " (só dados)" else "" }) catch "", W - ms + 14, ry, 17, theme.danger);
+            ft.draw(std.fmt.bufPrintZ(&buf, "gravando {d:.0} s{s}", .{ dur, if (r.video == null and !app.browser_video) " (só dados)" else "" }) catch "", W - ms + 14, ry, 17, theme.danger());
             ry += 26;
         }
         if (can_drop and !touched) {
-            _ = glyphs.hints(ft, W - ms - 14, ry, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.drop), .key = "L", .label = "soltar o LAPES" }}, theme.text);
+            _ = glyphs.hints(ft, W - ms - 14, ry, &.{.{ .btn = glyphs.fromPad(app.profile().buttons.drop), .key = "L", .label = "soltar o LAPES" }}, theme.text());
             ry += 22;
         }
         if (app.message()) |msg| {
             const s = std.fmt.bufPrintZ(&buf, "{s}", .{msg[0..@min(msg.len, 120)]}) catch "";
-            ft.draw(s, W - ft.width(s, 15) - 16, H - 52, 15, theme.text);
+            ft.draw(s, W - ft.width(s, 15) - 16, H - 52, 15, theme.text());
         }
         // dicas: os botões configurados (símbolo do controle, ou a tecla)
         const b = app.profile().buttons;
         var items: [ch.Action.all.len]glyphs.Hint = undefined;
-        for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = a.key(), .label = short(a) };
-        if (!touched) _ = glyphs.hints(ft, W - glyphs.hintsWidth(ft, &items) - 4, H - 34, &items, theme.text);
+        for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = gamepad.actionKey(app.profile().keys, a), .label = short(a) };
+        // centradas, logo abaixo do horizonte
+        if (!touched) _ = glyphs.hints(ft, W / 2 - glyphs.hintsWidth(ft, &items) / 2, H - hud_hints_height + 4, &items, theme.text());
     }
 };

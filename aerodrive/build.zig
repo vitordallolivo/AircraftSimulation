@@ -15,18 +15,22 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
-    // ---- o núcleo de física (core/) como módulo Zig
-    const core = b.dependency("aerosim", .{ .target = target, .release = true }).module("aerosim"); // física sempre otimizada
+    // ---- o núcleo de física (core/) e a capacidade "aircraft" (o avião e o tradutor) como módulos Zig
+    const fuzz_count = b.option(usize, "fuzz", "entradas aleatórias por teste de fuzzing (padrão 2000)") orelse 2000;
+    const fuzz_seed = b.option(u64, "seed", "semente do fuzzing (padrão 1)") orelse 1;
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true, .fuzz = fuzz_count, .seed = fuzz_seed }); // física sempre otimizada
+    const core = core_package.module("aerosim");
+    const aircraft = core_package.module("aircraft");
 
     // ---- testes: só os módulos sem janela (modelo, esqueleto, poses, câmeras)
     const fopts = b.addOptions();
-    fopts.addOption(usize, "fuzz_iterations", b.option(usize, "fuzz", "entradas aleatórias por teste de fuzzing (padrão 2000)") orelse 2000);
-    fopts.addOption(u64, "fuzz_seed", b.option(u64, "seed", "semente do fuzzing (padrão 1)") orelse 1);
+    fopts.addOption(usize, "fuzz_iterations", fuzz_count);
+    fopts.addOption(u64, "fuzz_seed", fuzz_seed);
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "aerosim", .module = core }},
+        .imports = &.{ .{ .name = "aerosim", .module = core }, .{ .name = "aircraft", .module = aircraft } },
     }) });
     tests.root_module.addOptions("build_options", fopts);
     const run_tests = b.addRunArtifact(tests);
@@ -41,6 +45,17 @@ pub fn build(b: *std.Build) void {
         b.lazyDependency("raylib_zig", .{ .target = target, .optimize = .ReleaseFast, .linux_display_backend = display });
     const raylib_zig = rlz orelse return;
 
+    // a capacidade "gui": as peças comuns das telas (../gui/ui.zig), as mesmas do aerosim, do aeroopt e da tela inicial
+    const ui = b.createModule(.{
+        .root_source_file = b.path("../gui/ui.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib_zig.module("raylib") },
+            .{ .name = "raygui", .module = raylib_zig.module("raygui") },
+            .{ .name = "aerosim", .module = core },
+        },
+    });
     const program = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -49,6 +64,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib_zig.module("raylib") },
             .{ .name = "raygui", .module = raylib_zig.module("raygui") },
             .{ .name = "aerosim", .module = core },
+            .{ .name = "aircraft", .module = aircraft },
+            .{ .name = "ui", .module = ui },
+            .{ .name = "build_info", .module = @import("aerosim").build_info.module(b) }, // a mesma conta dos outros programas
         },
     });
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, program);
@@ -60,6 +78,8 @@ pub fn build(b: *std.Build) void {
         // (é o que os exemplos do raylib fazem fora do Windows)
         .use_lld = target.result.os.tag == .windows,
     });
+    // no Windows, sem a janela preta do console atrás do programa (como no launcher)
+    if (target.result.os.tag == .windows) exe.subsystem = .windows;
     exe.root_module.linkLibrary(raylib_zig.artifact("raylib"));
     b.installArtifact(exe);
 
@@ -116,7 +136,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
 }
 
 /// fontes livres (podem ir no site) que o nativo também procura; a primeira que existir na máquina
-/// do build vai no pacote web como /fonts/aerodrive.ttf (ui/theme.zig). Nenhuma: a fonte do raylib.
+/// do build vai no pacote web como /fonts/DejaVuSans.ttf (a primeira que `gui/theme.zig` procura). Nenhuma: a fonte do raylib.
 const web_font_candidates = [_][]const u8{
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -133,7 +153,7 @@ fn packageFiles(b: *std.Build, comptime FilePath: type) []const FilePath {
     var files: std.ArrayList(FilePath) = .empty;
     for (web_font_candidates) |font| {
         std.Io.Dir.cwd().access(io, font, .{}) catch continue;
-        files.append(b.allocator, .{ .src_path = font, .virtual_path = "/fonts/aerodrive.ttf" }) catch @panic("sem memória");
+        files.append(b.allocator, .{ .src_path = font, .virtual_path = "/fonts/DejaVuSans.ttf" }) catch @panic("sem memória");
         break;
     }
     var folder = b.build_root.handle.openDir(io, "../data/aircraft", .{ .iterate = true }) catch return files.items;

@@ -16,6 +16,9 @@
 //! centro para a ponta), como `stations` de `aerosim/design/wing.py`. Cada seção leva o seu perfil, e entre seções
 //! vizinhas os números do perfil são interpolados (`station_weights` da GUI).
 const std = @import("std");
+const numerics = @import("../numerics.zig");
+const constants = @import("../constants.zig");
+const atmosphere = @import("../physics/atmosphere.zig");
 const linalg = @import("../math/linalg.zig");
 const section = @import("../physics/section.zig");
 
@@ -25,7 +28,7 @@ pub const max_stations = 64;
 pub const default_stations = 24;
 /// o máximo de ângulos na curva da asa
 pub const max_alphas = 256;
-const g0 = 9.80665;
+const g0 = constants.gravity;
 const air_viscosity = 1.81e-5; // Pa s, o MU_AIR da GUI
 
 /// o máximo de partições na tabela
@@ -77,12 +80,6 @@ pub const Conditions = struct {
     stations: usize = default_stations, // refino: estações da linha sustentadora, de 2 a `max_stations`
 };
 
-/// densidade da atmosfera padrão na altitude-densidade `altitude` (m): ρ0 (1 − 2,25577·10⁻⁵ h)^4,25588, a
-/// `isa_density` da GUI
-pub fn isaDensity(altitude: f64) f64 {
-    const height = std.math.clamp(altitude, -2000, 11000);
-    return 1.225 * std.math.pow(f64, 1.0 - 2.25577e-5 * height, 4.25588);
-}
 
 /// o número de Reynolds de uma corda nas condições de projeto
 pub fn reynolds(conditions: Conditions, chord: f64) f64 {
@@ -544,20 +541,21 @@ pub fn analyzePlanform(planform: *const Planform, airfoils: []const *const Secti
     }
 }
 
-/// o perfil ajustado na polar do modelo e o ramo do c_d, de um perfil com os números dados
-pub fn modelSection(numbers: section.Airfoil, symmetric: bool) SectionAirfoil {
+/// o perfil ajustado na polar do modelo e o ramo do c_d, de um perfil com os números dados (`refinement`: o refino
+/// da busca do estol)
+pub fn modelSection(numbers: section.Airfoil, symmetric: bool, refinement: *const numerics.Numerics) SectionAirfoil {
     var alphas: [73]f64 = undefined;
     for (&alphas, 0..) |*alpha, i| alpha.* = -16 + 0.5 * @as(f64, @floatFromInt(i));
     var polar: section.Polar = .{};
-    section.modelPolar(numbers, &alphas, &polar);
+    section.modelPolar(numbers, &alphas, refinement, &polar);
     return .{ .numbers = section.fitted(numbers, section.metrics(&polar), symmetric), .drag = section.dragBranch(&polar) };
 }
 
 test "asa trapezoidal: os números da etapa Asa da GUI em Python" {
     // referência: wing.analyze(WingCandidate(WingParams(), AirfoilEntry(Airfoil(), "modelo")), Requirements(),
     // DesignRules()); o NACA 2412 padrão tem α_L0 e c_m da linha média (−2,114661°, −0,052817)
-    const root = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -2.114661308661674, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05281661064824909 }, false);
-    const conditions: Conditions = .{ .density = isaDensity(600) };
+    const root = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -2.114661308661674, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05281661064824909 }, false, &numerics.defaults);
+    const conditions: Conditions = .{ .density = atmosphere.density(600) };
     var result: Result = .{};
     analyze(.{}, &root, null, conditions, &result);
     const expected = [_][2]f64{
@@ -579,10 +577,10 @@ test "asa trapezoidal: os números da etapa Asa da GUI em Python" {
 test "asa com perfil na ponta, enflechada e dimensionada pela corda: igual à GUI em Python" {
     // referência: WingParams(sweep=10, twist=-2, size_by="corda", chord=0.4), raiz NACA 2412 e ponta
     // from_dat("data/airfoils/s1223.dat") (α_L0 e c_m da linha média: −14,341063°, −0,394150), os dois "modelo"
-    const root = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -2.114661308661674, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05281661064824909 }, false);
-    const tip = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -14.341063304048808, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.39415016947412235 }, false);
+    const root = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -2.114661308661674, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05281661064824909 }, false, &numerics.defaults);
+    const tip = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -14.341063304048808, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.39415016947412235 }, false, &numerics.defaults);
     var result: Result = .{};
-    analyze(.{ .sweep = 10, .twist = -2, .size_by_chord = true, .root_chord = 0.4 }, &root, &tip, .{ .density = isaDensity(600) }, &result);
+    analyze(.{ .sweep = 10, .twist = -2, .size_by_chord = true, .root_chord = 0.4 }, &root, &tip, .{ .density = atmosphere.density(600) }, &result);
     const expected = [_][2]f64{
         .{ 344877.561753, result.reynolds },  .{ 5.474257, result.lift_slope },  .{ 0.196327, result.lift_zero },
         .{ -2.054841, result.alpha_zero },    .{ 1.121016, result.lift_max },    .{ 9.67817, result.alpha_stall },
@@ -601,8 +599,8 @@ test "asa com perfil na ponta, enflechada e dimensionada pela corda: igual à GU
 test "asa pela tabela de partições, com degrau de corda e perfil na ponta: igual à GUI em Python" {
     // referência: WingParams(planform="tabela de seções", partitions=[WingPartition(0.8, 0.36, 1, "", 0, 0),
     // WingPartition(1.6, 0.32, 0.6, "S1223HiRes", 0.05, -2)]), raiz NACA 2412 e a outra seção o s1223.dat, "modelo"
-    const root = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -2.114661308661674, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05281661064824909 }, false);
-    const tip = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -14.341063304048808, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.39415016947412235 }, false);
+    const root = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -2.114661308661674, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05281661064824909 }, false, &numerics.defaults);
+    const tip = modelSection(.{ .cl_alpha = 5.9, .alpha0 = -14.341063304048808, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.39415016947412235 }, false, &numerics.defaults);
     const partitions = [_]Partition{
         .{ .span = 0.8, .chord = 0.36, .taper = 1, .airfoil = 0, .offset = 0, .twist = 0 },
         .{ .span = 1.6, .chord = 0.32, .taper = 0.6, .airfoil = 1, .offset = 0.05, .twist = -2 },
@@ -617,7 +615,7 @@ test "asa pela tabela de partições, com degrau de corda e perfil na ponta: igu
     try std.testing.expectApproxEqAbs(@as(f64, 0.6976), sum.area, 1e-12);
     const airfoils = [_]*const SectionAirfoil{ &root, &tip };
     var result: Result = .{};
-    analyzePlanform(&planform, &airfoils, 0, .{ .density = isaDensity(600) }, &result);
+    analyzePlanform(&planform, &airfoils, 0, .{ .density = atmosphere.density(600) }, &result);
     const expected = [_][2]f64{
         .{ 289340.675845, result.reynolds },  .{ 6.038904, result.lift_slope },  .{ 0.26576, result.lift_zero },
         .{ -2.521472, result.alpha_zero },    .{ 1.075278, result.lift_max },    .{ 7.680524, result.alpha_stall },

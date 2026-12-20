@@ -13,6 +13,7 @@ comptime {
     if (wanted("math")) {
         _ = @import("math/fmath_test.zig");
         _ = @import("math/vec.zig");
+        _ = @import("math/rotation.zig");
         _ = @import("math/poly.zig");
         _ = @import("math/quadrature.zig");
         _ = @import("math/interpolation.zig");
@@ -113,6 +114,12 @@ comptime {
         _ = @import("loads/aeroelastic.zig");
         _ = @import("loads/flutter.zig");
         _ = @import("loads/stall.zig");
+        _ = @import("loads/cases.zig");
+        _ = @import("loads/maneuver.zig");
+        _ = @import("loads/ground.zig");
+        _ = @import("structures/beam.zig");
+        _ = @import("structures/failure.zig");
+        _ = @import("structures/laminate.zig");
     }
 }
 
@@ -126,6 +133,7 @@ comptime {
 // room: a sala (pacote, mudanças, borda, sala com participantes na memória, rede local de verdade na máquina)
 comptime {
     if (wanted("room")) {
+        _ = @import("util/qr.zig");
         _ = @import("room/packet.zig");
         _ = @import("room/changes.zig");
         _ = @import("room/border.zig");
@@ -133,5 +141,7 @@ comptime {
         _ = @import("room/lan.zig");
         _ = @import("room/session.zig");
         _ = @import("room/work.zig");
+        _ = @import("room/web.zig");
+        _ = @import("room/browser.zig");
     }
 }

@@ -7,6 +7,7 @@
 //! porque uma `export fn` só devolve números ao C. A tabela erro → código é `abiCode`.
 const std = @import("std");
 const limits = @import("limits.zig");
+const numerics = @import("numerics.zig");
 const types = @import("types.zig");
 const state = @import("sim/state.zig");
 const abi = @import("abi.zig");
@@ -517,13 +518,13 @@ const ground = @import("sizing/ground.zig");
 
 /// corridas (m) das massas `masses[0..n]` em `out`; inf = não decola
 export fn aerosim_ground_runs(ground_run: *const ground.GroundRun, masses: [*]const f64, count: usize, out: [*]f64) i32 {
-    for (0..count) |i| out[i] = ground.run(ground_run, masses[i]);
+    for (0..count) |i| out[i] = ground.run(ground_run, masses[i], &numerics.defaults);
     return 0;
 }
 
 /// o maior peso que corre até `runway` (bisseção em [lo, hi]); NaN se nem `lo` decola
 export fn aerosim_ground_mtow(ground_run: *const ground.GroundRun, lo: f64, hi: f64, runway: f64) f64 {
-    return ground.mtow(ground_run, lo, hi, runway);
+    return ground.mtow(ground_run, lo, hi, runway, &numerics.defaults);
 }
 
 // ------------------------------------------------------------------ tração motor + hélice da sprint (power.thrust_of)
@@ -576,10 +577,10 @@ export fn aerosim_section_torsion(materials: [*]const structure_section.Material
 /// alma), em `out` = {plana, curva, alma} (Pa); e as nervuras a mais que o vão `length` precisa para a placa aguentar
 /// `stress` (−1 se nem `max_ribs` resolve)
 export fn aerosim_buckling(material: *const structure_buckling.Orthotropic, length: f64, width: f64, thickness: f64, radius: f64, knockdown: f64, web_height: f64, stress: f64, max_ribs: usize, out: *[3]f64, ribs: *i32) i32 {
-    out[0] = structure_buckling.flatPlate(material.*, length, width, thickness);
-    out[1] = if (radius > 0) structure_buckling.curvedPanel(material.*, length, width, thickness, radius, knockdown) else 0;
+    out[0] = structure_buckling.flatPlate(material.*, length, width, thickness, numerics.count(numerics.defaults.buckling_waves));
+    out[1] = if (radius > 0) structure_buckling.curvedPanel(material.*, length, width, thickness, radius, knockdown, numerics.count(numerics.defaults.buckling_waves)) else 0;
     out[2] = if (web_height > 0) structure_buckling.webShear(material.*, web_height, length, thickness) else 0;
-    ribs.* = if (structure_buckling.ribsNeeded(material.*, length, width, thickness, stress, max_ribs)) |count| @intCast(count) else -1;
+    ribs.* = if (structure_buckling.ribsNeeded(material.*, length, width, thickness, stress, max_ribs, numerics.count(numerics.defaults.buckling_waves))) |count| @intCast(count) else -1;
     return 0;
 }
 
@@ -640,9 +641,9 @@ export fn aerosim_flutter(elements: [*]const load_flutter.Element, count: usize,
         const row = points[index * found.count .. (index + 1) * found.count];
         // continuação: o chute de cada modo é a frequência dele na velocidade anterior
         if (index == 0) @memset(row, .{}) else @memcpy(row, points[(index - 1) * found.count .. index * found.count]);
-        load_flutter.pk(element_list, &found, density, speed, row) catch return abiCode(error.BadStructureInput);
+        load_flutter.pk(element_list, &found, density, speed, numerics.count(numerics.defaults.flutter_iterations), row) catch return abiCode(error.BadStructureInput);
     }
-    out.* = load_flutter.flutter(element_list, mode_count, density, speeds[0..speed_count]) catch return abiCode(error.BadStructureInput);
+    out.* = load_flutter.flutter(element_list, mode_count, density, speeds[0..speed_count], numerics.count(numerics.defaults.flutter_iterations)) catch return abiCode(error.BadStructureInput);
     return 0;
 }
 

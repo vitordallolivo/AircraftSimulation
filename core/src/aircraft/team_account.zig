@@ -1,0 +1,358 @@
+//! A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
+//! confirma no navegador), guardar o token no cofre do sistema (Gerenciador de Credenciais no Windows, o chaveiro
+//! do `secret-tool` no Linux; sem eles, um arquivo só do usuário), listar os repositórios que são projetos, criar o
+//! repositório de um projeto e cadastrar a chave do PC como chave de assinatura (as entregas saem "Verified").
+//!
+//! O token nunca vai para o log, para um arquivo do projeto nem para o endereço do remoto: o git pede a senha ao
+//! próprio programa (`credencial get`, o "credential helper"), que lê o cofre.
+//!
+//!     const where = try team_account.paths(memory, environ);
+//!     const key = try team_account.ensureKey(memory, io, where, "vitor@pc");
+//!     const code = try team_account.startDevice(memory, &client, client_id);   // mostrar code.user_code
+//!     // ... de tempos em tempos: team_account.pollDevice(memory, &client, client_id, code.device_code)
+const std = @import("std");
+const builtin = @import("builtin");
+const ssh_signature = @import("ssh_signature.zig");
+
+/// a API do GitHub
+pub const api = "https://api.github.com";
+/// o identificador público do aplicativo do projeto no GitHub (OAuth App com "device flow"); vazio até o dono
+/// registrar o aplicativo (a conferir) — sem ele, entra-se colando um token "fine-grained"
+pub const default_client_id = "";
+/// o que o programa pede: os repositórios, as organizações (para listar os da equipe) e cadastrar a chave de assinatura
+pub const scopes = "repo read:org admin:ssh_signing_key";
+/// o tópico que marca um repositório como projeto (além do arquivo da marca)
+pub const marker_topic = "aircraftsim-projeto";
+/// o nome no cofre
+const vault_service = "aircraftsim";
+const vault_account = "github";
+
+pub const Error = error{ NoToken, Refused, BadReply, NotFound };
+
+/// onde ficam a chave, o token (sem cofre) e a conta
+pub const Paths = struct {
+    dir: []const u8,
+    key: []const u8,
+    public: []const u8,
+    token_file: []const u8,
+    account_file: []const u8,
+};
+
+/// a pasta de configuração: `%APPDATA%\aircraftsim` ou `$XDG_CONFIG_HOME/aircraftsim` (`~/.config/aircraftsim`),
+/// a mesma da linha de comando
+pub fn paths(memory: std.mem.Allocator, environ: ?*const std.process.Environ.Map) !Paths {
+    const map = environ orelse return error.NotFound;
+    const dir = if (map.get("APPDATA")) |appdata|
+        try std.fs.path.join(memory, &.{ appdata, "aircraftsim" })
+    else if (map.get("XDG_CONFIG_HOME")) |config|
+        try std.fs.path.join(memory, &.{ config, "aircraftsim" })
+    else if (map.get("HOME")) |home|
+        try std.fs.path.join(memory, &.{ home, ".config", "aircraftsim" })
+    else
+        return error.NotFound;
+    return .{
+        .dir = dir,
+        .key = try std.fs.path.join(memory, &.{ dir, "chave" }),
+        .public = try std.fs.path.join(memory, &.{ dir, "chave.pub" }),
+        .token_file = try std.fs.path.join(memory, &.{ dir, "github_token" }),
+        .account_file = try std.fs.path.join(memory, &.{ dir, "conta.txt" }),
+    };
+}
+
+const private_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows) .default_file else @enumFromInt(0o600);
+
+/// a chave do PC: lê a que existe ou cria uma (Ed25519, formato do OpenSSH, sem perguntar nada)
+pub fn ensureKey(memory: std.mem.Allocator, io: std.Io, where: Paths, comment: []const u8) !ssh_signature.Key {
+    const cwd = std.Io.Dir.cwd();
+    if (cwd.readFileAlloc(io, where.key, memory, .limited(1 << 16))) |text| {
+        return ssh_signature.Key.parsePrivate(memory, text);
+    } else |_| {}
+    try cwd.createDirPath(io, where.dir);
+    const key = ssh_signature.Key.generate(io, comment);
+    var check: [4]u8 = undefined;
+    io.random(&check);
+    try cwd.writeFile(io, .{ .sub_path = where.key, .data = try key.privateText(memory, std.mem.readInt(u32, &check, .little)), .flags = .{ .permissions = private_permissions } });
+    try cwd.writeFile(io, .{ .sub_path = where.public, .data = try key.publicLine(memory) });
+    return key;
+}
+
+// ------------------------------------------------------------------ o cofre
+
+/// guarda o token no cofre do sistema (ou no arquivo só do usuário, sem cofre)
+pub fn saveToken(memory: std.mem.Allocator, io: std.Io, where: Paths, token: []const u8) !void {
+    if (builtin.os.tag == .windows) {
+        if (windowsVault.write(memory, token)) return else |_| {}
+    } else if (secretTool(memory, io, &.{ "secret-tool", "store", "--label=AircraftSimulation GitHub", "service", vault_service, "account", vault_account }, token)) |_| {
+        std.Io.Dir.cwd().deleteFile(io, where.token_file) catch {};
+        return;
+    } else |_| {}
+    try std.Io.Dir.cwd().createDirPath(io, where.dir);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = where.token_file, .data = token, .flags = .{ .permissions = private_permissions } });
+}
+
+/// o token guardado (nulo: ninguém entrou neste PC)
+pub fn loadToken(memory: std.mem.Allocator, io: std.Io, where: Paths) ?[]const u8 {
+    if (builtin.os.tag == .windows) {
+        if (windowsVault.read(memory)) |token| return token;
+    } else {
+        const result = std.process.run(memory, io, .{
+            .argv = &.{ "secret-tool", "lookup", "service", vault_service, "account", vault_account },
+            .stdout_limit = .limited(1 << 14),
+            .stderr_limit = .limited(1 << 14),
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        }) catch null;
+        if (result) |found| if (found.term == .exited and found.term.exited == 0) {
+            const token = std.mem.trim(u8, found.stdout, " \r\n");
+            if (token.len > 0) return token;
+        };
+    }
+    const text = std.Io.Dir.cwd().readFileAlloc(io, where.token_file, memory, .limited(1 << 14)) catch return null;
+    const token = std.mem.trim(u8, text, " \r\n");
+    return if (token.len > 0) token else null;
+}
+
+/// tira o token do cofre e do arquivo (Sair)
+pub fn forgetToken(memory: std.mem.Allocator, io: std.Io, where: Paths) void {
+    if (builtin.os.tag == .windows) {
+        windowsVault.delete(memory);
+    } else {
+        _ = std.process.run(memory, io, .{ .argv = &.{ "secret-tool", "clear", "service", vault_service, "account", vault_account } }) catch {};
+    }
+    std.Io.Dir.cwd().deleteFile(io, where.token_file) catch {};
+    std.Io.Dir.cwd().deleteFile(io, where.account_file) catch {};
+}
+
+fn secretTool(memory: std.mem.Allocator, io: std.Io, argv: []const []const u8, secret: []const u8) !void {
+    _ = memory;
+    var child = try std.process.spawn(io, .{ .argv = argv, .stdin = .pipe, .stdout = .ignore, .stderr = .ignore });
+    try child.stdin.?.writeStreamingAll(io, secret);
+    child.stdin.?.close(io);
+    child.stdin = null;
+    const term = try child.wait(io);
+    if (!(term == .exited and term.exited == 0)) return error.Refused;
+}
+
+/// o Gerenciador de Credenciais do Windows (advapi32: CredWriteW, CredReadW, CredDeleteW)
+const windowsVault = struct {
+    const windows = std.os.windows;
+    const Credential = extern struct {
+        flags: u32 = 0,
+        kind: u32 = 1, // CRED_TYPE_GENERIC
+        target_name: ?[*:0]const u16 = null,
+        comment: ?[*:0]const u16 = null,
+        last_written: [2]u32 = .{ 0, 0 },
+        blob_size: u32 = 0,
+        blob: ?[*]const u8 = null,
+        persist: u32 = 2, // CRED_PERSIST_LOCAL_MACHINE
+        attribute_count: u32 = 0,
+        attributes: ?*anyopaque = null,
+        target_alias: ?[*:0]const u16 = null,
+        user_name: ?[*:0]const u16 = null,
+    };
+    extern "advapi32" fn CredWriteW(credential: *const Credential, flags: u32) callconv(.winapi) i32;
+    extern "advapi32" fn CredReadW(target: [*:0]const u16, kind: u32, flags: u32, credential: *?*Credential) callconv(.winapi) i32;
+    extern "advapi32" fn CredDeleteW(target: [*:0]const u16, kind: u32, flags: u32) callconv(.winapi) i32;
+    extern "advapi32" fn CredFree(buffer: *anyopaque) callconv(.winapi) void;
+
+    const target = std.unicode.utf8ToUtf16LeStringLiteral("aircraftsim:github");
+
+    fn write(memory: std.mem.Allocator, token: []const u8) !void {
+        if (builtin.os.tag != .windows) return error.Refused;
+        _ = memory;
+        const credential: Credential = .{ .target_name = target, .blob_size = @intCast(token.len), .blob = token.ptr };
+        if (CredWriteW(&credential, 0) == 0) return error.Refused;
+    }
+
+    fn read(memory: std.mem.Allocator) ?[]const u8 {
+        if (builtin.os.tag != .windows) return null;
+        var found: ?*Credential = null;
+        if (CredReadW(target, 1, 0, &found) == 0) return null;
+        const credential = found orelse return null;
+        defer CredFree(credential);
+        const blob = credential.blob orelse return null;
+        return memory.dupe(u8, blob[0..credential.blob_size]) catch null;
+    }
+
+    fn delete(memory: std.mem.Allocator) void {
+        _ = memory;
+        if (builtin.os.tag != .windows) return;
+        _ = CredDeleteW(target, 1, 0);
+    }
+};
+
+// ------------------------------------------------------------------ o GitHub
+
+/// a resposta de uma chamada
+pub const Reply = struct { status: std.http.Status, body: []const u8 };
+
+/// uma chamada ao GitHub (com o token, se há); o corpo em JSON
+pub fn call(memory: std.mem.Allocator, client: *std.http.Client, method: std.http.Method, url: []const u8, token: ?[]const u8, body: ?[]const u8) !Reply {
+    var out: std.Io.Writer.Allocating = .init(memory);
+    const authorization = if (token) |value| try std.fmt.allocPrint(memory, "Bearer {s}", .{value}) else null;
+    const result = try client.fetch(.{
+        .location = .{ .url = url },
+        .method = method,
+        .payload = body,
+        .response_writer = &out.writer,
+        .headers = .{
+            .authorization = if (authorization) |value| .{ .override = value } else .default,
+            .user_agent = .{ .override = "AircraftSimulation" },
+            .content_type = if (body != null) .{ .override = "application/json" } else .default,
+        },
+        // o login (github.com/login/...) responde em JSON só com "application/json"
+        .extra_headers = if (std.mem.startsWith(u8, url, "https://github.com/login/")) &.{
+            .{ .name = "accept", .value = "application/json" },
+        } else &.{
+            .{ .name = "accept", .value = "application/vnd.github+json" },
+            .{ .name = "x-github-api-version", .value = "2022-11-28" },
+        },
+    });
+    return .{ .status = result.status, .body = out.written() };
+}
+
+fn parseObject(memory: std.mem.Allocator, text: []const u8) !std.json.ObjectMap {
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, text, .{}) catch return error.BadReply;
+    return if (value == .object) value.object else error.BadReply;
+}
+
+fn textOf(object: std.json.ObjectMap, name: []const u8) []const u8 {
+    const value = object.get(name) orelse return "";
+    return if (value == .string) value.string else "";
+}
+
+fn numberOf(object: std.json.ObjectMap, name: []const u8) i64 {
+    const value = object.get(name) orelse return 0;
+    return if (value == .integer) value.integer else 0;
+}
+
+/// o começo do "device flow": o código que a pessoa digita em `verification_uri`
+pub const DeviceCode = struct { device_code: []const u8, user_code: []const u8, verification_uri: []const u8, interval: u32, expires_in: u32 };
+
+/// pede o código ao GitHub
+pub fn startDevice(memory: std.mem.Allocator, client: *std.http.Client, client_id: []const u8) !DeviceCode {
+    const body = try std.fmt.allocPrint(memory, "{{\"client_id\":\"{s}\",\"scope\":\"{s}\"}}", .{ client_id, scopes });
+    const reply = try call(memory, client, .POST, "https://github.com/login/device/code", null, body);
+    if (reply.status != .ok) return error.Refused;
+    const object = try parseObject(memory, reply.body);
+    return .{
+        .device_code = textOf(object, "device_code"),
+        .user_code = textOf(object, "user_code"),
+        .verification_uri = textOf(object, "verification_uri"),
+        .interval = @intCast(@max(5, numberOf(object, "interval"))),
+        .expires_in = @intCast(@max(0, numberOf(object, "expires_in"))),
+    };
+}
+
+/// o que a espera pelo navegador deu
+pub const Poll = union(enum) { pending, slow_down, token: []const u8, failed: []const u8 };
+
+/// pergunta se a pessoa já confirmou no navegador
+pub fn pollDevice(memory: std.mem.Allocator, client: *std.http.Client, client_id: []const u8, device_code: []const u8) !Poll {
+    const body = try std.fmt.allocPrint(memory, "{{\"client_id\":\"{s}\",\"device_code\":\"{s}\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}}", .{ client_id, device_code });
+    const reply = try call(memory, client, .POST, "https://github.com/login/oauth/access_token", null, body);
+    const object = try parseObject(memory, reply.body);
+    const token = textOf(object, "access_token");
+    if (token.len > 0) return .{ .token = token };
+    const failure = textOf(object, "error");
+    if (std.mem.eql(u8, failure, "authorization_pending")) return .pending;
+    if (std.mem.eql(u8, failure, "slow_down")) return .slow_down;
+    return .{ .failed = if (failure.len > 0) failure else "sem resposta" };
+}
+
+/// quem entrou
+pub const User = struct { login: []const u8, name: []const u8 };
+
+/// a conta do token
+pub fn user(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8) !User {
+    const reply = try call(memory, client, .GET, api ++ "/user", token, null);
+    if (reply.status != .ok) return error.Refused;
+    const object = try parseObject(memory, reply.body);
+    return .{ .login = textOf(object, "login"), .name = textOf(object, "name") };
+}
+
+/// um repositório que é projeto
+pub const Repo = struct { full_name: []const u8, name: []const u8, owner: []const u8, clone_url: []const u8, private: bool, pushed_at: []const u8 };
+
+/// os repositórios da conta e das organizações dela que são projetos: com o tópico da marca, ou com o arquivo
+/// `aircraftsim.zon` na raiz
+pub fn projects(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8) ![]const Repo {
+    var out: std.ArrayList(Repo) = .empty;
+    var page: usize = 1;
+    while (page <= 10) : (page += 1) {
+        const url = try std.fmt.allocPrint(memory, api ++ "/user/repos?per_page=100&sort=pushed&page={d}", .{page});
+        const reply = try call(memory, client, .GET, url, token, null);
+        if (reply.status != .ok) return error.Refused;
+        const value = std.json.parseFromSliceLeaky(std.json.Value, memory, reply.body, .{}) catch return error.BadReply;
+        if (value != .array) return error.BadReply;
+        for (value.array.items) |item| {
+            if (item != .object) continue;
+            const object = item.object;
+            var marked = false;
+            if (object.get("topics")) |topics| if (topics == .array) for (topics.array.items) |topic| {
+                marked = marked or (topic == .string and std.mem.eql(u8, topic.string, marker_topic));
+            };
+            const full_name = textOf(object, "full_name");
+            if (!marked) {
+                const marker_url = try std.fmt.allocPrint(memory, api ++ "/repos/{s}/contents/aircraftsim.zon", .{full_name});
+                const marker = call(memory, client, .GET, marker_url, token, null) catch continue;
+                marked = marker.status == .ok;
+            }
+            if (!marked) continue;
+            const owner_name = if (object.get("owner")) |owner| (if (owner == .object) textOf(owner.object, "login") else "") else "";
+            try out.append(memory, .{
+                .full_name = full_name,
+                .name = textOf(object, "name"),
+                .owner = owner_name,
+                .clone_url = textOf(object, "clone_url"),
+                .private = if (object.get("private")) |flag| flag == .bool and flag.bool else false,
+                .pushed_at = textOf(object, "pushed_at"),
+            });
+        }
+        if (value.array.items.len < 100) break;
+    }
+    return out.items;
+}
+
+/// cria o repositório privado `name` (na conta, ou na organização `organization`) com o tópico da marca
+pub fn createRepo(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: ?[]const u8, name: []const u8) !Repo {
+    const url = if (organization) |org| try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/repos", .{org}) else api ++ "/user/repos";
+    var body: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(.{ .name = name, .private = true, .description = "Projeto do AircraftSimulation" }, .{}, &body.writer);
+    const reply = try call(memory, client, .POST, url, token, body.written());
+    if (reply.status != .created) return error.Refused;
+    const object = try parseObject(memory, reply.body);
+    const full_name = textOf(object, "full_name");
+    const topics_url = try std.fmt.allocPrint(memory, api ++ "/repos/{s}/topics", .{full_name});
+    _ = call(memory, client, .PUT, topics_url, token, "{\"names\":[\"" ++ marker_topic ++ "\"]}") catch {};
+    return .{ .full_name = full_name, .name = textOf(object, "name"), .owner = organization orelse "", .clone_url = textOf(object, "clone_url"), .private = true, .pushed_at = "" };
+}
+
+/// cadastra a chave do PC como chave de assinatura da conta (já cadastrada: tudo bem)
+pub fn addSigningKey(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, title: []const u8, public_line: []const u8) !void {
+    var body: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(.{ .title = title, .key = std.mem.trim(u8, public_line, " \r\n") }, .{}, &body.writer);
+    const reply = try call(memory, client, .POST, api ++ "/user/ssh_signing_keys", token, body.written());
+    if (reply.status != .created and reply.status != .unprocessable_entity) return error.Refused;
+}
+
+/// o "credential helper" do git: para `get` em github.com, devolve a conta e o token do cofre (o token nunca vai
+/// para o endereço do remoto); para o resto, nada (o git segue para o próximo helper)
+pub fn credentialReply(memory: std.mem.Allocator, io: std.Io, where: Paths, operation: []const u8, request: []const u8) ![]const u8 {
+    if (!std.mem.eql(u8, operation, "get")) return "";
+    var host: []const u8 = "";
+    var lines = std.mem.tokenizeAny(u8, request, "\r\n");
+    while (lines.next()) |line| if (std.mem.startsWith(u8, line, "host=")) {
+        host = line["host=".len..];
+    };
+    if (!std.mem.eql(u8, host, "github.com")) return "";
+    const token = loadToken(memory, io, where) orelse return "";
+    return std.fmt.allocPrint(memory, "username=x-access-token\npassword={s}\n", .{token});
+}
+
+test "credencial: só responde para o github.com" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const where: Paths = .{ .dir = "/nao/existe", .key = "", .public = "", .token_file = "/nao/existe/token", .account_file = "" };
+    try std.testing.expectEqualStrings("", try credentialReply(arena.allocator(), std.testing.io, where, "get", "protocol=https\nhost=192.168.0.10\n"));
+    try std.testing.expectEqualStrings("", try credentialReply(arena.allocator(), std.testing.io, where, "store", "host=github.com\n"));
+}

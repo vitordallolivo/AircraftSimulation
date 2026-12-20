@@ -3,6 +3,7 @@
 
 pub const types = @import("types.zig");
 pub const limits = @import("limits.zig");
+pub const constants = @import("constants.zig");
 /// os métodos de cálculo do voo juntos (modelo, linha sustentadora, refino)
 pub const methods = @import("methods.zig");
 /// a interface conferida em comptime (o molde dos registros)
@@ -78,6 +79,9 @@ pub const loads = struct {
     pub const internal = @import("loads/internal.zig");
     pub const aeroelastic = @import("loads/aeroelastic.zig");
     pub const flutter = @import("loads/flutter.zig");
+    pub const cases = @import("loads/cases.zig");
+    pub const maneuver = @import("loads/maneuver.zig");
+    pub const ground = @import("loads/ground.zig");
     pub const stall = @import("loads/stall.zig");
 };
 
@@ -86,6 +90,9 @@ pub const structures = struct {
     pub const section = @import("structures/section.zig");
     pub const buckling = @import("structures/buckling.zig");
     pub const gear = @import("structures/gear.zig");
+    pub const beam = @import("structures/beam.zig");
+    pub const failure = @import("structures/failure.zig");
+    pub const laminate = @import("structures/laminate.zig");
 };
 
 /// dimensionamento inicial (mini-MDO)
@@ -129,4 +136,5 @@ pub const util = struct {
     pub const xlsx = @import("util/xlsx.zig");
     pub const zip = @import("util/zip.zig");
     pub const xflr5 = @import("util/xflr5.zig");
+    pub const qr = @import("util/qr.zig");
 };

@@ -9,7 +9,7 @@ const session = @import("../sim/session.zig");
 const ch = @import("../input/channels.zig");
 const settings = @import("settings.zig");
 const store_mod = @import("store.zig");
-const fz = @import("../util/fuzz.zig");
+const fz = @import("aircraft").fuzz;
 
 pub const PlaneSettings = struct {
     session: session.Session = .{},

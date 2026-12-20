@@ -22,6 +22,7 @@
 //! (Q_I/ω) ẋ = 0, com Q = Q_R + i Q_I avaliado na frequência ω do próprio modo. Para cada V e cada modo, itera ω até
 //! a parte imaginária do autovalor bater com ela. O flutter é a menor V em que o amortecimento de um modo troca de sinal.
 const std = @import("std");
+const beam_element = @import("../structures/beam.zig");
 const numerics = @import("../numerics.zig");
 const fmath = @import("../math/fmath.zig");
 const linalg = @import("../math/linalg.zig");
@@ -85,10 +86,9 @@ const gauss_weights = gauss.weights;
 
 /// funções de forma no ponto `xi` ∈ [0, 1] de um elemento de comprimento `length`: Hermite (w1, w1', w2, w2') e
 /// suas segundas derivadas em x, e as lineares da torção (θ1, θ2)
-fn shape(xi: f64, length: f64) struct { bending: [4]f64, curvature: [4]f64, torsion: [2]f64 } {
+fn shape(xi: f64, length: f64) struct { bending: [4]f64, torsion: [2]f64 } {
     return .{
         .bending = interpolation_math.hermite(xi, length),
-        .curvature = interpolation_math.hermiteCurvature(xi, length),
         .torsion = interpolation_math.linear(xi),
     };
 }
@@ -130,17 +130,30 @@ fn assemble(elements: []const Element, stiffness: *DofMatrix, mass: *DofMatrix) 
         const static_moment = element.mass * element.cg_offset;
         const inertia = element.mass * (element.gyration * element.gyration + element.cg_offset * element.cg_offset);
         const global = elementDofs(index);
+        // a rigidez é a da viga de `structures/beam.zig` (flexão nos graus w, w' e torção nos θ); a massa sai da
+        // quadratura das funções de forma
+        const bending = beam_element.bendingMatrix(element.bending_stiffness, length);
+        const torsion = beam_element.torsionMatrix(element.torsional_stiffness, length);
+        const bending_dofs = [4]usize{ 0, 1, 3, 4 };
+        const torsion_dofs = [2]usize{ 2, 5 };
+        for (bending_dofs, 0..) |local_row, a| for (bending_dofs, 0..) |local_col, b| {
+            if (global[local_row]) |row| if (global[local_col]) |col| {
+                stiffness[row][col] += bending[a][b];
+            };
+        };
+        for (torsion_dofs, 0..) |local_row, a| for (torsion_dofs, 0..) |local_col, b| {
+            if (global[local_row]) |row| if (global[local_col]) |col| {
+                stiffness[row][col] += torsion[a][b];
+            };
+        };
         for (gauss_points, gauss_weights) |xi, weight| {
             const form = shape(xi, length);
             const vectors = interpolation(form);
-            const curvature = [6]f64{ form.curvature[0], form.curvature[1], 0, form.curvature[2], form.curvature[3], 0 };
-            const twist_rate = [6]f64{ 0, 0, -1 / length, 0, 0, 1 / length };
             for (0..6) |a| {
                 const row = global[a] orelse continue;
                 for (0..6) |b| {
                     const col = global[b] orelse continue;
                     const scale = weight * length;
-                    stiffness[row][col] += scale * (element.bending_stiffness * curvature[a] * curvature[b] + element.torsional_stiffness * twist_rate[a] * twist_rate[b]);
                     mass[row][col] += scale * (element.mass * vectors.w[a] * vectors.w[b] + inertia * vectors.theta[a] * vectors.theta[b] -
                         static_moment * (vectors.w[a] * vectors.theta[b] + vectors.theta[a] * vectors.w[b]));
                 }
@@ -266,13 +279,14 @@ fn modalAero(elements: []const Element, found: *const Modes, density: f64, speed
 }
 
 /// o p-k numa velocidade: frequência e amortecimento de cada modo em `out`. Se `out` já traz a frequência de cada modo
-/// na velocidade anterior (continuação), ela é o chute; com zero, o chute é a frequência estrutural
-pub fn pk(elements: []const Element, found: *const Modes, density: f64, speed: f64, out: []ModePoint) Error!void {
+/// na velocidade anterior (continuação), ela é o chute; com zero, o chute é a frequência estrutural. `iterations`: as
+/// do p-k em cada modo (`Numerics.flutter_iterations`)
+pub fn pk(elements: []const Element, found: *const Modes, density: f64, speed: f64, iterations: usize, out: []ModePoint) Error!void {
     const count = found.count;
     for (0..count) |mode| {
         var omega = @max(if (out[mode].frequency > 0) out[mode].frequency else found.frequency[mode], 1e-3);
         var point: ModePoint = .{};
-        for (0..numerics.count(numerics.active.flutter_iterations)) |_| {
+        for (0..iterations) |_| {
             var real: ModeMatrix = undefined;
             var imaginary: ModeMatrix = undefined;
             modalAero(elements, found, density, speed, omega, &real, &imaginary);
@@ -309,12 +323,12 @@ pub fn pk(elements: []const Element, found: *const Modes, density: f64, speed: f
 
 /// a velocidade de flutter entre as velocidades `speeds` (em ordem crescente): a primeira em que o amortecimento de
 /// algum modo troca de sinal, interpolada entre os dois pontos; `modes_count` modos
-pub fn flutter(elements: []const Element, modes_count: usize, density: f64, speeds: []const f64) Error!FlutterResult {
+pub fn flutter(elements: []const Element, modes_count: usize, density: f64, speeds: []const f64, iterations: usize) Error!FlutterResult {
     const found = try modes(elements, modes_count);
     var previous: [max_modes]ModePoint = [_]ModePoint{.{}} ** max_modes;
     var current: [max_modes]ModePoint = [_]ModePoint{.{}} ** max_modes;
     for (speeds, 0..) |speed, index| {
-        try pk(elements, &found, density, speed, current[0..found.count]);
+        try pk(elements, &found, density, speed, iterations, current[0..found.count]);
         if (index > 0) {
             for (0..found.count) |mode| {
                 const before = previous[mode].damping;
@@ -382,7 +396,7 @@ test "flutter: a asa de Goland flutua perto de 137 m/s e 70 rad/s" {
     for (&speeds, 0..) |*speed, i| speed.* = 40 + 2.5 * @as(f64, @floatFromInt(i));
     const vibration = try modes(&beam, 3);
     for ([_]f64{ 49.6, 97.0, 248.9 }, vibration.frequency[0..3]) |expected, frequency| try testing.expectApproxEqRel(expected, frequency, 0.04);
-    const found = try flutter(&beam, 4, 1.225, &speeds);
+    const found = try flutter(&beam, 4, 1.225, &speeds, numerics.count(numerics.defaults.flutter_iterations));
     try testing.expectEqual(@as(i32, 1), found.found);
     try testing.expectApproxEqRel(@as(f64, 137), found.speed, 0.02);
     try testing.expectApproxEqRel(@as(f64, 70.7), found.frequency, 0.03);
@@ -392,7 +406,7 @@ test "flutter: a asa de Goland flutua perto de 137 m/s e 70 rad/s" {
     var frequency: [2][60]f64 = undefined;
     var points: [max_modes]ModePoint = [_]ModePoint{.{}} ** max_modes;
     for (speeds, 0..) |speed, i| {
-        try pk(&beam, &shapes, 1.225, speed, points[0..shapes.count]);
+        try pk(&beam, &shapes, 1.225, speed, numerics.count(numerics.defaults.flutter_iterations), points[0..shapes.count]);
         for (0..2) |mode| {
             damping[mode][i] = points[mode].damping;
             frequency[mode][i] = points[mode].frequency;

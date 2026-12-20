@@ -3,11 +3,11 @@
 //! a recusa, a revisão do que vai ser transmitido (antes → depois) e o histórico. Quem decide o que fazer com cada
 //! resposta é a tela (`screen.zig`); aqui só se desenha e se monta o texto.
 //!
-//! No navegador a sala não existe (não há rede local nem threads): `available` é falso e a tela nem mostra o botão.
+//! No navegador a página só entra numa sala: a aberta pelo aerosim instalado que serviu a página (o endereço traz
+//! `#sala=<nome>`). Sem isso (o site publicado), a tela nem mostra o botão.
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
-const rg = @import("raygui");
 const ui_kit = @import("ui");
 const core = @import("aerosim");
 const build_info = @import("build_info");
@@ -17,11 +17,27 @@ const widgets = ui_kit.widgets;
 const popup = ui_kit.popup;
 const room = core.room;
 
-/// verdadeiro nos programas de PC; no navegador a sala não compila (sem rede local e sem threads)
-pub const available = !builtin.target.cpu.arch.isWasm();
+/// a sala existe nos dois: no PC abre, acha e entra; no navegador só entra (`in_page`)
+pub const available = true;
+/// verdadeiro na página do navegador
+pub const in_page = room.browser.in_page;
 
-/// a sessão da sala deste programa (memória estática: as filas das conexões são grandes)
-pub var session: if (available) room.Session else void = if (available) .{} else {};
+/// o que o aerosim oferece numa sala e sabe usar na dos outros: o estado do avião
+pub const services: room.Services = .initOne(.aircraft_state);
+/// uma sala achada na rede
+pub const FoundRoom = room.lan.FoundRoom;
+
+/// a sessão da sala: no PC a da rede local, na página a do WebSocket de volta ao mestre que a serviu
+pub const Session = if (in_page) room.browser.PageSession else room.Session;
+
+/// (página) o nome da sala no endereço da página (`#sala=<nome>`); nulo no PC ou no site publicado
+pub fn pageRoomName(buffer: []u8) ?[]const u8 {
+    if (comptime !in_page) return null;
+    return room.browser.PageSession.roomNameFromPage(buffer);
+}
+
+/// a página do aerosim que o mestre serve ao navegador
+pub const page = "aerosim.html";
 
 /// os `tag`s dos popups, para a tela saber a que pergunta uma resposta pertence
 pub const Tag = struct {
@@ -33,6 +49,8 @@ pub const Tag = struct {
     pub const notice: u32 = 2;
     /// o histórico
     pub const history: u32 = 3;
+    /// um arquivo recebido: Ignorar ou Abrir
+    pub const file: u32 = 4;
 };
 
 /// os botões do popup de revisão, na ordem em que aparecem
@@ -48,6 +66,10 @@ pub const Action = union(enum) {
     open_room,
     /// entrar na sala `index` da lista das achadas
     join: usize,
+    /// (página) entrar na sala do endereço da página
+    join_page,
+    /// mandar o avião aberto (o `.aero` inteiro) a todos da sala
+    send_aircraft,
     /// sair da sala
     leave,
     /// abrir o popup com o que vai ser transmitido
@@ -58,133 +80,169 @@ pub const Action = union(enum) {
     close,
 };
 
-const Field = enum { none, name, password, room_name };
-
 /// a janela "Sala…"
 pub const Panel = struct {
     open: bool = false,
-    name: [32:0]u8 = nameFrom("Eu"),
-    password: [32:0]u8 = [_:0]u8{0} ** 32,
-    room_name: [48:0]u8 = nameFrom48("Projeto"),
-    focus: Field = .none,
-    /// a mensagem da última ação (erro ao abrir a sala, por exemplo)
-    note: [160:0]u8 = [_:0]u8{0} ** 160,
+    /// o nome, a senha, o nome da sala e a lista das salas: a parte comum das janelas "Sala…"
+    lobby: ui_kit.room_lobby.Lobby = .init("Eu", "Projeto"),
+    /// a sessão da sala desta janela (a da tela que a abriu); criada na primeira vez que se abre ou procura uma sala,
+    /// fora da pilha (as filas das conexões são grandes)
+    session_memory: ?*Session = null,
 
-    fn nameFrom(text: []const u8) [32:0]u8 {
-        var buffer: [32:0]u8 = [_:0]u8{0} ** 32;
-        @memcpy(buffer[0..text.len], text);
-        return buffer;
+    /// a sessão, criando na primeira vez; nula se faltou memória
+    pub fn session(panel: *Panel) ?*Session {
+        if (panel.session_memory == null) {
+            const created = std.heap.page_allocator.create(Session) catch return null;
+            created.* = .{};
+            panel.session_memory = created;
+        }
+        return panel.session_memory;
     }
 
-    fn nameFrom48(text: []const u8) [48:0]u8 {
-        var buffer: [48:0]u8 = [_:0]u8{0} ** 48;
-        @memcpy(buffer[0..text.len], text);
-        return buffer;
+    /// a sessão, se já existe (nada de sala antes disso)
+    pub fn live(panel: *const Panel) ?*Session {
+        return panel.session_memory;
     }
+
+    /// em que pé está a sessão (a página "conectando" conta como entrando)
+    pub fn status(panel: *const Panel) room.session.Status {
+        const current = panel.live() orelse return .idle;
+        if (comptime in_page) return switch (current.status) {
+            .idle => .idle,
+            .connecting, .joining => .joining,
+            .joined => .joined,
+        };
+        return current.status;
+    }
+
+    /// a sala está aberta ou entrada (a edição vai para a lista "a transmitir")
+    pub fn active(panel: *const Panel) bool {
+        const now = panel.status();
+        return now == .hosting or now == .joined;
+    }
+
 
     /// guarda uma mensagem na janela
     pub fn say(panel: *Panel, comptime format: []const u8, args: anytype) void {
-        _ = std.fmt.bufPrintZ(&panel.note, format, args) catch {};
+        panel.lobby.say(format, args);
+    }
+
+    /// as salas achadas que o aerosim sabe usar (as que oferecem o estado do avião), na ordem em que a lista mostra
+    pub fn rooms(panel: *const Panel, buffer: []room.lan.FoundRoom) []room.lan.FoundRoom {
+        const current = panel.live() orelse return buffer[0..0];
+        return current.finder.serving(services, buffer);
     }
 
     /// quem você é na sala, com o que o build sabe deste programa
     pub fn identity(panel: *const Panel) room.Identity {
-        var sources: [32]u8 = undefined;
-        if (std.fmt.hexToBytes(&sources, build_info.fontes_sha256)) |_| {} else |_| @memset(&sources, 0);
         return .{
-            .name = std.mem.sliceTo(&panel.name, 0),
+            .name = panel.lobby.nameText(),
             .program = "aerosim",
             .version = build_info.versao,
-            .sources = sources,
+            .sources = ui_kit.room_lobby.sourcesFromHex(build_info.fontes_sha256),
+            .services = services,
         };
     }
 
     /// desenha a janela por cima de `whole`; devolve o que a pessoa pediu
     pub fn draw(panel: *Panel, ui: *widgets.Ui, whole: rl.Rectangle) ?Action {
         if (!available or !panel.open) return null;
-        if (rl.isKeyPressed(.escape) and panel.focus == .none) return panel.finish();
+        if (rl.isKeyPressed(.escape) and !panel.lobby.typing()) return panel.finish();
         rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const width = @min(@as(f32, 640), whole.width - 24);
-        const box: rl.Rectangle = .{ .x = whole.x + (whole.width - width) / 2, .y = whole.y + @max(24, (whole.height - 470) / 4), .width = width, .height = 470 };
+        const box: rl.Rectangle = .{ .x = whole.x + (whole.width - width) / 2, .y = whole.y + @max(24, (whole.height - 580) / 4), .width = width, .height = @min(@as(f32, 580), whole.height - 24) };
         const inner = widgets.card(ui, box, "Sala");
         var action: ?Action = null;
         var y = inner.y + 6;
 
-        // quem sou e a senha
-        theme.text(ui.fonts.regular, "Seu nome", inner.x + 10, y + 6, 14, theme.colors.label);
-        panel.field(ui, .name, .{ .x = inner.x + 92, .y = y, .width = 170, .height = 28 }, &panel.name);
-        theme.text(ui.fonts.regular, "Senha da sala", inner.x + 282, y + 6, 14, theme.colors.label);
-        panel.field(ui, .password, .{ .x = inner.x + 388, .y = y, .width = inner.width - 398, .height = 28 }, &panel.password);
-        y += 40;
+        y = panel.lobby.drawWho(ui, inner, y);
 
-        const status = session.status;
-        if (status == .idle) {
-            theme.text(ui.fonts.regular, "Nome da sala", inner.x + 10, y + 6, 14, theme.colors.label);
-            panel.field(ui, .room_name, .{ .x = inner.x + 110, .y = y, .width = inner.width - 250, .height = 28 }, &panel.room_name);
-            if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 130, .y = y - 2, .width = 120, .height = 32 }, "Abrir sala", true)) action = .open_room;
+        const state = panel.status();
+        if (state == .idle and in_page) {
+            var name_buffer: [96]u8 = undefined;
+            var line: [160]u8 = undefined;
+            const name = pageRoomName(&name_buffer) orelse "";
+            theme.text(ui.fonts.bold, widgets.format(&line, "Sala «{s}»", .{name}), inner.x + 10, y + 6, 15, theme.colors.accent);
+            if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 130, .y = y - 2, .width = 120, .height = 32 }, "Entrar", name.len > 0)) action = .join_page;
             y += 46;
-            theme.text(ui.fonts.bold, "Salas na rede local", inner.x + 10, y, 14, theme.colors.accent);
-            y += 26;
-            const found = session.finder.list();
-            if (found.len == 0) theme.text(ui.fonts.regular, "nenhuma sala anunciada por enquanto", inner.x + 10, y, 14, theme.colors.muted);
-            for (found[0..@min(found.len, 6)], 0..) |item, index| {
-                var line: [200]u8 = undefined;
-                const text = widgets.format(&line, "{s} · de {s} · {s} {s}", .{ item.room_name.slice(), item.host_name.slice(), item.program.slice(), item.version.slice() });
-                theme.text(ui.fonts.regular, text, inner.x + 10, y + 6, 14, theme.colors.ink);
-                if (!std.mem.eql(u8, item.version.slice(), build_info.versao))
-                    theme.text(ui.fonts.regular, "versão diferente", inner.x + inner.width - 270, y + 6, 13, theme.colors.warning);
-                if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 130, .y = y, .width = 120, .height = 28 }, "Entrar")) action = .{ .join = index };
-                y += 34;
+        } else if (state == .idle) {
+            if (comptime !in_page) {
+                var found_buffer: [16]room.lan.FoundRoom = undefined;
+                if (panel.lobby.drawFinder(ui, inner, y, panel.rooms(&found_buffer), panel.identity().sources, "Abrir sala")) |choice| action = switch (choice) {
+                    .open_room => .open_room,
+                    .join => |index| .{ .join = index },
+                };
             }
         } else {
-            const r = &session.room;
-            var line: [200]u8 = undefined;
-            const headline = switch (status) {
-                .hosting => widgets.format(&line, "Sala «{s}»: você é o mestre", .{r.name.slice()}),
-                .joining => widgets.format(&line, "Entrando na sala «{s}»… (o mestre precisa aceitar)", .{r.name.slice()}),
-                else => widgets.format(&line, "Você está na sala «{s}»", .{r.name.slice()}),
-            };
-            theme.text(ui.fonts.bold, headline, inner.x + 10, y, 15, theme.colors.accent);
-            y += 30;
-            theme.text(ui.fonts.bold, "Quem está", inner.x + 10, y, 14, theme.colors.label);
-            y += 24;
-            var shown: usize = 0;
-            for (r.members, 0..) |member, member_id| {
-                if (member.state != .accepted or shown == 7) continue;
-                var who: [120]u8 = undefined;
-                const mark: []const u8 = if (member_id == 0) " (mestre)" else if (member_id == r.self_id and r.role == .guest) " (você)" else "";
-                theme.text(ui.fonts.regular, widgets.format(&who, "{s}{s} · {s}", .{ member.name.slice(), mark, member.program.slice() }), inner.x + 20, y, 14, theme.colors.ink);
-                y += 22;
-                shown += 1;
-            }
-            y = @max(y + 8, inner.y + 200);
-            var count: [96]u8 = undefined;
-            const pending = r.pending.count;
-            theme.text(ui.fonts.regular, widgets.format(&count, "mudanças a transmitir: {d}", .{pending}), inner.x + 10, y + 6, 14, if (pending > 0) theme.colors.warning else theme.colors.muted);
-            if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 330, .y = y, .width = 200, .height = 32 }, "Ver e transmitir…", pending > 0 and (status == .hosting or status == .joined))) action = .review;
-            if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 120, .y = y, .width = 110, .height = 32 }, "Histórico")) action = .history;
-            y += 44;
-            if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y, .width = 150, .height = 32 }, "Sair da sala")) action = .leave;
+            _ = panel.drawInRoom(ui, inner, y, state, &action);
         }
-        theme.text(ui.fonts.regular, std.mem.sliceTo(&panel.note, 0), inner.x + 10, box.y + box.height - 84, 13, theme.colors.muted);
+        panel.lobby.drawNote(ui, inner.x + 10, box.y + box.height - 84);
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 140, .y = box.y + box.height - 46, .width = 120, .height = 32 }, "Fechar", true)) action = panel.finish();
         ui.click_taken = true;
         ui.wheel = 0;
         return action;
     }
 
-    fn finish(panel: *Panel) Action {
-        panel.open = false;
-        panel.focus = .none;
-        return .close;
+    /// a sala aberta ou entrada: quem está, o endereço para o navegador (no mestre), a lista "a transmitir" e o avião
+    fn drawInRoom(panel: *Panel, ui: *widgets.Ui, inner: rl.Rectangle, top: f32, state: room.session.Status, action: *?Action) f32 {
+        var y = top;
+        const current = panel.live() orelse return y;
+        // (página) o WebSocket ainda abrindo: a sala ainda não foi preparada
+        if (!current.room_ready) {
+            theme.text(ui.fonts.bold, "Entrando na sala…", inner.x + 10, y, 15, theme.colors.accent);
+            if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y + 40, .width = 150, .height = 32 }, "Sair da sala")) action.* = .leave;
+            return y + 80;
+        }
+        const r = &current.room;
+        var line: [200]u8 = undefined;
+        const headline = switch (state) {
+            .hosting => widgets.format(&line, "Sala «{s}»: você é o mestre", .{r.name.slice()}),
+            .joining => widgets.format(&line, "Entrando na sala «{s}»… (o mestre precisa aceitar)", .{r.name.slice()}),
+            else => widgets.format(&line, "Você está na sala «{s}»", .{r.name.slice()}),
+        };
+        theme.text(ui.fonts.bold, headline, inner.x + 10, y, 15, theme.colors.accent);
+        y += 26;
+        // no mestre: o endereço para entrar pelo navegador, e o QR dele à direita para a câmera do celular
+        var qr_bottom: f32 = 0;
+        if (comptime !in_page) if (state == .hosting) {
+            var address: [200]u8 = undefined;
+            if (current.pageAddress(&address, current.finder.list(), page, false)) |link| {
+                theme.text(ui.fonts.regular, link, inner.x + 10, y, 13, theme.colors.ink);
+                y += 22;
+            }
+            var encoded: [200]u8 = undefined;
+            if (current.pageAddress(&encoded, current.finder.list(), page, true)) |link| if (!std.mem.startsWith(u8, link, "http://<")) {
+                qr_bottom = y + widgets.qrCode(link, inner.x + inner.width - 4 * 45 - 10, y, 4);
+            };
+        };
+        theme.text(ui.fonts.bold, "Quem está", inner.x + 10, y, 14, theme.colors.label);
+        y += 24;
+        var shown: usize = 0;
+        for (r.members, 0..) |member, member_id| {
+            if (member.state != .accepted or shown == 7) continue;
+            var who: [120]u8 = undefined;
+            const mark: []const u8 = if (member_id == 0) " (mestre)" else if (member_id == r.self_id and r.role == .guest) " (você)" else "";
+            theme.text(ui.fonts.regular, widgets.format(&who, "{s}{s} · {s}", .{ member.name.slice(), mark, member.program.slice() }), inner.x + 20, y, 14, theme.colors.ink);
+            y += 22;
+            shown += 1;
+        }
+        const in_room = state == .hosting or state == .joined;
+        y = @max(@max(y + 8, inner.y + 230), qr_bottom + 8);
+        var count: [96]u8 = undefined;
+        const pending = r.pending.count;
+        theme.text(ui.fonts.regular, widgets.format(&count, "mudanças a transmitir: {d}", .{pending}), inner.x + 10, y + 6, 14, if (pending > 0) theme.colors.warning else theme.colors.muted);
+        if (widgets.primaryButton(ui, .{ .x = inner.x + inner.width - 330, .y = y, .width = 200, .height = 32 }, "Ver e transmitir…", pending > 0 and in_room)) action.* = .review;
+        if (ui_kit.dialogs.button(ui, .{ .x = inner.x + inner.width - 120, .y = y, .width = 110, .height = 32 }, "Histórico")) action.* = .history;
+        y += 44;
+        if (ui_kit.dialogs.button(ui, .{ .x = inner.x + 10, .y = y, .width = 150, .height = 32 }, "Sair da sala")) action.* = .leave;
+        if (widgets.primaryButton(ui, .{ .x = inner.x + 170, .y = y, .width = 170, .height = 32 }, "Enviar avião", in_room)) action.* = .send_aircraft;
+        return y + 40;
     }
 
-    /// um campo de texto: o clique nele dá o foco, e o clique fora tira
-    fn field(panel: *Panel, ui: *widgets.Ui, which: Field, rect: rl.Rectangle, buffer: anytype) void {
-        if (ui.clicked and !ui.click_taken) {
-            if (ui.hovering(rect)) panel.focus = which else if (panel.focus == which) panel.focus = .none;
-        }
-        _ = rg.textBox(rect, buffer, panel.focus == which);
+    fn finish(panel: *Panel) Action {
+        panel.open = false;
+        panel.lobby.blur();
+        return .close;
     }
 };
 
@@ -253,7 +311,7 @@ pub fn joinPopup(member_id: u16, name: []const u8, program: []const u8) popup.Po
     var result = popup.Popup.init(.question, "Alguém quer entrar na sala", Tag.join + member_id);
     var line: [160]u8 = undefined;
     result.addText(std.fmt.bufPrint(&line, "{s} ({s}) pediu para entrar.", .{ name, program }) catch name);
-    result.addText("Quem entra recebe todas as variantes abertas e vê o que você transmitir.");
+    result.addText("Quem entra recebe o avião aberto e as variantes.");
     result.addButton("Recusar");
     result.addButton("Aceitar");
     return result;
@@ -277,6 +335,16 @@ pub fn versionPopup(refusal: *const room.Refusal, host_side: bool) popup.Popup {
     return result;
 }
 
+/// um arquivo chegou pela sala: Ignorar ou Abrir
+pub fn filePopup(author: []const u8, name: []const u8) popup.Popup {
+    var result = popup.Popup.init(.question, "Avião recebido", Tag.file);
+    var line: [200]u8 = undefined;
+    result.addText(std.fmt.bufPrint(&line, "{s} mandou {s}.", .{ author, name }) catch name);
+    result.addButton("Ignorar");
+    result.addButton("Abrir");
+    return result;
+}
+
 /// o aviso de uma recusa que não foi de versão
 pub fn refusedPopup(reason: room.RefuseReason) popup.Popup {
     var result = popup.Popup.init(.warning, "Não entrou na sala", Tag.notice);
@@ -285,6 +353,8 @@ pub fn refusedPopup(reason: room.RefuseReason) popup.Popup {
         .full => "A sala está cheia.",
         .host => "O mestre não deixou você entrar.",
         .version => "A sala está em outra versão.",
+        .service => "A sala é de outro programa: ela não oferece nada que o aerosim use.",
+        .blocked => "Muitas senhas erradas deste computador. Espere um pouco e tente de novo.",
     });
     result.addButton("OK");
     return result;

@@ -3,9 +3,9 @@
 //! mudam o campo (decola da mesa, pousa na plataforma — escolhas do menu Voar) aparecem uma vez.
 const std = @import("std");
 const storage = @import("storage.zig");
-const fz = @import("../util/fuzz.zig");
-const aero_file = @import("../model/aero_file.zig");
-const aircraft = @import("../model/aircraft.zig");
+const fz = @import("aircraft").fuzz;
+const aero_file = @import("aircraft").aero_file;
+const aircraft = @import("aircraft").aircraft;
 
 /// as extensões de avião que a biblioteca mostra (o `.json` é o formato antigo)
 const extensions = [_][]const u8{ aero_file.extension, ".json" };

@@ -3,6 +3,7 @@
 //! etapas, nota); "Padrão" troca o diagrama pelo fluxo de sempre (todas as etapas, os valores padrão), com as
 //! variáveis livres de agora.
 const std = @import("std");
+const equipment = @import("aircraft_model").catalog;
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
@@ -11,6 +12,8 @@ const problem_mod = @import("../../problem/problem.zig");
 const evaluate = @import("../../evaluate/evaluate.zig");
 
 pub const FlowEditor = struct {
+    /// o catálogo de motores, hélices e baterias do programa (a tela liga ao abrir)
+    items: *const equipment.Catalog = &equipment.builtin,
     editor: ui_kit.blocks_editor.Editor = .{ .open_caption = "Padrão" },
     /// verdadeiro depois de um Salvar que mudou o problema (quem usa refaz os resumos)
     saved: bool = false,
@@ -36,7 +39,7 @@ pub const FlowEditor = struct {
         flow_editor.editor.path_labels = &flow_blocks.input_labels;
         // o que o avião de partida tem: monta uma vez, guarda só os nomes
         flow_editor.editor.context = &.{};
-        if (base) |root| if (evaluate.assemble(std.heap.page_allocator, ui_kit.system.io(), root, &.{})) |designed_const| {
+        if (base) |root| if (evaluate.assemble(flow_editor.items, std.heap.page_allocator, ui_kit.system.io(), root, &.{})) |designed_const| {
             var designed = designed_const;
             defer designed.deinit();
             if (designed.plane) |plane| flow_editor.editor.context = flow_blocks.planeTags(plane.plane, &flow_editor.tags);

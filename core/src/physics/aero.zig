@@ -46,8 +46,8 @@ inline fn clPanelWith(surface: *const types.Surface, al: f64, sigma: f64, sin_co
 }
 
 /// o maior C_L do painel (o C_Lmáx que o a0 dá), por varredura fina em α
-fn peakCL(surface: *const types.Surface, steepness: f64) f64 {
-    if (fmath.optOn(.peak)) return peakGolden(surface, steepness);
+fn peakCL(surface: *const types.Surface, steepness: f64, refinement: *const numerics.Numerics) f64 {
+    if (fmath.optOn(.peak)) return peakGolden(surface, steepness, numerics.count(refinement.peak_golden_iterations));
     var pk: f64 = -1e9;
     var al: f64 = 0.0;
     while (al < 0.9) : (al += 2e-4) pk = @max(pk, clPanel(surface, al, steepness));
@@ -55,7 +55,7 @@ fn peakCL(surface: *const types.Surface, steepness: f64) f64 {
 }
 
 /// o mesmo pico por varredura grossa (passo 0,01) e seção áurea em volta do melhor ponto (só com `-Dopt=peak`)
-fn peakGolden(surface: *const types.Surface, steepness: f64) f64 {
+fn peakGolden(surface: *const types.Surface, steepness: f64, golden_iterations: usize) f64 {
     var best: f64 = 0;
     var pk: f64 = -1e9;
     var al: f64 = 0.0;
@@ -73,7 +73,7 @@ fn peakGolden(surface: *const types.Surface, steepness: f64) f64 {
     var x2 = low + gr * (high - low);
     var f1 = clPanel(surface, x1, steepness);
     var f2 = clPanel(surface, x2, steepness);
-    for (0..numerics.count(numerics.active.peak_golden_iterations)) |_| {
+    for (0..golden_iterations) |_| {
         if (f1 < f2) {
             low = x1;
             x1 = x2;
@@ -116,9 +116,9 @@ pub fn init(params: *types.Params) void {
         surface.ey = vec.cross(ez, ex);
         var lo: f64 = 0.02;
         var hi: f64 = 0.8;
-        for (0..numerics.count(numerics.active.stall_angle_bisections)) |_| {
+        for (0..numerics.count(params.numerics.stall_angle_bisections)) |_| {
             surface.a0 = 0.5 * (lo + hi);
-            if (peakCL(surface, params.Mst) > surface.CLmax) hi = surface.a0 else lo = surface.a0;
+            if (peakCL(surface, params.Mst, &params.numerics) > surface.CLmax) hi = surface.a0 else lo = surface.a0;
         }
     }
 }
@@ -163,7 +163,7 @@ fn pairGamma(params: *const types.Params, Vr: V3, body_rates: V3, deflections: V
         if (V2 < 1e-6) continue;
         var al = fmath.atan2(ww, u_local);
         if (surface.downwash != 0) al -= surface.eps0 + surface.depsda * alfa;
-        al += surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        al += surface.tau * surface.deflection(deflections);
         env.gamma[i] = 0.5 * @sqrt(V2) * surface.c * surface.eta * clPanel(surface, al, params.Mst);
     }
 }
@@ -205,7 +205,7 @@ fn computeImpl(comptime trace: bool, params: *const types.Params, Vr: V3, body_r
         const Vp = @sqrt(V2);
         var al = fmath.atan2(ww, u_local);
         if (surface.downwash != 0) al -= surface.eps0 + surface.depsda * alfa;
-        al += surface.tau * vec.dot(vec.v3(surface.mix), deflections);
+        al += surface.tau * surface.deflection(deflections);
         // -Dopt=cse: σ e sincos(α) uma vez só (o mesmo valor; sem ele, o compilador não reaproveita as funções do fmath)
         const sg = sigmaStall(al, surface.a0, params.Mst);
         const scl = if (fmath.optOn(.cse)) fmath.sincos(al) else undefined;
@@ -442,7 +442,7 @@ test "painel isolado: CL linear e CLmax" {
     params.n_surf = 1;
     params.surf[0] = .{ .S = 1, .c = 0.4, .AR = 6, .CLa = 4.5, .CL0 = 0.3, .CLmax = 1.4, .CD0 = 0.01 };
     init(&params);
-    try testing.expectApproxEqAbs(@as(f64, 1.4), peakCL(&params.surf[0], params.Mst), 2e-3);
+    try testing.expectApproxEqAbs(@as(f64, 1.4), peakCL(&params.surf[0], params.Mst, &params.numerics), 2e-3);
     const coefs = coeffs(&params, 15, 0.05, 0, vec.zero, vec.zero);
     try testing.expectApproxEqAbs(@as(f64, 0.3 + 4.5 * 0.05), coefs.CL, 1e-3);
     try testing.expect(coefs.CD > 0.01);

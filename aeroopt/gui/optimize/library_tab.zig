@@ -6,7 +6,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
 const design = @import("design");
-const catalog = @import("catalog");
+const catalog = @import("aircraft_model").catalog;
 const problem_mod = @import("../../problem/problem.zig");
 const variables_io = @import("../../problem/variables_io.zig");
 const link = @import("../../problem/project_link.zig");
@@ -56,7 +56,7 @@ pub const LibraryTab = struct {
     }
 
     /// desenha a aba; devolve o arquivo a escolher, se um botão de acrescentar foi apertado
-    pub fn draw(tab: *LibraryTab, ui: *widgets.Ui, body: rl.Rectangle, memory: std.mem.Allocator, opened: *Problem, project: ?*store.Project) Request {
+    pub fn draw(tab: *LibraryTab, program_library: *library.Library, ui: *widgets.Ui, body: rl.Rectangle, memory: std.mem.Allocator, opened: *Problem, project: ?*store.Project) Request {
         tab.prepare();
         var request: Request = .none;
         const io = ui_kit.system.io();
@@ -84,15 +84,15 @@ pub const LibraryTab = struct {
         // o que já tem
         var counts: [160]u8 = undefined;
         const no_names: []const []const u8 = &.{};
-        const airfoil_count = (link.available(memory, io, project, inputs.find("wing.airfoil").?) catch no_names).len;
-        const user = catalog.userItems();
+        const airfoil_count = (link.available(&program_library.catalog, memory, io, project, inputs.find("wing.airfoil").?) catch no_names).len;
+        const user = program_library.catalog.userItems();
         y += widgets.paragraph(ui.fonts.regular, widgets.format(&counts, "Na lista: {d} perfis, {d} motores ({d} seus), {d} hélices ({d} suas), {d} baterias ({d} suas).", .{ airfoil_count, catalog.motors.len + user.motors.len, user.motors.len, catalog.propellers.len + user.propellers.len, user.propellers.len, catalog.batteries.len + user.batteries.len, user.batteries.len }), x, y, left_width, 13, theme.colors.label) + 10;
 
         // bateria nova
         const form_height: f32 = 8 * 30 + 16;
         _ = tab.battery_form.draw(ui, .{ .x = x, .y = y, .width = left_width, .height = form_height });
         y += form_height + 4;
-        if (widgets.primaryButton(ui, .{ .x = x, .y = y, .width = left_width, .height = 32 }, "Guardar bateria na biblioteca", true)) tab.storeBattery(memory, io);
+        if (widgets.primaryButton(ui, .{ .x = x, .y = y, .width = left_width, .height = 32 }, "Guardar bateria na biblioteca", true)) tab.storeBattery(program_library, memory, io);
         y += 42;
         _ = widgets.paragraph(ui.fonts.regular, std.mem.sliceTo(&tab.note, 0), x, y, left_width, 13, theme.colors.muted);
 
@@ -172,19 +172,19 @@ pub const LibraryTab = struct {
         _ = variables_io.applyEquipment(opened, project);
     }
 
-    fn storeBattery(tab: *LibraryTab, memory: std.mem.Allocator, io: std.Io) void {
+    fn storeBattery(tab: *LibraryTab, program_library: *library.Library, memory: std.mem.Allocator, io: std.Io) void {
         const fields = &tab.battery_fields;
         const name = std.mem.trim(u8, fields[0].textValue(), " ");
         if (name.len == 0) return tab.say("dê um nome para a bateria", .{});
-        if (catalog.findBattery(name) != null) return tab.say("já há uma bateria \"{s}\"", .{name});
+        if (program_library.catalog.findBattery(name) != null) return tab.say("já há uma bateria \"{s}\"", .{name});
         const battery: catalog.Battery = .{ .name = memory.dupe(u8, name) catch return, .cells = @round(fields[1].number), .capacity_mAh = fields[2].number, .mass = fields[3].number, .V_cell = fields[4].number, .Rint = fields[5].number, .source = "biblioteca do usuário" };
-        library.storeBattery(io, memory, battery) catch return tab.say("não deu para gravar a bateria na biblioteca", .{});
+        library.storeBattery(program_library, io, memory, battery) catch return tab.say("não deu para gravar a bateria na biblioteca", .{});
         tab.say("bateria \"{s}\" guardada: ela já aparece na lista da variável bateria", .{name});
     }
 
     /// põe na biblioteca o arquivo escolhido
-    pub fn addFile(tab: *LibraryTab, memory: std.mem.Allocator, kind: library.Kind, path: []const u8) void {
-        const name = library.addFile(ui_kit.system.io(), memory, kind, path) catch |err| return tab.say("{s} não entrou: {s}", .{ std.fs.path.basename(path), switch (err) {
+    pub fn addFile(tab: *LibraryTab, program_library: *library.Library, memory: std.mem.Allocator, kind: library.Kind, path: []const u8) void {
+        const name = library.addFile(program_library, ui_kit.system.io(), memory, kind, path) catch |err| return tab.say("{s} não entrou: {s}", .{ std.fs.path.basename(path), switch (err) {
             error.IncompleteMotor => "faltam Kv, Rm, Imax ou massa",
             error.IncompleteBattery => "faltam células, capacidade ou massa",
             error.MissingDiameter => "falta o diâmetro da hélice",

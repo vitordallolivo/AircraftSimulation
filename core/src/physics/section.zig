@@ -43,11 +43,11 @@ fn modelCl(angle: f64, slope: f64, cl_zero: f64, stall: f64) f64 {
 }
 
 /// o α de transição (rad) que faz o pico do c_l ser `cl_max` (bisseção, pico numa malha de 3000 pontos em [0; 0,9])
-pub fn stallAngle(slope: f64, cl_zero: f64, cl_max: f64) f64 {
+pub fn stallAngle(slope: f64, cl_zero: f64, cl_max: f64, refinement: *const numerics.Numerics) f64 {
     var low: f64 = 0.02;
     var high: f64 = 0.8;
-    const peak_points = @max(numerics.count(numerics.active.section_peak_points), 2);
-    for (0..numerics.count(numerics.active.stall_angle_bisections)) |_| {
+    const peak_points = @max(numerics.count(refinement.section_peak_points), 2);
+    for (0..numerics.count(refinement.stall_angle_bisections)) |_| {
         const middle = 0.5 * (low + high);
         var peak: f64 = -std.math.inf(f64);
         for (0..peak_points) |i| peak = @max(peak, modelCl(0.9 * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(peak_points - 1)), slope, cl_zero, middle));
@@ -56,10 +56,10 @@ pub fn stallAngle(slope: f64, cl_zero: f64, cl_max: f64) f64 {
     return 0.5 * (low + high);
 }
 
-/// a polar do modelo nos ângulos `alphas` (graus)
-pub fn modelPolar(airfoil: Airfoil, alphas: []const f64, out: *Polar) void {
+/// a polar do modelo nos ângulos `alphas` (graus), com o refino `refinement` da busca do estol
+pub fn modelPolar(airfoil: Airfoil, alphas: []const f64, refinement: *const numerics.Numerics, out: *Polar) void {
     const cl_zero = -airfoil.cl_alpha * std.math.degreesToRadians(airfoil.alpha0);
-    const stall = stallAngle(airfoil.cl_alpha, cl_zero, airfoil.cl_max);
+    const stall = stallAngle(airfoil.cl_alpha, cl_zero, airfoil.cl_max, refinement);
     out.count = @min(alphas.len, max_points);
     for (alphas[0..out.count], 0..) |alpha, i| {
         const angle = std.math.degreesToRadians(alpha);
@@ -415,7 +415,7 @@ test "polar do modelo e números: iguais à GUI em Python" {
     var alphas: [73]f64 = undefined;
     for (&alphas, 0..) |*alpha, i| alpha.* = -16 + 0.5 * @as(f64, @floatFromInt(i));
     var polar: Polar = .{};
-    modelPolar(.{ .cl_alpha = 5.9, .alpha0 = -2.0, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05 }, &alphas, &polar);
+    modelPolar(.{ .cl_alpha = 5.9, .alpha0 = -2.0, .cl_max = 1.4, .cd0 = 0.012, .cm_ac = -0.05 }, &alphas, &numerics.defaults, &polar);
     const found = metrics(&polar).?;
     try std.testing.expectApproxEqAbs(@as(f64, 1.39748), found.cl_max, 1e-5);
     try std.testing.expectEqual(@as(f64, 12.5), found.alpha_stall);

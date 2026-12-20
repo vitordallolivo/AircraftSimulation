@@ -15,6 +15,8 @@
 //! (Currey, "Aircraft Landing Gear Design: Principles and Practices", modelo de um grau; a conferir no PDF). RK4 com o
 //! passo do usuário. Sai o fator de carga de pico e se o avião quicou.
 const std = @import("std");
+const beam = @import("beam.zig");
+const constants = @import("../constants.zig");
 const fmath = @import("../math/fmath.zig");
 const linalg = @import("../math/linalg.zig");
 const section = @import("section.zig");
@@ -82,40 +84,22 @@ fn localStiffness(modulus: f64, shear_modulus: f64, area: f64, inertia: f64, pol
     var k: [12][12]f64 = [_][12]f64{[_]f64{0} ** 12} ** 12;
     const axial = modulus * area / length;
     const torsion = shear_modulus * polar / length;
-    const l2 = length * length;
-    const l3 = l2 * length;
-    const b12 = 12 * modulus * inertia / l3;
-    const b6 = 6 * modulus * inertia / l2;
-    const b4 = 4 * modulus * inertia / length;
-    const b2 = 2 * modulus * inertia / length;
     k[0][0] = axial;
     k[0][6] = -axial;
     k[6][6] = axial;
     k[3][3] = torsion;
     k[3][9] = -torsion;
     k[9][9] = torsion;
-    // flexão no plano x-y (v, θz)
-    k[1][1] = b12;
-    k[1][5] = b6;
-    k[1][7] = -b12;
-    k[1][11] = b6;
-    k[5][5] = b4;
-    k[5][7] = -b6;
-    k[5][11] = b2;
-    k[7][7] = b12;
-    k[7][11] = -b6;
-    k[11][11] = b4;
-    // flexão no plano x-z (w, θy)
-    k[2][2] = b12;
-    k[2][4] = -b6;
-    k[2][8] = -b12;
-    k[2][10] = -b6;
-    k[4][4] = b4;
-    k[4][8] = b6;
-    k[4][10] = b2;
-    k[8][8] = b12;
-    k[8][10] = b6;
-    k[10][10] = b4;
+    // a flexão nos dois planos é a viga de `beam.zig`: no plano x-y os graus (v, θz) das duas pontas; no x-z os
+    // (w, θy), com θy = −dw/dx (o sinal das linhas e colunas de rotação troca)
+    const bending = beam.bendingMatrix(modulus * inertia, length);
+    const plane_xy = [4]usize{ 1, 5, 7, 11 };
+    const plane_xz = [4]usize{ 2, 4, 8, 10 };
+    const flip = [4]f64{ 1, -1, 1, -1 };
+    for (0..4) |a| for (0..4) |b| {
+        k[plane_xy[a]][plane_xy[b]] = bending[a][b];
+        k[plane_xz[a]][plane_xz[b]] = flip[a] * flip[b] * bending[a][b];
+    };
     for (0..12) |i| for (0..i) |j| {
         k[i][j] = k[j][i];
     };
@@ -273,7 +257,7 @@ fn gearForce(drop: Drop, compression: f64, rate: f64) f64 {
 
 /// integra o pouso por RK4 a partir do toque (compressão zero, descendo a `sink_speed`)
 pub fn landing(drop: Drop) DropResult {
-    const gravity = 9.80665;
+    const gravity = constants.gravity;
     const weight = drop.mass * gravity;
     var compression: f64 = 0;
     var rate = drop.sink_speed;
@@ -283,7 +267,7 @@ pub fn landing(drop: Drop) DropResult {
     const Derivative = struct { position: f64, velocity: f64 };
     const derivative = struct {
         fn at(settings: Drop, x: f64, v: f64) Derivative {
-            const net = settings.mass * 9.80665 * (1 - settings.lift_ratio) - gearForce(settings, x, v);
+            const net = settings.mass * constants.gravity * (1 - settings.lift_ratio) - gearForce(settings, x, v);
             return .{ .position = v, .velocity = net / settings.mass };
         }
     }.at;
@@ -358,7 +342,7 @@ test "trem: sem amortecimento o pico é 1 + √(1 + k v²/(m g²)) e o avião qu
     // energia: m g x + ½ m v² = ½ k x² no curso máximo
     const drop: Drop = .{ .mass = 10, .tire_stiffness = 2e4, .leg_stiffness = 2e4, .sink_speed = 1.5, .step = 1e-4, .duration = 0.4 };
     const found = landing(drop);
-    const gravity = 9.80665;
+    const gravity = constants.gravity;
     const spring = 1e4;
     const expected = 1 + @sqrt(1 + spring * 1.5 * 1.5 / (10 * gravity * gravity));
     try testing.expectApproxEqRel(expected, found.peak_load_factor, 1e-3);

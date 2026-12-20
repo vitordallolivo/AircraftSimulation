@@ -47,6 +47,8 @@ const web_programs = [_][]const u8{ "aerodrive", "aerosim", "aeroopt" };
 const web_extensions = [_][]const u8{ ".html", ".js", ".wasm", ".data" };
 const data_parts = [_][]const u8{ "aircraft", "airfoils" };
 
+/// o git portátil do Windows (o braço Projetos chama o git como processo; no Linux, o do sistema)
+const mingit_version = "2.56.1";
 const python_version = "3.12.7";
 const python_release = "20241016";
 const python_needed = [_][]const u8{"numpy"}; // o que o adaptador importa sempre
@@ -119,6 +121,7 @@ pub fn main(init: std.process.Init) !void {
             if (only_compile) return;
             const folder = try assembleInstallable(&context, target);
             if (with_python) try installablePython(&context, target, folder);
+            try installableGit(&context, target, folder);
             try releaseFiles(&context, target, folder);
             if (target == .linux) try appImage(&context, folder) else try installer(&context, folder);
         },
@@ -316,10 +319,12 @@ fn assembleInstallable(context: *Context, target: Target) ![]const u8 {
         try copyTree(context, try std.fmt.allocPrint(memory, "data/{s}", .{part}), try std.fmt.allocPrint(memory, "{s}/data/{s}", .{ out, part }));
     }
     try copy(context, "web/index.html", try std.fmt.allocPrint(memory, "{s}/site/index.html", .{out}));
-    for (web_extensions) |extension| { // o AeroDrive do navegador, se já foi compilado
-        const built = try std.fmt.allocPrint(memory, "aerodrive/zig-out/web/aerodrive{s}", .{extension});
-        if (exists(context, built)) try copy(context, built, try std.fmt.allocPrint(memory, "{s}/site/aerodrive{s}", .{ out, extension }));
-    }
+    // os programas do navegador, se já foram compilados: o AeroDrive para a tela inicial, e o aeroopt (e o aerosim)
+    // porque o app mestre da sala serve a página deles para quem entra pelo navegador
+    for (web_programs) |folder| for (web_extensions) |extension| {
+        const built = try std.fmt.allocPrint(memory, "{s}/zig-out/web/{s}{s}", .{ folder, folder, extension });
+        if (exists(context, built)) try copy(context, built, try std.fmt.allocPrint(memory, "{s}/site/{s}{s}", .{ out, folder, extension }));
+    };
     // a documentação (livro, mapa do código e tracking), que a tela inicial abre no navegador
     try shell(context, null, &.{ context.zig, "build", "site", "--", "--saida", try std.fmt.allocPrint(memory, "{s}/site", .{out}) }, null);
     std.debug.print("pasta montada: {s}\n", .{out});
@@ -373,6 +378,27 @@ fn installablePython(context: *Context, target: Target, folder: []const u8) !voi
     std.debug.print("Python dos métodos de fora: {s}/python\n", .{app});
 }
 
+/// o projeto da equipe precisa do git: no Windows vai o MinGit em `app/git` (https://github.com/git-for-windows/git),
+/// no Linux usa o do sistema; a linha de comando `aircraftsim_repo.py` vai junto em `app/` nos dois
+fn installableGit(context: *Context, target: Target, folder: []const u8) !void {
+    const memory = context.memory;
+    const app = try std.fmt.allocPrint(memory, "{s}/app", .{folder});
+    try std.Io.Dir.cwd().createDirPath(context.io, app);
+    try copy(context, "teams_project/aircraftsim_repo.py", try std.fmt.allocPrint(memory, "{s}/aircraftsim_repo.py", .{app}));
+    if (target != .windows) return;
+    if (which(context, "unzip") == null) {
+        std.debug.print("sem o comando unzip: o MinGit ficou de fora (o braço Projetos pede o git instalado)\n", .{});
+        return;
+    }
+    const name = try std.fmt.allocPrint(memory, "MinGit-{s}-64-bit.zip", .{mingit_version});
+    const archive = try std.fmt.allocPrint(memory, "dist/cache/{s}", .{name});
+    try download(context, try std.fmt.allocPrint(memory, "https://github.com/git-for-windows/git/releases/download/v{s}.windows.1/{s}", .{ mingit_version, name }), archive);
+    const destination = try std.fmt.allocPrint(memory, "{s}/git", .{app});
+    try std.Io.Dir.cwd().createDirPath(context.io, destination);
+    try shell(context, null, &.{ "unzip", "-q", "-o", archive, "-d", destination }, null);
+    std.debug.print("git portátil: {s}\n", .{destination});
+}
+
 /// o que a tela "Versões" baixa: grava o `manifesto.sha256` na pasta e faz `dist/AircraftSimulation-<alvo>.zip` com o
 /// `.zip.sha256` ao lado (no formato do `sha256sum`). Sem o comando `zip`, fica só o manifesto
 fn releaseFiles(context: *Context, target: Target, folder: []const u8) !void {
@@ -407,7 +433,7 @@ fn appImage(context: *Context, folder: []const u8) !void {
     try std.Io.Dir.cwd().setFilePermissions(context.io, app_dir ++ "/AppRun", .executable_file, .{});
     try std.Io.Dir.cwd().writeFile(context.io, .{ .sub_path = app_dir ++ "/aircraftsimulation.desktop", .data = "[Desktop Entry]\nType=Application\nName=AircraftSimulation\n" ++
         "Comment=Dimensionar uma aeronave e voar o resultado\nExec=aircraftsimulation\nIcon=aircraftsimulation\nCategories=Science;Education;\nTerminal=false\n" });
-    try copy(context, "aerosim/gui/ui/logos/aerosim_escuro.png", app_dir ++ "/aircraftsimulation.png");
+    try copy(context, "gui/logos/aerosim_escuro.png", app_dir ++ "/aircraftsimulation.png");
     // os executáveis copiados (os programas e o Python portátil) mantêm o modo de origem pelo copyFile
     const tool = context.environ.get("APPIMAGETOOL") orelse which(context, "appimagetool") orelse {
         std.debug.print("sem o appimagetool: ficou só a pasta {s}\n", .{app_dir});

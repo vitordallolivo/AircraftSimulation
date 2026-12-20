@@ -9,11 +9,13 @@
 //! A tração entra como uma curva T(V) já calculada (`Curve`): quem a calcula é um `Thrust`
 //! (o do núcleo, `CoreThrust`, ou um mock nos testes) — ver chain.zig.
 const std = @import("std");
+const constants = @import("../constants.zig");
+const atmosphere = @import("../physics/atmosphere.zig");
 const numerics = @import("../numerics.zig");
 const sizing_types = @import("types.zig");
 const kinds = @import("kinds.zig");
 
-pub const g0 = 9.80665;
+pub const g0 = constants.gravity;
 pub const V_top = 50.0; // a curva vai de 0 a V_top (m/s)
 
 pub const Curve = struct {
@@ -139,22 +141,13 @@ pub fn sustainedN(aero_polar: Polar, curve: *const Curve, weight: f64, Sw: f64, 
     return @min(n_thr, dyn_pressure * aero_polar.CLmax / ws);
 }
 
-/// densidade ISA pela altitude-densidade (a mesma de `isa_density` do aerosim)
-pub fn isaRho(altitude: f64) f64 {
-    return 1.225 * std.math.pow(f64, @max(1.0 - 2.25577e-5 * altitude, 1e-6), 4.2559);
-}
-
-/// altitude-densidade de uma densidade (inversa de `isaRho`)
-pub fn isaAltitude(rho: f64) f64 {
-    return (1.0 - std.math.pow(f64, @max(rho, 1e-6) / 1.225, 1.0 / 4.2559)) / 2.25577e-5;
-}
 
 /// teto: a altitude-densidade em que a subida máxima cai a `roc` (tração ∝ ρ); NaN se não sobe nem no campo
-pub fn ceiling(aero_polar: Polar, curve: *const Curve, weight: f64, Sw: f64, rho: f64, roc: f64) f64 {
-    const h0 = isaAltitude(rho);
+pub fn ceiling(aero_polar: Polar, curve: *const Curve, weight: f64, Sw: f64, rho: f64, roc: f64, refinement: *const numerics.Numerics) f64 {
+    const h0 = atmosphere.densityAltitude(rho);
     const rcAt = struct {
         fn evaluate(pol: Polar, base_curve: *const Curve, wt: f64, wing_area: f64, r0: f64, altitude: f64) f64 {
-            const rh = isaRho(altitude);
+            const rh = atmosphere.density(altitude);
             var scaled = base_curve.*;
             for (&scaled.T) |*thrust_value| thrust_value.* *= rh / r0;
             const env_out = envelope(pol, &scaled, wt, wing_area, rh);
@@ -165,7 +158,7 @@ pub fn ceiling(aero_polar: Polar, curve: *const Curve, weight: f64, Sw: f64, rho
     var lo = h0;
     var hi = h0 + 9000.0;
     if (rcAt(aero_polar, curve, weight, Sw, rho, hi) >= roc) return hi;
-    for (0..numerics.count(numerics.active.stage_ceiling_bisections)) |_| {
+    for (0..numerics.count(refinement.stage_ceiling_bisections)) |_| {
         const mid = 0.5 * (lo + hi);
         if (rcAt(aero_polar, curve, weight, Sw, rho, mid) >= roc) lo = mid else hi = mid;
     }
@@ -180,16 +173,16 @@ pub fn landingRun(aero_polar: Polar, weight: f64, Sw: f64, rho: f64, mu_brake: f
 
 // ------------------------------------------------------------------ decolagem
 /// corrida até 1,1 V_S (m); inf se não acelera. tilt: inclinação do motor (rad)
-pub fn takeoffRun(aero_polar: Polar, curve: *const Curve, mass: f64, Sw: f64, rho: f64, mu: f64, tilt: f64) f64 {
+pub fn takeoffRun(aero_polar: Polar, curve: *const Curve, mass: f64, Sw: f64, rho: f64, mu: f64, tilt: f64, refinement: *const numerics.Numerics) f64 {
     const weight = mass * g0;
     const v_lof = 1.1 * stallSpeed(aero_polar, weight, Sw, rho);
     const ct = @cos(tilt);
     const st = @sin(tilt);
     var speed: f64 = 0;
     var distance: f64 = 0;
-    const dt = numerics.active.stage_time_step;
+    const dt = refinement.stage_time_step;
     var k: usize = 0;
-    while (k < numerics.count(numerics.active.stage_max_steps)) : (k += 1) {
+    while (k < numerics.count(refinement.stage_max_steps)) : (k += 1) {
         const dyn_pressure = 0.5 * rho * speed * speed;
         const thrust = curve.at(speed);
         const lift = dyn_pressure * Sw * aero_polar.CLg + thrust * st;
@@ -255,9 +248,9 @@ test "curva sustentada e teto: contas fechadas" {
     const load_factor = @sqrt(dyn_pressure / (aero_polar.K * weight) * (T0 / weight - dyn_pressure * aero_polar.CD0 / weight));
     try testing.expectApproxEqRel(@min(load_factor, dyn_pressure * aero_polar.CLmax / weight), sustainedN(aero_polar, &curve, weight, Sw, rho, airspeed), 1e-12);
     // teto: com tração ∝ ρ, a subida cai com a altitude e o teto passa da altitude do campo
-    const altitude = ceiling(aero_polar, &curve, weight, Sw, rho, 0.5);
-    try testing.expect(altitude > isaAltitude(rho));
-    try testing.expectApproxEqAbs(@as(f64, 600), isaAltitude(isaRho(600)), 1e-6);
+    const altitude = ceiling(aero_polar, &curve, weight, Sw, rho, 0.5, &numerics.defaults);
+    try testing.expect(altitude > atmosphere.densityAltitude(rho));
+    try testing.expectApproxEqAbs(@as(f64, 600), atmosphere.densityAltitude(atmosphere.density(600)), 1e-6);
     try testing.expectApproxEqRel(1.15 * 1.15 * weight / (rho * aero_polar.CLmax * g0 * 0.3), landingRun(aero_polar, weight, Sw, rho, 0.3), 1e-12);
 }
 
@@ -266,7 +259,7 @@ test "decolagem sem arrasto nem atrito: x = v²·m/(2T)" {
     const curve = linearCurve(20, 1e9); // tração constante
     const mass = 5.0;
     const v_lof = 1.1 * stallSpeed(aero_polar, mass * g0, 0.8, 1.2);
-    const distance = takeoffRun(aero_polar, &curve, mass, 0.8, 1.2, 0, 0);
+    const distance = takeoffRun(aero_polar, &curve, mass, 0.8, 1.2, 0, 0, &numerics.defaults);
     try testing.expectApproxEqRel(v_lof * v_lof * mass / (2 * 20.0), distance, 1e-6);
 }
 
@@ -301,11 +294,11 @@ fn fuzzStages(_: void, src: *fuzz.Src) !void {
         // curva e teto: finitos ou NaN, nunca negativos; o pouso cresce com a massa
         const nt = sustainedN(aero_polar, &curve, mass * g0, geo.S, rho, 1.4 * env_out.Vs);
         try testing.expect(!(nt < 0));
-        const hc = ceiling(aero_polar, &curve, mass * g0, geo.S, rho, 0.5);
-        try testing.expect(std.math.isNan(hc) or hc >= isaAltitude(rho) - 1e-6);
+        const hc = ceiling(aero_polar, &curve, mass * g0, geo.S, rho, 0.5, &numerics.defaults);
+        try testing.expect(std.math.isNan(hc) or hc >= atmosphere.densityAltitude(rho) - 1e-6);
         try testing.expect(landingRun(aero_polar, 1.2 * mass * g0, geo.S, rho, 0.3) > landingRun(aero_polar, mass * g0, geo.S, rho, 0.3));
-        const s1 = takeoffRun(aero_polar, &curve, mass, geo.S, rho, cfg.mu, 0);
-        const s2 = takeoffRun(aero_polar, &curve, mass * 1.2, geo.S, rho, cfg.mu, 0);
+        const s1 = takeoffRun(aero_polar, &curve, mass, geo.S, rho, cfg.mu, 0, &numerics.defaults);
+        const s2 = takeoffRun(aero_polar, &curve, mass * 1.2, geo.S, rho, cfg.mu, 0, &numerics.defaults);
         errdefer std.debug.print("s1={d} s2={d} m={d}\n", .{ s1, s2, mass });
         try testing.expect(!(s1 < 0) and !(s2 < s1 - 1e-6));
         const ms = emptyMass(AircraftKind, &cfg, geo, src.range(0, 2), @floor(src.range(1, 4)));

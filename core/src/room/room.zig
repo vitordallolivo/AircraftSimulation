@@ -13,6 +13,7 @@ const packet = @import("packet.zig");
 const changes = @import("changes.zig");
 const border_module = @import("border.zig");
 const work_module = @import("work.zig");
+const files = @import("files.zig");
 
 const Change = changes.Change;
 pub const Border = border_module.Border;
@@ -38,6 +39,8 @@ pub const Transport = struct {
     pub const VTable = struct {
         send: *const fn (context: *anyopaque, connection: u16, bytes: []const u8) SendError!void,
         close: *const fn (context: *anyopaque, connection: u16) void,
+        /// quem está do outro lado (o IP, na rede): as senhas erradas contam por ele. Nulo: cada conexão conta sozinha
+        peer: ?*const fn (context: *anyopaque, connection: u16) u64 = null,
     };
 
     /// manda um pacote inteiro
@@ -49,10 +52,88 @@ pub const Transport = struct {
     pub fn close(transport: Transport, connection: u16) void {
         transport.vtable.close(transport.context, connection);
     }
+
+    /// quem está do outro lado da conexão (o mesmo número para as conexões do mesmo computador)
+    pub fn peer(transport: Transport, connection: u16) u64 {
+        const peer_of = transport.vtable.peer orelse return (1 << 63) | @as(u64, connection);
+        return peer_of(transport.context, connection);
+    }
+};
+
+/// (mestre) as senhas erradas por computador: a cada erro, ele espera o dobro (1 s, 2 s, 4 s...) antes de poder
+/// tentar de novo, e depois de `max_failures` erros fica bloqueado até a sala fechar. Assim, adivinhar a senha deixa
+/// de ser questão de minutos
+pub const PasswordGuard = struct {
+    /// erros até o bloqueio
+    pub const max_failures = 10;
+    const capacity = 64;
+    const Entry = struct { peer: u64 = 0, failures: u8 = 0, until_ms: i64 = 0 };
+
+    entries: [capacity]Entry = @splat(.{}),
+    count: usize = 0,
+
+    /// verdadeiro se `peer` ainda não pode tentar
+    pub fn blocked(guard: *const PasswordGuard, peer: u64, now_ms: i64) bool {
+        const entry = guard.entries[guard.indexOf(peer) orelse return false];
+        return entry.failures >= max_failures or now_ms < entry.until_ms;
+    }
+
+    /// conta um erro de `peer`
+    pub fn fail(guard: *PasswordGuard, peer: u64, now_ms: i64) void {
+        const entry = if (guard.indexOf(peer)) |found| &guard.entries[found] else blk: {
+            // cheia: o mais antigo dá a vaga (o bloqueio de quem errou muito continua no `until_ms` dos outros)
+            const index = if (guard.count < capacity) guard.count else oldest: {
+                var chosen: usize = 0;
+                for (guard.entries, 0..) |entry, index| if (entry.until_ms < guard.entries[chosen].until_ms) {
+                    chosen = index;
+                };
+                break :oldest chosen;
+            };
+            if (guard.count < capacity) guard.count += 1;
+            guard.entries[index] = .{ .peer = peer };
+            break :blk &guard.entries[index];
+        };
+        entry.failures +|= 1;
+        entry.until_ms = now_ms + (@as(i64, 1000) << @intCast(@min(entry.failures - 1, 12)));
+    }
+
+    fn indexOf(guard: *const PasswordGuard, peer: u64) ?usize {
+        for (guard.entries[0..guard.count], 0..) |entry, index| if (entry.peer == peer) return index;
+        return null;
+    }
 };
 
 /// quem abre a sala ou quem entra nela
 pub const Role = enum { host, guest };
+
+/// o que uma sala oferece e o que um programa sabe usar: quem procura só vê, e só entra, numa sala com um serviço
+/// em comum
+pub const Service = enum(u3) {
+    /// o estado do avião compartilhado (as mudanças de cada um, a lista "a transmitir"): o aerosim
+    aircraft_state,
+    /// a fila de contas distribuídas (`work`): o aeroopt
+    work_queue,
+    /// arquivos mandados de um para o outro (`files`)
+    files,
+};
+
+/// um conjunto de serviços; vai no anúncio e no pedido de entrada como um byte (`servicesByte`)
+pub const Services = std.EnumSet(Service);
+
+/// o byte de `services` (um bit por serviço, na ordem do `Service`)
+pub fn servicesByte(services: Services) u8 {
+    return services.bits.mask;
+}
+
+/// os serviços de um byte lido do anúncio ou do pedido (bits desconhecidos ficam de fora)
+pub fn servicesFromByte(byte: u8) Services {
+    return .{ .bits = .{ .mask = @truncate(byte) } };
+}
+
+/// as duas pontas têm algum serviço em comum
+pub fn sharesService(own: Services, other: Services) bool {
+    return own.intersectWith(other).count() > 0;
+}
 
 /// por que o mestre não deixou entrar
 pub const RefuseReason = enum(u8) {
@@ -64,6 +145,10 @@ pub const RefuseReason = enum(u8) {
     full = 3,
     /// o mestre recusou
     host = 4,
+    /// muitas senhas erradas deste computador: espere (ou, depois de muitas, até a sala fechar)
+    blocked = 5,
+    /// o programa de quem pediu não usa nada do que a sala oferece (o aerosim numa sala de contas do aeroopt)
+    service = 6,
 };
 
 /// o que a sala avisa ao programa
@@ -86,6 +171,8 @@ pub const Event = union(enum) {
     bad_packet: u16,
     /// (mestre) alguém tentou entrar com outra versão e foi recusado; quem e qual versão estão em `last_refusal`
     version_mismatch,
+    /// um arquivo chegou inteiro e conferido (`receivedFile`); o número é de quem mandou
+    file_received: u16,
 };
 
 /// a última recusa, para o aviso na tela: no participante, o nome e a versão do mestre; no mestre, de quem tentou
@@ -119,8 +206,11 @@ pub const Member = struct {
     state: State = .free,
     name: Name = .{},
     program: Name = .{},
+    /// (mestre) o desafio mandado a quem pediu para entrar
+    nonce: [32]u8 = @splat(0),
 
-    pub const State = enum { free, waiting, accepted };
+    /// `challenged`: pediu para entrar e ainda não respondeu o desafio da senha
+    pub const State = enum { free, challenged, waiting, accepted };
 };
 
 /// quem você é: o que vai no pedido de entrada e o que o mestre confere
@@ -133,6 +223,8 @@ pub const Identity = struct {
     version: []const u8,
     /// a impressão digital dos fontes (o `fontes_sha256` do build): versões diferentes não entram
     sources: [32]u8,
+    /// (mestre) o que a sala oferece; (participante) o que o programa sabe usar
+    services: Services,
 };
 
 pub const Error = packet.Error || work_module.Error || Transport.SendError || changes.PendingError || border_module.ApplyError || error{
@@ -152,7 +244,14 @@ pub const Room = struct {
     program: Name,
     version: Name,
     sources: [32]u8,
+    services: Services,
     password_hash: [32]u8,
+    /// (mestre) de onde saem os desafios da senha
+    csprng: std.Random.DefaultCsprng = undefined,
+    /// (mestre) as senhas erradas por computador
+    guard: PasswordGuard = .{},
+    /// (mestre) o relógio em milissegundos, que o canal atualiza a cada `poll` (a sala não lê relógio)
+    now_ms: i64 = 0,
     transport: Transport,
     border: Border,
 
@@ -176,9 +275,51 @@ pub const Room = struct {
 
     /// a fila de trabalho (dividir contas entre os computadores da sala; ver `work.zig`)
     work: work_module.Work = .{},
+    /// o arquivo que está chegando (ver `files.zig`) e o número da próxima remessa que sai daqui
+    incoming: files.Incoming = .{},
+    file_serial: u32 = 0,
 
     /// onde os pacotes são montados antes de sair
     out: [packet.max_frame]u8 = undefined,
+
+    /// manda um arquivo inteiro em pedaços conferidos pelo SHA-256; quem recebe ganha o aviso `file_received`. O
+    /// participante manda ao mestre, que repassa a todos; o mestre manda a todos ou, com `to`, só ao participante `to`
+    /// (o avião para quem acabou de entrar)
+    pub fn sendFile(room: *Room, name: []const u8, bytes: []const u8, to: ?u16) Error!void {
+        if (room.role == .guest and !room.joined) return error.NotInRoom;
+        if (to) |member_id| if (room.role != .host or member_id == 0 or member_id >= max_members or room.members[member_id].state != .accepted) return error.NotInRoom;
+        if (bytes.len > files.max_file or name.len > files.max_name) return error.TooLarge;
+        const digest = files.digestOf(bytes);
+        room.file_serial +%= 1;
+        var offset: usize = 0;
+        while (true) {
+            var writer = room.payloadWriter();
+            offset += try files.Chunk.write(&writer, room.file_serial, room.self_id, name, digest, bytes, offset);
+            switch (room.role) {
+                .host => if (to) |member_id| try room.sendFrame(member_id - 1, .file_chunk, writer.position) else try room.broadcast(.file_chunk, writer.position, null),
+                .guest => try room.sendFrame(0, .file_chunk, writer.position),
+            }
+            if (offset >= bytes.len) break;
+        }
+    }
+
+    /// o último arquivo que chegou inteiro e conferido (vale até começar a chegar outro)
+    pub fn receivedFile(room: *const Room) ?files.File {
+        return room.incoming.file();
+    }
+
+    fn onFileChunk(room: *Room, sender: ?u16, payload: []const u8) !void {
+        var reader: packet.Reader = .{ .bytes = payload };
+        const chunk = try files.Chunk.read(&reader);
+        if (sender) |member_id| {
+            // no mestre: o autor tem de ser quem mandou, e o pedaço segue igual para os outros
+            if (chunk.author != member_id) return error.WrongRole;
+            var writer = room.payloadWriter();
+            try writer.raw(payload);
+            try room.broadcast(.file_chunk, writer.position, member_id);
+        }
+        if (try room.incoming.add(chunk)) room.pushEvent(.{ .file_received = chunk.author });
+    }
 
     /// (mestre) manda ao participante `member_id` o contexto da fila de trabalho, em pedaços
     pub fn sendContext(room: *Room, member_id: u16, bytes: []const u8) Error!void {
@@ -220,9 +361,11 @@ pub const Room = struct {
         try room.sendFrame(0, .work_result, writer.position);
     }
 
-    /// prepara a sala como mestre (em `room`, que o programa guarda; a sala é grande demais para a pilha)
-    pub fn host(room: *Room, transport: Transport, border: Border, room_name: []const u8, password: []const u8, identity: Identity) packet.Error!void {
+    /// prepara a sala como mestre (em `room`, que o programa guarda; a sala é grande demais para a pilha). `seed` são
+    /// 32 bytes aleatórios do sistema (`Io.random`): deles saem os desafios da senha
+    pub fn host(room: *Room, transport: Transport, border: Border, room_name: []const u8, password: []const u8, identity: Identity, seed: [32]u8) packet.Error!void {
         try room.setup(.host, transport, border, room_name, password, identity);
+        room.csprng = .init(seed);
         room.members[0] = .{ .state = .accepted, .name = room.identity_name, .program = room.program };
     }
 
@@ -234,7 +377,7 @@ pub const Room = struct {
         try writer.text(room.program.slice());
         try writer.text(room.version.slice());
         try writer.raw(&room.sources);
-        try writer.raw(&room.password_hash);
+        try writer.int(u8, servicesByte(room.services));
         try room.sendFrame(0, .join_request, writer.position);
     }
 
@@ -246,6 +389,7 @@ pub const Room = struct {
             .program = try .from(identity.program),
             .version = try .from(identity.version),
             .sources = identity.sources,
+            .services = identity.services,
             .password_hash = passwordHash(room_name, password),
             .transport = transport,
             .border = border,
@@ -422,6 +566,7 @@ pub const Room = struct {
                 if (member_id >= max_members) return error.TooLarge;
                 switch (frame.header.kind) {
                     .join_request => try room.onJoinRequest(connection, &reader),
+                    .join_proof => try room.onJoinProof(connection, &reader),
                     .changes_proposed => {
                         if (room.members[member_id].state != .accepted) return error.WrongRole;
                         try room.onProposed(member_id, frame.payload);
@@ -434,10 +579,20 @@ pub const Room = struct {
                         if (room.members[member_id].state != .accepted) return error.WrongRole;
                         try room.work.onMessage(member_id, &reader);
                     },
+                    .file_chunk => {
+                        if (room.members[member_id].state != .accepted) return error.WrongRole;
+                        try room.onFileChunk(member_id, frame.payload);
+                    },
                     else => return error.UnknownKind,
                 }
             },
             .guest => switch (frame.header.kind) {
+                .join_challenge => {
+                    const nonce = try reader.raw(32);
+                    var writer = room.payloadWriter();
+                    try writer.raw(&proofHash(room.password_hash, nonce[0..32].*));
+                    try room.sendFrame(0, .join_proof, writer.position);
+                },
                 .join_accepted => {
                     room.self_id = try reader.int(u16);
                     if (room.self_id == 0 or room.self_id >= max_members) return error.TooLarge;
@@ -464,6 +619,10 @@ pub const Room = struct {
                 .work_job => {
                     if (!room.joined) return error.WrongRole;
                     try room.work.onMessage(0, &reader);
+                },
+                .file_chunk => {
+                    if (!room.joined) return error.WrongRole;
+                    try room.onFileChunk(null, frame.payload);
                 },
                 .snapshot_end => {
                     room.last_order = try reader.int(u32);
@@ -501,17 +660,39 @@ pub const Room = struct {
         const program = try Name.from(try reader.text());
         const version = try Name.from(try reader.text());
         const sources = try reader.raw(32);
-        const password = try reader.raw(32);
+        const services = servicesFromByte(try reader.int(u8));
         if (member_id >= max_members) return room.refuseConnection(connection, .full);
+        if (!sharesService(room.services, services)) return room.refuseConnection(connection, .service);
+        if (room.members[member_id].state != .free) return error.WrongRole;
+        if (room.guard.blocked(room.transport.peer(connection), room.now_ms)) return room.refuseConnection(connection, .blocked);
         if (!std.mem.eql(u8, sources, &room.sources)) {
             room.last_refusal = .{ .reason = .version, .name = name, .version = version };
             @memcpy(&room.last_refusal.sources, sources);
             room.pushEvent(.version_mismatch);
             return room.refuseConnection(connection, .version);
         }
-        if (!std.mem.eql(u8, password, &room.password_hash)) return room.refuseConnection(connection, .password);
-        room.members[member_id] = .{ .state = .waiting, .name = name, .program = program };
-        room.pushEvent(.{ .join_request = member_id });
+        // a senha não vai no pedido: o mestre manda um número aleatório e quem pediu devolve o HMAC dele com a senha
+        // resumida, então copiar o pacote de outra pessoa não serve para entrar
+        const member = &room.members[member_id];
+        member.* = .{ .state = .challenged, .name = name, .program = program };
+        room.csprng.fill(&member.nonce);
+        var writer = room.payloadWriter();
+        try writer.raw(&member.nonce);
+        try room.sendFrame(connection, .join_challenge, writer.position);
+    }
+
+    fn onJoinProof(room: *Room, connection: u16, reader: *packet.Reader) !void {
+        const member = &room.members[connection + 1];
+        if (member.state != .challenged) return error.WrongRole;
+        const proof = try reader.raw(32);
+        const expected = proofHash(room.password_hash, member.nonce);
+        if (!std.crypto.timing_safe.eql([32]u8, proof[0..32].*, expected)) {
+            member.* = .{};
+            room.guard.fail(room.transport.peer(connection), room.now_ms);
+            return room.refuseConnection(connection, .password);
+        }
+        member.state = .waiting;
+        room.pushEvent(.{ .join_request = connection + 1 });
     }
 
     fn onProposed(room: *Room, author: u16, payload: []const u8) !void {
@@ -588,6 +769,13 @@ pub fn passwordHash(room_name: []const u8, password: []const u8) [32]u8 {
     hasher.update(&.{0});
     hasher.update(password);
     return hasher.finalResult();
+}
+
+/// a resposta ao desafio da senha: HMAC-SHA256 do número do mestre, com a senha resumida como chave (RFC 2104)
+pub fn proofHash(password_hash: [32]u8, nonce: [32]u8) [32]u8 {
+    var out: [32]u8 = undefined;
+    std.crypto.auth.hmac.sha2.HmacSha256.create(&out, &nonce, &password_hash);
+    return out;
 }
 
 /// escreve o quanto couber das linhas num lote; devolve quantas foram
