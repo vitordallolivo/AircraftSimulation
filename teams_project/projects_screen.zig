@@ -15,6 +15,8 @@ const plot = ui_kit.plot;
 const jobs = ui_kit.jobs;
 const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
+const team_plan = @import("team_plan.zig");
+const plan_tabs = @import("plan_tabs.zig");
 const project_folder = aircraft_model.project_folder;
 const delivery = aircraft_model.delivery;
 const field_merge = aircraft_model.field_merge;
@@ -37,8 +39,8 @@ const bios_red = theme.hex(0xff8a7a);
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
 pub const folder_env = "AIRCRAFTSIM_PROJETOS";
 
-const Tab = enum { visao, areas, massas, variantes, evolucao };
-const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução" };
+const Tab = enum { visao, areas, massas, variantes, evolucao, cronograma, otimizacao, equipe };
+const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução", "Cronograma", "Otimização", "Equipe" };
 
 /// uma linha da lista
 const Entry = struct {
@@ -56,7 +58,7 @@ const Entry = struct {
 const JobKind = enum { update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password, new_project };
+const PromptKind = enum { none, clone_url, new_variant, rename, token, publish_name, lan_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
 
 /// as linhas de ação da lista
 const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
@@ -150,6 +152,8 @@ pub const View = struct {
     variant_menu: bool = false,
     masses_scroll: f32 = 0,
     merge: ?Merge = null,
+    /// o cronograma, a equipe e as rodadas do aeroopt (abas Cronograma, Otimização e Equipe)
+    plan: plan_tabs.State = .{},
 
     // as janelas
     prompt: dialogs.TextPrompt = .{},
@@ -578,6 +582,44 @@ pub const View = struct {
         view.side_changes = &.{};
         view.side_numbers = &.{};
         view.selected_node = null;
+        view.loadPlan();
+    }
+
+    /// lê o cronograma, a equipe e a lista de assinantes do projeto aberto (as rodadas só quando a aba abre)
+    fn loadPlan(view: *View) void {
+        const memory = view.arena.allocator();
+        const selected_run = view.plan.selected_run;
+        view.plan = .{ .selected_run = selected_run };
+        view.plan.schedule = team_plan.readSchedule(memory, view.io, view.root) catch |err| blk: {
+            view.setMessage("não leu o cronograma: {s}", .{@errorName(err)});
+            break :blk .{};
+        };
+        view.plan.team = team_plan.readTeam(memory, view.io, view.root) catch |err| blk: {
+            view.setMessage("não leu a equipe: {s}", .{@errorName(err)});
+            break :blk .{};
+        };
+        const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
+        view.plan.signers = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
+    }
+
+    /// as rodadas do aeroopt: as guardadas no projeto (`aeroopt/`) e as da pasta padrão do aeroopt neste PC
+    fn loadRuns(view: *View) void {
+        const memory = view.arena.allocator();
+        var folders: [3][]const u8 = undefined;
+        var count: usize = 0;
+        if (std.fs.path.join(memory, &.{ view.root, team_plan.runs_folder })) |path| {
+            folders[count] = path;
+            count += 1;
+        } else |_| {}
+        const home = homeOr(view);
+        for ([_][]const u8{ "Documents", "Documentos" }) |documents| {
+            const path = std.fs.path.join(memory, &.{ home, documents, "AircraftSimulation", "rodadas_aeroopt" }) catch continue;
+            folders[count] = path;
+            count += 1;
+        }
+        view.plan.runs = team_plan.readRuns(memory, view.io, folders[0..count]) catch &.{};
+        view.plan.runs_loaded = true;
+        if (view.plan.selected_run >= view.plan.runs.len) view.plan.selected_run = 0;
     }
 
     fn repo(view: *View) versioning.Versioning {
@@ -665,6 +707,12 @@ pub const View = struct {
             .massas => view.drawMasses(ui, content, &overview),
             .variantes => view.drawVariants(ui, content, &overview),
             .evolucao => view.drawEvolution(ui, content),
+            .cronograma => view.answerPlan(plan_tabs.drawSchedule(ui, content, &view.plan, overview.deliveries, plan_tabs.today(view.io)), modal),
+            .otimizacao => {
+                if (!view.plan.runs_loaded) view.loadRuns();
+                view.answerPlan(plan_tabs.drawOptimization(ui, content, &view.plan, view.arena.allocator()), modal);
+            },
+            .equipe => view.answerPlan(plan_tabs.drawTeam(ui, content, &view.plan, plan_tabs.today(view.io), overview.owner), modal),
         }
         theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), 18, height - 30, 14, theme.colors.muted);
         if (view.variant_menu) view.drawVariantMenu(ui, branch_rect, &overview);
@@ -1805,6 +1853,7 @@ pub const View = struct {
             .token => view.startJob(.login_token, "", text),
             .publish_name => view.startJob(.publish_github, text, ""),
             .new_project => view.createProject(text),
+            .new_task, .new_meeting, .new_deadline, .invite, .group_email => view.savePlan(kind, text),
             .lan_password => if (view.pending_lan < view.lan_projects.len) view.startJob(.lan_clone, view.lan_projects[view.pending_lan].name, text),
             .clone_url => {
                 // a pasta: o último pedaço do endereço, sem o .git
@@ -1818,6 +1867,130 @@ pub const View = struct {
                 view.startJob(.clone, path, text);
             },
         }
+    }
+
+    /// o que a pessoa pediu nas abas Cronograma, Otimização e Equipe
+    fn answerPlan(view: *View, request: plan_tabs.Request, modal: bool) void {
+        if (modal or view.job.running()) return;
+        switch (request) {
+            .none => {},
+            .new_task => view.askPlan(.new_task, "Nova tarefa", "área · pessoa · tarefa · início · fim (AAAA-MM-DD)", ""),
+            .new_meeting => view.askPlan(.new_meeting, "Marcar reunião", "título · AAAA-MM-DD HH:MM · áreas", ""),
+            .new_deadline => view.askPlan(.new_deadline, "Novo prazo", "nome · AAAA-MM-DD", ""),
+            .invite => view.askPlan(.invite, "Convidar", "nome · GitHub · e-mail · áreas (vírgulas) · papel", ""),
+            .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo", view.plan.team.grupo_email),
+            .pick_run => |index| view.plan.selected_run = index,
+            .finish_task => |index| view.finishTask(index),
+            .calendar => |index| view.openCalendar(index),
+            .take_run => |index| view.takeRun(index),
+        }
+    }
+
+    fn askPlan(view: *View, kind: PromptKind, title: []const u8, question: []const u8, initial: []const u8) void {
+        view.prompt_kind = kind;
+        view.prompt.show(title, question, initial);
+    }
+
+    /// grava o cronograma ou a equipe com o que a pessoa escreveu e versiona o arquivo
+    fn savePlan(view: *View, kind: PromptKind, text: []const u8) void {
+        const memory = view.arena.allocator();
+        const fields = plan_tabs.parts(memory, text) catch return;
+        const field = struct {
+            fn at(all: []const []const u8, index: usize) []const u8 {
+                return if (index < all.len) all[index] else "";
+            }
+        }.at;
+        var schedule = view.plan.schedule;
+        var team_file = view.plan.team;
+        var message_buffer: [200]u8 = undefined;
+        var message: []const u8 = "";
+        switch (kind) {
+            .new_task => {
+                const task: team_plan.Task = .{ .area = field(fields, 0), .pessoa = field(fields, 1), .nome = field(fields, 2), .inicio = field(fields, 3), .fim = field(fields, 4) };
+                if (team_plan.dayOf(task.inicio) == null or team_plan.dayOf(task.fim) == null) return view.setMessage("datas em AAAA-MM-DD", .{});
+                schedule.tarefas = std.mem.concat(memory, team_plan.Task, &.{ schedule.tarefas, &.{task} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Cronograma: tarefa {s}", .{task.nome}) catch "Cronograma";
+            },
+            .new_meeting => {
+                const meeting: team_plan.Meeting = .{ .titulo = field(fields, 0), .quando = field(fields, 1), .areas = splitList(memory, field(fields, 2)) };
+                if (team_plan.dayOf(meeting.quando) == null) return view.setMessage("data em AAAA-MM-DD HH:MM", .{});
+                schedule.reunioes = std.mem.concat(memory, team_plan.Meeting, &.{ schedule.reunioes, &.{meeting} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Cronograma: reunião {s}", .{meeting.titulo}) catch "Cronograma";
+            },
+            .new_deadline => {
+                const deadline: team_plan.Deadline = .{ .nome = field(fields, 0), .data = field(fields, 1) };
+                if (team_plan.dayOf(deadline.data) == null) return view.setMessage("data em AAAA-MM-DD", .{});
+                schedule.prazos = std.mem.concat(memory, team_plan.Deadline, &.{ schedule.prazos, &.{deadline} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Cronograma: prazo {s}", .{deadline.nome}) catch "Cronograma";
+            },
+            .invite => {
+                const member: team_plan.Member = .{ .nome = field(fields, 0), .github = field(fields, 1), .email = field(fields, 2), .areas = splitList(memory, field(fields, 3)), .papel = field(fields, 4) };
+                team_file.membros = std.mem.concat(memory, team_plan.Member, &.{ team_file.membros, &.{member} }) catch return;
+                message = std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{member.nome}) catch "Equipe";
+            },
+            .group_email => {
+                team_file.grupo_email = text;
+                message = "Equipe: grupo de e-mail";
+            },
+            else => return,
+        }
+        const is_team = kind == .invite or kind == .group_email;
+        const written = if (is_team) team_plan.writeTeam(memory, view.io, view.root, team_file) else team_plan.writeSchedule(memory, view.io, view.root, schedule);
+        written catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        const path = if (is_team) team_plan.team_path else team_plan.schedule_path;
+        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.setMessage("{s}", .{message});
+        view.reloadProject();
+    }
+
+    /// botão direito numa tarefa aberta: marca feita hoje
+    fn finishTask(view: *View, index: usize) void {
+        const memory = view.arena.allocator();
+        if (index >= view.plan.schedule.tarefas.len) return;
+        const tasks = memory.dupe(team_plan.Task, view.plan.schedule.tarefas) catch return;
+        var day_text: [16]u8 = undefined;
+        tasks[index].feito = memory.dupe(u8, team_plan.dateOf(&day_text, plan_tabs.today(view.io))) catch return;
+        var schedule = view.plan.schedule;
+        schedule.tarefas = tasks;
+        team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        var message_buffer: [200]u8 = undefined;
+        const message = std.fmt.bufPrint(&message_buffer, "Cronograma: {s} feita", .{tasks[index].nome}) catch "Cronograma";
+        view.repo().deliver(message, &.{team_plan.schedule_path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.setMessage("{s}", .{message});
+        view.reloadProject();
+    }
+
+    /// abre no navegador a página do Google Agenda com a reunião preenchida, convidando o grupo (ou cada membro)
+    fn openCalendar(view: *View, index: usize) void {
+        const memory = view.arena.allocator();
+        if (index >= view.plan.schedule.reunioes.len) return;
+        var guests: std.ArrayList([]const u8) = .empty;
+        if (view.plan.team.grupo_email.len > 0) {
+            guests.append(memory, view.plan.team.grupo_email) catch return;
+        } else for (view.plan.team.membros) |member| if (member.email.len > 0) guests.append(memory, member.email) catch return;
+        const url = plan_tabs.calendarUrl(memory, view.plan.schedule.reunioes[index], guests.items) catch return;
+        openBrowser(view.io, url);
+    }
+
+    /// "Levar o nº X como variante": uma variante nova `aeroopt-<problema>-<nº>` com o melhor avião da rodada em
+    /// `aeroopt/escolhido.csv` (cabeçalho e linha), versionada
+    fn takeRun(view: *View, index: usize) void {
+        const memory = view.arena.allocator();
+        if (index >= view.plan.runs.len) return;
+        const run = view.plan.runs[index];
+        const best = run.best orelse return;
+        var slug_buffer: [100]u8 = undefined;
+        const name = std.fmt.allocPrint(memory, "aeroopt-{s}-{d}", .{ slugOf(&slug_buffer, run.problem), @as(i64, @intFromFloat(run.numbers[best])) }) catch return;
+        view.repo().create(name) catch |err| return view.setMessage("não criou a variante: {s}", .{@errorName(err)});
+        const path = team_plan.runs_folder ++ "/escolhido.csv";
+        const full = std.fs.path.join(memory, &.{ view.root, path }) catch return;
+        if (std.fs.path.dirname(full)) |folder| std.Io.Dir.cwd().createDirPath(view.io, folder) catch {};
+        const data = std.fmt.allocPrint(memory, "{s}\n{s}\n", .{ run.header, run.best_line }) catch return;
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = full, .data = data }) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+        const message = std.fmt.allocPrint(memory, "Otimização: avião nº {d} de {s}", .{ @as(i64, @intFromFloat(run.numbers[best])), run.problem }) catch return;
+        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("não versionou: {s}", .{@errorName(err)});
+        view.setMessage("variante {s}", .{name});
+        view.reloadProject();
     }
 
     fn answerFile(view: *View, path: []const u8) void {
@@ -2011,6 +2184,17 @@ fn exists(io: std.Io, path: []const u8) bool {
 fn jsonText(object: std.json.ObjectMap, name: []const u8) []const u8 {
     const value = object.get(name) orelse return "";
     return if (value == .string) value.string else "";
+}
+
+/// "Aerodinâmica, Estabilidade" → as duas, sem os espaços
+fn splitList(memory: std.mem.Allocator, text: []const u8) []const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var pieces = std.mem.tokenizeScalar(u8, text, ',');
+    while (pieces.next()) |piece| {
+        const trimmed = std.mem.trim(u8, piece, " \t");
+        if (trimmed.len > 0) out.append(memory, trimmed) catch break;
+    }
+    return out.items;
 }
 
 fn homeOr(view: *const View) []const u8 {

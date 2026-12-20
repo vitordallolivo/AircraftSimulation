@@ -42,6 +42,13 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Testes (sem janela)");
     test_step.dependOn(&b.addRunArtifact(tests).step);
     test_step.dependOn(&b.addRunArtifact(team_tests).step);
+    // o cronograma, a equipe e as rodadas do aeroopt (só a biblioteca padrão)
+    const plan_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("../teams_project/team_plan.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(plan_tests).step);
 
     // ---- o programa
     const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;

@@ -980,11 +980,17 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **teams_project/**
 
+- `teams_project/plan_tabs.zig` — As abas Cronograma, Otimização e Equipe do painel do projeto. Só desenham o que `team_plan` leu e devolvem o que a
+  tipos `Request:15`, `State:29`
+  fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:123`
+  tipos `View:122`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
+- `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
+  tipos `Task:18`, `Meeting:28`, `Deadline:35`, `Schedule:41`, `Member:48`, `Team:57`, `TaskState:136`, `Run:148`
+  fn `readSchedule:85`, `writeSchedule:90`, `readTeam:95`, `writeTeam:100`, `dayOf:106`, `dateOf:122`, `taskState:139`, `parseRun:187`, `readRuns:250`, `convergence:281`
 
 
 ## Zig · capacidade gui (`gui`)
@@ -1065,8 +1071,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:769`
-  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:669`, `tabBar:681`, `primaryButton:723`, `progressBar:734`, `card:745`, `labeledCard:753`, `statusColor:759`, `tableRow:772`, `format:779`, `qrCode:788`
+  tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:772`
+  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:672`, `tabBar:684`, `primaryButton:726`, `progressBar:737`, `card:748`, `labeledCard:756`, `statusColor:762`, `tableRow:775`, `format:782`, `qrCode:791`
 
 
 ## Ferramentas (`tools/`)
