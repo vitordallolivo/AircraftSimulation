@@ -301,7 +301,21 @@ pub const Environment = struct {
     }
 };
 pub const Takeoff = struct { VR: f64 = 12.5, sR: f64 = 37.5, de0: f64 = 0, de1: f64 = -6, rate_de: f64 = 60, ht: f64 = 2, rate_thr: f64 = 2, h_end: f64 = 6 };
-pub const SimSettings = struct { dt: f64 = 1e-3, tmax: f64 = 400, dtlog: f64 = 0.02, Mst: f64 = 50, slosh: bool = true };
+/// um número com nome (as derivadas da tabela aerodinâmica: `Cmq`, `Clp`...)
+pub const NamedValue = struct { name: []const u8, value: f64 };
+
+/// a tabela de coeficientes do avião inteiro para o modelo aerodinâmico "tabela" (`Params.aero_tab`): vem da entrega
+/// da Aerodinâmica (a polar) e da Estabilidade (as derivadas); α em graus, crescente
+pub const AeroTableData = struct {
+    alpha: []const f64 = &.{},
+    CL: []const f64 = &.{},
+    CD: []const f64 = &.{},
+    Cm: []const f64 = &.{},
+    ref: [3]f64 = .{ 0, 0, 0 },
+    derivatives: []const NamedValue = &.{},
+};
+
+pub const SimSettings = struct { dt: f64 = 1e-3, tmax: f64 = 400, dtlog: f64 = 0.02, Mst: f64 = 50, slosh: bool = true, aero_table: ?AeroTableData = null };
 /// os mesmos nomes do núcleo (`types.Autopilot`); ângulos em graus no arquivo
 pub const Autopilot = struct {
     auto_calibrate: bool = true,

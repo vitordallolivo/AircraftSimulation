@@ -578,6 +578,7 @@ pub fn fill(ac: *const Aircraft, params: *types.Params, diag: *model.Diag) Error
     params.dt = ac.sim.dt;
     params.tmax = ac.sim.tmax;
     params.dtlog = ac.sim.dtlog;
+    if (ac.sim.aero_table) |*table| fillAeroTable(&params.aero_tab, table); // só vale com o modelo "tabela"
     const segment_count = try mission.segments(&ac.mission, &params.seg, diag);
     params.n_seg = @intCast(segment_count);
     params.n_event = @intCast(try mission.events(&ac.mission, &params.event, diag));
@@ -844,4 +845,23 @@ fn fuzzParams(_: void, src: *fz.Src) anyerror!void {
 
 test "fuzz: parâmetros do núcleo" {
     try fz.checkScaled({}, fuzzParams, .{}, 4); // cada caso lê um arquivo de exemplo
+}
+
+/// a tabela do avião (`sim.aero_table`, da entrega da Aerodinâmica) na tabela do núcleo (α em radianos); o que passa
+/// de `limits.max_tab` pontos fica de fora
+pub fn fillAeroTable(table: *types.AeroTable, data: *const model.AeroTableData) void {
+    const count = @min(@min(data.alpha.len, data.CL.len), @min(data.CD.len, limits.max_tab));
+    table.* = .{ .ref = data.ref };
+    for (0..count) |i| {
+        table.alpha[i] = data.alpha[i] * D2R;
+        table.CL[i] = data.CL[i];
+        table.CD[i] = data.CD[i];
+        table.Cm[i] = if (i < data.Cm.len) data.Cm[i] else 0;
+    }
+    table.n = @intCast(count);
+    for (data.derivatives) |entry| {
+        inline for (.{ "CYb", "Clb", "Cnb", "CYp", "Clp", "Cnp", "CLq", "Cmq", "CYr", "Clr", "Cnr", "CLde", "Cmde", "Clda", "Cnda", "CYdr", "Cldr", "Cndr" }) |name| {
+            if (std.mem.eql(u8, entry.name, name)) @field(table, name) = entry.value;
+        }
+    }
 }
