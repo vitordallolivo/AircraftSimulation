@@ -200,6 +200,15 @@ pub const Screen = struct {
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
         if (screen.showing_projects) {
             if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
+            // "Abrir no aerosim/aeroopt": o programa abre com a pasta do projeto
+            if (screen.projects.program_request) |request| {
+                screen.projects.program_request = null;
+                screen.launch(switch (request.program) {
+                    .aerosim => .aerosim,
+                    .aeroopt => .aeroopt,
+                }, request.root);
+                screen.projects.setMessage("{s}", .{std.mem.sliceTo(&screen.message, 0)});
+            }
             return;
         }
         if (!in_browser and screen.showing_versions) {

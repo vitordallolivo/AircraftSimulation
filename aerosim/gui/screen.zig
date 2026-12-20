@@ -1222,6 +1222,15 @@ pub const Screen = struct {
             };
             screen.shareAircraft();
         }
+        // o `.aero` de trabalho de um projeto da equipe volta para a pasta (as mudanças aparecem nos Projetos)
+        if (aircraft_model.project_folder.rootOfWorking(path)) |root| {
+            aircraft_model.project_folder.saveWorking(memory, io(), path) catch |err| {
+                _ = std.fmt.bufPrintZ(&screen.assembly_note, "não levou para o projeto '{s}': {s}", .{ std.fs.path.basename(root), @errorName(err) }) catch {};
+                return;
+            };
+            _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo no projeto da equipe {s}", .{std.fs.path.basename(root)}) catch {};
+            return;
+        }
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo em {s}", .{path}) catch {};
     }
 
@@ -1276,6 +1285,7 @@ pub const Screen = struct {
     /// para a etapa Perfis
     pub fn openFile(screen: *Screen, path: []const u8) void {
         screen.start_window.open = false; // um arquivo pedido (linha de comando, arrastado) passa na frente da tela de início
+        if (!ui_kit.system.in_browser) if (screen.openTeamProject(path)) return;
         const format = data_sources.Format.fromPath(path);
         // a janela "Planilha…" aberta: a planilha escolhida (no aparelho ou arrastada) vai para ela
         if (format == .xlsx and screen.sheet_window.open) return screen.sheet_window.openPath(path);
@@ -1306,6 +1316,24 @@ pub const Screen = struct {
         };
         perfis.act(if (std.mem.endsWith(u8, path, ".dat")) "dat" else "polar", path);
         screen.showPage(perfis);
+    }
+
+    /// um projeto da equipe (a pasta, a marca `aircraftsim.zon` ou o `.aero` de trabalho dela): abre o `.aero` de
+    /// trabalho feito agora da pasta; devolve se `path` era um projeto
+    fn openTeamProject(screen: *Screen, path: []const u8) bool {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const project_folder = aircraft_model.project_folder;
+        const root = project_folder.projectRoot(memory, io(), path) orelse return false;
+        const now = aircraft_model.aero_file.isoNow(memory, io()) catch "";
+        const working = project_folder.openWorking(memory, io(), root, now) catch |err| {
+            var text: [200]u8 = undefined;
+            ui_kit.toast.show(std.fmt.bufPrint(&text, "não abriu o projeto '{s}': {s}", .{ std.fs.path.basename(root), @errorName(err) }) catch "não abriu o projeto");
+            return true;
+        };
+        screen.openAircraftFresh(working);
+        return true;
     }
 
     /// a página de uma análise ou etapa pelo nome

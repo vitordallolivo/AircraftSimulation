@@ -332,6 +332,85 @@ pub fn fromAero(memory: std.mem.Allocator, io: std.Io, bytes: []const u8, root: 
     return marker;
 }
 
+/// o `.aero` de trabalho de um projeto da equipe: o aerosim e o aeroopt abrem o projeto por ele, e ao salvar ele volta
+/// para a pasta (fica fora do git)
+pub const working_name = ".aircraftsim/aberto.aero";
+
+/// a pasta do projeto se `path` é o `.aero` de trabalho de um projeto, senão `null`
+pub fn rootOfWorking(path: []const u8) ?[]const u8 {
+    const tail = "/" ++ working_name;
+    var normal_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    if (path.len > normal_buffer.len) return null;
+    const normal = normal_buffer[0..path.len];
+    for (path, 0..) |char, i| normal[i] = if (char == '\\') '/' else char;
+    if (!std.mem.endsWith(u8, normal, tail)) return null;
+    return path[0 .. path.len - tail.len];
+}
+
+/// a pasta do projeto que `path` aponta: a própria pasta, a marca ou o `.aero` de trabalho; `null` se não é projeto
+pub fn projectRoot(memory: std.mem.Allocator, io: std.Io, path: []const u8) ?[]const u8 {
+    if (rootOfWorking(path)) |root| return root;
+    if (std.mem.eql(u8, std.fs.path.basename(path), marker_name)) return std.fs.path.dirname(path) orelse ".";
+    _ = openMarker(memory, io, path) catch return null;
+    return path;
+}
+
+/// grava o `.aero` de trabalho da pasta `root` (feito agora a partir da pasta) e devolve o caminho dele
+pub fn openWorking(memory: std.mem.Allocator, io: std.Io, root: []const u8, now: []const u8) ![]const u8 {
+    const bytes = try toAero(memory, io, root, now);
+    const path = try std.fs.path.join(memory, &.{ root, working_name });
+    try writeFiles(memory, io, root, &.{.{ .path = working_name, .data = bytes }});
+    try excludeWorking(memory, io, root);
+    return path;
+}
+
+/// põe o `.aero` de trabalho no `.git/info/exclude` (se a pasta é um repositório), para ele nunca entrar no git
+fn excludeWorking(memory: std.mem.Allocator, io: std.Io, root: []const u8) !void {
+    const git = try std.fs.path.join(memory, &.{ root, ".git" });
+    var git_dir = std.Io.Dir.cwd().openDir(io, git, .{}) catch return;
+    git_dir.close(io);
+    const exclude = try std.fs.path.join(memory, &.{ git, "info", "exclude" });
+    const old = std.Io.Dir.cwd().readFileAlloc(io, exclude, memory, .limited(1 << 20)) catch "";
+    const line = "/" ++ working_name;
+    var lines = std.mem.splitScalar(u8, old, '\n');
+    while (lines.next()) |item| if (std.mem.eql(u8, std.mem.trim(u8, item, " \r"), line)) return;
+    const separator: []const u8 = if (old.len > 0 and old[old.len - 1] != '\n') "\n" else "";
+    const text = try std.fmt.allocPrint(memory, "{s}{s}{s}\n", .{ old, separator, line });
+    try writeFiles(memory, io, git, &.{.{ .path = "info/exclude", .data = text }});
+}
+
+/// leva o `.aero` de trabalho salvo em `working_path` de volta para a pasta do projeto: grava os arquivos de
+/// `aerosim/` e apaga os que saíram do avião (ex.: uma variante removida); a marca fica como está
+pub fn saveWorking(memory: std.mem.Allocator, io: std.Io, working_path: []const u8) !void {
+    const root = rootOfWorking(working_path) orelse return error.NotProject;
+    const marker = try openMarker(memory, io, root);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, working_path, memory, .limited(max_file_size));
+    const before = try readFiles(memory, io, root);
+    _ = try fromAero(memory, io, bytes, root, marker);
+    const after = try partsOf(memory, bytes);
+    for (before) |file| {
+        if (std.mem.endsWith(u8, file.path, ".gitkeep")) continue;
+        var kept = false;
+        for (after) |item| kept = kept or std.mem.eql(u8, item.path, file.path);
+        if (kept) continue;
+        const path = try std.fs.path.join(memory, &.{ root, file.path });
+        std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    }
+}
+
+fn partsOf(memory: std.mem.Allocator, bytes: []const u8) ![]const File {
+    const archive = zip.Archive.open(memory, bytes) catch return error.NotAero;
+    var parts: std.ArrayList(aero_file.Part) = .empty;
+    for (archive.entries) |entry| try parts.append(memory, .{ .name = entry.name, .data = try archive.extract(memory, entry) });
+    return partsToFiles(memory, parts.items);
+}
+
+test "o .aero de trabalho aponta para a pasta do projeto" {
+    try std.testing.expectEqualStrings("/home/ana/albatroz", rootOfWorking("/home/ana/albatroz/.aircraftsim/aberto.aero").?);
+    try std.testing.expectEqualStrings("C:\\p\\albatroz", rootOfWorking("C:\\p\\albatroz\\.aircraftsim\\aberto.aero").?);
+    try std.testing.expect(rootOfWorking("/home/ana/albatroz.aero") == null);
+}
+
 test "o projeto.zon dividido por etapa volta igual" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

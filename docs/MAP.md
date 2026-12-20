@@ -141,7 +141,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:592`, `setupWith:598`, `calibrate:611`, `staticCharacteristics:636`, `fillAeroTable:852`
 - `core/src/aircraft/project_folder.zig` — A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
   tipos `Marker:45`, `File:55`, `Stage:58`
-  fn `readMarker:61`, `markerText:74`, `splitProject:95`, `joinProject:136`, `safePath:151`, `partsToFiles:160`, `filesToParts:182`, `openMarker:228`, `readFiles:238`, `writeFiles:273`, `toAero:284`, `fromAero:309`
+  fn `readMarker:61`, `markerText:74`, `splitProject:95`, `joinProject:136`, `safePath:151`, `partsToFiles:160`, `filesToParts:182`, `openMarker:228`, `readFiles:238`, `writeFiles:273`, `toAero:284`, `fromAero:309`, `rootOfWorking:340`, `projectRoot:351`, `openWorking:359`, `saveWorking:384`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -300,8 +300,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Shape:119`
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
-  tipos `Context:36`, `Request:236`, `Stage:250`, `Session:281`
-  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `openDocument:208`, `closeProject:216`, `adoptDocument:224`, `find:271`, `projectsRoot:317`, `lastProjectPath:389`, `startIn:395`, `openProject:437`, `isProject:445`, `projectName:543`, `connect:548`, `projectAircraft:561`, `use:641`, `handle:676`, `fieldParam:752`, `applyFields:762`, `nextName:793`, `put:811`, `clone:821`, `within:839`
+  tipos `Context:36`, `Request:246`, `Stage:260`, `Session:291`
+  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `documentProject:207`, `openDocument:218`, `closeProject:226`, `adoptDocument:234`, `find:281`, `projectsRoot:327`, `lastProjectPath:399`, `startIn:405`, `openProject:447`, `isProject:455`, `projectName:553`, `connect:558`, `projectAircraft:571`, `use:651`, `handle:686`, `fieldParam:762`, `applyFields:772`, `nextName:803`, `put:821`, `clone:831`, `within:849`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`
@@ -993,7 +993,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:16`, `State:35`
   fn `markedDays:55`, `today:90`, `drawSchedule:99`, `drawOptimization:240`, `hasKey:289`, `drawTeam:304`, `calendarUrl:418`, `parts:448`, `drawLock:483`, `lockedButton:489`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:209`
+  tipos `ProgramRequest:210`, `View:212`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -1011,7 +1011,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `gui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
   tipos `Args:17`, `Click:33`
-  fn `parseArgs:40`, `run:100`, `runBrowser:213`, `openFromPage:268`
+  fn `parseArgs:40`, `run:101`, `runBrowser:214`, `openFromPage:269`
 - `gui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:23`, `Preview:26`, `Editor:42`
   fn `matches:1193`

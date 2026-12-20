@@ -254,7 +254,7 @@ pub const Panel = struct {
     pub fn openProject(panel: *Panel, path: []const u8) void {
         if (!panel.loadProject(path)) return;
         var fresh = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-        const name = std.fs.path.stem(path);
+        const name = displayName(path);
         const built = link.fromProject(fresh.allocator(), &panel.project_data.?, name) catch {
             fresh.deinit();
             panel.say("projeto {s} aberto, mas o problema não se montou", .{std.fs.path.basename(path)});
@@ -266,13 +266,21 @@ pub const Panel = struct {
         _ = link.foldBounds(&panel.problem.?);
         panel.menu = null;
         panel.path_len = 0;
-        panel.say("projeto {s}: {d} variáveis livres de {d}", .{ std.fs.path.basename(path), built.freeCount(), built.variables.len });
+        panel.say("projeto {s}: {d} variáveis livres de {d}", .{ name, built.freeCount(), built.variables.len });
     }
 
-    /// lê o projeto da sprint sem mexer no problema; falso se não abriu
+    /// o nome de um arquivo de projeto: o da pasta, para o `.aero` de trabalho de um projeto da equipe
+    fn displayName(path: []const u8) []const u8 {
+        if (@import("aircraft_model").project_folder.rootOfWorking(path)) |root| return std.fs.path.basename(root);
+        return std.fs.path.stem(path);
+    }
+
+    /// lê o projeto da sprint sem mexer no problema; falso se não abriu. Um `.aero` traz o projeto das etapas dele
     fn loadProject(panel: *Panel, path: []const u8) bool {
-        const opened = store.open(std.heap.page_allocator, ui_kit.system.io(), path) catch {
-            panel.say("não deu para abrir o projeto {s}", .{std.fs.path.basename(path)});
+        const is_aero = std.ascii.endsWithIgnoreCase(path, ".aero");
+        const opened = (if (is_aero) design.stages.documentProject(ui_kit.system.io(), path) else store.open(std.heap.page_allocator, ui_kit.system.io(), path)) catch |err| {
+            const shown = displayName(path);
+            if (err == error.NotProject and is_aero) panel.say("{s}: o avião não tem as etapas do aerosim para montar o problema", .{shown}) else panel.say("não deu para abrir o projeto {s}: {s}", .{ shown, @errorName(err) });
             return false;
         };
         if (panel.project_data) |*old| old.deinit();
@@ -307,6 +315,7 @@ pub const Panel = struct {
 
     /// abre um arquivo da linha de comando ou da página: o projeto da sprint (tem os rascunhos) ou o problema
     pub fn openAny(panel: *Panel, path: []const u8) void {
+        if (std.ascii.endsWithIgnoreCase(path, ".aero")) return panel.openProject(path); // o avião do aerosim, com as etapas
         var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer scratch.deinit();
         const bytes = std.Io.Dir.cwd().readFileAlloc(ui_kit.system.io(), path, scratch.allocator(), .limited(1 << 24)) catch return panel.openFile(path);

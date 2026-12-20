@@ -206,6 +206,9 @@ const Merge = struct {
     scroll: f32 = 0,
 };
 
+/// um programa a abrir com a pasta de um projeto
+pub const ProgramRequest = struct { program: enum { aerosim, aeroopt }, root: []const u8 };
+
 pub const View = struct {
     io: std.Io = undefined,
     environ: ?*const std.process.Environ.Map = null,
@@ -270,6 +273,8 @@ pub const View = struct {
     github_listed: bool = false,
     /// as organizações da conta (onde dá para criar um projeto além da própria conta)
     github_orgs: []const []const u8 = &.{},
+    /// "Abrir no aerosim/aeroopt": o programa e a pasta do projeto, para a tela inicial abrir (ela sabe onde estão)
+    program_request: ?ProgramRequest = null,
     /// a janela "Enviar para o GitHub": onde (0 = a conta, depois as organizações), o nome e se é privado
     publish_open: bool = false,
     // a agenda do Google de quem está no PC (a conta e os e-mails ficam só aqui)
@@ -384,7 +389,8 @@ pub const View = struct {
         }
     }
 
-    fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {
+    /// a mensagem da linha de baixo da tela
+    pub fn setMessage(view: *View, comptime format: []const u8, args: anytype) void {
         _ = std.fmt.bufPrintZ(&view.message, format, args) catch {};
     }
 
@@ -1007,7 +1013,7 @@ pub const View = struct {
         rl.endScissorMode();
         theme.colors = blueprint.palette;
         theme.colors.panel = blueprint.rgba(0x1a5596, 0);
-        const pressed = widgets.header(ui, width, "Projetos", &.{ "← Lista", "Atualizar", "Enviar", "Exportar .aero" }, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
+        const pressed = widgets.header(ui, width, "Projetos", &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Enviar", "Exportar .aero" }, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
         if (!modal) if (pressed) |button| switch (button) {
             0 => {
                 theme.colors = normal_colors;
@@ -1015,8 +1021,9 @@ pub const View = struct {
                 view.reloadList();
                 return false;
             },
-            1 => view.startJob(.update, "", ""),
-            2 => if (overview.status.has_remote) view.startJob(.send, "", "") else if (view.login.len > 0) {
+            1, 2 => view.program_request = .{ .program = if (button == 1) .aerosim else .aeroopt, .root = view.root },
+            3 => view.startJob(.update, "", ""),
+            4 => if (overview.status.has_remote) view.startJob(.send, "", "") else if (view.login.len > 0) {
                 var slug_buffer: [120]u8 = undefined;
                 _ = widgets.format(&view.publish_name, "{s}", .{slugOf(&slug_buffer, overview.marker.nome)});
                 view.publish_owner = 0;

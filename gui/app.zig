@@ -91,8 +91,9 @@ fn setIcon(title: [:0]const u8) void {
 }
 
 fn isFile(value: []const u8) bool {
-    for ([_][]const u8{ ".aero", ".json", ".toml", ".cfg", ".ini", ".xlsx", ".dat", ".txt", ".csv", ".pol" }) |extension| if (std.ascii.endsWithIgnoreCase(value, extension)) return true;
-    return false;
+    for ([_][]const u8{ ".aero", ".json", ".toml", ".cfg", ".ini", ".xlsx", ".dat", ".txt", ".csv", ".pol", ".zon" }) |extension| if (std.ascii.endsWithIgnoreCase(value, extension)) return true;
+    // um caminho com pasta (a pasta de um projeto da equipe, que a tela inicial passa) também é arquivo
+    return std.mem.indexOfAny(u8, value, "/\\") != null;
 }
 
 /// abre a janela `title` e desenha `screen` até fechar (ou uma foto, com --shot); `screen` é um ponteiro para uma

@@ -81,6 +81,7 @@ pub const Screen = struct {
     folder_dialog: ui_kit.native_dialog.Dialog = .{}, // a janela do sistema que escolhe a pasta das rodadas, ao abrir
     folder_answer: ?ui_kit.native_dialog.State = null, // a resposta já sabida (sem janela do sistema: .failed)
     asking_folder: bool = false,
+    ask_folder_later: bool = false, // perguntar a pasta das rodadas no primeiro quadro
 
     /// a primeira mensagem da esquerda
     pub fn start(screen: *Screen) void {
@@ -95,7 +96,8 @@ pub const Screen = struct {
         const home = if (ui_kit.system.in_browser) "" else dialogs.home(&home_buffer);
         var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
         screen.setRunsRoot(outputs.defaultRoot(ui_kit.system.io(), &root_buffer, if (std.mem.eql(u8, home, ".")) "" else home));
-        if (!ui_kit.system.in_browser and !jobs.synchronous) screen.askRunsFolder();
+        // a pergunta da pasta fica para o primeiro quadro: um projeto da equipe aberto junto já diz onde gravar
+        screen.ask_folder_later = !ui_kit.system.in_browser and !jobs.synchronous;
     }
 
     fn setRunsRoot(screen: *Screen, folder: []const u8) void {
@@ -139,7 +141,28 @@ pub const Screen = struct {
 
     /// abre um problema (`.opt.json`) ou um projeto da sprint pela linha de comando ou pela página
     pub fn openFile(screen: *Screen, path: []const u8) void {
+        if (!ui_kit.system.in_browser) if (screen.openTeamProject(path)) return;
         screen.panel.openAny(path);
+    }
+
+    /// um projeto da equipe (a pasta, a marca ou o `.aero` de trabalho dela): abre o avião e as etapas do projeto e
+    /// grava as rodadas em `<projeto>/aeroopt` (sem perguntar a pasta); devolve se `path` era um projeto
+    fn openTeamProject(screen: *Screen, path: []const u8) bool {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const project_folder = @import("aircraft_model").project_folder;
+        const root = project_folder.projectRoot(memory, ui_kit.system.io(), path) orelse return false;
+        const now = @import("aircraft_model").aero_file.isoNow(memory, ui_kit.system.io()) catch "";
+        const working = project_folder.openWorking(memory, ui_kit.system.io(), root, now) catch |err| {
+            _ = widgets.format(&screen.panel.message, "não abriu o projeto {s}: {s}", .{ std.fs.path.basename(root), @errorName(err) });
+            return true;
+        };
+        const runs = std.fs.path.join(memory, &.{ root, "aeroopt" }) catch return true;
+        screen.setRunsRoot(runs);
+        screen.ask_folder_later = false;
+        screen.panel.openAny(working);
+        return true;
     }
 
     /// verdadeiro enquanto a rodada anda ou o avião selecionado monta (o print espera)
@@ -480,6 +503,10 @@ pub const Screen = struct {
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
         screen.follow();
         rl.clearBackground(theme.colors.background);
+        if (screen.ask_folder_later) {
+            screen.ask_folder_later = false;
+            screen.askRunsFolder();
+        }
         // com um submenu, um popup ou a janela de arquivo aberta, a tela de baixo não recebe o clique nem a roda
         ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
         screen.panel.preview = &screen.sheet_preview;

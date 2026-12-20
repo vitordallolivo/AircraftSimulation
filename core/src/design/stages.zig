@@ -203,6 +203,16 @@ fn documentContext(io: std.Io, path: []const u8) !Context {
     return .{ .project = project, .io = io, .has_project = found };
 }
 
+/// o projeto das etapas que o `.aero` em `path` leva (a parte `projeto.zon`); `error.NotProject` se não leva
+pub fn documentProject(io: std.Io, path: []const u8) !store.Project {
+    var context = try documentContext(io, path);
+    if (!context.has_project) {
+        context.project.deinit();
+        return error.NotProject;
+    }
+    return context.project;
+}
+
 /// abre o `.aero` em `path` no lugar de tudo: o projeto dele (se tiver) passa a ser o das etapas, e ele é o arquivo
 /// que o programa abre da próxima vez
 pub fn openDocument(session: *Session, io: std.Io, path: []const u8) !void {
