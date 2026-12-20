@@ -4,6 +4,7 @@
 //! - `aero_file`: o arquivo `.aero` (avião e projeto juntos);
 //! - `delivery`: as entregas entre as áreas e o que cada análise lê e usa;
 //! - `versioning`: o versionamento do projeto da equipe (entregar, variantes, atualizar, enviar, juntar);
+//! - `field_merge`: a junção campo a campo de dois ZON;
 //! - `project_folder`: a pasta do projeto da equipe (repositório git) e a conversão pasta ↔ `.aero`;
 //! - `airfoil`: os perfis;
 //! - `skeleton`: o esqueleto e as malhas de cada peça;
@@ -23,6 +24,8 @@ pub const project_folder = @import("project_folder.zig");
 pub const delivery = @import("delivery.zig");
 /// o versionamento do projeto da equipe (git como processo filho, ou nenhum)
 pub const versioning = @import("versioning.zig");
+/// a junção campo a campo de dois ZON (o "Juntar" das variantes)
+pub const field_merge = @import("field_merge.zig");
 pub const airfoil = @import("airfoil.zig");
 pub const skeleton = @import("skeleton.zig");
 pub const features = @import("features.zig");
@@ -45,6 +48,7 @@ test {
     _ = project_folder;
     _ = delivery;
     _ = versioning;
+    _ = field_merge;
     _ = airfoil;
     _ = skeleton;
     _ = features;

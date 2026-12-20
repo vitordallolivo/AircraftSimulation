@@ -14,6 +14,7 @@
 //!     const lista = try repo.variants();
 const std = @import("std");
 const project_folder = @import("project_folder.zig");
+const field_merge = @import("field_merge.zig");
 
 /// o que pode dar errado ao versionar
 pub const Error = error{ NoGit, GitFailed, NotProject, OwnerOnly, Conflict, NoRemote, OutOfMemory };
@@ -103,6 +104,13 @@ pub const Status = struct {
 /// o resultado de juntar: os arquivos em conflito (vazio: juntou e fez o commit)
 pub const MergeResult = struct { conflicts: []const []const u8 = &.{} };
 
+/// um arquivo em conflito depois da junção campo a campo: o que já se juntou e os campos que falta escolher; um
+/// arquivo que não é ZON (`fields` nulo) se escolhe inteiro, de um lado ou do outro
+pub const FileMerge = struct { path: []const u8, fields: ?field_merge.Result };
+
+/// o lado que vale por inteiro ("Passar por cima", só o dono)
+pub const Side = enum { ours, theirs };
+
 /// a interface do versionamento; quem usa não sabe se é o git, outro programa ou nada
 pub const Versioning = struct {
     context: *anyopaque,
@@ -122,6 +130,13 @@ pub const Versioning = struct {
         makePrincipal: *const fn (context: *anyopaque, name: []const u8) Error!void,
         remove: *const fn (context: *anyopaque, name: []const u8) Error!void,
         archive: *const fn (context: *anyopaque, name: []const u8) Error!void,
+        resolveConflicts: *const fn (context: *anyopaque) Error![]const FileMerge,
+        writeResolved: *const fn (context: *anyopaque, path: []const u8, merged: std.json.Value) Error!void,
+        takeSide: *const fn (context: *anyopaque, path: []const u8, side: Side) Error!void,
+        finishMerge: *const fn (context: *anyopaque, message: []const u8) Error!void,
+        override: *const fn (context: *anyopaque, side: Side) Error!void,
+        abortMerge: *const fn (context: *anyopaque) Error!void,
+        requestApproval: *const fn (context: *anyopaque) Error![]const u8,
     };
 
     /// os arquivos mudados, a branch aberta e o que falta enviar e receber
@@ -172,6 +187,36 @@ pub const Versioning = struct {
     pub fn archive(repo: Versioning, name: []const u8) Error!void {
         return repo.vtable.archive(repo.context, name);
     }
+    /// depois de um conflito: junta campo a campo cada arquivo ZON; os que se resolveram sozinhos já ficam prontos,
+    /// e a lista diz o que falta escolher
+    pub fn resolveConflicts(repo: Versioning) Error![]const FileMerge {
+        return repo.vtable.resolveConflicts(repo.context);
+    }
+    /// grava o arquivo com os campos escolhidos e marca como resolvido
+    pub fn writeResolved(repo: Versioning, path: []const u8, merged: std.json.Value) Error!void {
+        return repo.vtable.writeResolved(repo.context, path, merged);
+    }
+    /// um arquivo inteiro de um lado (o que não é ZON)
+    pub fn takeSide(repo: Versioning, path: []const u8, side: Side) Error!void {
+        return repo.vtable.takeSide(repo.context, path, side);
+    }
+    /// a junção feita: o commit assinado
+    pub fn finishMerge(repo: Versioning, message: []const u8) Error!void {
+        return repo.vtable.finishMerge(repo.context, message);
+    }
+    /// 🔒 "Passar por cima": tudo de um lado e o commit
+    pub fn override(repo: Versioning, side: Side) Error!void {
+        return repo.vtable.override(repo.context, side);
+    }
+    /// desiste da junção (volta como estava)
+    pub fn abortMerge(repo: Versioning) Error!void {
+        return repo.vtable.abortMerge(repo.context);
+    }
+    /// "Mandar para o dono aprovar": desiste da junção aqui e envia a variante aberta como `pedido/<variante>`;
+    /// devolve o nome enviado
+    pub fn requestApproval(repo: Versioning) Error![]const u8 {
+        return repo.vtable.requestApproval(repo.context);
+    }
 };
 
 /// sem git: só o `.aero` (tudo responde `error.NoGit`, menos a situação, que é vazia)
@@ -191,10 +236,35 @@ pub const None = struct {
             .makePrincipal = named,
             .remove = named,
             .archive = named,
+            .resolveConflicts = resolveConflicts,
+            .writeResolved = writeResolved,
+            .takeSide = takeSide,
+            .finishMerge = named,
+            .override = override,
+            .abortMerge = abortMerge,
+            .requestApproval = requestApproval,
         } };
     }
     fn status(_: *anyopaque) Error!Status {
         return .{};
+    }
+    fn resolveConflicts(_: *anyopaque) Error![]const FileMerge {
+        return error.NoGit;
+    }
+    fn writeResolved(_: *anyopaque, _: []const u8, _: std.json.Value) Error!void {
+        return error.NoGit;
+    }
+    fn takeSide(_: *anyopaque, _: []const u8, _: Side) Error!void {
+        return error.NoGit;
+    }
+    fn override(_: *anyopaque, _: Side) Error!void {
+        return error.NoGit;
+    }
+    fn abortMerge(_: *anyopaque) Error!void {
+        return error.NoGit;
+    }
+    fn requestApproval(_: *anyopaque) Error![]const u8 {
+        return error.NoGit;
     }
     fn deliver(_: *anyopaque, _: []const u8, _: []const []const u8) Error!void {
         return error.NoGit;
@@ -248,6 +318,13 @@ pub const GitProcess = struct {
             .makePrincipal = makePrincipal,
             .remove = remove,
             .archive = archive,
+            .resolveConflicts = resolveConflicts,
+            .writeResolved = writeResolved,
+            .takeSide = takeSide,
+            .finishMerge = finishMerge,
+            .override = override,
+            .abortMerge = abortMerge,
+            .requestApproval = requestApproval,
         } };
     }
 
@@ -510,7 +587,83 @@ pub const GitProcess = struct {
             _ = try git.runAllowingFailure(&.{ "push", "-q", "origin", "--delete", branch });
         }
     }
+
+    fn resolveConflicts(context: *anyopaque) Error![]const FileMerge {
+        const git = self(context);
+        var list: std.ArrayList(FileMerge) = .empty;
+        for (try git.conflicts()) |path| {
+            if (!std.mem.endsWith(u8, path, ".zon")) {
+                try list.append(git.memory, .{ .path = path, .fields = null });
+                continue;
+            }
+            const base = try git.stage(1, path);
+            const ours = try git.stage(2, path);
+            const theirs = try git.stage(3, path);
+            const result = field_merge.mergeText(git.memory, base orelse ".{}", ours orelse ".{}", theirs orelse ".{}") catch {
+                try list.append(git.memory, .{ .path = path, .fields = null }); // ZON quebrado: escolhe o arquivo inteiro
+                continue;
+            };
+            if (result.conflicts.len == 0) {
+                try writeResolved(context, path, result.merged);
+                continue;
+            }
+            try list.append(git.memory, .{ .path = path, .fields = result });
+        }
+        return list.items;
+    }
+
+    /// uma versão do arquivo durante o conflito (1 base, 2 nossa, 3 deles); nula se não existe daquele lado
+    fn stage(git: *GitProcess, number: u8, path: []const u8) Error!?[]const u8 {
+        const spec = try std.fmt.allocPrint(git.memory, ":{d}:{s}", .{ number, path });
+        const result = try git.runAllowingFailure(&.{ "show", spec });
+        return if (result.ok) result.output else null;
+    }
+
+    fn writeResolved(context: *anyopaque, path: []const u8, merged: std.json.Value) Error!void {
+        const git = self(context);
+        if (!project_folder.safePath(path)) return error.GitFailed;
+        const text = field_merge.toZon(git.memory, merged) catch return error.OutOfMemory;
+        const full = try std.fs.path.join(git.memory, &.{ git.root, path });
+        std.Io.Dir.cwd().writeFile(git.io, .{ .sub_path = full, .data = try std.mem.concat(git.memory, u8, &.{ text, "\n" }) }) catch return error.GitFailed;
+        _ = try git.run(&.{ "add", "--", path });
+    }
+
+    fn takeSide(context: *anyopaque, path: []const u8, side: Side) Error!void {
+        const git = self(context);
+        _ = try git.run(&.{ "checkout", if (side == .ours) "--ours" else "--theirs", "--", path });
+        _ = try git.run(&.{ "add", "--", path });
+    }
+
+    fn finishMerge(context: *anyopaque, message: []const u8) Error!void {
+        const git = self(context);
+        if ((try git.conflicts()).len > 0) return error.Conflict;
+        _ = try git.run(&.{ "commit", "-q", "-m", message });
+    }
+
+    fn override(context: *anyopaque, side: Side) Error!void {
+        const git = self(context);
+        try git.requireOwner();
+        for (try git.conflicts()) |path| try takeSide(context, path, side);
+        _ = try git.run(&.{ "commit", "-q", "--no-edit" });
+    }
+
+    fn abortMerge(context: *anyopaque) Error!void {
+        const git = self(context);
+        _ = try git.run(&.{ "merge", "--abort" });
+    }
+
+    fn requestApproval(context: *anyopaque) Error![]const u8 {
+        const git = self(context);
+        _ = git.runAllowingFailure(&.{ "merge", "--abort" }) catch {};
+        if (!try git.hasRemote()) return error.NoRemote;
+        const branch = std.mem.trim(u8, try git.run(&.{ "symbolic-ref", "--short", "HEAD" }), " \r\n");
+        const short = if (std.mem.startsWith(u8, branch, variant_prefix)) branch[variant_prefix.len..] else branch;
+        const target = try std.fmt.allocPrint(git.memory, "pedido/{s}", .{short});
+        _ = try git.run(&.{ "push", "-q", "origin", try std.fmt.allocPrint(git.memory, "HEAD:refs/heads/{s}", .{target}) });
+        return target;
+    }
 };
+
 
 /// o git a usar: o portátil que vai no instalador do Windows (`<pasta do programa>/app/git/cmd/git.exe`), se tem;
 /// senão o do sistema (`git`, no PATH)
@@ -598,4 +751,42 @@ test "entregar, criar variante, juntar e o histórico pelo git (pula sem git)" {
     try std.testing.expectError(error.OwnerOnly, repo.remove("leve")); // sem chave de assinatura: não é o dono
     try repo.archive("leve");
     try std.testing.expect((try repo.variants())[1].archived);
+}
+
+test "conflito no mesmo campo: a junção campo a campo pergunta só ele (pula sem git)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const root = try std.fmt.allocPrint(memory, ".zig-cache/tmp/{s}", .{temporary.sub_path});
+    var git: GitProcess = .{ .io = io, .memory = memory, .root = root };
+    _ = git.run(&.{ "init", "-q", "-b", "main" }) catch |err| switch (err) {
+        error.NoGit => return error.SkipZigTest,
+        else => return err,
+    };
+    for ([_][2][]const u8{ .{ "user.name", "teste" }, .{ "user.email", "teste@aircraftsim.local" }, .{ "commit.gpgsign", "false" } }) |setting| _ = try git.run(&.{ "config", setting[0], setting[1] });
+    const repo = git.versioning();
+    try temporary.dir.writeFile(io, .{ .sub_path = "etapa.zon", .data = ".{\n    .massa = 3.0,\n    .corda = 0.4,\n}\n" });
+    try repo.deliver("base", &.{});
+    try repo.create("leve");
+    try temporary.dir.writeFile(io, .{ .sub_path = "etapa.zon", .data = ".{\n    .massa = 2.5,\n    .corda = 0.45,\n}\n" });
+    try repo.deliver("leve", &.{});
+    try repo.switchTo("main");
+    try temporary.dir.writeFile(io, .{ .sub_path = "etapa.zon", .data = ".{\n    .massa = 3.5,\n    .corda = 0.4,\n}\n" });
+    try repo.deliver("pesado", &.{});
+    const merged = try repo.merge("leve");
+    try std.testing.expectEqual(@as(usize, 1), merged.conflicts.len);
+    const files = try repo.resolveConflicts();
+    try std.testing.expectEqual(@as(usize, 1), files.len);
+    var result = files[0].fields.?;
+    try std.testing.expectEqual(@as(usize, 1), result.conflicts.len); // a corda veio sozinha; só a massa pergunta
+    try std.testing.expectEqualStrings("massa", result.conflicts[0].path);
+    try field_merge.choose(memory, &result.merged, "massa", result.conflicts[0].theirs);
+    try repo.writeResolved(files[0].path, result.merged);
+    try repo.finishMerge("Juntar leve");
+    const text = try temporary.dir.readFileAlloc(io, "etapa.zon", memory, .limited(1 << 16));
+    try std.testing.expect(std.mem.indexOf(u8, text, ".massa = 2.5") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".corda = 0.45") != null);
 }
