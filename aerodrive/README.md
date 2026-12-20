@@ -78,8 +78,10 @@ zig build run -- ../data/aircraft/Asa_voadora.aero              # ou um avião s
 
 No **menu inicial**: Voar, Aeronave (arquivo, sloshing, LAPES, vento) e **Opções** (Teclado e controle,
 Câmera, Som, Voos gravados, tela cheia, modo escuro, painel F3). Teclado e controle desenha o controle e o
-teclado com o que cada botão e cada tecla faz (o que está apertado acende); o Avançado, dentro dela, muda o
-esquema, as curvas e os botões. Na **pausa** do voo (Start) estão todos eles também, menos
+teclado com o que cada botão e cada tecla faz (o que está apertado acende, o que está repetido pisca em vermelho).
+Clicar no rótulo de uma peça troca o que ela faz (os dois eixos de um analógico, os quatro botões do direcional), e
+clicar numa tecla da legenda espera a tecla nova. O perfil pode ser guardado como um modo de controle e escolhido
+depois; o Avançado, dentro dela, muda o esquema pronto e as curvas. Na **pausa** do voo (Start) estão todos eles também, menos
 Voar e Aeronave. Mouse, teclado ou controle: passar o mouse destaca, ↑↓ / direcional escolhe, Enter / A
 abre, Esc / B volta, e cada tela mostra os símbolos dos botões do Xbox (ou as teclas, sem controle).
 Os menus fazem um clique ao apertar.

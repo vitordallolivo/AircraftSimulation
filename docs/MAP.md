@@ -647,14 +647,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/app/plane_settings.zig` — Configurações de cada avião, lembradas por arquivo: a sessão (chão/mesa, pouso, quem pilota,
   tipos `PlaneSettings:14`
 - `aerodrive/src/app/settings.zig` — Configurações do jogador, guardadas entre uma vez e outra: avião escolhido, sessão (cenário,
-  tipos `CameraKind:12`, `CameraSettings:14`, `Settings:29`
-  fn `sanitizeProfile:115`
+  tipos `CameraKind:12`, `CameraSettings:14`, `ControlMode:33`, `Settings:49`
+  fn `sanitizeProfile:191`
 - `aerodrive/src/app/storage.zig` — Interface de armazenamento por caminho: ler, gravar, listar e apagar. Configurações, biblioteca
   tipos `Kind:28`, `Entry:30`, `Listing:36`, `Storage:52`, `DiskStorage:85`, `BrowserStorage:140`
   fn `parseListing:174`
 - `aerodrive/src/app/store.zig` — Interface de armazenamento chave → bytes (e o valor em ZON por cima, no arquivo `.aerocfg`). Quem guarda
-  tipos `Store:15`, `FileStore:73`, `MemStore:105`
-  fn `decode:56`, `encode:64`, `keyFor:151`
+  tipos `Store:15`, `FileStore:74`, `MemStore:106`
+  fn `decode:56`, `encode:64`, `keyFor:152`
 
 **aerodrive/src/audio/**
 
@@ -681,10 +681,17 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/input/**
 
 - `aerodrive/src/input/channels.zig` — Canais de comando: o que está apertado no controle (eixos −1..1, gatilhos 0..1, botões) ->
-  tipos `Source:15`, `Pad:46`, `Action:66`, `Bindings:88`, `Scheme:114`, `Curve:140`, `Raw:163`, `Commands:179`, `Profile:185`, `Inputs:217`, `State:220`
+  tipos `Source:15`, `Pad:46`, `Action:66`, `Bindings:90`, `KeyRole:136`, `Keys:186`, `Scheme:238`, `Curve:264`, `Raw:287`, `Commands:303`, `Profile:309`, `Inputs:342`, `State:345`
+  fn `samePad:131`
 - `aerodrive/src/input/gamepad.zig` — Leitura do controle e do teclado (raylib) → o que está apertado (`channels.Raw`) + botões de
-  tipos `KeyRole:26`, `KeyUse:63`, `Actions:120`, `Reader:129`
-  fn `roleDown:90`, `rolePressed:96`, `roleOf:102`, `roleCap:108`, `actionKey:114`, `devToggle:217`, `toRaylib:229`, `pressedButton:251`
+  tipos `Actions:62`, `Reader:71`
+  fn `keyDown:31`, `keyPressed:37`, `actionKey:43`, `padPressed:49`, `pressedKey:55`, `devToggle:155`, `toRaylib:167`, `pressedButton:189`
+- `aerodrive/src/input/keyboard_layout.zig` — O desenho do teclado (ABNT, sem o numérico): as fileiras, a largura de cada tecla e o que vai escrito nela.
+  tipos `Key:7`
+  fn `name:26`, `raylibKey:35`
+- `aerodrive/src/input/mapping.zig` — O que cada peça do controle faz, peça por peça (a tela Teclado e controle troca por aqui): um analógico tem dois
+  tipos `Part:9`, `Slot:59`, `Command:89`, `Function:115`
+  fn `options:140`, `current:170`, `conflict:184`, `assign:197`, `optionIndex:221`, `describe:227`, `partConflict:248`
 - `aerodrive/src/input/touch.zig` — Controles por toque (celular, tablet): dois manches virtuais e dois botões, desenhados sobre o
   tipos `Point:16`, `Stick:18`, `Button:23`, `ButtonArea:25`, `Layout:30`, `State:58`, `Controls:74`
   fn `layout:38`
@@ -719,8 +726,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Flight:56`
 - `aerodrive/src/screens/fly_menu.zig` — Voar: onde começa (chão ou mesa), onde pousa (chão ou plataforma), quem pilota no começo
   tipos `FlyMenu:27`
-- `aerodrive/src/screens/keys_menu.zig` — Teclado e controle: o desenho do controle com o que cada botão e cada analógico faz no esquema em uso, e o
-  tipos `KeysMenu:23`
+- `aerodrive/src/screens/keys_menu.zig` — Teclado e controle: o desenho do controle com o que cada botão e cada analógico faz, e o teclado com as teclas do
+  tipos `KeysMenu:38`
 - `aerodrive/src/screens/main_menu.zig` — Menu inicial: a aeronave em exposição, viva (o controle mexe nas superfícies e o gatilho gira a
   tipos `MainMenu:38`
 - `aerodrive/src/screens/options_menu.zig` — Opções (do menu inicial): Teclado e controle (e, dentro dele, o Avançado), Câmera, Som, Voos gravados e a tela (janela ou tela cheia,
@@ -770,10 +777,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/ui/display.zig` — As medidas da tela em que o jogo desenha. No PC são os pixels da janela. No navegador o canvas
   fn `scale:13`, `width:18`, `height:23`, `setScale:33`, `restoreScale:40`, `beginScissor:46`, `touchPosition:57`
 - `aerodrive/src/ui/glyphs.zig` — Símbolos dos botões nas dicas da tela: com controle ligado, o botão do Xbox (símbolo branco
-  tipos `Btn:13`, `Hint:19`
-  fn `fromPad:15`, `padShown:28`, `button:33`, `key:91`, `hints:103`, `hintsWidth:117`
+  tipos `Btn:14`, `Hint:22`
+  fn `fromPad:17`, `padShown:31`, `button:36`, `key:95`, `hints:107`, `hintsWidth:123`
 - `aerodrive/src/ui/input_drawing.zig` — Desenho do controle e do teclado com o que cada botão e cada tecla faz no voo (a tela Teclado e controle).
-  fn `gamepad:124`, `keyboardHeight:289`, `keyboard:294`, `legend:323`
+  tipos `KeySlot:266`
+  fn `conflictText:45`, `gamepad:73`, `keyboardHeight:229`, `keyboard:235`, `legend:270`
 - `aerodrive/src/ui/minimap_view.zig` — Desenha o minimapa (plano XY, norte para cima): pista, percurso planejado, rastro, carga solta,
   tipos `Input:11`
   fn `draw:21`
@@ -790,8 +798,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/ui/touch_view.zig` — Desenha os controles por toque (`input/touch.zig`) sobre o voo: os dois manches com a bolinha
   fn `draw:15`
 - `aerodrive/src/ui/widgets.zig` — Widgets dos menus (modo imediato): cada quadro a tela chama `begin`, os widgets na ordem em que
-  tipos `Nav:33`, `Ui:48`, `Row:300`, `ScrollList:303`, `Column:360`
-  fn `touchMode:20`, `header:383`, `footer:394`
+  tipos `Nav:33`, `Ui:48`, `Row:308`, `ScrollList:311`, `Column:368`
+  fn `touchMode:20`, `header:391`, `footer:402`
 
 **aerodrive/src/world/**
 

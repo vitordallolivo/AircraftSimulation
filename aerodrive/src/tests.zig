@@ -5,6 +5,7 @@ test {
     _ = @import("camera/camera.zig");
     _ = @import("gfx/pose.zig");
     _ = @import("input/channels.zig");
+    _ = @import("input/mapping.zig");
     _ = @import("input/touch.zig");
     _ = @import("sim/drive_manager.zig");
     _ = @import("world/field.zig");

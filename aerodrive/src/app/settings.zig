@@ -25,6 +25,26 @@ pub const CameraSettings = struct {
 };
 
 pub const max_path = 1024;
+/// quantos modos de controle a pessoa pode guardar, e o tamanho do nome de cada um
+pub const max_modes = 8;
+pub const mode_name_size = 32;
+
+/// um modo de controle guardado: um nome e o perfil inteiro (esquema, curvas, botões e teclas)
+pub const ControlMode = struct {
+    name_buffer: [mode_name_size + 1]u8 = @splat(0),
+    name_length: usize = 0,
+    profile: ch.Profile = .{},
+
+    pub fn name(mode: *const ControlMode) [:0]const u8 {
+        return mode.name_buffer[0..mode.name_length :0];
+    }
+
+    pub fn setName(mode: *ControlMode, text: []const u8) void {
+        mode.name_length = @min(text.len, mode_name_size);
+        @memcpy(mode.name_buffer[0..mode.name_length], text[0..mode.name_length]);
+        mode.name_buffer[mode.name_length] = 0;
+    }
+};
 
 pub const Settings = struct {
     aircraft_buf: [max_path]u8 = undefined,
@@ -36,6 +56,41 @@ pub const Settings = struct {
     dev_overlay: bool = false,
     fullscreen: bool = false,
     dark_mode: bool = false, // o modo escuro das telas (o mesmo da gui)
+    /// os modos de controle guardados; o "Padrão" não fica aqui (é o perfil de fábrica)
+    modes: [max_modes]ControlMode = @splat(.{}),
+    mode_count: usize = 0,
+    /// o modo em uso (o perfil foi tirado dele); nulo: o Padrão, ou um perfil mexido sem guardar
+    active_mode: ?usize = null,
+
+    /// guarda `profile` como um modo novo ("Modo N"); devolve o número dele, ou nulo se já há `max_modes`
+    pub fn addMode(s: *Settings, profile: ch.Profile) ?usize {
+        if (s.mode_count == max_modes) return null;
+        const index = s.mode_count;
+        var name_buffer: [mode_name_size]u8 = undefined;
+        var number = index + 1;
+        const chosen = while (true) : (number += 1) {
+            const candidate = std.fmt.bufPrint(&name_buffer, "Modo {d}", .{number}) catch unreachable;
+            if (s.findMode(candidate) == null) break candidate;
+        };
+        s.modes[index] = .{ .profile = profile };
+        s.modes[index].setName(chosen);
+        s.mode_count += 1;
+        s.active_mode = index;
+        return index;
+    }
+
+    /// apaga o modo `index` (os de depois sobem uma posição)
+    pub fn removeMode(s: *Settings, index: usize) void {
+        if (index >= s.mode_count) return;
+        for (index..s.mode_count - 1) |i| s.modes[i] = s.modes[i + 1];
+        s.mode_count -= 1;
+        s.active_mode = null;
+    }
+
+    fn findMode(s: *const Settings, wanted: []const u8) ?usize {
+        for (s.modes[0..s.mode_count], 0..) |*mode, index| if (std.mem.eql(u8, mode.name(), wanted)) return index;
+        return null;
+    }
 
     pub fn aircraft(s: *const Settings) []const u8 {
         return s.aircraft_buf[0..s.aircraft_len];
@@ -53,6 +108,11 @@ pub const Settings = struct {
         s.camera.sanitize();
         s.volume = fix(s.volume, 0, 1, 0.7);
         sanitizeProfile(&s.profile);
+        s.mode_count = @min(s.mode_count, max_modes);
+        for (s.modes[0..s.mode_count]) |*mode| sanitizeProfile(&mode.profile);
+        if (s.active_mode) |index| if (index >= s.mode_count) {
+            s.active_mode = null;
+        };
     }
 
     /// o texto do arquivo (ZON, ou o JSON antigo) → configurações (o que faltar fica no padrão; texto quebrado = erro)
@@ -62,13 +122,21 @@ pub const Settings = struct {
         const d = store_mod.decode(Disk, arena.allocator(), bytes) catch return error.BadSettings;
         var s: Settings = .{ .session = d.session, .profile = d.profile, .camera = d.camera, .volume = d.volume, .dev_overlay = d.dev_overlay, .fullscreen = d.fullscreen, .dark_mode = d.dark_mode };
         s.setAircraft(d.aircraft);
+        for (d.modes[0..@min(d.modes.len, max_modes)]) |saved| {
+            s.modes[s.mode_count] = .{ .profile = saved.profile };
+            s.modes[s.mode_count].setName(saved.name);
+            s.mode_count += 1;
+        }
+        s.active_mode = d.active_mode;
         s.sanitize();
         return s;
     }
 
     /// configurações → o texto do arquivo, em ZON (o chamador libera)
     pub fn toText(s: *const Settings, gpa: std.mem.Allocator) ![]u8 {
-        const d: Disk = .{ .aircraft = s.aircraft(), .session = s.session, .profile = s.profile, .camera = s.camera, .volume = s.volume, .dev_overlay = s.dev_overlay, .fullscreen = s.fullscreen, .dark_mode = s.dark_mode };
+        var saved: [max_modes]DiskMode = undefined;
+        for (s.modes[0..s.mode_count], 0..) |*mode, index| saved[index] = .{ .name = mode.name(), .profile = mode.profile };
+        const d: Disk = .{ .aircraft = s.aircraft(), .session = s.session, .profile = s.profile, .camera = s.camera, .volume = s.volume, .dev_overlay = s.dev_overlay, .fullscreen = s.fullscreen, .dark_mode = s.dark_mode, .modes = saved[0..s.mode_count], .active_mode = s.active_mode };
         return store_mod.encode(gpa, d);
     }
 
@@ -99,6 +167,14 @@ const Disk = struct {
     dev_overlay: bool = false,
     fullscreen: bool = false,
     dark_mode: bool = false, // o modo escuro das telas (o mesmo da gui)
+    modes: []const DiskMode = &.{},
+    active_mode: ?usize = null,
+};
+
+/// um modo de controle no arquivo
+const DiskMode = struct {
+    name: []const u8 = "",
+    profile: ch.Profile = .{},
 };
 
 fn fix(v: f64, lo: f64, hi: f64, d: f64) f64 {
@@ -124,6 +200,29 @@ pub fn sanitizeProfile(p: *ch.Profile) void {
 
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
+
+test "modos de controle: guardar, gravar no arquivo, ler de volta e apagar" {
+    var s: Settings = .{};
+    var custom: ch.Profile = .{};
+    custom.keys.set(.camera, 0, 86); // V
+    custom.buttons.bind(.drop, null);
+    try testing.expectEqual(@as(?usize, 0), s.addMode(custom));
+    _ = s.addMode(.{});
+    try testing.expectEqualStrings("Modo 2", s.modes[1].name());
+    const text = try s.toText(testing.allocator);
+    defer testing.allocator.free(text);
+    const back = try Settings.parse(testing.allocator, text);
+    try testing.expectEqual(@as(usize, 2), back.mode_count);
+    try testing.expectEqualStrings("Modo 1", back.modes[0].name());
+    try testing.expectEqual(@as(ch.KeyCode, 86), back.modes[0].profile.keys.camera[0]);
+    try testing.expectEqual(@as(?ch.Pad, null), back.modes[0].profile.buttons.drop);
+    try testing.expectEqual(@as(?usize, 1), back.active_mode);
+    var edited = back;
+    edited.removeMode(0);
+    try testing.expectEqualStrings("Modo 2", edited.modes[0].name());
+    try testing.expectEqual(@as(?usize, 1), edited.addMode(.{}));
+    try testing.expectEqualStrings("Modo 1", edited.modes[1].name()); // o nome livre mais baixo
+}
 
 test "reabrir o último avião: o caminho vem do próprio buffer" {
     var s: Settings = .{};

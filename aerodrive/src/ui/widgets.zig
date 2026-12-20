@@ -174,6 +174,14 @@ pub const Ui = struct {
         } else if (it.hovered) rl.drawRectangleRounded(r, 0.5, 8, if (u.dark) dark_hover else theme.hover());
     }
 
+    /// uma área clicável qualquer (um rótulo do desenho do controle, uma tecla da legenda): entra na navegação como os
+    /// itens, com o destaque de foco e de passar o mouse; quem chama desenha o que vai dentro
+    pub fn spot(u: *Ui, r: Rect) Item {
+        const it = u.item(r);
+        u.highlight(r, it);
+        return it;
+    }
+
     /// item de menu (texto grande; `hint` pequeno à direita)
     pub fn menuItem(u: *Ui, r: Rect, label: [:0]const u8, hint: ?[:0]const u8) bool {
         const it = u.item(r);

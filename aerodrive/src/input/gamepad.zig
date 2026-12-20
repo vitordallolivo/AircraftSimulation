@@ -1,8 +1,9 @@
 //! Leitura do controle e do teclado (raylib) → o que está apertado (`channels.Raw`) + botões de
 //! ação do voo. Qual eixo faz o quê depende do esquema (`channels.Scheme`); as curvas ficam em
-//! `channels.zig`. Os botões de ação vêm de `ch.Bindings` (menu Controle):
+//! `channels.zig`. Os botões de ação vêm de `ch.Bindings` e as teclas de `ch.Keys`, os dois no perfil (trocados na
+//! tela Teclado e controle). O padrão:
 //!
-//!   botão (padrão, remapeável)  teclado    faz
+//!   botão                       teclado    faz
 //!   Start                       Esc / P    pausa
 //!   Y                           M          manual ⇄ automático
 //!   X                           L          solta o LAPES
@@ -21,100 +22,41 @@ const ch = @import("channels.zig");
 const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
 const touch = @import("touch.zig");
-
-/// o que uma tecla faz (as teclas são fixas; os botões do controle se remapeiam no Avançado)
-pub const KeyRole = enum {
-    pitch_down,
-    pitch_up,
-    roll_left,
-    roll_right,
-    yaw_left,
-    yaw_right,
-    throttle_up,
-    throttle_down,
-    pause,
-    mode,
-    drop,
-    record,
-    camera,
-    restart,
-    dev_panel,
-    fullscreen,
-
-    /// o que a tecla faz, em palavras (a legenda da tela Teclado e controle)
-    pub fn label(role: KeyRole) [:0]const u8 {
-        return switch (role) {
-            .pitch_down => "Picar",
-            .pitch_up => "Cabrar",
-            .roll_left => "Rolar à esquerda",
-            .roll_right => "Rolar à direita",
-            .yaw_left => "Leme à esquerda",
-            .yaw_right => "Leme à direita",
-            .throttle_up => "Acelerar",
-            .throttle_down => "Desacelerar",
-            .dev_panel => "Painel de desempenho",
-            .fullscreen => "Tela cheia",
-            inline else => |action| @field(ch.Action, @tagName(action)).label(),
-        };
-    }
-};
-
-/// uma tecla, o que ela faz e o que vai escrito nela
-pub const KeyUse = struct { key: rl.KeyboardKey, role: KeyRole, cap: [:0]const u8 };
-
-/// todas as teclas do voo: a leitura (`Reader`) e o desenho do teclado leem daqui
-pub const keyboard = [_]KeyUse{
-    .{ .key = .up, .role = .pitch_down, .cap = "↑" },
-    .{ .key = .down, .role = .pitch_up, .cap = "↓" },
-    .{ .key = .left, .role = .roll_left, .cap = "←" },
-    .{ .key = .right, .role = .roll_right, .cap = "→" },
-    .{ .key = .a, .role = .yaw_left, .cap = "A" },
-    .{ .key = .d, .role = .yaw_right, .cap = "D" },
-    .{ .key = .w, .role = .throttle_up, .cap = "W" },
-    .{ .key = .s, .role = .throttle_down, .cap = "S" },
-    .{ .key = .escape, .role = .pause, .cap = "Esc" },
-    .{ .key = .p, .role = .pause, .cap = "P" },
-    .{ .key = .m, .role = .mode, .cap = "M" },
-    .{ .key = .l, .role = .drop, .cap = "L" },
-    .{ .key = .g, .role = .record, .cap = "G" },
-    .{ .key = .c, .role = .camera, .cap = "C" },
-    .{ .key = .r, .role = .restart, .cap = "R" },
-    .{ .key = .f3, .role = .dev_panel, .cap = "F3" },
-    .{ .key = .f11, .role = .fullscreen, .cap = "F11" },
-};
+const layout = @import("keyboard_layout.zig");
 
 /// a combinação do painel de desempenho para o teclado de notebook em que o F3 é tecla de mídia (`devToggle`)
 pub const dev_combo: [:0]const u8 = "Ctrl+Shift+D";
 
 /// alguma tecla de `role` está apertada
-pub fn roleDown(role: KeyRole) bool {
-    for (keyboard) |use| if (use.role == role and rl.isKeyDown(use.key)) return true;
+pub fn keyDown(keys: ch.Keys, role: ch.KeyRole) bool {
+    for (keys.get(role)) |code| if (code != 0 and rl.isKeyDown(layout.raylibKey(code))) return true;
     return false;
 }
 
 /// alguma tecla de `role` desceu neste quadro
-pub fn rolePressed(role: KeyRole) bool {
-    for (keyboard) |use| if (use.role == role and rl.isKeyPressed(use.key)) return true;
+pub fn keyPressed(keys: ch.Keys, role: ch.KeyRole) bool {
+    for (keys.get(role)) |code| if (code != 0 and rl.isKeyPressed(layout.raylibKey(code))) return true;
     return false;
 }
 
-/// o que `key` faz no voo, se fizer algo
-pub fn roleOf(key: rl.KeyboardKey) ?KeyRole {
-    for (keyboard) |use| if (use.key == key) return use.role;
-    return null;
-}
-
-/// o que vai escrito na primeira tecla de `role` (a dica das telas)
-pub fn roleCap(role: KeyRole) [:0]const u8 {
-    for (keyboard) |use| if (use.role == role) return use.cap;
+/// o que vai escrito na primeira tecla da ação (a dica das telas); vazio se a ação está sem tecla
+pub fn actionKey(keys: ch.Keys, action: ch.Action) [:0]const u8 {
+    for (keys.get(.ofAction(action))) |code| if (code != 0) return layout.name(code);
     return "";
 }
 
-/// a tecla de uma ação do voo (a mesma ação tem um botão remapeável no controle)
-pub fn actionKey(action: ch.Action) [:0]const u8 {
-    return switch (action) {
-        inline else => |tag| roleCap(@field(KeyRole, @tagName(tag))),
+/// o botão `pad` desceu neste quadro (falso sem botão ou sem controle)
+pub fn padPressed(pad: ?ch.Pad) bool {
+    const held = pad orelse return false;
+    return rl.isGamepadAvailable(0) and rl.isGamepadButtonPressed(0, toRaylib(held));
+}
+
+/// a tecla do desenho que desceu neste quadro (para trocar a tecla de uma função), se houver
+pub fn pressedKey() ?ch.KeyCode {
+    for (layout.rows) |row| for (row) |key| {
+        if (key.key != .null and rl.isKeyPressed(key.key)) return @intCast(@intFromEnum(key.key));
     };
+    return null;
 }
 
 pub const Actions = struct {
@@ -160,7 +102,7 @@ pub const Reader = struct {
     }
 
     /// estado bruto (eixos do controle + teclado) neste quadro
-    pub fn raw(r: *Reader, dt: f64) ch.Raw {
+    pub fn raw(r: *Reader, keys: ch.Keys, dt: f64) ch.Raw {
         var out: ch.Raw = .{};
         if (rl.isGamepadAvailable(0)) {
             out.lx = rl.getGamepadAxisMovement(0, .left_x);
@@ -178,34 +120,30 @@ pub const Reader = struct {
             out.rb = rl.isGamepadButtonDown(0, .right_trigger_1);
         }
         if (r.touchActive()) r.readTouch(&out);
-        if (roleDown(.pitch_up)) out.key_elev = 1;
-        if (roleDown(.pitch_down)) out.key_elev = -1;
-        if (roleDown(.roll_left)) out.key_ail = -1;
-        if (roleDown(.roll_right)) out.key_ail = 1;
-        if (roleDown(.yaw_left)) out.key_rud = -1;
-        if (roleDown(.yaw_right)) out.key_rud = 1;
-        if (roleDown(.throttle_up)) r.thr_key = @min(1, (r.thr_key orelse 0) + 0.6 * dt);
-        if (roleDown(.throttle_down)) r.thr_key = @max(0, (r.thr_key orelse 0) - 0.6 * dt);
+        if (keyDown(keys, .pitch_up)) out.key_elev = 1;
+        if (keyDown(keys, .pitch_down)) out.key_elev = -1;
+        if (keyDown(keys, .roll_left)) out.key_ail = -1;
+        if (keyDown(keys, .roll_right)) out.key_ail = 1;
+        if (keyDown(keys, .yaw_left)) out.key_rud = -1;
+        if (keyDown(keys, .yaw_right)) out.key_rud = 1;
+        if (keyDown(keys, .throttle_up)) r.thr_key = @min(1, (r.thr_key orelse 0) + 0.6 * dt);
+        if (keyDown(keys, .throttle_down)) r.thr_key = @max(0, (r.thr_key orelse 0) - 0.6 * dt);
         if (r.thr_key) |from_keys| out.key_thr = @max(from_keys, out.key_thr orelse 0);
         return out;
     }
 
     /// ações pelos botões configurados (menu Controle) e pelas teclas fixas
-    pub fn actions(r: *const Reader, bind: ch.Bindings) Actions {
+    pub fn actions(r: *const Reader, profile: ch.Profile) Actions {
         const touched = r.touchActive();
-        const pad = rl.isGamepadAvailable(0);
-        const b = struct {
-            fn f(p: bool, btn: ch.Pad) bool {
-                return p and rl.isGamepadButtonPressed(0, toRaylib(btn));
-            }
-        }.f;
+        const bind = profile.buttons;
+        const keys = profile.keys;
         return .{
-            .pause = rolePressed(.pause) or b(pad, bind.pause) or (touched and r.touch_state.pressed(.pause)),
-            .toggle_mode = rolePressed(.mode) or b(pad, bind.mode) or (touched and r.touch_state.pressed(.mode)),
-            .drop = rolePressed(.drop) or b(pad, bind.drop) or (touched and r.touch_state.pressed(.drop)),
-            .record = rolePressed(.record) or b(pad, bind.record),
-            .camera = rolePressed(.camera) or b(pad, bind.camera) or (touched and r.touch_state.pressed(.camera)),
-            .restart = rolePressed(.restart) or b(pad, bind.restart),
+            .pause = keyPressed(keys, .pause) or padPressed(bind.pause) or (touched and r.touch_state.pressed(.pause)),
+            .toggle_mode = keyPressed(keys, .mode) or padPressed(bind.mode) or (touched and r.touch_state.pressed(.mode)),
+            .drop = keyPressed(keys, .drop) or padPressed(bind.drop) or (touched and r.touch_state.pressed(.drop)),
+            .record = keyPressed(keys, .record) or padPressed(bind.record),
+            .camera = keyPressed(keys, .camera) or padPressed(bind.camera) or (touched and r.touch_state.pressed(.camera)),
+            .restart = keyPressed(keys, .restart) or padPressed(bind.restart),
         };
     }
 };
@@ -214,14 +152,14 @@ pub const Reader = struct {
 /// tecla de mídia (sem Fn). Lê a fila de teclas do raylib, e não `isKeyPressed`, para não perder um
 /// toque que desce e sobe entre dois quadros (no navegador isso acontece). É o único leitor da fila:
 /// chamar uma vez por quadro.
-pub fn devToggle() bool {
+pub fn devToggle(keys: ch.Keys) bool {
     const ctrl = rl.isKeyDown(.left_control) or rl.isKeyDown(.right_control);
     const shift = rl.isKeyDown(.left_shift) or rl.isKeyDown(.right_shift);
     var hit = false;
     while (true) {
         const key = rl.getKeyPressed();
         if (key == .null) break;
-        if (roleOf(key) == .dev_panel or (key == .d and ctrl and shift)) hit = true;
+        if (keys.roleOf(@intCast(@intFromEnum(key))) == .dev_panel or (key == .d and ctrl and shift)) hit = true;
     }
     return hit;
 }
@@ -257,3 +195,23 @@ pub fn pressedButton() ?ch.Pad {
     return null;
 }
 
+
+// as teclas padrão do perfil (`channels.Keys`, sem raylib) são os códigos do raylib das teclas de sempre: conferido ao
+// compilar o programa (os testes rodam sem o raylib)
+comptime {
+    const keys: ch.Keys = .{};
+    const expected = [_]struct { role: ch.KeyRole, key: rl.KeyboardKey }{
+        .{ .role = .pitch_down, .key = .up },          .{ .role = .pitch_up, .key = .down },
+        .{ .role = .roll_left, .key = .left },         .{ .role = .roll_right, .key = .right },
+        .{ .role = .yaw_left, .key = .a },             .{ .role = .yaw_right, .key = .d },
+        .{ .role = .throttle_up, .key = .w },          .{ .role = .throttle_down, .key = .s },
+        .{ .role = .pause, .key = .escape },           .{ .role = .mode, .key = .m },
+        .{ .role = .drop, .key = .l },                 .{ .role = .record, .key = .g },
+        .{ .role = .camera, .key = .c },               .{ .role = .restart, .key = .r },
+        .{ .role = .dev_panel, .key = .f3 },           .{ .role = .fullscreen, .key = .f11 },
+    };
+    for (expected) |entry| {
+        if (keys.get(entry.role)[0] != @intFromEnum(entry.key)) @compileError("tecla padrão errada: " ++ @tagName(entry.role));
+    }
+    if (keys.pause[1] != @intFromEnum(rl.KeyboardKey.p)) @compileError("a pausa também é o P");
+}

@@ -9,11 +9,14 @@ const theme = @import("theme.zig");
 
 const ch = @import("../input/channels.zig");
 
-/// os botões do controle (os mesmos de `channels.Pad`) + o direcional inteiro
-pub const Btn = enum { a, b, x, y, lb, rb, lt, rt, back, start, ls, rs, up, down, left, right, dpad };
+/// os botões do controle (os mesmos de `channels.Pad`) + o direcional inteiro + nenhum (ação sem botão: a dica mostra a
+/// tecla)
+pub const Btn = enum { a, b, x, y, lb, rb, lt, rt, back, start, ls, rs, up, down, left, right, dpad, none };
 
-pub fn fromPad(p: ch.Pad) Btn {
-    return @enumFromInt(@intFromEnum(p));
+/// o símbolo do botão (nenhum, se a ação está sem botão)
+pub fn fromPad(p: ?ch.Pad) Btn {
+    const held = p orelse return .none;
+    return @enumFromInt(@intFromEnum(held));
 }
 
 pub const Hint = struct { btn: Btn, key: [:0]const u8, label: [:0]const u8 };
@@ -34,6 +37,7 @@ pub fn button(f: *const theme.Fonts, b: Btn, x: f32, y: f32, h: f32) f32 {
     const r = h / 2;
     const c: rl.Vector2 = .{ .x = x + r, .y = y + r };
     switch (b) {
+        .none => return 0,
         .a, .b, .x, .y => {
             rl.drawCircleV(c, r, dark);
             const t: [:0]const u8 = switch (b) {
@@ -105,7 +109,9 @@ pub fn hints(f: *const theme.Fonts, x: f32, y: f32, items: []const Hint, color: 
     const h: f32 = 22;
     var cx = x;
     for (items) |it| {
-        cx += if (pad) button(f, it.btn, cx, y, h) else key(f, it.key, cx, y, h);
+        const as_button = pad and it.btn != .none;
+        if (!as_button and it.key.len == 0) continue; // sem botão e sem tecla: a dica não aparece
+        cx += if (as_button) button(f, it.btn, cx, y, h) else key(f, it.key, cx, y, h);
         cx += 6;
         f.draw(it.label, cx, y + (h - 15) / 2, 15, color);
         cx += f.width(it.label, 15) + 18;
@@ -119,7 +125,9 @@ pub fn hintsWidth(f: *const theme.Fonts, items: []const Hint) f32 {
     const h: f32 = 22;
     var w: f32 = 0;
     for (items) |it| {
-        w += if (pad) widthOf(f, it.btn, h) else @max(h, f.width(it.key, h * 0.55) + h * 0.6);
+        const as_button = pad and it.btn != .none;
+        if (!as_button and it.key.len == 0) continue;
+        w += if (as_button) widthOf(f, it.btn, h) else @max(h, f.width(it.key, h * 0.55) + h * 0.6);
         w += 6 + f.width(it.label, 15) + 18;
     }
     return w;

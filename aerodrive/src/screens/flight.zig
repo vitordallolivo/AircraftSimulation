@@ -155,7 +155,7 @@ pub const Flight = struct {
         fn command(context: *anyopaque, tick_seconds: f64) ?dm_mod.Commands {
             const cockpit: *Cockpit = @ptrCast(@alignCast(context));
             const app = cockpit.app;
-            const cmd = app.channel_state.step(app.effectiveProfile(), app.reader.raw(tick_seconds), tick_seconds);
+            const cmd = app.channel_state.step(app.effectiveProfile(), app.reader.raw(app.profile().keys, tick_seconds), tick_seconds);
             const dm = &(app.dm orelse return null);
             if (dm.mode != .manual) return null;
             return .{ .de = cmd.de, .da = cmd.da, .dr = cmd.dr, .thr = cmd.thr };
@@ -181,7 +181,7 @@ pub const Flight = struct {
         // mesmo tempo
         const dt = if (std.math.isFinite(dt_in)) @max(dt_in, 0) else 0;
         const prof = app.profile();
-        const act = app.reader.actions(prof.buttons);
+        const act = app.reader.actions(prof.*);
         if (act.pause) return .{ .open = .pause };
         if (act.restart) {
             fl.restart(app);
@@ -205,7 +205,7 @@ pub const Flight = struct {
         // a física em tiques fixos, com os comandos lidos em cada tique; `f` é o estado entre os dois últimos
         var cockpit: Cockpit = .{ .flight = fl, .app = app };
         if (threaded) {
-            app.physics.post(.{ .raw = app.reader.raw(dt), .profile = app.effectiveProfile() });
+            app.physics.post(.{ .raw = app.reader.raw(app.profile().keys, dt), .profile = app.effectiveProfile() });
             app.physics.drainRows(&cockpit, Cockpit.threadRow);
             const snapshot = app.physics.latest();
             fl.shown = dm_mod.blend(&snapshot.previous, &snapshot.current, app.physics.fraction(snapshot), dm.tick_seconds);
@@ -352,7 +352,7 @@ pub const Flight = struct {
         // dicas: os botões configurados (símbolo do controle, ou a tecla)
         const b = app.profile().buttons;
         var items: [ch.Action.all.len]glyphs.Hint = undefined;
-        for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = gamepad.actionKey(a), .label = short(a) };
+        for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = gamepad.actionKey(app.profile().keys, a), .label = short(a) };
         // centradas, logo abaixo do horizonte
         if (!touched) _ = glyphs.hints(ft, W / 2 - glyphs.hintsWidth(ft, &items) / 2, H - hud_hints_height + 4, &items, theme.text());
     }

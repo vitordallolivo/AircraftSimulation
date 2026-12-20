@@ -85,29 +85,153 @@ pub const Action = enum {
     }
 };
 
+/// o botão de cada ação do voo; `null` = ação sem botão (fica só a tecla). Dois iguais podem existir: a tela Teclado
+/// e controle mostra em vermelho
 pub const Bindings = struct {
-    pause: Pad = .start,
-    mode: Pad = .y,
-    drop: Pad = .x,
-    record: Pad = .back,
-    camera: Pad = .b,
-    restart: Pad = .up,
+    pause: ?Pad = .start,
+    mode: ?Pad = .y,
+    drop: ?Pad = .x,
+    record: ?Pad = .back,
+    camera: ?Pad = .b,
+    restart: ?Pad = .up,
 
-    pub fn get(b: Bindings, a: Action) Pad {
+    pub fn get(b: Bindings, a: Action) ?Pad {
         return switch (a) {
             inline else => |t| @field(b, @tagName(t)),
         };
     }
 
-    /// põe `p` na ação; se outra ação usava `p`, ela fica com o botão antigo (troca, sem conflito)
-    pub fn set(b: *Bindings, a: Action, p: Pad) void {
-        const old = b.get(a);
-        inline for (Action.all) |o| {
-            if (o != a and @field(b, @tagName(o)) == p) @field(b, @tagName(o)) = old;
-        }
+    /// põe `p` na ação, sem mexer nas outras (se outra já usa `p`, ficam duas: a tela avisa)
+    pub fn bind(b: *Bindings, a: Action, p: ?Pad) void {
         switch (a) {
             inline else => |t| @field(b, @tagName(t)) = p,
         }
+    }
+
+    /// põe `p` na ação; se outra ação usava `p`, ela fica com o botão antigo (troca, sem conflito: o Avançado)
+    pub fn set(b: *Bindings, a: Action, p: Pad) void {
+        const old = b.get(a);
+        inline for (Action.all) |o| {
+            if (o != a and samePad(@field(b, @tagName(o)), p)) @field(b, @tagName(o)) = old;
+        }
+        b.bind(a, p);
+    }
+
+    /// quantas ações usam `p`
+    pub fn users(b: Bindings, p: Pad) usize {
+        var count: usize = 0;
+        for (Action.all) |a| {
+            if (samePad(b.get(a), p)) count += 1;
+        }
+        return count;
+    }
+};
+
+/// `slot` tem o botão `p`
+pub fn samePad(slot: ?Pad, p: Pad) bool {
+    return if (slot) |held| held == p else false;
+}
+
+/// o que uma tecla faz no voo
+pub const KeyRole = enum {
+    pitch_down,
+    pitch_up,
+    roll_left,
+    roll_right,
+    yaw_left,
+    yaw_right,
+    throttle_up,
+    throttle_down,
+    pause,
+    mode,
+    drop,
+    record,
+    camera,
+    restart,
+    dev_panel,
+    fullscreen,
+
+    /// o que a tecla faz, em palavras (a legenda da tela Teclado e controle)
+    pub fn label(role: KeyRole) [:0]const u8 {
+        return switch (role) {
+            .pitch_down => "Picar",
+            .pitch_up => "Cabrar",
+            .roll_left => "Rolar à esquerda",
+            .roll_right => "Rolar à direita",
+            .yaw_left => "Leme à esquerda",
+            .yaw_right => "Leme à direita",
+            .throttle_up => "Acelerar",
+            .throttle_down => "Desacelerar",
+            .dev_panel => "Painel de desempenho",
+            .fullscreen => "Tela cheia",
+            inline else => |action| @field(Action, @tagName(action)).label(),
+        };
+    }
+
+    /// a tecla da ação do voo
+    pub fn ofAction(action: Action) KeyRole {
+        return switch (action) {
+            inline else => |tag| @field(KeyRole, @tagName(tag)),
+        };
+    }
+};
+
+/// uma tecla, pelo código do raylib (`rl.KeyboardKey`); 0 = nenhuma
+pub const KeyCode = u16;
+/// quantas teclas cada função pode ter (um comando de eixo tem duas funções: picar e cabrar, cada uma com as suas)
+pub const keys_per_role = 2;
+
+/// as teclas de cada função; o padrão é o de sempre (setas, A/D, W/S, Esc/P, M, L, G, C, R, F3, F11). Os números são
+/// os códigos do raylib (`gamepad.zig` confere num teste)
+pub const Keys = struct {
+    pitch_down: [keys_per_role]KeyCode = .{ 265, 0 }, // ↑
+    pitch_up: [keys_per_role]KeyCode = .{ 264, 0 }, // ↓
+    roll_left: [keys_per_role]KeyCode = .{ 263, 0 }, // ←
+    roll_right: [keys_per_role]KeyCode = .{ 262, 0 }, // →
+    yaw_left: [keys_per_role]KeyCode = .{ 65, 0 }, // A
+    yaw_right: [keys_per_role]KeyCode = .{ 68, 0 }, // D
+    throttle_up: [keys_per_role]KeyCode = .{ 87, 0 }, // W
+    throttle_down: [keys_per_role]KeyCode = .{ 83, 0 }, // S
+    pause: [keys_per_role]KeyCode = .{ 256, 80 }, // Esc, P
+    mode: [keys_per_role]KeyCode = .{ 77, 0 }, // M
+    drop: [keys_per_role]KeyCode = .{ 76, 0 }, // L
+    record: [keys_per_role]KeyCode = .{ 71, 0 }, // G
+    camera: [keys_per_role]KeyCode = .{ 67, 0 }, // C
+    restart: [keys_per_role]KeyCode = .{ 82, 0 }, // R
+    dev_panel: [keys_per_role]KeyCode = .{ 292, 0 }, // F3
+    fullscreen: [keys_per_role]KeyCode = .{ 300, 0 }, // F11
+
+    /// as teclas de `role`
+    pub fn get(keys: Keys, role: KeyRole) [keys_per_role]KeyCode {
+        return switch (role) {
+            inline else => |tag| @field(keys, @tagName(tag)),
+        };
+    }
+
+    /// põe `code` (0 = tirar) na posição `slot` de `role`
+    pub fn set(keys: *Keys, role: KeyRole, slot: usize, code: KeyCode) void {
+        switch (role) {
+            inline else => |tag| @field(keys, @tagName(tag))[slot] = code,
+        }
+    }
+
+    /// quantas posições usam `code` (mais de uma: a mesma tecla em duas funções)
+    pub fn users(keys: Keys, code: KeyCode) usize {
+        if (code == 0) return 0;
+        var count: usize = 0;
+        for (std.enums.values(KeyRole)) |role| for (keys.get(role)) |held| {
+            if (held == code) count += 1;
+        };
+        return count;
+    }
+
+    /// a primeira função que usa `code`
+    pub fn roleOf(keys: Keys, code: KeyCode) ?KeyRole {
+        if (code == 0) return null;
+        for (std.enums.values(KeyRole)) |role| for (keys.get(role)) |held| {
+            if (held == code) return role;
+        };
+        return null;
     }
 };
 
@@ -201,6 +325,7 @@ pub const Profile = struct {
     dr_max: f64 = deflection_ceiling,
     button_rate: f64 = 4.0, // LB/RB: quanto o leme anda por segundo (fração do curso)
     buttons: Bindings = .{},
+    keys: Keys = .{},
 
     pub fn applyScheme(p: *Profile, s: Scheme) void {
         p.scheme = s;
@@ -318,14 +443,26 @@ test "remapear: motor no LT e aileron no LB/RB" {
 test "remapear botões: trocar sem deixar dois iguais" {
     var b: Bindings = .{};
     b.set(.drop, .start); // a pausa usava START: fica com o X
-    try testing.expectEqual(Pad.start, b.drop);
-    try testing.expectEqual(Pad.x, b.pause);
+    try testing.expectEqual(@as(?Pad, .start), b.drop);
+    try testing.expectEqual(@as(?Pad, .x), b.pause);
     var prng = std.Random.DefaultPrng.init(5);
     for (0..2000) |_| {
         const r = prng.random();
         b.set(Action.all[r.uintLessThan(usize, Action.all.len)], @enumFromInt(r.uintLessThan(u8, 16)));
-        for (Action.all, 0..) |x, i| for (Action.all[i + 1 ..]) |y| try testing.expect(b.get(x) != b.get(y));
+        for (Action.all) |x| try testing.expectEqual(@as(usize, 1), b.users(b.get(x).?));
     }
+}
+
+test "teclas: a mesma tecla em duas funções conta duas vezes; tirar a tecla deixa a função sem ela" {
+    var keys: Keys = .{};
+    try testing.expectEqual(@as(usize, 1), keys.users(87));
+    keys.set(.camera, 1, 87); // W também troca a câmera
+    try testing.expectEqual(@as(usize, 2), keys.users(87));
+    try testing.expectEqual(KeyRole.throttle_up, keys.roleOf(87).?);
+    keys.set(.throttle_up, 0, 0);
+    try testing.expectEqual(KeyRole.camera, keys.roleOf(87).?);
+    try testing.expectEqual(@as(usize, 0), keys.users(0));
+    try testing.expectEqual(KeyRole.restart, KeyRole.ofAction(.restart));
 }
 
 test "teclado vale em qualquer esquema" {

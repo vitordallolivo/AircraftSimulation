@@ -142,7 +142,7 @@ pub const ControlMenu = struct {
         }
 
         // entrada ao vivo
-        const raw = app.reader.raw(dt);
+        const raw = app.reader.raw(app.profile().keys, dt);
         const in = m.state.inputs(p.*, raw, dt);
         const cmd = m.state.step(app.effectiveProfile(), raw, 0);
         const x_in: f64 = switch (c) {
@@ -196,7 +196,7 @@ pub const ControlMenu = struct {
         for (ch.Action.all) |a| {
             const r = col.next(46);
             const pb = b.get(a);
-            if (app.ui.menuItemKey(r, a.label(), .{ .btn = glyphs.fromPad(pb), .key = gamepad.actionKey(a), .label = "" })) {
+            if (app.ui.menuItemKey(r, a.label(), .{ .btn = glyphs.fromPad(pb), .key = gamepad.actionKey(app.profile().keys, a), .label = "" })) {
                 m.capturing = a;
                 m.capture_t = 0;
             }

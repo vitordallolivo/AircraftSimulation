@@ -64,7 +64,7 @@ pub const MainMenu = struct {
         rl.clearBackground(theme.bg());
 
         // a aeronave viva à direita do painel; o mouse a gira ali
-        const cmd = m.input.step(app.effectiveProfile(), app.reader.raw(dt), dt);
+        const cmd = m.input.step(app.effectiveProfile(), app.reader.raw(app.profile().keys, dt), dt);
         m.prop += cmd.thr * 60 * dt;
         if (app.plane) |*p| {
             m.show.input(.{ .x = panel.x + panel.width, .y = 0, .width = W - panel.x - panel.width, .height = H }, dt);

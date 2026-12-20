@@ -57,7 +57,7 @@ pub const FlyMenu = struct {
         } else {
             const b = app.profile().buttons;
             var items: [ch.Action.all.len]glyphs.Hint = undefined;
-            for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = gamepad.actionKey(a), .label = a.label() };
+            for (ch.Action.all, 0..) |a, i| items[i] = .{ .btn = glyphs.fromPad(b.get(a)), .key = gamepad.actionKey(app.profile().keys, a), .label = a.label() };
             _ = glyphs.hints(&app.fonts, col.x + 4, col.next(28).y, items[0..3], theme.text());
             _ = glyphs.hints(&app.fonts, col.x + 4, col.next(28).y, items[3..], theme.text());
         }

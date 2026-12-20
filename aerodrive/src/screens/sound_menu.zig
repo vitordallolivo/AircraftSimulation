@@ -23,7 +23,7 @@ pub const SoundMenu = struct {
         _ = app.ui.toggle(col.next(44), "Testar o motor", &m.play);
         _ = app.ui.slider(col.next(44), "Acelerador de teste", &m.test_thr, 0, 1, 0.05, "{d:.0} %", 100);
         _ = app.ui.slider(col.next(44), "Vento de teste", &m.test_wind, 0, 35, 1, "{d:.0} m/s", 1);
-        const raw = app.reader.raw(dt); // o gatilho / W também acelera
+        const raw = app.reader.raw(app.profile().keys, dt); // o gatilho / W também acelera
         const level = @max(m.test_thr, @max(raw.rt, raw.key_thr orelse 0));
         if (m.play) {
             app.audio.update(level, app.settings.volume, dt);

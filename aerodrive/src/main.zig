@@ -1,7 +1,7 @@
 //! AeroDrive: abre o menu inicial com o avião (o último escolhido, ou o do argumento).
 //!
 //!   aerodrive [avião.aero] [fps=30|60]
-//!   aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=NOME] [voo=SEG] [modo=manual|auto]
+//!   aerodrive --shot <saída.png> [avião.aero] [LxA] [tela=NOME] [peca=ls|a|dpad…] [repetida] [voo=SEG] [modo=manual|auto]
 //!             [cam=seguir|chao|livre] [mesa] [dados=PASTA] [gravar] [f3] [controle] [tema=escuro]
 //!     tela: inicio, aeronave, voar, opcoes, teclas, controle, camera, som, voos, dados, video, voo, pausa
 //!
@@ -42,6 +42,8 @@ const Args = struct {
     dev: bool = false,
     dark: bool = false, // tema=escuro: o print no modo escuro
     channel: usize = 0, // tela=controle: qual canal mostrar
+    part: ?@import("input/mapping.zig").Part = null, // tela=teclas peca=ls: a janela de troca da peça aberta
+    repeated: bool = false, // repetida: W também troca a câmera (o aviso vermelho no print)
 };
 
 fn parseArgs(argv: []const [:0]const u8) !Args {
@@ -71,6 +73,10 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
             a.cam = if (std.mem.eql(u8, c, "chao")) .ground else if (std.mem.eql(u8, c, "seguir")) .chase else if (std.mem.eql(u8, c, "livre")) .orbit else return error.BadArgs;
         } else if (std.mem.startsWith(u8, s, "canal=")) {
             a.channel = std.fmt.parseInt(usize, s[6..], 10) catch return error.BadArgs;
+        } else if (std.mem.startsWith(u8, s, "peca=")) {
+            a.part = std.meta.stringToEnum(@import("input/mapping.zig").Part, s[5..]) orelse return error.BadArgs;
+        } else if (std.mem.eql(u8, s, "repetida")) {
+            a.repeated = true;
         } else if (std.mem.eql(u8, s, "controle")) {
             @import("ui/glyphs.zig").force_pad = true;
         } else if (std.mem.eql(u8, s, "f3")) {
@@ -143,6 +149,8 @@ fn nativeMain(init: std.process.Init) !void {
     app.settings.dark_mode = args.dark;
     @import("ui/theme.zig").setDark(args.dark);
     app.screens.control.channel = args.channel;
+    app.screens.keys.open_part = args.part;
+    if (args.repeated) app.profile().keys.set(.camera, 1, app.profile().keys.throttle_up[0]);
     app.session().start_mode = if (args.mode_auto) .autopilot else .manual;
     if (args.cam) |c| app.camera().start = c;
     if (args.data_dir) |d| {

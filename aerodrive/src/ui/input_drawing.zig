@@ -1,16 +1,21 @@
 //! Desenho do controle e do teclado com o que cada botão e cada tecla faz no voo (a tela Teclado e controle).
-//! O controle mostra o esquema e os botões do perfil em uso (`channels.Profile`); o teclado mostra as teclas fixas
-//! (`gamepad.keyboard`). O que está apertado agora acende na cor do destaque.
+//! O controle mostra o perfil em uso (`channels.Profile`, peça por peça pelo `mapping`); o teclado e a legenda mostram
+//! as teclas do perfil (`channels.Keys`). O que está apertado agora acende na cor do destaque, e o que está repetido
+//! (a mesma tecla em duas funções, dois comandos no mesmo eixo) fica em vermelho, piscando.
+//! Os rótulos e as teclas da legenda são itens do menu: devolvem o que foi clicado, e a tela abre a troca.
 //!
-//!   input_drawing.gamepad(&fontes, área, perfil);
-//!   input_drawing.keyboard(&fontes, área);
-//!   input_drawing.legend(&fontes, área);
+//!   if (input_drawing.gamepad(&ui, área, perfil, true)) |peça| ...
+//!   input_drawing.keyboard(&fontes, área, perfil.keys);
+//!   if (input_drawing.legend(&ui, área, perfil.keys, capturando)) |posição| ...
 const std = @import("std");
 const rl = @import("raylib");
 const theme = @import("theme.zig");
 const glyphs = @import("glyphs.zig");
+const widgets = @import("widgets.zig");
 const ch = @import("../input/channels.zig");
 const gp = @import("../input/gamepad.zig");
+const mapping = @import("../input/mapping.zig");
+const layout = @import("../input/keyboard_layout.zig");
 
 const Rect = rl.Rectangle;
 const Vec = rl.Vector2;
@@ -20,15 +25,7 @@ const label_column: f32 = 250;
 const label_size: f32 = 15;
 const label_gap: f32 = 8;
 
-/// os nomes dos quatro comandos, na ordem das fontes do perfil (profundor, aileron, leme, motor)
-const command_names = [_][:0]const u8{ "Profundor", "Aileron", "Leme", "Motor" };
-
-fn sources(profile: ch.Profile) [4]ch.Source {
-    return .{ profile.src_elev, profile.src_ail, profile.src_rud, profile.src_thr };
-}
-
-/// as peças do controle que ganham rótulo
-const Part = enum { lt, lb, back, ls, dpad, rt, rb, y, x, b, a, start, rs };
+const Part = mapping.Part;
 
 /// o lado do rótulo de cada peça
 fn leftSide(part: Part) bool {
@@ -38,67 +35,18 @@ fn leftSide(part: Part) bool {
     };
 }
 
-/// o texto que vai no rótulo: os comandos que leem da peça e as ações presas nos botões dela
-fn describe(part: Part, profile: ch.Profile, buffer: []u8) [:0]const u8 {
-    var writer: std.Io.Writer = .fixed(buffer[0 .. buffer.len - 1]);
-    var any = false;
-    const src = sources(profile);
-    for (src, 0..) |source, i| {
-        const text: ?[]const u8 = switch (part) {
-            .ls => switch (source) {
-                .lx => "← →",
-                .ly => "↑↓",
-                else => null,
-            },
-            .rs => switch (source) {
-                .rx => "← →",
-                .ry => "↑↓",
-                else => null,
-            },
-            .lt => if (source == .lt) "" else null,
-            .rt => if (source == .rt) "" else null,
-            .lb => if (source == .buttons) "←" else null,
-            .rb => if (source == .buttons) "→" else null,
-            else => null,
-        };
-        if (text) |direction| {
-            if (any) writer.writeAll(" · ") catch {};
-            writer.print("{s}{s}{s}", .{ command_names[i], if (direction.len > 0) " " else "", direction }) catch {};
-            any = true;
-        }
-    }
-    const pads: []const ch.Pad = switch (part) {
-        .lt => &.{.lt},
-        .lb => &.{.lb},
-        .back => &.{.back},
-        .ls => &.{.ls},
-        .dpad => &.{ .up, .down, .left, .right },
-        .rt => &.{.rt},
-        .rb => &.{.rb},
-        .y => &.{.y},
-        .x => &.{.x},
-        .b => &.{.b},
-        .a => &.{.a},
-        .start => &.{.start},
-        .rs => &.{.rs},
-    };
-    for (pads) |pad| for (ch.Action.all) |action| {
-        if (profile.buttons.get(action) != pad) continue;
-        if (any) writer.writeAll(" · ") catch {};
-        const arrow: []const u8 = switch (pad) {
-            .up => "↑ ",
-            .down => "↓ ",
-            .left => "← ",
-            .right => "→ ",
-            else => "",
-        };
-        writer.print("{s}{s}", .{ arrow, action.label() }) catch {};
-        any = true;
-    };
-    if (!any) writer.writeAll("livre") catch {};
-    const used = writer.end;
-    buffer[used] = 0;
-    return buffer[0..used :0];
+/// o vermelho que pisca no que está repetido (o brilho sobe e desce duas vezes por segundo)
+fn conflictGlow() u8 {
+    const wave: f32 = @floatCast(0.5 + 0.5 * @sin(rl.getTime() * 2 * std.math.pi * 2));
+    return @intFromFloat(40 + 80 * wave);
+}
+
+/// o texto em vermelho com um brilho que pulsa atrás (o aviso de repetido)
+pub fn conflictText(fonts: *const theme.Fonts, text: [:0]const u8, x: f32, y: f32, size: f32) void {
+    const width = fonts.width(text, size);
+    const danger = theme.danger();
+    rl.drawRectangleRounded(.{ .x = x - 6, .y = y - 3, .width = width + 12, .height = size + 6 }, 0.5, 8, tint(danger, conflictGlow()));
+    fonts.draw(text, x, y, size, danger);
 }
 
 /// a peça está apertada agora (no controle ligado)
@@ -121,9 +69,12 @@ fn partColor(on: bool) rl.Color {
 }
 
 /// o controle no meio de `area`, com os rótulos dos dois lados ligados por uma linha a cada peça
-pub fn gamepad(fonts: *const theme.Fonts, area: Rect, profile: ch.Profile) void {
+/// `interactive`: os rótulos são itens do menu e a peça clicada volta (falso com a janela de troca aberta por cima)
+pub fn gamepad(ui: *widgets.Ui, area: Rect, profile: ch.Profile, interactive: bool) ?Part {
+    const fonts = ui.fonts;
     const body_width = @min(area.width - 2 * label_column - 40, area.height * 1.5);
-    if (body_width < 120) return;
+    if (body_width < 120) return null;
+    var clicked: ?Part = null;
     const body_height = body_width * 0.62;
     const cx = area.x + area.width / 2;
     const cy = area.y + area.height / 2 + body_height * 0.08;
@@ -180,16 +131,23 @@ pub fn gamepad(fonts: *const theme.Fonts, area: Rect, profile: ch.Profile) void 
         const index = if (left) &left_index else &right_index;
         const y = top + (bottom - top) * (index.* + 0.5) / count;
         index.* += 1;
-        const text = describe(anchor.part, profile, &buffer);
+        const text = mapping.describe(profile, anchor.part, &buffer);
         var size: f32 = label_size;
-        while (size > 11 and fonts.width(text, size) > label_column - 10) size -= 1;
+        while (size > 11 and fonts.width(text, size) > label_column - 20) size -= 1;
         const free = std.mem.eql(u8, text, "livre");
-        const ink = if (free) theme.muted_light() else if (pressed(anchor.part)) theme.title() else theme.text();
         const line_end: Vec = if (left) .{ .x = area.x + label_column, .y = y } else .{ .x = area.x + area.width - label_column, .y = y };
         lines[line_count] = .{ anchor.point, line_end };
         line_count += 1;
         const text_x = if (left) line_end.x - label_gap - fonts.width(text, size) else line_end.x + label_gap;
-        fonts.draw(text, text_x, y - size / 2, size, ink);
+        // o rótulo inteiro é clicável: abre a troca do que a peça faz
+        const hit: Rect = if (left) .{ .x = area.x, .y = y - 14, .width = label_column, .height = 28 } else .{ .x = line_end.x, .y = y - 14, .width = label_column, .height = 28 };
+        if (interactive and ui.spot(hit).activated) clicked = anchor.part;
+        if (mapping.partConflict(profile, anchor.part)) {
+            conflictText(fonts, text, text_x, y - size / 2, size);
+        } else {
+            const ink = if (free) theme.muted() else if (pressed(anchor.part)) theme.title() else theme.text();
+            fonts.draw(text, text_x, y - size / 2, size, ink);
+        }
     }
 
     // gatilhos e ombros (atrás do corpo)
@@ -237,6 +195,7 @@ pub fn gamepad(fonts: *const theme.Fonts, area: Rect, profile: ch.Profile) void 
 
     // o ponto de cada peça, sobre o desenho
     for (anchors) |anchor| rl.drawCircleV(anchor.point, 2.5, theme.muted());
+    return clicked;
 }
 
 /// os eixos do controle ligado agora (zero sem controle)
@@ -266,50 +225,34 @@ fn centered(fonts: *const theme.Fonts, text: [:0]const u8, center: Vec, size: f3
     fonts.draw(text, center.x - fonts.width(text, size) / 2, center.y - size / 2, size, color);
 }
 
-/// uma tecla do desenho: o que vai escrito, a tecla do raylib e a largura (em teclas)
-const Key = struct { cap: [:0]const u8, key: rl.KeyboardKey, width: f32 = 1 };
-/// um vão no desenho (entre o Esc e as F, por exemplo)
-fn gap(width: f32) Key {
-    return .{ .cap = "", .key = .null, .width = width };
-}
-
-const row_function = [_]Key{ .{ .cap = "Esc", .key = .escape }, gap(1), .{ .cap = "F1", .key = .f1 }, .{ .cap = "F2", .key = .f2 }, .{ .cap = "F3", .key = .f3 }, .{ .cap = "F4", .key = .f4 }, gap(0.5), .{ .cap = "F5", .key = .f5 }, .{ .cap = "F6", .key = .f6 }, .{ .cap = "F7", .key = .f7 }, .{ .cap = "F8", .key = .f8 }, gap(0.5), .{ .cap = "F9", .key = .f9 }, .{ .cap = "F10", .key = .f10 }, .{ .cap = "F11", .key = .f11 }, .{ .cap = "F12", .key = .f12 } };
-const row_numbers = [_]Key{ .{ .cap = "'", .key = .grave }, .{ .cap = "1", .key = .one }, .{ .cap = "2", .key = .two }, .{ .cap = "3", .key = .three }, .{ .cap = "4", .key = .four }, .{ .cap = "5", .key = .five }, .{ .cap = "6", .key = .six }, .{ .cap = "7", .key = .seven }, .{ .cap = "8", .key = .eight }, .{ .cap = "9", .key = .nine }, .{ .cap = "0", .key = .zero }, .{ .cap = "-", .key = .minus }, .{ .cap = "=", .key = .equal }, .{ .cap = "Apagar", .key = .backspace, .width = 2 } };
-const row_top = [_]Key{ .{ .cap = "Tab", .key = .tab, .width = 1.5 }, .{ .cap = "Q", .key = .q }, .{ .cap = "W", .key = .w }, .{ .cap = "E", .key = .e }, .{ .cap = "R", .key = .r }, .{ .cap = "T", .key = .t }, .{ .cap = "Y", .key = .y }, .{ .cap = "U", .key = .u }, .{ .cap = "I", .key = .i }, .{ .cap = "O", .key = .o }, .{ .cap = "P", .key = .p }, .{ .cap = "[", .key = .left_bracket }, .{ .cap = "]", .key = .right_bracket }, .{ .cap = "\\", .key = .backslash, .width = 1.5 } };
-const row_home = [_]Key{ .{ .cap = "Caps", .key = .caps_lock, .width = 1.75 }, .{ .cap = "A", .key = .a }, .{ .cap = "S", .key = .s }, .{ .cap = "D", .key = .d }, .{ .cap = "F", .key = .f }, .{ .cap = "G", .key = .g }, .{ .cap = "H", .key = .h }, .{ .cap = "J", .key = .j }, .{ .cap = "K", .key = .k }, .{ .cap = "L", .key = .l }, .{ .cap = "Ç", .key = .semicolon }, .{ .cap = "~", .key = .apostrophe }, .{ .cap = "Enter", .key = .enter, .width = 2.25 } };
-const row_bottom = [_]Key{ .{ .cap = "Shift", .key = .left_shift, .width = 2.25 }, .{ .cap = "Z", .key = .z }, .{ .cap = "X", .key = .x }, .{ .cap = "C", .key = .c }, .{ .cap = "V", .key = .v }, .{ .cap = "B", .key = .b }, .{ .cap = "N", .key = .n }, .{ .cap = "M", .key = .m }, .{ .cap = ",", .key = .comma }, .{ .cap = ".", .key = .period }, .{ .cap = ";", .key = .slash }, .{ .cap = "Shift", .key = .right_shift, .width = 2.75 }, gap(1.5), .{ .cap = "↑", .key = .up } };
-const row_space = [_]Key{ .{ .cap = "Ctrl", .key = .left_control, .width = 1.5 }, .{ .cap = "Alt", .key = .left_alt, .width = 1.5 }, .{ .cap = "", .key = .space, .width = 7 }, .{ .cap = "Alt", .key = .right_alt, .width = 1.5 }, .{ .cap = "Ctrl", .key = .right_control, .width = 3.5 }, gap(0.5), .{ .cap = "←", .key = .left }, .{ .cap = "↓", .key = .down }, .{ .cap = "→", .key = .right } };
-const rows = [_][]const Key{ &row_function, &row_numbers, &row_top, &row_home, &row_bottom, &row_space };
-/// a largura do teclado inteiro, em teclas (a fileira de baixo, com as setas)
-const keyboard_units: f32 = 18.5;
-/// o espaço entre as teclas, em fração da tecla
-const key_spacing: f32 = 0.12;
-
 /// a altura que o teclado ocupa com a largura `width`
 pub fn keyboardHeight(width: f32) f32 {
-    return width / keyboard_units * @as(f32, rows.len);
+    return width / layout.keyboard_units * @as(f32, layout.rows.len);
 }
 
-/// o teclado em `area` (pela largura): as teclas do voo na cor do destaque, a apertada agora cheia
-pub fn keyboard(fonts: *const theme.Fonts, area: Rect) void {
-    const unit = @min(area.width / keyboard_units, area.height / @as(f32, rows.len));
-    const space = unit * key_spacing;
-    for (rows, 0..) |row, row_index| {
+/// o teclado em `area` (pela largura): as teclas do voo na cor do destaque, a apertada agora cheia, a repetida em
+/// vermelho
+pub fn keyboard(fonts: *const theme.Fonts, area: Rect, keys: ch.Keys) void {
+    const unit = @min(area.width / layout.keyboard_units, area.height / @as(f32, layout.rows.len));
+    const space = unit * layout.key_spacing;
+    for (layout.rows, 0..) |row, row_index| {
         var x = area.x;
         const y = area.y + @as(f32, @floatFromInt(row_index)) * unit;
         for (row) |key| {
             defer x += key.width * unit;
             if (key.key == .null) continue;
             const rect: Rect = .{ .x = x + space / 2, .y = y + space / 2, .width = key.width * unit - space, .height = unit - space };
-            const used = gp.roleOf(key.key) != null;
+            const code: ch.KeyCode = @intCast(@intFromEnum(key.key));
+            const users = keys.users(code);
             const down = rl.isKeyDown(key.key);
-            const fill = if (down) theme.title() else if (used) tint(theme.title(), 46) else theme.panel_alt();
+            const accent = if (users > 1) theme.danger() else theme.title();
+            const fill = if (down) accent else if (users > 1) tint(accent, conflictGlow()) else if (users == 1) tint(accent, 46) else theme.panel_alt();
             rl.drawRectangleRounded(rect, 0.25, 6, fill);
-            if (used) rl.drawRectangleRoundedLinesEx(rect, 0.25, 6, 1.5, theme.title());
+            if (users > 0) rl.drawRectangleRoundedLinesEx(rect, 0.25, 6, 1.5, accent);
             if (key.cap.len == 0) continue;
             var size = unit * if (key.cap.len > 2 and key.width <= 1) @as(f32, 0.30) else 0.38;
             while (size > 8 and fonts.width(key.cap, size) > rect.width - 6) size -= 1;
-            const ink = if (down) rl.Color.white else if (used) theme.title() else theme.muted();
+            const ink = if (down) rl.Color.white else if (users > 0) accent else theme.muted();
             centered(fonts, key.cap, .{ .x = rect.x + rect.width / 2, .y = rect.y + rect.height / 2 }, size, ink);
         }
     }
@@ -319,27 +262,51 @@ fn tint(color: rl.Color, alpha: u8) rl.Color {
     return .{ .r = color.r, .g = color.g, .b = color.b, .a = alpha };
 }
 
-/// a legenda do teclado em `area`: cada tecla do voo e o que ela faz, em duas colunas
-pub fn legend(fonts: *const theme.Fonts, area: Rect) void {
-    const roles = std.enums.values(gp.KeyRole);
+/// uma posição de tecla de uma função (cada função tem `channels.keys_per_role`)
+pub const KeySlot = struct { role: ch.KeyRole, slot: usize };
+
+/// a legenda do teclado em `area`, em duas colunas: cada função com as suas duas teclas (a vazia é um "+"). As
+/// teclas são itens do menu: a clicada volta, e a tela espera a tecla nova; `capturing` pisca a que espera
+pub fn legend(ui: *widgets.Ui, area: Rect, keys: ch.Keys, capturing: ?KeySlot, interactive: bool) ?KeySlot {
+    const fonts = ui.fonts;
+    const roles = std.enums.values(ch.KeyRole);
     const per_column = (roles.len + 1 + 1) / 2; // + a combinação do painel de desempenho
     const row_height = @min(30, area.height / @as(f32, @floatFromInt(per_column)));
     const column_width = area.width / 2;
     const cap_height = row_height * 0.78;
-    var slot: usize = 0;
+    const cap_width = cap_height * 2.2;
+    var clicked: ?KeySlot = null;
+    var row: usize = 0;
     for (roles) |role| {
-        const x = area.x + @as(f32, @floatFromInt(slot / per_column)) * column_width;
-        const y = area.y + @as(f32, @floatFromInt(slot % per_column)) * row_height;
-        slot += 1;
-        var cursor = x;
-        for (gp.keyboard) |use| {
-            if (use.role != role) continue;
-            cursor += glyphs.key(fonts, use.cap, cursor, y, cap_height) + 4;
+        const x = area.x + @as(f32, @floatFromInt(row / per_column)) * column_width;
+        const y = area.y + @as(f32, @floatFromInt(row % per_column)) * row_height;
+        row += 1;
+        for (keys.get(role), 0..) |code, slot| {
+            const rect: Rect = .{ .x = x + @as(f32, @floatFromInt(slot)) * (cap_width + 4), .y = y, .width = cap_width, .height = cap_height };
+            const waiting = if (capturing) |c| c.role == role and c.slot == slot else false;
+            if (interactive and ui.spot(rect).activated) clicked = .{ .role = role, .slot = slot };
+            capButton(fonts, rect, code, keys.users(code) > 1, waiting);
         }
-        fonts.draw(role.label(), cursor + 4, y + (cap_height - 15) / 2, 15, if (gp.roleDown(role)) theme.title() else theme.text());
+        const label_x = x + 2 * (cap_width + 4) + 6;
+        fonts.draw(role.label(), label_x, y + (cap_height - 15) / 2, 15, if (gp.keyDown(keys, role)) theme.title() else theme.text());
     }
-    const x = area.x + @as(f32, @floatFromInt(slot / per_column)) * column_width;
-    const y = area.y + @as(f32, @floatFromInt(slot % per_column)) * row_height;
+    const x = area.x + @as(f32, @floatFromInt(row / per_column)) * column_width;
+    const y = area.y + @as(f32, @floatFromInt(row % per_column)) * row_height;
     const width = glyphs.key(fonts, gp.dev_combo, x, y, cap_height);
-    fonts.draw(gp.KeyRole.dev_panel.label(), x + width + 8, y + (cap_height - 15) / 2, 15, theme.text());
+    fonts.draw(ch.KeyRole.dev_panel.label(), x + width + 8, y + (cap_height - 15) / 2, 15, theme.muted());
+    return clicked;
+}
+
+/// uma tecla da legenda: o nome dela, "+" se vazia, "aperte…" piscando se espera a tecla nova, vermelha se repetida
+fn capButton(fonts: *const theme.Fonts, rect: Rect, code: ch.KeyCode, repeated: bool, waiting: bool) void {
+    const pulse = conflictGlow();
+    const border = if (waiting) theme.title() else if (repeated) theme.danger() else theme.muted();
+    const fill = if (waiting) tint(theme.title(), pulse) else if (repeated) tint(theme.danger(), pulse) else if (theme.isDark()) theme.panel_alt() else rl.Color{ .r = 250, .g = 250, .b = 252, .a = 240 };
+    rl.drawRectangleRounded(rect, 0.3, 6, fill);
+    rl.drawRectangleRoundedLinesEx(rect, 0.3, 6, 1.2, border);
+    const text: [:0]const u8 = if (waiting) "aperte…" else if (code == 0) "+" else layout.name(code);
+    var size = rect.height * 0.55;
+    while (size > 8 and fonts.width(text, size) > rect.width - 6) size -= 1;
+    const ink = if (repeated and !waiting) theme.danger() else if (code == 0 and !waiting) theme.muted() else theme.text();
+    centered(fonts, text, .{ .x = rect.x + rect.width / 2, .y = rect.y + rect.height / 2 }, size, ink);
 }

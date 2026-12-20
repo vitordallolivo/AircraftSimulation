@@ -514,8 +514,8 @@ pub const App = struct {
     pub fn step(app: *App, dt: f64) void {
         app.time += dt;
         app.sampler.update(app.io, dt);
-        if (gamepad.devToggle()) app.settings.dev_overlay = !app.settings.dev_overlay;
-        if (gamepad.rolePressed(.fullscreen)) app.setFullscreen(!app.settings.fullscreen);
+        if (gamepad.devToggle(app.profile().keys)) app.settings.dev_overlay = !app.settings.dev_overlay;
+        if (gamepad.keyPressed(app.profile().keys, .fullscreen)) app.setFullscreen(!app.settings.fullscreen);
         app.keep_awake.tick(app.io, dt);
         app.ui.stick_nav = app.top() != .control; // no menu de controle o analógico mexe o ponto
         app.reader.touch_enabled = app.top() == .flight; // manches por toque só no voo (nos menus, toque = clique)
