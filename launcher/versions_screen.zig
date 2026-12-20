@@ -10,11 +10,11 @@ const theme = ui_kit.theme;
 const jobs = ui_kit.jobs;
 const updater = @import("updater.zig");
 
-const blue = theme.hex(0x0000aa);
-const gray = theme.hex(0xc0c0c0);
-const white = theme.hex(0xffffff);
-const faded = theme.hex(0x7f7fd4);
-const yellow = theme.hex(0xffff55);
+const blueprint = ui_kit.blueprint;
+// as cores do desenho de planta da tela inicial
+const ink = blueprint.ink;
+const muted = blueprint.muted;
+const warning = blueprint.warning;
 
 const row_height: f32 = 30;
 const font_size: f32 = 18;
@@ -199,7 +199,7 @@ pub const View = struct {
         const gpa = std.heap.page_allocator;
         if (row.kind == .bundled) {
             store.setActive(gpa, view.io, null) catch |err| return view.failed(err);
-            view.setMessage("em uso: a do instalador ({s})", .{build_info.tag});
+            view.setMessage("em uso: a do instalador ({s})", .{build_info.nome});
             return false;
         }
         // uma já baixada vira a em uso; Enter na que já está em uso baixa de novo (se um arquivo dela estragou)
@@ -242,9 +242,10 @@ pub const View = struct {
         const box_width = @min(width - 32, 820);
         const box_height: f32 = 140 + row_height * @as(f32, @floatFromInt(list.len)) + 84;
         const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
-        rl.drawRectangleLinesEx(box, 2, white);
-        rl.drawRectangleLinesEx(.{ .x = box.x + 6, .y = box.y + 6, .width = box.width - 12, .height = box.height - 12 }, 2, white);
-        centered(font, "Versões", box, box.y + 30, 26, white);
+        rl.drawRectangleRec(box, blueprint.rgba(0x1a5596, 200));
+        rl.drawRectangleLinesEx(box, 1.5, blueprint.line);
+        theme.text(ui.fonts.bold, "VERSÕES", box.x + 36, box.y + 26, 22, ink);
+        blueprint.rule(box.x, box.x + box.width, box.y + 60, blueprint.line);
 
         var line: [160:0]u8 = undefined;
         const current = view.currentTag();
@@ -252,39 +253,43 @@ pub const View = struct {
         const in_use = if (current.owned)
             widgets.format(&line, "em uso: {s}", .{current.tag})
         else
-            widgets.format(&line, "em uso: a do instalador ({s})", .{build_info.tag});
-        theme.text(font, in_use, box.x + 36, box.y + 72, 16, gray);
+            widgets.format(&line, "em uso: a do instalador ({s})", .{build_info.nome});
+        theme.text(ui.fonts.regular, in_use, box.x + 36, box.y + 72, 16, ink);
 
         // o canal: as duas opções, a escolhida em destaque; clique ou Tab troca
         const channel_y = box.y + 100;
-        theme.text(font, "canal:", box.x + 36, channel_y, 16, gray);
-        var x = box.x + 36 + theme.textWidth(font, "canal:", 16) + 14;
+        theme.text(font, "CANAL", box.x + 36, channel_y, 14, muted);
+        var x = box.x + 36 + theme.textWidth(font, "CANAL", 14) + 18;
         inline for (.{ updater.Channel.oficial, updater.Channel.beta }) |option| {
             const label = widgets.format(&line, " {s} ", .{@tagName(option)});
             const label_width = theme.textWidth(font, label, 16);
             const area: rl.Rectangle = .{ .x = x - 2, .y = channel_y - 3, .width = label_width + 4, .height = 22 };
-            if (view.channel == option) rl.drawRectangleRec(area, gray);
-            theme.text(font, label, x, channel_y, 16, if (view.channel == option) blue else gray);
+            if (view.channel == option) rl.drawRectangleRec(area, ink) else rl.drawRectangleLinesEx(area, 1, blueprint.faint);
+            theme.text(font, label, x, channel_y, 16, if (view.channel == option) blueprint.ground else muted);
             if (ui.clickedIn(area) and view.channel != option) view.switchChannel();
             x += label_width + 12;
         }
-        theme.text(font, "(Tab troca)", x + 6, channel_y, 14, faded);
+        theme.text(font, "Tab troca", x + 6, channel_y + 1, 13, muted);
 
         var y = box.y + 140;
         for (list, 0..) |row, k| {
             const area: rl.Rectangle = .{ .x = box.x + 36, .y = y, .width = box.width - 72, .height = row_height };
             if (ui.hovering(area) and (rl.getMouseDelta().x != 0 or rl.getMouseDelta().y != 0)) view.selected = k;
             const active = k == view.selected;
-            if (active) rl.drawRectangleRec(area, gray);
-            const color = if (active) blue else gray;
-            const marker: []const u8 = if (active) "> " else "  ";
+            if (active) {
+                rl.drawRectangleRec(area, blueprint.chosen);
+                rl.drawRectangleRec(.{ .x = area.x, .y = area.y, .width = 3, .height = area.height }, ink);
+            }
+            blueprint.rule(area.x, area.x + area.width, area.y + area.height, blueprint.faint);
+            const color = if (active) ink else muted;
+            const marker: []const u8 = "";
             const text_y = area.y + (row_height - font_size) / 2;
             switch (row.kind) {
                 .back => theme.text(font, widgets.format(&line, "{s}voltar ao menu", .{marker}), area.x + 10, text_y, font_size, color),
                 .bundled, .release => {
-                    const name = if (row.kind == .bundled) widgets.format(&line, "{s}a do instalador ({s})", .{ marker, row.tag }) else widgets.format(&line, "{s}{s}", .{ marker, row.tag });
+                    const name = if (row.kind == .bundled) widgets.format(&line, "{s}a do instalador ({s})", .{ marker, build_info.nome }) else widgets.format(&line, "{s}{s}", .{ marker, row.tag });
                     theme.text(font, name, area.x + 10, text_y, font_size, color);
-                    if (row.kind == .release) theme.text(font, if (row.beta) "beta" else "oficial", area.x + area.width * 0.52, text_y, font_size, if (active) blue else if (row.beta) yellow else gray);
+                    if (row.kind == .release) theme.text(font, if (row.beta) "beta" else "oficial", area.x + area.width * 0.52, text_y, font_size, if (row.beta) warning else color);
                     const state = view.rowState(row, current);
                     theme.text(font, state, area.x + area.width * 0.70, text_y, font_size, color);
                 },
@@ -304,12 +309,12 @@ pub const View = struct {
                 widgets.format(&line, "baixando {s}: {d:.1} de {d:.1} MiB", .{ view.installing.?.tag, mib(received), mib(total) })
             else
                 widgets.format(&line, "baixando {s}: {d:.1} MiB", .{ view.installing.?.tag, mib(received) });
-            theme.text(font, status, box.x + 36, y + 16, 14, white);
-        } else theme.text(font, std.mem.sliceTo(&view.message, 0), box.x + 36, y + 16, 14, faded);
-        const build = widgets.format(&line, "tela inicial {s} · fontes {s}", .{ build_info.tag, build_info.fontes_sha256[0..12] });
-        theme.text(font, build, box.x + 36, y + 40, 13, faded);
+            theme.text(font, status, box.x + 36, y + 16, 14, ink);
+        } else theme.text(font, std.mem.sliceTo(&view.message, 0), box.x + 36, y + 16, 14, muted);
+        const build = widgets.format(&line, "tela inicial {s} · fontes {s}", .{ build_info.nome, build_info.fontes_sha256[0..12] });
+        theme.text(font, build, box.x + 36, y + 40, 13, muted);
         const footer = "setas: escolher    Enter: usar ou baixar    Tab: canal    F5: procurar    Esc: voltar";
-        centered(font, footer, .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, gray);
+        centered(font, footer, .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 14, muted);
         return leave;
     }
 

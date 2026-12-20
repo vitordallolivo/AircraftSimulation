@@ -967,7 +967,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
-  tipos `Screen:80`
+  tipos `Screen:75`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
   tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:270`, `Store:308`
@@ -988,7 +988,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Request:15`, `State:29`
   fn `today:54`, `drawSchedule:63`, `drawOptimization:204`, `hasKey:253`, `drawTeam:267`, `calendarUrl:322`, `parts:352`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `View:135`
+  tipos `View:155`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`

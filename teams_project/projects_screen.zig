@@ -89,16 +89,36 @@ pub const token_page = "https://github.com/settings/personal-access-tokens/new?n
     "&description=Projetos+da+equipe+no+AircraftSimulation&expires_in=366" ++
     "&administration=write&contents=write&metadata=read&git_signing_ssh_public_keys=write";
 
-/// abre um endereço no navegador do sistema (no Windows pelo `rundll32`, porque o `cmd /c start` corta no `&`)
+/// abre um endereço no navegador do sistema (no Windows pelo `rundll32`, porque o `cmd /c start` corta no `&`). O
+/// endereço também vai para a área de transferência, para colar no navegador se nenhum abrir. No Linux, tenta um
+/// abridor depois do outro, numa thread, até um dar certo (o `xdg-open` falha em alguns sistemas, como com o
+/// navegador em flatpak sem permissão de criar o namespace)
 fn openBrowser(io: std.Io, url: []const u8) void {
     if (in_browser) return web_github.openPage(url);
-    const argv: []const []const u8 = switch (@import("builtin").os.tag) {
-        .windows => &.{ "rundll32", "url.dll,FileProtocolHandler", url },
-        .macos => &.{ "open", url },
-        else => &.{ "xdg-open", url },
+    var clip: [2048:0]u8 = undefined;
+    rl.setClipboardText(widgets.format(&clip, "{s}", .{url}));
+    const kept = std.heap.page_allocator.dupe(u8, url) catch return;
+    const thread = std.Thread.spawn(.{}, tryOpeners, .{ io, kept }) catch return std.heap.page_allocator.free(kept);
+    thread.detach();
+}
+
+/// os abridores do sistema, na ordem; o primeiro que termina sem erro encerra
+fn tryOpeners(io: std.Io, url: []const u8) void {
+    defer std.heap.page_allocator.free(url);
+    const openers: []const []const []const u8 = switch (@import("builtin").os.tag) {
+        .windows => &.{&.{ "rundll32", "url.dll,FileProtocolHandler" }},
+        .macos => &.{&.{"open"}},
+        else => &.{ &.{"xdg-open"}, &.{ "gio", "open" }, &.{"sensible-browser"}, &.{"x-www-browser"}, &.{"firefox"}, &.{"chromium"}, &.{"google-chrome"} },
     };
-    // o navegador do sistema escreve avisos próprios (dbus, sandbox) que não são do programa: vão para o nada
-    _ = std.process.spawn(io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch {};
+    for (openers) |opener| {
+        var argv: [3][]const u8 = undefined;
+        @memcpy(argv[0..opener.len], opener);
+        argv[opener.len] = url;
+        // o navegador escreve avisos próprios (dbus, sandbox) que não são do programa: vão para o nada
+        var child = std.process.spawn(io, .{ .argv = argv[0 .. opener.len + 1], .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch continue;
+        const term = child.wait(io) catch continue;
+        if (term == .exited and term.exited == 0) return;
+    }
 }
 
 /// o tom do estado de um projeto na lista; a cor sai do tema na hora de desenhar
@@ -439,6 +459,7 @@ pub const View = struct {
                 view.startJob(.login_device, "", "");
             } else {
                 openBrowser(view.io, token_page);
+                view.setMessage("a página do GitHub abriu no navegador (o link também está copiado: Ctrl+V na barra de endereço)", .{});
                 view.prompt_kind = .token;
                 view.prompt.show("Entrar no GitHub", "cole o token que o GitHub mostrou (começa com github_pat_)", "");
             },

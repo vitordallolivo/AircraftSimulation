@@ -20,8 +20,21 @@ pub fn module(b: *std.Build) *std.Build.Module {
     const options = b.addOptions();
     options.addOption([]const u8, "versao", package_version);
     options.addOption([]const u8, "tag", forced orelse std.mem.trim(u8, described, " \r\n"));
+    options.addOption([]const u8, "nome", readableName(b.allocator, package_version, forced, std.mem.trim(u8, described, " \r\n")));
     options.addOption([]const u8, "fontes_sha256", &sourcesChecksum(b, root));
     return options.createModule();
+}
+
+/// o nome da versão para a tela: a tag de uma versão publicada (`v0.3.3`) ou, fora dela, a versão em andamento do
+/// build.zig.zon com o commit (`0.3.4 em desenvolvimento (6592e02)`; "+ mudanças" com arquivos não commitados). O
+/// `git describe` sozinho dava `v0.3.2-97-g6592e02`: a última tag alcançável e quantos commits depois dela
+fn readableName(gpa: std.mem.Allocator, package_version: []const u8, forced: ?[]const u8, described: []const u8) []const u8 {
+    if (forced) |tag| return tag;
+    const dirty = std.mem.endsWith(u8, described, "-dirty");
+    const plain = if (dirty) described[0 .. described.len - "-dirty".len] else described;
+    // `vX.Y.Z-N-gHASH`: depois de uma tag; sem "-g", é a própria tag (ou só o hash, sem tag nenhuma)
+    const hash = if (std.mem.lastIndexOf(u8, plain, "-g")) |cut| plain[cut + 2 ..] else if (std.mem.startsWith(u8, plain, "v") and !dirty) return plain else plain;
+    return std.fmt.allocPrint(gpa, "{s} em desenvolvimento ({s}{s})", .{ package_version, hash, if (dirty) " + mudanças" else "" }) catch package_version;
 }
 
 /// o `.version = "..."` do build.zig.zon

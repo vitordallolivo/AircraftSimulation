@@ -20,11 +20,6 @@ const build_info = @import("build_info");
 /// no site, em wasm: sem processos, sem versões baixadas e sem os projetos do PC
 const in_browser = @import("builtin").os.tag == .emscripten;
 
-// as cores do site (web/index.html)
-const blue = theme.hex(0x0000aa);
-const gray = theme.hex(0xc0c0c0);
-const white = theme.hex(0xffffff);
-const faded = theme.hex(0x7f7fd4);
 
 const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, docs, code_map, tracking, quit };
 
@@ -208,7 +203,7 @@ pub const Screen = struct {
             return;
         }
         if (!in_browser and screen.showing_versions) {
-            rl.clearBackground(blue);
+            blueprint.background(width, height);
             if (screen.versions.draw(ui, width, height)) screen.showing_versions = false;
             return;
         }
@@ -297,10 +292,10 @@ pub const Screen = struct {
         var sources_buffer: [24:0]u8 = undefined;
         var account_buffer: [64:0]u8 = undefined;
         const sources = build_info.fontes_sha256;
-        const version_text = if (in_browser) widgets.format(&version_buffer, "{s}", .{build_info.tag}) else version: {
+        const version_text = if (in_browser) widgets.format(&version_buffer, "{s}", .{build_info.nome}) else version: {
             const current = screen.versions.currentTag();
             defer if (current.owned) std.heap.page_allocator.free(current.tag);
-            break :version widgets.format(&version_buffer, "{s}", .{if (current.owned) current.tag else build_info.tag});
+            break :version widgets.format(&version_buffer, "{s}", .{if (current.owned) current.tag else build_info.nome});
         };
         const fields = [_]blueprint.Field{
             .{ .label = "VERSÃO", .value = version_text },
