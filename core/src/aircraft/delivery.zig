@@ -14,6 +14,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const aircraft = @import("aircraft.zig");
+const aero_file = @import("aero_file.zig");
 
 /// as áreas que entregam
 pub const Area = enum {
@@ -210,6 +211,67 @@ pub fn outdated(memory: std.mem.Allocator, deliveries: []const Delivery, aircraf
     var out: std.ArrayList(Area) = .empty;
     for (deliveries) |*item| if (!isCurrent(memory, item, aircraft_json)) if (item.areaOf()) |area| try out.append(memory, area);
     return out.items;
+}
+
+/// as partes de entrega do documento aberto (`entregas/...`), guardadas no `manager.Workspace` da tela: o "Entregar…"
+/// põe aqui, o "Salvar" leva para o `.aero` e abrir o arquivo traz de volta
+pub const Store = struct {
+    arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    names: std.ArrayList([]const u8) = .empty,
+    datas: std.ArrayList([]const u8) = .empty,
+    /// sobe a cada mudança (quem mostra a situação refaz quando muda)
+    version: u64 = 0,
+
+    /// põe (ou troca) a parte `name`
+    pub fn put(store: *Store, name: []const u8, data: []const u8) !void {
+        store.version += 1;
+        const memory = store.arena.allocator();
+        const copy = try memory.dupe(u8, data);
+        for (store.names.items, 0..) |existing, i| if (std.mem.eql(u8, existing, name)) {
+            store.datas.items[i] = copy;
+            return;
+        };
+        try store.names.append(memory, try memory.dupe(u8, name));
+        try store.datas.append(memory, copy);
+    }
+
+    /// esquece tudo (outro avião aberto)
+    pub fn clear(store: *Store) void {
+        store.version += 1;
+        store.names = .empty;
+        store.datas = .empty;
+        _ = store.arena.reset(.free_all);
+    }
+
+    /// o conteúdo da parte `name`, se tem
+    pub fn part(store: *const Store, name: []const u8) ?[]const u8 {
+        for (store.names.items, 0..) |existing, i| if (std.mem.eql(u8, existing, name)) return store.datas.items[i];
+        return null;
+    }
+
+    /// as partes em pares (`name`, `data`), na memória de `memory`
+    pub fn parts(store: *const Store, memory: std.mem.Allocator) ![]const aero_file.Part {
+        const out = try memory.alloc(aero_file.Part, store.names.items.len);
+        for (out, store.names.items, store.datas.items) |*item, name, data| item.* = .{ .name = name, .data = data };
+        return out;
+    }
+
+    /// as entregas lidas das partes
+    pub fn deliveries(store: *const Store, memory: std.mem.Allocator) ![]const Delivery {
+        return collect(memory, try store.parts(memory));
+    }
+
+    /// guarda as partes de entrega de um documento aberto (as outras ficam de fora)
+    pub fn restore(store: *Store, document_parts: []const aero_file.Part) !void {
+        store.clear();
+        for (document_parts) |item| if (std.mem.startsWith(u8, item.name, folder ++ "/")) try store.put(item.name, item.data);
+    }
+};
+
+/// a impressão do avião `plane` (o mesmo texto em qualquer PC: o avião lido, escrito de novo em JSON)
+pub fn fingerprintAircraft(memory: std.mem.Allocator, plane: *const aircraft.Aircraft, reads: []const []const u8, method: []const u8) ![64]u8 {
+    const json = try std.json.Stringify.valueAlloc(memory, plane.*, .{ .emit_null_optional_fields = false });
+    return fingerprint(memory, json, reads, method);
 }
 
 /// os nomes das derivadas que a tabela aerodinâmica aceita (os campos de `core.types.AeroTable`)

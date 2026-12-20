@@ -466,6 +466,12 @@ pub const Page = struct {
     user_stopped: bool = false, // apertou "Parar" numa conta do Python (a falha que volta é o próprio parar)
     prompt: dialogs.TextPrompt = .{},
     picker: dialogs.FilePicker = .{},
+    // as entregas entre as áreas: a mensagem do "Entregar…", o pedido da última rodada (entra na impressão) e a linha
+    // que diz de quem é a entrega usada (refeita quando o avião ou as entregas mudam)
+    delivery_prompt: dialogs.TextPrompt = .{},
+    last_run_request: ?[]u8 = null,
+    delivery_line: [240:0]u8 = [_:0]u8{0} ** 240,
+    delivery_key: u64 = 0,
     pending_action: usize = 0,
     pending_file: ?usize = null, // o campo de arquivo que pediu a janela de escolher
     file_chosen: bool = false, // escolheu o arquivo de um campo (conta como edição no próximo quadro)
@@ -784,6 +790,7 @@ pub const Page = struct {
     pub fn drawModal(page: *Page, ui: *widgets.Ui, whole: rl.Rectangle) void {
         if (page.refine_open) page.drawRefine(ui, whole);
         if (page.prompt.draw(ui, whole)) |answer| page.act(page.actions[page.pending_action].key, answer);
+        if (page.delivery_prompt.draw(ui, whole)) |message| page.deliver(message);
         if (page.picker.draw(ui, whole)) |path| {
             const for_project = page.pending_project;
             page.pending_project = .none;
@@ -869,9 +876,140 @@ pub const Page = struct {
         var text: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
         defer text.deinit();
         page.writeRequest(&text.writer, "run") catch return;
+        if (page.last_run_request) |old| std.heap.page_allocator.free(old);
+        page.last_run_request = std.heap.page_allocator.dupe(u8, text.written()) catch null;
         setText(&page.message, "rodando...", .{});
         if (page.analysis != null) return page.analysisStart(text.written());
         page.begin(.run, text.written());
+    }
+
+    // ------------------------------------------------------------------ entregas entre as áreas
+
+    fn deliveryStore(page: *Page) ?*aircraft_model.delivery.Store {
+        return page.workspace.tables(aircraft_model.delivery.Store) catch null;
+    }
+
+    /// a linha de baixo do rodapé: a entrega que a análise usa (de quem, quando, em dia ou não) ou a última entrega
+    /// desta área; refeita só quando o avião ou as entregas mudam
+    fn refreshDeliveryLine(page: *Page) void {
+        const store = page.deliveryStore() orelse return;
+        var hasher = std.hash.Wyhash.init(store.version);
+        hasher.update(page.aircraft_path[0..page.aircraft_len]);
+        if (page.aircraft_source) |source| hasher.update(source);
+        const key = hasher.final();
+        if (key == page.delivery_key) return;
+        page.delivery_key = key;
+        page.delivery_line[0] = 0;
+        var arena = Arena.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const deliveries = store.deliveries(memory) catch return;
+        const requirement = aircraft_model.delivery.requirementOf(page.name) orelse return;
+        var loaded = page.loadNativeAircraft() orelse return;
+        defer loaded.deinit();
+        const json = std.json.Stringify.valueAlloc(memory, loaded.ac, .{ .emit_null_optional_fields = false }) catch return;
+        const own = if (requirement.delivers) |area| aircraft_model.delivery.find(deliveries, area) else null;
+        if (own) |item| {
+            const current = aircraft_model.delivery.isCurrent(memory, item, json);
+            setText(&page.delivery_line, "Entregue por {s} em {s} · {s}", .{ item.quem, dateOf(item.quando), if (current) "em dia" else "desatualizada" });
+            return;
+        }
+        switch (aircraft_model.delivery.stateOf(memory, page.name, deliveries, json)) {
+            .ready => {},
+            .missing => |area| setText(&page.delivery_line, "Falta a entrega de {s}", .{area.label()}),
+            .uses => |used| setText(&page.delivery_line, "Usa a entrega de {s} ({s}, {s}) · {s}", .{ used.area.label(), used.delivery.quem, dateOf(used.delivery.quando), if (used.current) "em dia" else "desatualizada" }),
+        }
+    }
+
+    fn dateOf(stamp: []const u8) []const u8 {
+        return stamp[0..@min(stamp.len, 10)];
+    }
+
+    /// "Entregar…": grava a entrega desta área (o resultado de agora, com a impressão do avião e do pedido da rodada)
+    /// junto do avião; o "Salvar" leva para o arquivo
+    fn deliver(page: *Page, message: []const u8) void {
+        const delivery = aircraft_model.delivery;
+        const requirement = delivery.requirementOf(page.name) orelse return;
+        const area = requirement.delivers orelse return;
+        const store = page.deliveryStore() orelse return;
+        var arena = Arena.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var loaded = page.loadNativeAircraft() orelse return ui_kit.toast.show("não entregou: o avião não abriu");
+        defer loaded.deinit();
+        page.writeDelivery(memory, store, requirement, area, &loaded.ac, message) catch |err| {
+            var text: [120]u8 = undefined;
+            return ui_kit.toast.show(std.fmt.bufPrint(&text, "não entregou: {s}", .{@errorName(err)}) catch "não entregou");
+        };
+        page.delivery_key = 0;
+        var text: [160]u8 = undefined;
+        ui_kit.toast.show(std.fmt.bufPrint(&text, "Entrega de {s} pronta: salve o avião para levar junto", .{area.label()}) catch "entregue");
+    }
+
+    fn writeDelivery(page: *Page, memory: std.mem.Allocator, store: *aircraft_model.delivery.Store, requirement: *const aircraft_model.delivery.Requirement, area: aircraft_model.delivery.Area, plane: *const aircraft_model.aircraft.Aircraft, message: []const u8) !void {
+        const delivery = aircraft_model.delivery;
+        const method = page.last_run_request orelse "";
+        const print = try delivery.fingerprintAircraft(memory, plane, requirement.reads, method);
+        // os números do resumo
+        var values: std.ArrayList(delivery.Value) = .empty;
+        for (page.summary) |row| {
+            const parsed = row[1].value orelse (std.fmt.parseFloat(f64, std.mem.trim(u8, firstWord(row[1].text), " ")) catch continue);
+            try values.append(memory, .{ .name = try memory.dupe(u8, row[0].text), .value = parsed });
+        }
+        // as curvas: cada gráfico vira um CSV (a primeira coluna é o x da primeira curva)
+        var curves: std.ArrayList([]const u8) = .empty;
+        for (page.charts) |chart| {
+            if (chart.series.len == 0) continue;
+            const name = try slug(memory, chart.title);
+            if (name.len == 0) continue;
+            try store.put(try delivery.curvePartName(memory, area, name), try chartCsv(memory, chart));
+            try curves.append(memory, name);
+        }
+        if (area == .aerodinamica) if (try page.polarCsv(memory)) |polar| {
+            try store.put(try delivery.curvePartName(memory, area, "polar"), polar);
+            try curves.append(memory, "polar");
+        };
+        // as entregas de cima que esta usou
+        var used: std.ArrayList(delivery.Used) = .empty;
+        const existing = try store.deliveries(memory);
+        for (requirement.uses) |other| if (delivery.find(existing, other)) |item| try used.append(memory, .{ .area = @tagName(other), .impressao = item.impressao });
+        const who = std.c.getenv("USER") orelse std.c.getenv("USERNAME");
+        const item: delivery.Delivery = .{
+            .area = @tagName(area),
+            .analise = page.name,
+            .metodo = method,
+            .quem = if (who) |name| std.mem.sliceTo(name, 0) else "",
+            .quando = try aircraft_model.aero_file.isoNow(memory, clockIo()),
+            .mensagem = message,
+            .impressao = &print,
+            .usa = used.items,
+            .valores = values.items,
+            .curvas = curves.items,
+        };
+        try store.put(try delivery.partName(memory, area), try delivery.toZon(memory, item));
+    }
+
+    /// a polar do avião (α, C_L, C_D, C_m) dos gráficos "Métodos: ..." da Aerodinâmica, pelo primeiro método
+    fn polarCsv(page: *const Page, memory: std.mem.Allocator) !?[]const u8 {
+        var lift: ?plot.Series = null;
+        var drag: ?plot.Series = null;
+        var moment: ?plot.Series = null;
+        for (page.charts) |chart| {
+            if (chart.series.len == 0) continue;
+            if (std.mem.eql(u8, chart.title, "Métodos: sustentação")) lift = chart.series[0];
+            if (std.mem.eql(u8, chart.title, "Métodos: arrasto")) drag = chart.series[0];
+            if (std.mem.eql(u8, chart.title, "Métodos: momento")) moment = chart.series[0];
+        }
+        const lift_curve = lift orelse return null;
+        const drag_curve = drag orelse return null;
+        var out: std.Io.Writer.Allocating = .init(memory);
+        try out.writer.writeAll("alpha,CL,CD,Cm\n");
+        for (lift_curve.xs, lift_curve.ys, 0..) |alpha, coefficient, i| {
+            if (i >= drag_curve.xs.len or std.math.isNan(coefficient)) continue;
+            const pitch = if (moment) |curve| (if (i < curve.ys.len) curve.ys[i] else 0) else 0;
+            try out.writer.print("{d},{d},{d},{d}\n", .{ alpha, coefficient, drag_curve.xs[i], pitch });
+        }
+        return out.written();
     }
 
     // ------------------------------------------------------------------ análises em Zig (sem Python)
@@ -965,10 +1103,25 @@ pub const Page = struct {
             assembly.loadAircraftText(std.heap.page_allocator, clockIo(), path, source, &diagnosis)
         else
             assembly.loadAircraft(std.heap.page_allocator, clockIo(), path, &diagnosis);
-        return loaded catch {
+        var plane = loaded catch {
             setText(&page.message, "{s}", .{diagnosis.text()});
             return null;
         };
+        page.useDeliveredTable(&plane);
+        return plane;
+    }
+
+    /// a polar entregue pela Aerodinâmica (e as derivadas da Estabilidade) vira a tabela do modelo "tabela" do avião
+    /// lido, se ele ainda não tem uma: quem escolhe o modelo "tabela" usa a entrega sem rodar a Aerodinâmica
+    fn useDeliveredTable(page: *Page, plane: *aircraft_model.aircraft.Loaded) void {
+        if (plane.ac.sim.aero_table != null) return;
+        const delivery = aircraft_model.delivery;
+        const store = page.deliveryStore() orelse return;
+        const memory = plane.arena.allocator();
+        const polar = store.part(delivery.curvePartName(memory, .aerodinamica, "polar") catch return) orelse return;
+        const deliveries = store.deliveries(memory) catch return;
+        const stability = delivery.find(deliveries, .estabilidade);
+        plane.ac.sim.aero_table = delivery.tableData(memory, polar, .{ 0, 0, 0 }, stability) catch return;
     }
 
     /// começa a rodada em Zig: numa thread, que só conversa com a tela pela caixa de notas (`AnalysisRun.work`); onde
@@ -1543,7 +1696,7 @@ pub const Page = struct {
         rl.drawRectangleRec(rect, theme.colors.panel);
         if (!page.phone) rl.drawRectangleRec(.{ .x = rect.x + rect.width - 1, .y = rect.y, .width = 1, .height = rect.height }, theme.colors.line);
         // no celular, o rodapé (Rodar e a situação) vai em cima, na linha que fica à mostra com a folha recolhida
-        const footer_height: f32 = if (page.phone) page.sheetHead() else if (page.kind == .simulation) 112 else 64;
+        const footer_height: f32 = if (page.phone) page.sheetHead() else if (page.kind == .simulation) (if (aircraft_model.delivery.requirementOf(page.name) != null) 132 else 112) else 64;
         const body: rl.Rectangle = if (page.phone)
             .{ .x = rect.x, .y = rect.y + footer_height, .width = rect.width, .height = @max(0, rect.height - footer_height) }
         else
@@ -1620,8 +1773,20 @@ pub const Page = struct {
         if (page.phone) return page.drawSheetHead(ui, footer, busy);
         rl.drawRectangleRec(.{ .x = footer.x, .y = footer.y, .width = footer.width, .height = 1 }, theme.colors.line);
         if (page.kind == .simulation) {
-            const button: rl.Rectangle = .{ .x = footer.x + 12, .y = footer.y + 14, .width = footer.width - 24, .height = 34 };
+            const requirement = aircraft_model.delivery.requirementOf(page.name);
+            const delivers = if (requirement) |found| found.delivers != null else false;
+            const deliver_width: f32 = if (delivers) 118 else 0;
+            const button: rl.Rectangle = .{ .x = footer.x + 12, .y = footer.y + 14, .width = footer.width - 24 - deliver_width, .height = 34 };
             const running = busy and page.operation == .run;
+            if (delivers) {
+                const deliver_box: rl.Rectangle = .{ .x = button.x + button.width + 8, .y = button.y, .width = deliver_width - 8, .height = 34 };
+                const ready = !busy and (page.summary.len > 0 or page.charts.len > 0);
+                if (widgets.primaryButton(ui, deliver_box, "Entregar…", ready)) page.delivery_prompt.show("Entregar", "O que esta entrega traz de novo?", "");
+            }
+            if (requirement != null) {
+                page.refreshDeliveryLine();
+                _ = widgets.paragraph(ui.fonts.regular, std.mem.sliceTo(&page.delivery_line, 0), footer.x + 12, footer.y + 108, footer.width - 24, 13, theme.colors.accent);
+            }
             if (running) {
                 if (widgets.primaryButton(ui, button, "Parar", true)) {
                     if (page.analysis_run != null) page.stopAnalysis("parado") else {
@@ -2833,4 +2998,57 @@ fn valueText(memory: std.mem.Allocator, value: Json) ![:0]const u8 {
         },
         else => memory.dupeZ(u8, "—"),
     };
+}
+
+/// a primeira palavra de um texto ("1.42 m" → "1.42")
+fn firstWord(text: []const u8) []const u8 {
+    const end = std.mem.indexOfAny(u8, text, " \t") orelse text.len;
+    return text[0..end];
+}
+
+/// um nome de arquivo a partir de um título ("Sustentação do conjunto" → "sustentacao_do_conjunto")
+fn slug(memory: std.mem.Allocator, title: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var index: usize = 0;
+    while (index < title.len) : (index += 1) {
+        const char = title[index];
+        if (std.ascii.isAlphanumeric(char)) {
+            try out.append(memory, std.ascii.toLower(char));
+        } else if (char >= 0xc0) {
+            // letra acentuada (UTF-8 de dois bytes): fica a letra sem acento
+            const next = if (index + 1 < title.len) title[index + 1] else 0;
+            const plain: u8 = switch (next) {
+                0xa0...0xa5 => 'a',
+                0xa7 => 'c',
+                0xa8...0xab => 'e',
+                0xac...0xaf => 'i',
+                0xb2...0xb6 => 'o',
+                0xb9...0xbc => 'u',
+                0x80...0x85 => 'a',
+                0x87 => 'c',
+                0x89...0x8a => 'e',
+                0x93...0x95 => 'o',
+                0x9a => 'u',
+                else => '_',
+            };
+            try out.append(memory, plain);
+            index += 1;
+        } else if (out.items.len > 0 and out.items[out.items.len - 1] != '_') try out.append(memory, '_');
+    }
+    return std.mem.trim(u8, out.items, "_");
+}
+
+/// um gráfico em CSV: x da primeira curva e o y de cada curva com o mesmo número de pontos
+fn chartCsv(memory: std.mem.Allocator, chart: plot.Chart) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(memory);
+    const first = chart.series[0];
+    try out.writer.writeAll("x");
+    for (chart.series) |series| if (series.xs.len == first.xs.len) try out.writer.print(",\"{s}\"", .{series.name});
+    try out.writer.writeByte('\n');
+    for (first.xs, 0..) |x, i| {
+        try out.writer.print("{d}", .{x});
+        for (chart.series) |series| if (series.xs.len == first.xs.len) try out.writer.print(",{d}", .{series.ys[i]});
+        try out.writer.writeByte('\n');
+    }
+    return out.written();
 }

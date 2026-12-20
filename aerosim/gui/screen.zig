@@ -1083,7 +1083,7 @@ pub const Screen = struct {
             if (k == 1 and aero_file.looksLike(bytes)) {
                 var diagnosis: aircraft_model.aircraft.Diag = .{};
                 if (aero_file.readDocument(memory, bytes, &diagnosis)) |document| {
-                    for (document.parts) |item| if (!std.mem.eql(u8, item.name, aero_file.project_part) and !std.mem.startsWith(u8, item.name, variant_prefix) and !std.mem.eql(u8, item.name, load_store.part_name)) try parts.append(memory, item);
+                    for (document.parts) |item| if (!std.mem.eql(u8, item.name, aero_file.project_part) and !std.mem.startsWith(u8, item.name, variant_prefix) and !std.mem.eql(u8, item.name, load_store.part_name) and !std.mem.startsWith(u8, item.name, aircraft_model.delivery.folder ++ "/")) try parts.append(memory, item);
                 } else |_| {}
             }
         }
@@ -1251,6 +1251,7 @@ pub const Screen = struct {
 
     /// as variantes guardadas no `.aero` aberto (as partes `variantes/`) entram na lista, depois do avião montado
     fn loadVariants(screen: *Screen) void {
+        if (screen.workspace.tables(aircraft_model.delivery.Store)) |store| store.clear() else |_| {}
         const opened = &(screen.assembly orelse return);
         if (data_sources.Format.fromPath(opened.path) != .aero) return;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -1259,6 +1260,8 @@ pub const Screen = struct {
         const bytes = std.Io.Dir.cwd().readFileAlloc(io(), opened.path, memory, .limited(assembly_mod.max_file_bytes)) catch return;
         var diagnosis: aircraft_model.aircraft.Diag = .{};
         const document = aircraft_model.aero_file.readDocument(memory, bytes, &diagnosis) catch return;
+        // as entregas das áreas que vieram no arquivo
+        if (screen.workspace.tables(aircraft_model.delivery.Store)) |store| store.restore(document.parts) catch {} else |_| {}
         for (document.parts) |item| {
             // o que Cargas e Estruturas guardaram com o avião
             if (std.mem.eql(u8, item.name, load_store.part_name)) {
@@ -1274,11 +1277,13 @@ pub const Screen = struct {
         }
     }
 
-    /// as partes que o "Salvar" põe no `.aero` além do avião e do projeto: as variantes e o que Cargas e Estruturas
-    /// dividem (`cargas.zon`, se tem algo)
+    /// as partes que o "Salvar" põe no `.aero` além do avião e do projeto: as variantes, as entregas das áreas e o que
+    /// Cargas e Estruturas dividem (`cargas.zon`, se tem algo)
     fn extraParts(screen: *Screen, memory: std.mem.Allocator) ![]const aircraft_model.aero_file.Part {
         var parts: std.ArrayList(aircraft_model.aero_file.Part) = .empty;
         try parts.appendSlice(memory, try screen.variantParts(memory));
+        const deliveries = try screen.workspace.tables(aircraft_model.delivery.Store);
+        try parts.appendSlice(memory, try deliveries.parts(memory));
         const store = try screen.workspace.tables(load_store.Store);
         if (store.cases().len + store.materials.count + store.components.count > 0)
             try parts.append(memory, .{ .name = load_store.part_name, .data = try load_store.save(store, memory) });
