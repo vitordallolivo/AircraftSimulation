@@ -116,6 +116,11 @@ pub const Screen = struct {
     start_window: ui_kit.start_window.Window = .{},
     start_folder: ui_kit.native_dialog.Dialog = .{},
     asking_start_folder: bool = false,
+    // no navegador: o trabalho guardado na página (IndexedDB) que o "Continuar" abre, e o último guardado
+    continue_file: [256]u8 = undefined,
+    continue_file_len: usize = 0,
+    kept_hash: u64 = 0,
+    kept_at: f64 = 0,
     start_folder_answer: ?ui_kit.native_dialog.State = null,
 
     /// abre a subaba de número `index`, contando todas em ordem (a Montagem é a última), para os prints
@@ -147,7 +152,68 @@ pub const Screen = struct {
             if (design.stages.lastProjectPath(arena.allocator(), io())) |path| return screen.offerContinue(path);
             return screen.askStartFolder();
         }
+        // no navegador: o trabalho que a página guardou da última vez (posto em /trabalho antes do programa começar)
+        if (ui_kit.system.in_browser) if (screen.browserWork()) return;
         screen.continueLast();
+    }
+
+    /// a pasta, na memória da página, onde fica o trabalho guardado no navegador
+    const work_folder = "/trabalho";
+
+    /// o `.aero` que a página guardou (IndexedDB) e pôs em /trabalho: oferece "Continuar" com ele
+    fn browserWork(screen: *Screen) bool {
+        var dir = std.Io.Dir.cwd().openDir(io(), work_folder, .{ .iterate = true }) catch return false;
+        defer dir.close(io());
+        var walker = dir.iterate();
+        while (walker.next(io()) catch null) |item| {
+            if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".aero")) continue;
+            const path = std.fmt.bufPrint(&screen.continue_file, "{s}/{s}", .{ work_folder, item.name }) catch return false;
+            screen.continue_file_len = path.len;
+            var when: [40]u8 = undefined;
+            const date = dir.readFile(io(), "quando.txt", &when) catch "";
+            screen.start_window.show(std.fs.path.stem(item.name), date);
+            return true;
+        }
+        return false;
+    }
+
+    /// no navegador, de tempos em tempos: o avião aberto (ou o projeto das etapas) vai para a memória da página
+    /// (IndexedDB) para o "Continuar" da próxima vez; só quando mudou
+    fn keepInBrowser(screen: *Screen) void {
+        const now = rl.getTime();
+        if (now - screen.kept_at < 20) return;
+        screen.kept_at = now;
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const project = design.stages.projectPart(&screen.design_session, memory);
+        var hasher = std.hash.Wyhash.init(0);
+        if (project) |part| hasher.update(part.data);
+        const stem_source = design.stages.projectFileStem(&screen.design_session);
+        var bytes: []const u8 = "";
+        var stem: []const u8 = stem_source orelse "projeto";
+        if (screen.assembly) |*opened| {
+            const source = screen.baseSource() orelse opened.source;
+            const variants = screen.extraParts(memory) catch &.{};
+            hasher.update(source);
+            for (variants) |part| hasher.update(part.data);
+            if (stem_source == null) stem = std.fs.path.stem(std.fs.path.basename(opened.path));
+            const hash = hasher.final();
+            if (hash == screen.kept_hash) return;
+            screen.kept_hash = hash;
+            bytes = aeroBytes(memory, "x.aero", opened.path, source, project, variants) catch return;
+        } else {
+            if (project == null) return;
+            const hash = hasher.final();
+            if (hash == screen.kept_hash) return;
+            screen.kept_hash = hash;
+            bytes = (design.stages.projectDocument(&screen.design_session, memory) catch null) orelse return;
+        }
+        std.Io.Dir.cwd().createDirPath(io(), "/guardado") catch {};
+        var path_buffer: [256]u8 = undefined;
+        const path = std.fmt.bufPrint(&path_buffer, "/guardado/{s}.aero", .{if (stem.len > 0) stem else "projeto"}) catch return;
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = bytes }) catch return;
+        ui_kit.system.keepWork(path);
     }
 
     /// o avião do projeto aberto (o último), se ele já tiver um: a Montagem e as análises começam com ele
@@ -222,6 +288,7 @@ pub const Screen = struct {
 
     /// "Projetos da equipe": abre a tela inicial (ao lado do aerosim no pacote, ou a do repositório) já nos Projetos
     fn openTeamProjects(screen: *Screen) void {
+        if (ui_kit.system.in_browser) return ui_kit.system.goHome(); // no site, a tela inicial tem os Projetos
         const gpa = std.heap.page_allocator;
         const exe_dir = std.process.executableDirPathAlloc(io(), gpa) catch ".";
         const root = places.dataRoot(gpa, io(), exe_dir);
@@ -235,7 +302,10 @@ pub const Screen = struct {
     /// o que a tela de início escolheu
     fn startChoice(screen: *Screen, choice: ui_kit.start_window.Choice) void {
         switch (choice) {
-            .continue_last => screen.continueLast(),
+            .continue_last => if (screen.continue_file_len > 0) {
+                screen.openFile(screen.continue_file[0..screen.continue_file_len]);
+                screen.showAssembly();
+            } else screen.continueLast(),
             .open => screen.command("abrir"),
             .team_projects => screen.openTeamProjects(),
             .new_project => screen.askStartFolder(),
@@ -1631,6 +1701,7 @@ pub const Screen = struct {
     /// desenha a tela inteira e trata o mouse
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
         rl.clearBackground(theme.colors.background);
+        if (ui_kit.system.in_browser) screen.keepInBrowser();
         screen.collectAircraft();
         screen.collectLayout();
         if (comptime room_panel.available) screen.roomTick();

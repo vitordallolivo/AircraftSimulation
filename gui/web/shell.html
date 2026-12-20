@@ -13,6 +13,8 @@
       baixa o arquivo (ui/system.zig)
     - o link de volta à tela inicial (index.html); no celular em pé a barra some e o "Abrir" da tela chama pickFile;
       no aerosim a barra não aparece (o cabeçalho dele tem "Abrir…" e "Início")
+    - keepWork(caminho): o programa guarda o trabalho na memória da página (IndexedDB); na próxima vez ele volta em
+      /trabalho antes do programa começar, e a tela oferece "Continuar"
     - no aerosim, os métodos de fora do núcleo (aerosim-python.html, num iframe), baixados só quando um deles é pedido
 -->
 <style>
@@ -95,6 +97,16 @@
     sendFile(event.dataTransfer.files[0]);
   }, true);
 
+  // a memória da página (IndexedDB) com o trabalho de cada programa
+  function openWork() {
+    return new Promise((done, fail) => {
+      const request = indexedDB.open('aircraftsimulation', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('trabalho');
+      request.onsuccess = () => done(request.result);
+      request.onerror = () => fail(request.error);
+    });
+  }
+
   var Module = {
     canvas: canvas,
     print: (text) => console.log(text),
@@ -123,6 +135,29 @@
       link.click();
       setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 60000);
     },
+    // o trabalho guardado na página (IndexedDB), um por programa: o programa grava o .aero na memória e chama isto
+    // de tempos em tempos; na próxima vez ele volta em /trabalho e a tela oferece "Continuar"
+    keepWork: async (path) => {
+      try {
+        const db = await openWork();
+        db.transaction('trabalho', 'readwrite').objectStore('trabalho').put({ name: path.split('/').pop(), bytes: FS.readFile(path), when: new Date().toLocaleDateString('pt-BR') }, program);
+      } catch (error) { console.warn('não guardou o trabalho', error); }
+    },
+    // antes do programa começar: o trabalho guardado vai para /trabalho (o programa espera a leitura)
+    preRun: [() => {
+      if (!Module.addRunDependency) return;
+      Module.addRunDependency('trabalho');
+      openWork().then((db) => new Promise((done) => {
+        const request = db.transaction('trabalho').objectStore('trabalho').get(program);
+        request.onsuccess = () => done(request.result);
+        request.onerror = () => done(null);
+      })).then((work) => {
+        if (!work) return;
+        try { FS.mkdir('/trabalho'); } catch (error) { }
+        FS.writeFile('/trabalho/' + work.name.replace(/[\/\\']/g, '_'), work.bytes);
+        FS.writeFile('/trabalho/quando.txt', work.when || '');
+      }).catch(() => { }).finally(() => Module.removeRunDependency('trabalho'));
+    }],
     // o "Abrir" da tela no celular: o seletor de arquivos do aparelho (logo depois do toque, que ainda vale como gesto)
     pickFile: () => picker.click(),
     postRun: [() => { loading.remove(); canvas.focus(); }],

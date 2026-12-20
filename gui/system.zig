@@ -30,6 +30,16 @@ pub fn offerDownload(path: []const u8) void {
     std.os.emscripten.emscripten_run_script(text.ptr);
 }
 
+/// no navegador, guarda o arquivo `path` (da memória do programa) na memória da página (IndexedDB), para o "Continuar"
+/// da próxima vez (`keepWork` da página, em `web/shell.html`); no PC não faz nada
+pub fn keepWork(path: []const u8) void {
+    if (!in_browser) return;
+    for (path) |char| if (char == '\'' or char == '\\') return;
+    var script: [std.fs.max_path_bytes + 64]u8 = undefined;
+    const text = std.fmt.bufPrintZ(&script, "Module.keepWork && Module.keepWork('{s}')", .{path}) catch return;
+    std.os.emscripten.emscripten_run_script(text.ptr);
+}
+
 /// no navegador, volta à tela inicial do site (`index.html`, ao lado da página)
 pub fn goHome() void {
     if (!in_browser) return;

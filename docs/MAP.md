@@ -1054,7 +1054,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/start_window.zig` — A janela de início dos programas: com um projeto para continuar, "Continuar <projeto> (data)", "Abrir…",
   tipos `Choice:14`, `Window:16`
 - `gui/system.zig` — O que muda entre o programa do PC e o do navegador, num lugar só: a `Io` dos arquivos (a do sistema ou a
-  fn `io:17`, `offerDownload:24`, `goHome:34`, `askText:41`, `pickFromDevice:73`, `loadSetting:81`, `saveSetting:98`
+  fn `io:17`, `offerDownload:24`, `keepWork:35`, `goHome:44`, `askText:51`, `pickFromDevice:83`, `loadSetting:91`, `saveSetting:108`
 - `gui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
   tipos `Kind:12`, `Column:17`, `Cell:25`, `Edit:38`, `EditTable:60`
   fn `height:55`
