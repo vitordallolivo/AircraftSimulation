@@ -256,7 +256,9 @@ test "constraints: a polar estimada, as curvas e o ponto de projeto batem com o 
     const expected = [_][2]f64{
         .{ 0.33881980332956346, 11.878883437432856 }, .{ 0.26992886009932926, 13 }, .{ 0.1660827062531754, 13 },
         .{ 0.08636393742885408, 16 },                 .{ 0.07041926297085863, 25 }, .{ 0.37430100983238035, 14 },
-        .{ 0.1183821327570421, 18.056564114950415 },
+        // o teto: o Python usava o expoente 4,2559 na densidade; a atmosfera única do núcleo usa 4,25588 (a da
+        // `physics/atmosphere.zig`), e a densidade a 1000 m sobe 4,6e-7 em relação à do Python
+        .{ 0.11838208569906715, 18.05655999516215 },
     };
     for (std.enums.values(Kind), expected) |kind, numbers| {
         try testing.expectApproxEqAbs(numbers[0], requiredThrustWeight(kind, 200, requirements, polar), 1e-12);

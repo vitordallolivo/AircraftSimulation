@@ -68,11 +68,12 @@ fn manual(params: *const types.Params, cmd: *autopilot.Cmd, state_rates: []f64) 
     const pilot = &params.pilot;
     const ok = struct {
         fn finiteOrZero(value: f64) f64 {
-            return if (std.math.isFinite(value)) value else 0.0;
+            return if (std.math.isFinite(value)) fmath.sat(value, 0.5 * std.math.pi) else 0.0;
         }
     }.finiteOrZero;
     // o piloto não passa pelo limite do piloto automático: cada painel corta no próprio curso
-    // (`Surface.deflection`); aqui só o que não é número vira zero
+    // (`Surface.deflection`); aqui só o que não é número vira zero, e um comando passa de 90° nenhum (nenhum curso
+    // chega lá, e um número enorme estourava a conta)
     cmd.de = ok(pilot.de);
     cmd.da = ok(pilot.da);
     cmd.dr = ok(pilot.dr);

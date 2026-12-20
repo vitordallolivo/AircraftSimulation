@@ -50,6 +50,11 @@ jobs:
       - name: Zig 0.16.0
         run: pip install "ziglang==0.16.0"
 
+      # o zig-pkg do aerosim e do aeroopt é um atalho para o do AeroDrive: sem a pasta dele, o atalho fica solto e a
+      # compilação do aerosim falha (NotDir) antes de o AeroDrive baixar os pacotes
+      - name: Pasta dos pacotes do Zig
+        run: mkdir -p aerodrive/zig-pkg
+
       # pacotes do Zig (raylib, e o emsdk do navegador no zig-pkg de cada programa) e o cache de compilação
       - uses: actions/cache@v6
         with:

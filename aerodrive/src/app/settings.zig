@@ -67,7 +67,7 @@ pub const Settings = struct {
         if (s.mode_count == max_modes) return null;
         const index = s.mode_count;
         var name_buffer: [mode_name_size]u8 = undefined;
-        var number = index + 1;
+        var number: usize = 1; // o nome livre mais baixo
         const chosen = while (true) : (number += 1) {
             const candidate = std.fmt.bufPrint(&name_buffer, "Modo {d}", .{number}) catch unreachable;
             if (s.findMode(candidate) == null) break candidate;
