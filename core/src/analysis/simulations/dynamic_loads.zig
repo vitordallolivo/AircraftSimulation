@@ -11,6 +11,7 @@ const core = @import("aerosim");
 const simulation = @import("contract");
 const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
+const aircraft_model = @import("aircraft_model");
 
 const cases_mod = core.load_cases;
 const maneuver = core.maneuver;
@@ -165,18 +166,13 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    const known = common.Known.of(aircraft);
     const params = [_]simulation.Param{
         .{ .key = "origin", .label = "Manobras", .kind = .choice, .default = .{ .text = origin_choices[0] }, .choices = &origin_choices, .help = "da norma: refaz a tabela com os campos; da tabela: voa o que está nela" },
-        .{ .key = "V_A", .label = "V_A (manobra)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm },
         .{ .key = "V_C", .label = "V_C (cruzeiro)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 150, .unit = "m/s", .group = group_norm, .shared = true },
         .{ .key = "V_D", .label = "V_D (mergulho)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 200, .unit = "m/s", .group = group_norm, .shared = true },
         .{ .key = "n_max", .label = "n máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .group = group_norm, .shared = true },
         .{ .key = "roll_fraction", .label = "fração de n no rolamento", .default = .{ .number = 2.0 / 3.0 }, .minimum = 0, .maximum = 1, .group = group_norm },
         .{ .key = "dive_roll_fraction", .label = "fração da taxa em V_D", .default = .{ .number = 1.0 / 3.0 }, .minimum = 0, .maximum = 1, .group = group_norm },
-        .{ .key = "de_max", .label = "profundor máximo", .default = .{ .number = known.elevator_travel }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm, .help = "o curso do arquivo do avião (Montagem → comandos); 0 sem curso" },
-        .{ .key = "da_max", .label = "aileron máximo", .default = .{ .number = known.aileron_travel }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm, .help = "o curso do arquivo do avião (Montagem → comandos); 0 sem curso" },
-        .{ .key = "dr_max", .label = "leme máximo", .default = .{ .number = known.rudder_travel }, .minimum = 0, .maximum = 45, .unit = "°", .group = group_norm, .help = "o curso do arquivo do avião (Montagem → comandos); 0 sem curso" },
         .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_norm, .shared = true },
         .{ .key = "gust_C", .label = "rajada em V_C", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust, .help = "0: sem rajada vertical em V_C", .shared = true },
         .{ .key = "gust_D", .label = "rajada em V_D", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_gust, .shared = true },
@@ -221,18 +217,36 @@ const RunState = struct {
     cases: []cases_mod.Case = &.{},
 };
 
-fn fromNorm(maneuver_table: *Table, values: simulation.Values) void {
+/// do avião da Montagem para as manobras da norma: V_A e o curso de cada comando (rad)
+const FromAircraft = struct { maneuver_speed: f64, aileron: f64, elevator: f64, rudder: f64 };
+
+/// V_A = V_S·√n_max (14 CFR 23.335(c)), com V_S do C_L máximo do avião (a sonda da Estabilidade); os cursos do arquivo
+/// ou, sem curso, o estol da superfície (`features.controlLimit`, o mesmo do AeroDrive)
+fn fromAircraft(run: *simulation.Run, values: simulation.Values) !FromAircraft {
+    const plane = try common.build(run);
+    const curve = common.liftCurve(run, plane, values.number("V_C", 0));
+    const stall_speed = @sqrt(2 * plane.wingLoading() / (plane.density * curve.max));
+    const features = aircraft_model.features;
+    return .{
+        .maneuver_speed = stall_speed * @sqrt(@max(values.number("n_max", 0), 0)),
+        .aileron = features.controlLimit(run.aircraft, .aileron) orelse 0,
+        .elevator = features.controlLimit(run.aircraft, .elevator) orelse 0,
+        .rudder = features.controlLimit(run.aircraft, .rudder) orelse 0,
+    };
+}
+
+fn fromNorm(maneuver_table: *Table, values: simulation.Values, plane: FromAircraft) void {
     var buffer: [max_maneuvers]cases_mod.Maneuver = undefined;
     const inputs: cases_mod.NormInputs = .{
-        .maneuver_speed = values.number("V_A", 0),
+        .maneuver_speed = plane.maneuver_speed,
         .cruise_speed = values.number("V_C", 0),
         .dive_speed = values.number("V_D", 0),
         .n_max = values.number("n_max", 0),
         .roll_fraction = values.number("roll_fraction", 2.0 / 3.0),
         .dive_roll_fraction = values.number("dive_roll_fraction", 1.0 / 3.0),
-        .aileron_max = values.number("da_max", 0) * rad,
-        .elevator_max = values.number("de_max", 0) * rad,
-        .rudder_max = values.number("dr_max", 0) * rad,
+        .aileron_max = plane.aileron,
+        .elevator_max = plane.elevator,
+        .rudder_max = plane.rudder,
         .safety_factor = values.number("safety", 1.5),
     };
     var count = cases_mod.normManeuvers(inputs, &buffer);
@@ -264,9 +278,9 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     const maneuver_table = &(try run.workspace.tables(Tables)).maneuvers;
     const memory = run.memory();
     store.sync(run.aircraft);
-    if (std.mem.eql(u8, values.text("origin", origin_choices[0]), origin_choices[0])) fromNorm(maneuver_table, values);
+    if (std.mem.eql(u8, values.text("origin", origin_choices[0]), origin_choices[0])) fromNorm(maneuver_table, values, try fromAircraft(run, values));
     if (maneuver_table.count == 0) {
-        run.fail("nenhuma manobra: preencha V_A, V_C, V_D e os comandos máximos, ou ponha manobras na tabela", .{});
+        run.fail("nenhuma manobra: preencha a norma (n máximo, V_C e V_D), ou ponha manobras na tabela", .{});
         return error.Failed;
     }
     state.flights = try memory.alloc(Flight, maneuver_table.count);

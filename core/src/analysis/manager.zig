@@ -68,7 +68,9 @@ pub const all = blk: {
 pub const TabKind = enum { simulation, stage, todo, assembly };
 
 /// uma subaba da janela: o título, o tipo e o nome da análise ou da etapa ("" na Montagem e nas por fazer)
-pub const Tab = struct { title: [:0]const u8, kind: TabKind, name: []const u8 = "" };
+/// (`grids_beside`: as tabelas da aba ficam na área grande da direita, e não espremidas na coluna dos campos; para as
+/// abas que são sobretudo tabelas)
+pub const Tab = struct { title: [:0]const u8, kind: TabKind, name: []const u8 = "", grids_beside: bool = false };
 
 /// uma área da barra de cima e as subabas dela; `single` = uma página só, sem a barra de subabas
 pub const Area = struct { title: [:0]const u8, single: bool = false, tabs: []const Tab };
@@ -105,18 +107,18 @@ pub const layout = [_]Area{
         },
     },
     .{ .title = "Cargas", .tabs = &.{
-        .{ .title = "Casos de carga", .kind = .simulation, .name = "load_cases" },
+        .{ .title = "Casos de carga", .kind = .simulation, .name = "load_cases", .grids_beside = true },
         .{ .title = "V-n", .kind = .simulation, .name = "vn_loads" },
-        .{ .title = "Voo dinâmico", .kind = .simulation, .name = "dynamic_loads" },
+        .{ .title = "Voo dinâmico", .kind = .simulation, .name = "dynamic_loads", .grids_beside = true },
         .{ .title = "Superfícies", .kind = .simulation, .name = "loads" },
-        .{ .title = "Solo", .kind = .simulation, .name = "ground_loads" },
+        .{ .title = "Solo", .kind = .simulation, .name = "ground_loads", .grids_beside = true },
         .{ .title = "Aeroelasticidade", .kind = .simulation, .name = "aeroelasticity" },
     } },
     .{ .title = "Estruturas", .tabs = &.{
-        .{ .title = "Materiais", .kind = .simulation, .name = "materials" },
-        .{ .title = "Componentes", .kind = .simulation, .name = "components" },
+        .{ .title = "Materiais", .kind = .simulation, .name = "materials", .grids_beside = true },
+        .{ .title = "Componentes", .kind = .simulation, .name = "components", .grids_beside = true },
         .{ .title = "Verificação", .kind = .simulation, .name = "verification" },
-        .{ .title = "Trem de pouso", .kind = .simulation, .name = "landing_gear" },
+        .{ .title = "Trem de pouso", .kind = .simulation, .name = "landing_gear", .grids_beside = true },
     } },
     .{ .title = "Montagem", .single = true, .tabs = &.{.{ .title = "Montagem", .kind = .assembly }} },
 };

@@ -114,8 +114,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
-  tipos `MeanChord:18`, `Model:54`, `CommandAxis:92`
-  fn `chordAndStation:25`, `meanChord:44`, `commandTravel:96`, `revision:116`
+  tipos `MeanChord:18`, `Model:54`
+  fn `chordAndStation:25`, `meanChord:44`, `revision:95`
 - `core/src/aircraft/features.zig` — O que a aeronave tem — para as telas se montarem sozinhas: quais canais de comando existem
   tipos `Channel:12`, `Features:28`, `Focus:162`
   fn `detect:64`, `controlLimit:98`, `stallLimit:146`, `focus:164`
@@ -165,8 +165,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Event:33`, `Listener:36`, `Store:43`, `MaterialKind:146`, `Material:159`, `Materials:184`, `Shape:232`, `Support:247`, `Component:263`, `Components:321`
   fn `cellNumber:366`, `fromLabel:371`, `labels:377`
 - `core/src/analysis/manager.zig` — O manager das análises em Zig (o par de `manager.py`): a lista das análises, na ordem das subabas, e a busca pelo
-  tipos `TabKind:68`, `Tab:71`, `Area:74`
-  fn `find:125`
+  tipos `TabKind:68`, `Tab:73`, `Area:76`
+  fn `find:127`
 - `core/src/analysis/performance_sheet.zig` — A planilha de desempenho que o programa gera depois de simular, no formato das planilhas de desempenho das
   fn `workbook:41`
 - `core/src/analysis/runner.zig` — Corrida orientada em Zig (o par de `runner.py`): o avião voa no núcleo (`core/src/sim/runner.zig`) até uma
@@ -183,9 +183,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Solver:23`, `Derivative:57`, `Case:60`, `Polar:71`, `Reference:89`, `SurfacePolar:191`, `StabilitySheet:228`, `Metrics:281`, `Output:410`
   fn `reference:92`, `solve:149`, `surfacePolar:202`, `stabilitySheet:238`, `metrics:296`, `cruise:352`, `ready:361`, `appendFields:366`, `analyze:418`
 - `core/src/analysis/simulations/aeroelasticity.zig` — Cargas → Aeroelasticidade: divergência em torção, eficiência e reversão do aileron (`core/src/loads/aeroelastic.zig`)
-  tipos `Aeroelasticity:16`
+  tipos `Aeroelasticity:18`
 - `core/src/analysis/simulations/dynamic_loads.zig` — Cargas → Voo dinâmico: as manobras da norma (profundor, aileron, leme) e as rajadas voadas no 6GDL do núcleo
-  tipos `DynamicLoads:23`, `Tables:54`
+  tipos `DynamicLoads:24`, `Tables:55`
 - `core/src/analysis/simulations/envelope.zig` — Voo nivelado e envelopes em Zig (o par de `envelope.py`): por altitude, V_min e V_max onde a potência disponível
   tipos `Envelope:18`
 - `core/src/analysis/simulations/ground_loads.zig` — Cargas → Solo: as reações de cada roda nos casos de pouso e de rolagem (`core/src/loads/ground.zig`) e o fator de
@@ -193,8 +193,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/simulations/load_cases.zig` — Cargas → Casos de carga: a lista única de casos que as outras subabas mandam (V-n, Voo dinâmico, Solo) e que o
   tipos `LoadCases:12`
 - `core/src/analysis/simulations/load_common.zig` — O que as subabas de Cargas e de Estruturas tiram do avião aberto, uma vez por rodada: a instância do núcleo montada,
-  tipos `Sweep:14`, `Known:48`, `Plane:71`
-  fn `sweepParams:24`, `sweepFrom:36`, `freshInstance:90`, `build:106`, `text:148`
+  tipos `Plane:13`, `LiftCurve:62`
+  fn `freshInstance:29`, `build:45`, `liftCurve:66`, `text:73`
 - `core/src/analysis/simulations/loads.zig` — Cargas em Zig (o par de `loads.py`): a carga aerodinâmica ao longo de cada superfície num ponto de voo (V, fator
   tipos `Loads:27`
 - `core/src/analysis/simulations/mdo.zig` — Mini-MDO em Zig (o par de `design/mdo.py`): o dimensionamento inicial como otimização. A geometria da asa
@@ -522,8 +522,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Entry:7`, `Flags:87`, `Run:103`, `Ctx:119`
   fn `index:57`, `rps:66`, `sx:70`, `sy:74`, `sxd:78`, `syd:82`
 - `core/src/sim/static.zig` — Estabilidade estática do avião montado: o que a aba Estabilidade calcula antes da dinâmica. É a mesma conta de
-  tipos `Inputs:33`, `Probe:36`, `Sweep:215`, `Variable:292`, `Limits:372`, `WingStrip:435`, `Aileron:438`, `RollSizing:451`, `ElevatorSizing:527`, `RudderSizing:573`
-  fn `cgSweep:228`, `limitCrossing:255`, `gearForRotation:269`, `derivative:296`, `rollDamping:329`, `yawDamping:335`, `alphaForLift:343`, `scissorLimits:376`, `minTail:401`, `timeToBank:416`, `aileronSizing:463`, `interpolate:507`, `elevatorSizing:536`, `rudderSizing:586`
+  tipos `Inputs:33`, `Probe:36`, `Sweep:234`, `Variable:311`, `Limits:391`, `WingStrip:454`, `Aileron:457`, `RollSizing:470`, `ElevatorSizing:546`, `RudderSizing:592`
+  fn `cgSweep:247`, `limitCrossing:274`, `gearForRotation:288`, `derivative:315`, `rollDamping:348`, `yawDamping:354`, `alphaForLift:362`, `scissorLimits:395`, `minTail:420`, `timeToBank:435`, `aileronSizing:482`, `interpolate:526`, `elevatorSizing:555`, `rudderSizing:605`
 - `core/src/sim/tests.zig` — Testes de integração do núcleo: aeronave monomotora convencional (a do código
   fn `aircraft:18`
 - `core/src/sim/trim.zig` — Equilíbrio (trimagem) e desempenho por velocidade, sem integração no tempo.

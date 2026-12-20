@@ -1,8 +1,8 @@
 //! Cargas → V-n: o diagrama de manobra e de rajada do avião aberto pelo núcleo (`core/src/loads/vn.zig`), com o fator
-//! de alívio escolhido (`core/src/loads/cases.zig`, `Alleviation`). Os números da norma (n, V_C, V_D, rajadas, fator
-//! de segurança) são do usuário; a forma do diagrama é a da 14 CFR 23.333/23.335/23.341. O C_L máximo, o mínimo e a
-//! inclinação saem de uma varredura do avião inteiro no núcleo (campos da varredura), ou do usuário. Os casos do
-//! diagrama vão para a lista de casos.
+//! de alívio escolhido (`core/src/loads/cases.zig`, `Alleviation`). Os campos são só os requisitos de cargas: os
+//! números da norma (n, V_C, V_D, rajadas, fator de segurança); a forma do diagrama é a da 14 CFR
+//! 23.333/23.335/23.341. A massa, a densidade e a curva C_L (máximo, mínimo e inclinação) são do avião da Montagem,
+//! pela sonda da Estabilidade. Os casos do diagrama vão para a lista de casos.
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
@@ -26,8 +26,6 @@ pub const VnLoads = struct {
 };
 
 const group_norm = "Norma";
-const group_plane = "Avião";
-const group_sweep = "Curva C_L do avião";
 const group_out = "Saída";
 
 const alleviation_labels = blk: {
@@ -59,7 +57,6 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     const store = try workspace.tables(load_store.Store);
     _ = values;
     store.sync(aircraft);
-    const known = common.Known.of(aircraft);
     const params = [_]simulation.Param{
         .{ .key = "n_max", .label = "n máximo", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .group = group_norm, .shared = true },
         .{ .key = "n_min", .label = "n mínimo", .default = .{ .number = 0 }, .minimum = -10, .maximum = 0, .group = group_norm , .shared = true },
@@ -69,40 +66,17 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
         .{ .key = "gust_D", .label = "rajada em V_D", .default = .{ .number = 0 }, .minimum = 0, .maximum = 30, .unit = "m/s", .group = group_norm, .shared = true },
         .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_norm , .shared = true },
         .{ .key = "alleviation", .label = "Alívio da rajada", .kind = .choice, .default = .{ .text = alleviation_labels[0] }, .choices = &alleviation_labels, .group = group_norm },
-        .{ .key = "mass", .label = "massa", .default = .{ .number = known.mass }, .minimum = 0, .maximum = 500, .unit = "kg", .group = group_plane, .help = "a do avião aberto (Montagem); 0: a do núcleo na rodada" },
-        .{ .key = "rho", .label = "ρ", .default = .{ .number = known.density }, .minimum = 0, .maximum = 1.5, .unit = "kg/m³", .group = group_plane, .help = "a do ambiente do avião" },
-        .{ .key = "CLmax", .label = "C_L máximo (0: da curva)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 5, .group = group_sweep, .help = "0: o máximo da curva C_L × α do avião inteiro, varrida com os campos abaixo" },
-        .{ .key = "CLmin", .label = "C_L mínimo (0: da curva)", .default = .{ .number = 0 }, .minimum = -5, .maximum = 0, .group = group_sweep, .help = "0: o mínimo da curva" },
-        .{ .key = "CLa", .label = "C_Lα (0: da curva)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 10, .unit = "/rad", .group = group_sweep, .help = "0: a reta da curva entre os dois α de C_Lα" },
         .{ .key = "points", .label = "pontos da curva", .kind = .int, .default = .{ .number = 200 }, .minimum = 20, .maximum = 2000, .group = group_out },
         .{ .key = "send", .label = "Mandar para os casos", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
     };
-    const sweep = common.sweepParams(group_sweep);
-    try simulation.writeSpecs(out, &(params ++ sweep), &plots, VnLoads.description, .{ .aircraft = aircraft });
+    try simulation.writeSpecs(out, &params, &plots, VnLoads.description, .{ .aircraft = aircraft });
 }
 
 fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) simulation.Error!void {
     const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
-    const plane = try common.build(run, common.sweepFrom(values));
-    const mass_field = values.number("mass", 0);
-    state.mass = if (mass_field > 0) mass_field else plane.mass;
-    state.area = plane.area;
-    const density_field = values.number("rho", 0);
-    const pick = struct {
-        fn f(field: f64, fallback: f64) f64 {
-            return if (field != 0) field else fallback;
-        }
-    }.f;
-    state.aircraft = .{
-        .wing_loading = state.mass * common.gravity / plane.area,
-        .lift_max = pick(values.number("CLmax", 0), plane.lift_max),
-        .lift_min = pick(values.number("CLmin", 0), plane.lift_min),
-        .lift_slope = pick(values.number("CLa", 0), plane.lift_slope),
-        .mean_chord = plane.chord,
-        .density = if (density_field > 0) density_field else plane.density,
-    };
+    const plane = try common.build(run);
     state.norm = .{
         .n_max = values.number("n_max", 0),
         .n_min = values.number("n_min", 0),
@@ -112,11 +86,23 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .dive_gust = values.number("gust_D", 0),
         .safety_factor = values.number("safety", 1.5),
     };
+    // o avião é o da Montagem: a massa, a densidade e a curva C_L (na V de cruzeiro da norma) vêm dele
+    const curve = common.liftCurve(run, plane, state.norm.cruise_speed);
+    state.mass = plane.mass;
+    state.area = plane.area;
+    state.aircraft = .{
+        .wing_loading = plane.wingLoading(),
+        .lift_max = curve.max,
+        .lift_min = curve.min,
+        .lift_slope = curve.slope,
+        .mean_chord = plane.chord,
+        .density = plane.density,
+    };
     state.method = load_store.fromLabel(cases_mod.Alleviation, values.text("alleviation", alleviation_labels[0])) orelse .pratt;
     state.found = core.vn.diagram(state.norm, state.aircraft) catch |err| {
         switch (err) {
             error.NoNorm => run.fail("preencha a norma: n máximo, V_C e V_D (V_D ≥ V_C)", .{}),
-            error.NoAircraft => run.fail("o avião não deu C_L máximo, C_Lα ou a corda (preencha os campos do grupo Avião)", .{}),
+            error.NoAircraft => run.fail("o avião não deu C_L máximo, C_Lα ou a corda (confira as superfícies na Montagem)", .{}),
         }
         return error.Failed;
     };

@@ -1250,7 +1250,7 @@ pub const Page = struct {
         dropArena(&page.spec_arena);
         page.spec_arena = arena;
         page.rememberForm();
-        if (page.charts.len == 0) setText(&page.message, "{d} campos ({d} sem editor nesta tela) · clique em Rodar", .{ page.params.len, page.skipped });
+        if (page.charts.len == 0) if (page.skipped > 0) setText(&page.message, "{d} campos sem editor nesta tela · clique em Rodar", .{page.skipped}) else setText(&page.message, "clique em Rodar", .{});
     }
 
     /// a página inteira da etapa: formulário, guardados, botões e a conta
@@ -1630,7 +1630,7 @@ pub const Page = struct {
                         page.bridge.kill();
                     }
                 }
-            } else if (widgets.primaryButton(ui, button, "Rodar", page.fields.len > 0 and !busy)) page.run();
+            } else if (widgets.primaryButton(ui, button, "Rodar", (page.fields.len > 0 or page.grids.len > 0) and !busy)) page.run();
             widgets.progressBar(.{ .x = footer.x + 12, .y = footer.y + 56, .width = footer.width - 24, .height = 6 }, if (running) page.waiter.fraction() else 0);
             // rodando: o que a conta diz agora, a fração feita e o tempo desde o Rodar
             var status_buffer: [260]u8 = undefined;
@@ -1639,7 +1639,9 @@ pub const Page = struct {
                 const said = std.mem.sliceTo(&page.waiter.progress_text, 0);
                 break :running_text std.fmt.bufPrint(&status_buffer, "{d:.0} % · {d:.0} s{s}{s}", .{ 100 * page.waiter.fraction(), elapsed, if (said.len > 0) " · " else "", said }) catch said;
             } else std.mem.sliceTo(&page.message, 0);
-            _ = widgets.paragraph(ui.fonts.regular, status, footer.x + 12, footer.y + 68, footer.width - 24, 13, theme.colors.muted);
+            _ = widgets.paragraph(ui.fonts.regular, status, footer.x + 12, footer.y + 68, footer.width - 44, 13, theme.colors.muted);
+            // o que a análise faz: no "?" (sem linha de explicação na tela)
+            if (page.description.len > 0) widgets.helpMark(ui, footer.x + footer.width - 30, footer.y + 66, page.description);
         } else {
             const status: []const u8 = if (busy) "calculando..." else std.mem.sliceTo(&page.message, 0);
             _ = widgets.paragraph(ui.fonts.regular, status, footer.x + 12, footer.y + 10, footer.width - 24, 13, theme.colors.muted);
@@ -1665,7 +1667,7 @@ pub const Page = struct {
                 const elapsed: f64 = @as(f64, @floatFromInt(std.Io.Clock.awake.now(clockIo()).nanoseconds - page.started_at)) / 1e9;
                 const said = std.mem.sliceTo(&page.waiter.progress_text, 0);
                 status = std.fmt.bufPrint(&status_buffer, "{d:.0} % · {d:.0} s{s}{s}", .{ 100 * page.waiter.fraction(), elapsed, if (said.len > 0) " · " else "", said }) catch said;
-            } else if (widgets.primaryButton(ui, button, "Rodar", page.fields.len > 0 and !busy)) page.run();
+            } else if (widgets.primaryButton(ui, button, "Rodar", (page.fields.len > 0 or page.grids.len > 0) and !busy)) page.run();
             widgets.progressBar(.{ .x = x, .y = head.y + 40, .width = head.width - 28, .height = 4 }, if (running) page.waiter.fraction() else 0);
         }
         // a situação numa linha só (a folha recolhida tem pouco lugar); a mensagem inteira fica na dica
@@ -1898,9 +1900,7 @@ pub const Page = struct {
             widgets.HeightGrip.draw(view_card.x, view_card.width, view_card.y + view_card.height + gap / 2, active);
             y += view_size.height + gap;
         }
-        if (page.kind == .simulation and page.description.len > 0) {
-            y += widgets.paragraph(ui.fonts.regular, page.description, rect.x + gap + 4, y, width - 8, 14, theme.colors.label) + gap;
-        }
+        // a descrição da análise fica no "?" do título (sem linha de explicação em cima do resultado)
         const beside = page.grids_beside and page.grids.len > 0;
         if (!beside and page.charts.len == 0 and page.summary.len == 0 and page.tables.len == 0 and page.checks.len == 0 and page.scene == null and page.loads.len == 0 and page.tracks.len == 0) {
             const note: []const u8 = if (page.working()) (if (page.analysis != null) "calculando..." else "pedindo ao Python...") else if (page.kind == .simulation) "o resultado aparece aqui depois de Rodar" else std.mem.sliceTo(&page.message, 0);

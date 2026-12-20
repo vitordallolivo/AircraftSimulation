@@ -28,6 +28,7 @@ pub const GroundLoads = struct {
 
 const group_drop = "Impacto";
 const group_out = "Saída";
+const group_refine = simulation.refine_group ++ ": Pouso";
 const drop_choices = [_][]const u8{ "FAR 23.725 (h = 0,0132 √(W/S))", "do usuário" };
 
 // ------------------------------------------------------------------ as tabelas (vivem com a tela)
@@ -39,8 +40,8 @@ const Tables = struct {
     case_count: usize = 0,
     owner: u64 = 0,
 
-    /// as rodas do trem do avião (em relação ao CG) e os casos da norma com os números zerados
-    fn reset(table: *Tables, aircraft: *const simulation.Aircraft, center: [3]f64) void {
+    /// as rodas do trem da Montagem, em relação ao CG `center` (as do principal, fora do plano de simetria, com freio)
+    fn wheelsFrom(table: *Tables, aircraft: *const simulation.Aircraft, center: [3]f64) void {
         var legs: [aircraft_model.aircraft.limits.gear_legs]aircraft_model.skeleton.Leg = undefined;
         const count = @min(aircraft_model.skeleton.gearLegs(aircraft.gear, &legs), ground.max_wheels);
         for (legs[0..count], table.wheels[0..count]) |leg, *wheel| wheel.* = .{
@@ -49,6 +50,11 @@ const Tables = struct {
             .braked = @intFromBool(@abs(leg.y) > 1e-9),
         };
         table.wheel_count = count;
+    }
+
+    /// as rodas do avião e os casos da norma com os números zerados
+    fn reset(table: *Tables, aircraft: *const simulation.Aircraft, center: [3]f64) void {
+        table.wheelsFrom(aircraft, center);
         const forms = [_]ground.Case{
             .{ .kind = .level_landing, .contact = .all },
             .{ .kind = .level_landing, .contact = .main_only },
@@ -76,14 +82,6 @@ const kind_labels = blk: {
     break :blk out;
 };
 
-const wheel_columns = [_]simulation.Column{
-    .{ .key = "x", .label = "x do CG (m)", .help = "+ para a frente" },
-    .{ .key = "y", .label = "y do CG (m)", .help = "+ para a direita" },
-    .{ .key = "z", .label = "z do CG (m)", .help = "+ para baixo (o chão)" },
-    .{ .key = "main", .label = "principal", .kind = .check },
-    .{ .key = "braked", .label = "freio", .kind = .check },
-};
-
 const case_columns = [_]simulation.Column{
     .{ .key = "kind", .label = "caso", .kind = .choice, .choices = &kind_labels },
     .{ .key = "contact", .label = "rodas no chão", .kind = .choice, .choices = &contact_labels },
@@ -94,24 +92,6 @@ const case_columns = [_]simulation.Column{
     .{ .key = "outboard", .label = "lateral para fora (× W)" },
     .{ .key = "wheel", .label = "roda (uma roda)", .help = "o número da linha da roda, de 1" },
 };
-
-fn wheelGrid(tables: *const Tables, memory: std.mem.Allocator) !simulation.Grid {
-    const rows = try memory.alloc([]const simulation.Cell, tables.wheel_count);
-    for (tables.wheels[0..tables.wheel_count], rows) |wheel, *row| {
-        const cells = try memory.alloc(simulation.Cell, wheel_columns.len);
-        cells[0] = .{ .number = wheel.position[0] };
-        cells[1] = .{ .number = wheel.position[1] };
-        cells[2] = .{ .number = wheel.position[2] };
-        cells[3] = .{ .flag = wheel.main != 0 };
-        cells[4] = .{ .flag = wheel.braked != 0 };
-        row.* = cells;
-    }
-    return .{ .name = "wheels", .title = "Rodas", .columns = &wheel_columns, .rows = rows, .buttons = &.{
-        .{ .operation = "add", .label = "+ roda" },
-        .{ .operation = "delete", .label = "− roda" },
-        .{ .operation = "reset", .label = "como no avião", .help = "as rodas do trem do avião, em relação ao CG" },
-    } };
-}
 
 fn caseGrid(tables: *const Tables, memory: std.mem.Allocator) !simulation.Grid {
     const rows = try memory.alloc([]const simulation.Cell, tables.case_count);
@@ -133,41 +113,13 @@ fn caseGrid(tables: *const Tables, memory: std.mem.Allocator) !simulation.Grid {
     } };
 }
 
-fn flag(change: simulation.GridEdit) i32 {
-    return @intFromBool(change.value == .bool and change.value.bool);
-}
-
 fn editGrid(workspace: *simulation.Workspace, aircraft: ?*const simulation.Aircraft, change: simulation.GridEdit) simulation.Error!void {
     const store = try workspace.tables(load_store.Store);
     const tables = try workspace.tables(Tables);
     store.sync(aircraft);
     if (aircraft) |plane| tables.sync(plane);
     const operation = std.meta.stringToEnum(enum { set, add, delete, reset }, change.operation) orelse return;
-    if (std.mem.eql(u8, change.grid, "wheels")) {
-        switch (operation) {
-            .add => if (tables.wheel_count < ground.max_wheels) {
-                tables.wheels[tables.wheel_count] = if (change.row) |row| tables.wheels[@min(row, tables.wheel_count -| 1)] else .{};
-                tables.wheel_count += 1;
-            },
-            .delete => if (change.row) |row| if (row < tables.wheel_count) {
-                std.mem.copyForwards(ground.Wheel, tables.wheels[row .. tables.wheel_count - 1], tables.wheels[row + 1 .. tables.wheel_count]);
-                tables.wheel_count -= 1;
-            },
-            .reset => if (aircraft) |plane| tables.reset(plane, .{ 0, 0, 0 }),
-            .set => if (change.row) |row| if (row < tables.wheel_count) {
-                const wheel = &tables.wheels[row];
-                const column = std.meta.stringToEnum(enum { x, y, z, main, braked }, change.key) orelse return;
-                switch (column) {
-                    .main => wheel.main = flag(change),
-                    .braked => wheel.braked = flag(change),
-                    else => {
-                        const value = change.number() orelse return;
-                        wheel.position[@intFromEnum(column)] = value;
-                    },
-                }
-            },
-        }
-    } else if (std.mem.eql(u8, change.grid, "ground_cases")) {
+    if (std.mem.eql(u8, change.grid, "ground_cases")) {
         switch (operation) {
             .add => if (tables.case_count < tables.cases.len) {
                 tables.cases[tables.case_count] = if (change.row) |row| tables.cases[@min(row, tables.case_count -| 1)] else .{};
@@ -219,22 +171,18 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    const leg = if (aircraft) |plane| plane.gear else aircraft_model.aircraft.Gear{};
     const params = [_]simulation.Param{
         .{ .key = "drop_mode", .label = "Altura de queda", .kind = .choice, .default = .{ .text = drop_choices[0] }, .choices = &drop_choices, .group = group_drop },
         .{ .key = "drop_h", .label = "altura do usuário", .default = .{ .number = 0.3 }, .minimum = 0, .maximum = 2, .unit = "m", .group = group_drop },
-        .{ .key = "k_tire", .label = "rigidez do pneu", .default = .{ .number = 2 * leg.main_k * 10 }, .minimum = 1, .maximum = 1e8, .unit = "N/m", .group = group_drop },
-        .{ .key = "k_leg", .label = "rigidez da perna", .default = .{ .number = 2 * leg.main_k }, .minimum = 1, .maximum = 1e8, .unit = "N/m", .group = group_drop, .help = "as duas pernas do principal juntas" },
-        .{ .key = "zeta", .label = "amortecimento ζ", .default = .{ .number = 0.3 }, .minimum = 0, .maximum = 2, .group = group_drop },
-        .{ .key = "stroke", .label = "curso", .default = .{ .number = 0.05 }, .minimum = 0.001, .maximum = 1, .unit = "m", .group = group_drop },
+        .{ .key = "stroke", .label = "curso do amortecedor", .default = .{ .number = 0.05 }, .minimum = 0.001, .maximum = 1, .unit = "m", .group = group_drop },
         .{ .key = "stopper", .label = "batente / rigidez", .default = .{ .number = 10 }, .minimum = 1, .maximum = 1000, .group = group_drop },
         .{ .key = "lift_ratio", .label = "sustentação / peso no toque", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1, .group = group_drop },
-        .{ .key = "drop_step", .label = "passo", .default = .{ .number = 5e-4 }, .minimum = 1e-6, .maximum = 0.01, .unit = "s", .group = group_drop },
-        .{ .key = "drop_time", .label = "duração", .default = .{ .number = 0.5 }, .minimum = 0.05, .maximum = 5, .unit = "s", .group = group_drop },
+        .{ .key = "drop_step", .label = "passo do pouso", .default = .{ .number = 5e-4 }, .minimum = 1e-6, .maximum = 0.01, .unit = "s", .group = group_refine },
+        .{ .key = "drop_time", .label = "duração do pouso", .default = .{ .number = 0.5 }, .minimum = 0.05, .maximum = 5, .unit = "s", .group = group_refine },
         .{ .key = "safety", .label = "fator de segurança", .default = .{ .number = 1.5 }, .minimum = 1, .maximum = 5, .group = group_out, .shared = true },
         .{ .key = "send", .label = "Mandar para os casos", .kind = .bool, .default = .{ .toggle = true }, .group = group_out },
     };
-    const grids = [_]simulation.Grid{ try wheelGrid(tables, memory), try caseGrid(tables, memory) };
+    const grids = [_]simulation.Grid{try caseGrid(tables, memory)};
     try simulation.writeSpecs(out, &params, &plots, GroundLoads.description, .{ .grids = &grids, .aircraft = aircraft });
 }
 
@@ -258,17 +206,21 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     const tables = try run.workspace.tables(Tables);
     const memory = run.memory();
     store.sync(run.aircraft);
-    const plane = try common.build(run, .{});
-    if (tables.owner != std.hash.Wyhash.hash(0, run.aircraft.name) or tables.wheel_count == 0) tables.reset(run.aircraft, .{ plane.center[0], plane.center[1], plane.center[2] });
+    const plane = try common.build(run);
+    if (tables.owner != std.hash.Wyhash.hash(0, run.aircraft.name)) tables.reset(run.aircraft, .{ plane.center[0], plane.center[1], plane.center[2] });
+    // as rodas são sempre as do trem da Montagem, medidas do CG desta rodada
+    tables.wheelsFrom(run.aircraft, .{ plane.center[0], plane.center[1], plane.center[2] });
     state.mass = plane.mass;
     state.send = values.toggle("send", true);
     state.drop_height = if (std.mem.eql(u8, values.text("drop_mode", drop_choices[0]), drop_choices[0])) ground.dropHeight(plane.wingLoading()) else values.number("drop_h", 0.3);
     state.sink = ground.sinkSpeed(state.drop_height);
     state.drop = gear.landing(.{
         .mass = plane.mass,
-        .tire_stiffness = values.number("k_tire", 8e4),
-        .leg_stiffness = values.number("k_leg", 8e3),
-        .damping_ratio = values.number("zeta", 0.3),
+        // a mola e o amortecedor do trem principal são os da Montagem (as duas pernas juntas; a mola da perna já
+        // inclui o pneu, então o pneu entra rígido)
+        .tire_stiffness = std.math.inf(f64),
+        .leg_stiffness = 2 * run.aircraft.gear.main_k,
+        .damping_ratio = 2 * run.aircraft.gear.main_c / (2 * @sqrt(2 * run.aircraft.gear.main_k * plane.mass)),
         .stroke = values.number("stroke", 0.05),
         .stopper_ratio = values.number("stopper", 10),
         .lift_ratio = values.number("lift_ratio", 0),

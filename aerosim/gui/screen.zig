@@ -1459,7 +1459,7 @@ pub const Screen = struct {
             const pages = try memory.alloc(?*Page, area.tabs.len + zig_analyses);
             for (area.tabs, 0..) |tab, k| {
                 tab_labels[k] = tab.title;
-                pages[k] = try screen.newPage(tab, path, false);
+                pages[k] = try screen.newPage(tab, path, tab.grids_beside);
             }
             var slot = area.tabs.len;
             for (&manager.all) |*simulation| if (appended(simulation, area)) {

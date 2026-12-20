@@ -1,12 +1,14 @@
 //! Cargas → Aeroelasticidade: divergência em torção, eficiência e reversão do aileron (`core/src/loads/aeroelastic.zig`)
 //! e flutter p-k com Theodorsen (`core/src/loads/flutter.zig`) de uma superfície do avião. A geometria sai das faixas
-//! do núcleo (a metade direita da superfície escolhida); a rigidez sai de um componente de Estruturas (a seção e o
-//! material de lá) ou dos campos, se for uniforme. Massa, eixo elástico e CG da seção são campos.
+//! do núcleo (a metade direita da superfície escolhida); a rigidez sai do componente de Estruturas (a seção e o
+//! material de lá); a massa por metro, a corda do aileron e a densidade são do avião da Montagem. Campos só o que é
+//! requisito da aeroelasticidade: o eixo elástico, o CG e o raio de giração da seção e a faixa de velocidades.
 const std = @import("std");
 const core = @import("aerosim");
 const simulation = @import("contract");
 const load_store = @import("../load_store.zig");
 const common = @import("load_common.zig");
+const aircraft_model = @import("aircraft_model");
 
 const aeroelastic = core.aeroelastic;
 const flutter = core.flutter;
@@ -17,7 +19,7 @@ pub const Aeroelasticity = struct {
     pub const name: []const u8 = "aeroelasticity";
     pub const title: [:0]const u8 = "Aeroelasticidade";
     pub const area: []const u8 = "Cargas";
-    pub const description: []const u8 = "Divergência, reversão do aileron e flutter (p-k com Theodorsen) de uma superfície, com a rigidez de Estruturas ou dos campos.";
+    pub const description: []const u8 = "Divergência, reversão do aileron e flutter (p-k com Theodorsen) de uma superfície, com a rigidez do componente de Estruturas.";
     pub const State = RunState;
     pub const specs = writeFields;
     pub const start = startRun;
@@ -26,9 +28,8 @@ pub const Aeroelasticity = struct {
 };
 
 const group_surface = "Superfície";
-const group_stiffness = "Rigidez e massa";
+const group_stiffness = "Seção";
 const group_flutter = "Flutter";
-const uniform_label = "uniforme (campos)";
 
 const plots = [_]simulation.Plot{
     .{ .key = "damping", .title = "Amortecimento", .xlabel = "$V$ (m/s)", .ylabel = "$\\zeta$" },
@@ -51,25 +52,18 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     defer arena.deinit();
     const memory = arena.allocator();
     const surfaces = try surfaceNames(memory, aircraft);
-    var stiffness_choices: std.ArrayList([]const u8) = .empty;
-    try stiffness_choices.append(memory, uniform_label);
-    try stiffness_choices.appendSlice(memory, try store.componentTitles(memory));
+    const components = try store.componentTitles(memory);
     const params = [_]simulation.Param{
         .{ .key = "surface", .label = "Superfície", .kind = .choice, .default = .{ .text = if (surfaces.len > 0) surfaces[0] else "" }, .choices = surfaces, .group = group_surface },
         .{ .key = "elastic_axis", .label = "eixo elástico", .default = .{ .number = 0.35 }, .minimum = 0, .maximum = 1, .unit = "× c", .group = group_surface, .help = "do bordo de ataque" },
         .{ .key = "cg_axis", .label = "CG da seção", .default = .{ .number = 0.45 }, .minimum = 0, .maximum = 1, .unit = "× c", .group = group_surface, .help = "do bordo de ataque" },
-        .{ .key = "flap_chord", .label = "corda do aileron", .default = .{ .number = 0.25 }, .minimum = 0.01, .maximum = 0.6, .unit = "× c", .group = group_surface },
-        .{ .key = "stiffness", .label = "Rigidez de", .kind = .choice, .default = .{ .text = uniform_label }, .choices = stiffness_choices.items, .group = group_stiffness, .help = "um componente de Estruturas ou os campos abaixo" },
-        .{ .key = "EI", .label = "EI", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1e9, .unit = "N·m²", .group = group_stiffness },
-        .{ .key = "GJ", .label = "GJ", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1e9, .unit = "N·m²", .group = group_stiffness },
-        .{ .key = "mass_per_length", .label = "massa por metro", .default = .{ .number = 0 }, .minimum = 0, .maximum = 100, .unit = "kg/m", .group = group_stiffness },
+        .{ .key = "stiffness", .label = "Componente", .kind = .choice, .default = .{ .text = if (components.len > 0) components[0] else "" }, .choices = components, .group = group_stiffness, .help = "a longarina de Estruturas que dá EI e GJ (a seção e o material de lá)" },
         .{ .key = "gyration", .label = "raio de giração", .default = .{ .number = 0.25 }, .minimum = 0, .maximum = 1, .unit = "× c", .group = group_stiffness, .help = "em torno do CG da seção" },
         .{ .key = "elements", .label = "elementos da viga", .kind = .int, .default = .{ .number = 10 }, .minimum = 2, .maximum = flutter.max_elements, .group = group_flutter },
         .{ .key = "modes", .label = "modos", .kind = .int, .default = .{ .number = 4 }, .minimum = 1, .maximum = flutter.max_modes, .group = group_flutter },
         .{ .key = "V_from", .label = "V de", .default = .{ .number = 5 }, .minimum = 0.5, .maximum = 300, .unit = "m/s", .group = group_flutter },
         .{ .key = "V_to", .label = "V até", .default = .{ .number = 80 }, .minimum = 1, .maximum = 400, .unit = "m/s", .group = group_flutter },
         .{ .key = "V_steps", .label = "velocidades", .kind = .int, .default = .{ .number = 60 }, .minimum = 3, .maximum = 400, .group = group_flutter },
-        .{ .key = "rho", .label = "ρ", .default = .{ .number = if (aircraft) |plane| plane.environment.rho else 0 }, .minimum = 0, .maximum = 1.5, .unit = "kg/m³", .group = group_flutter, .help = "a do ambiente do avião; 0: a do avião na rodada" },
     };
     try simulation.writeSpecs(out, &params, &plots, Aeroelasticity.description, .{ .solvers = &.{.structures}, .aircraft = aircraft });
 }
@@ -95,8 +89,11 @@ const RunState = struct {
 /// EI e GJ: do componente escolhido (seção e material de Estruturas) ou dos campos
 fn stiffnessOf(run: *simulation.Run, values: simulation.Values) ![2]f64 {
     const store = try run.workspace.tables(load_store.Store);
-    const choice = values.text("stiffness", uniform_label);
-    if (std.mem.eql(u8, choice, uniform_label)) return .{ values.number("EI", 0), values.number("GJ", 0) };
+    const choice = values.text("stiffness", "");
+    if (choice.len == 0) {
+        run.fail("ponha a longarina da superfície em Estruturas → Componentes", .{});
+        return error.Failed;
+    }
     for (store.components.view()) |*component| {
         if (!std.mem.eql(u8, component.title(), choice)) continue;
         var materials_buffer: [load_store.max_materials]section.Material = undefined;
@@ -110,7 +107,13 @@ fn stiffnessOf(run: *simulation.Run, values: simulation.Values) ![2]f64 {
         const torsion = switch (component.shape) {
             .tube => section.tubeTorsion(shear_modulus, component.outer, component.inner),
             .rod => section.tubeTorsion(shear_modulus, component.outer, 0),
-            .box => values.number("GJ", 0), // caixão: o GJ da célula fechada fica no campo por enquanto
+            // caixão: a célula fechada das duas almas e das duas mesas (Bredt–Batho)
+            .box => section.closedCellTorsion(materials, &.{
+                .{ .material = @intCast(component.material), .length = component.outer, .thickness = component.inner },
+                .{ .material = @intCast(component.material), .length = component.outer, .thickness = component.inner },
+                .{ .material = @intCast(component.material), .length = component.width, .thickness = component.flange },
+                .{ .material = @intCast(component.material), .length = component.width, .thickness = component.flange },
+            }, component.width * component.outer) catch 0,
         };
         return .{ properties.bending, torsion };
     }
@@ -122,7 +125,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
-    const plane = try common.build(run, .{});
+    const plane = try common.build(run);
     const params = &plane.instance.p;
     const wanted = values.text("surface", "");
     var owner: ?usize = null;
@@ -137,13 +140,25 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     state.bending = stiffness[0];
     state.torsion = stiffness[1];
     if (!(state.bending > 0) or !(state.torsion > 0)) {
-        run.fail("preencha EI e GJ (ou escolha um componente de Estruturas)", .{});
+        run.fail("o componente não dá EI e GJ: confira a seção e o material em Estruturas", .{});
         return error.Failed;
     }
     const axis = values.number("elastic_axis", 0.35);
     const cg_axis = values.number("cg_axis", 0.45);
-    const flap = aeroelastic.flapDerivatives(values.number("flap_chord", 0.25));
-    const mass_per_length = values.number("mass_per_length", 0);
+    // do avião: a corda do aileron (a do comando de rolagem da superfície) e a massa por metro (a da superfície
+    // espalhada na envergadura)
+    const surface = run.aircraft.surfaces[index];
+    var flap_chord: f64 = 0;
+    for (surface.controls) |control| if (control.gains()[1] != 0) {
+        flap_chord = control.chord_frac;
+    };
+    const flap = aeroelastic.flapDerivatives(flap_chord);
+    const span = (if (surface.symmetric and !surface.vertical) @as(f64, 2) else 1) * aircraft_model.aircraft.semispan(&surface);
+    if (!(surface.mass > 0) or !(span > 0)) {
+        run.fail("a superfície {s} não tem massa na Montagem", .{surface.name});
+        return error.Failed;
+    }
+    const mass_per_length = surface.mass / span;
     const gyration = values.number("gyration", 0.25);
 
     // as faixas da metade direita (ou da de cima, numa vertical), da raiz para a ponta
@@ -181,8 +196,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         run.fail("a superfície não tem faixas no núcleo", .{});
         return error.Failed;
     }
-    const density_field = values.number("rho", 0);
-    state.density = if (density_field > 0) density_field else plane.density;
+    state.density = plane.density;
     if (aeroelastic.analyze(state.stations, state.density, 1e9)) |found| {
         state.statics = found;
         state.statics_ok = true;

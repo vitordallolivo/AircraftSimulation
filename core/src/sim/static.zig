@@ -99,6 +99,25 @@ pub const Probe = struct {
         return best;
     }
 
+    /// o menor C_L de −30° a 5°, de 0,25° em 0,25° (o espelho de `liftMax`, para o estol negativo do V-n)
+    pub fn liftMin(probe: *const Probe, airspeed: f64, elevator: f64) f64 {
+        var worst = std.math.inf(f64);
+        var k: usize = 0;
+        while (k <= 140) : (k += 1) {
+            const alpha = (-30.0 + 0.25 * @as(f64, @floatFromInt(k))) * rad;
+            worst = @min(worst, probe.coeffs(airspeed, alpha, null, .{ .elevator = elevator }).CL);
+        }
+        return worst;
+    }
+
+    /// a inclinação C_Lα do avião inteiro (/rad) a V, por derivada central em α = 2° (a mesma de `neutralPoint`)
+    pub fn liftSlope(probe: *const Probe, airspeed: f64) f64 {
+        const alpha = 2.0 * rad;
+        const plus = probe.coeffs(airspeed, alpha + step, null, .{});
+        const minus = probe.coeffs(airspeed, alpha - step, null, .{});
+        return (plus.CL - minus.CL) / (2 * step);
+    }
+
     /// a velocidade de estol com o C_L máximo dado
     pub fn stallSpeed(probe: *const Probe, lift_max: f64) f64 {
         return @sqrt(2 * probe.weight / (probe.density * probe.area * lift_max));

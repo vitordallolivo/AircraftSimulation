@@ -555,7 +555,7 @@ fn verificationStart(run: *simulation.Run, state: *VerificationState, values: si
     const store = try run.workspace.tables(load_store.Store);
     const memory = run.memory();
     store.sync(run.aircraft);
-    const plane = try common.build(run, .{});
+    const plane = try common.build(run);
     state.criterion = load_store.fromLabel(failure.Criterion, values.text("criterion", criterion_labels[0])) orelse .von_mises;
     state.margin_min = values.number("margin_min", 0);
     const wanted = values.text("component", all_components);
@@ -785,7 +785,7 @@ fn gearStart(run: *simulation.Run, state: *GearState, values: simulation.Values)
         return error.Failed;
     };
     state.case_name = try memory.dupe(u8, chosen);
-    const plane = try common.build(run, .{});
+    const plane = try common.build(run);
     const tables = try run.workspace.tables(GearTables);
     const nodes = try memory.dupe(gear.Node, tables.nodes[0..tables.node_count]);
     var wheels: usize = 0;

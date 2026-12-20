@@ -148,8 +148,8 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
         .{ .key = "helice", .label = "Hélice", .kind = .choice, .default = .{ .text = propeller_choices[2] }, .choices = &propeller_choices, .help = "com: a esteira e a tração das hélices entram nas superfícies (modificador de esteira do avião); sem: as superfícies não veem a hélice" },
         .{ .key = "method", .label = "Método", .kind = .choice, .default = .{ .text = wings.method_titles[0] }, .choices = &wings.method_titles, .help = "o VLM do AeroSandbox é um método de fora: roda se a biblioteca dele estiver instalada" },
         .{ .key = "compare", .label = "Comparar com", .kind = .choice, .default = .{ .text = wings.none }, .choices = &wings.compare_titles, .help = "outro método no mesmo ponto de voo (mesmo α e profundor), sobreposto nos gráficos" },
-        .{ .key = "vlm_span", .label = "VLM: faixas por lado", .kind = .int, .default = .{ .number = wings.vlm_span_default }, .minimum = 1, .maximum = 200, .help = "refino do VLM do AeroSandbox nas cargas: faixas em cada lado da maior superfície" },
-        .{ .key = "vlm_chord", .label = "VLM: painéis na corda", .kind = .int, .default = .{ .number = wings.vlm_chord_default }, .minimum = 1, .maximum = 40, .help = "refino do VLM do AeroSandbox nas cargas: painéis ao longo da corda" },
+        .{ .key = "vlm_span", .label = "faixas por lado", .kind = .int, .default = .{ .number = wings.vlm_span_default }, .minimum = 1, .maximum = 200, .group = simulation.refine_group ++ ": VLM", .help = "refino do VLM do AeroSandbox nas cargas: faixas em cada lado da maior superfície" },
+        .{ .key = "vlm_chord", .label = "painéis na corda", .kind = .int, .default = .{ .number = wings.vlm_chord_default }, .minimum = 1, .maximum = 40, .group = simulation.refine_group ++ ": VLM", .help = "refino do VLM do AeroSandbox nas cargas: painéis ao longo da corda" },
     };
     // um gráfico por papel que o avião tem e por campo
     var buffer: [std.enums.values(Role).len * std.enums.values(Field).len]simulation.Plot = undefined;

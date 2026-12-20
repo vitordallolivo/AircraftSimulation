@@ -88,27 +88,6 @@ pub const Model = struct {
     }
 };
 
-/// o eixo de um comando do piloto, na ordem da mistura das superfícies (`Control.gains`)
-pub const CommandAxis = enum(u2) { pitch, roll, yaw };
-
-/// o curso do comando `axis` no avião (graus, positivo): o menor dos cursos (para cima e para baixo) das superfícies
-/// que respondem a ele, dividido pelo ganho da mistura; null se nenhuma delas tem curso no arquivo
-pub fn commandTravel(aircraft: *const Aircraft, axis: CommandAxis) ?f64 {
-    var travel: ?f64 = null;
-    for (aircraft.surfaces) |surface| {
-        if (!surface.enabled) continue;
-        for (surface.controls) |control| {
-            const gain = @abs(control.gains()[@intFromEnum(axis)]);
-            if (gain == 0) continue;
-            const up = control.deflection_up orelse continue;
-            const down = control.deflection_down orelse continue;
-            const reach = @min(up, down) / gain;
-            travel = if (travel) |previous| @min(previous, reach) else reach;
-        }
-    }
-    return travel;
-}
-
 /// a revisão do avião: muda quando qualquer valor do avião muda (o resumo do avião inteiro em JSON). Quem guarda algo
 /// calculado para um avião (as tabelas da Missão, os MTOW salvos) compara a revisão, e não o nome ou meia dúzia de
 /// campos. O refino dos solvers fica de fora: a tela põe o "Refino dos Solvers" no avião de cada rodada, e isso não
@@ -145,15 +124,6 @@ const HashingWriter = struct {
         return consumed + last.len * splat;
     }
 };
-
-test "o curso do comando é o menor curso das superfícies que respondem a ele" {
-    const elevator = [_]model.Control{.{ .kind = "elevator", .deflection_up = 25, .deflection_down = 20 }};
-    const ailerons = [_]model.Control{.{ .kind = "aileron" }};
-    const surfaces = [_]model.Surface{ .{ .controls = &elevator }, .{ .controls = &ailerons } };
-    const plane: Aircraft = .{ .surfaces = &surfaces };
-    try std.testing.expectEqual(@as(?f64, 20), commandTravel(&plane, .pitch));
-    try std.testing.expectEqual(@as(?f64, null), commandTravel(&plane, .roll));
-}
 
 test "a revisão muda com qualquer valor do avião" {
     var plane: Aircraft = .{};
