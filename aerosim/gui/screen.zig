@@ -15,6 +15,13 @@ const data_sources = @import("document");
 const assembly_mod = @import("assembly.zig");
 const config_tab = @import("tabs/config_tab.zig");
 const aircraft_model = @import("aircraft_model");
+/// o andamento de "entregar_tudo"
+const DeliverAll = struct {
+    step: usize = 0, // a análise da vez em `delivery.requirements`
+    asked: bool = false, // a rodada dela já foi pedida
+    save_to: [std.fs.max_path_bytes]u8 = undefined,
+    save_len: usize = 0,
+};
 /// o popup "Projeto da equipe?" depois de salvar um `.aero` (abaixo dos números da sala)
 const team_question_tag: u32 = 900;
 const manager = @import("analysis");
@@ -65,6 +72,8 @@ pub const Screen = struct {
     more_open: bool = false,
     pending_tab: ?usize = null, // aba=N da linha de comando, até as abas chegarem
     pending_run: bool = false, // acao=rodar, idem
+    // "entregar_tudo": roda cada análise que entrega, na ordem das dependências, e entrega o resultado dela
+    deliver_all: ?DeliverAll = null,
     pending_stage: [512]u8 = undefined, // acao=etapa:<botão>: aperta o botão da etapa quando ela abrir
     pending_stage_len: usize = 0,
     pending_file: [1024]u8 = undefined, // um perfil arrastado antes de as abas chegarem
@@ -136,6 +145,7 @@ pub const Screen = struct {
     /// a tela ainda vai mudar sozinha (aba ou "rodar" pendente, uma conta andando): o print espera
     pub fn busy(screen: *const Screen) bool {
         if (screen.pending_export) return true;
+        if (screen.deliver_all != null) return true;
         if (screen.pending_tab != null or screen.pending_run or screen.pending_stage_len > 0 or screen.pending_assembly_len > 0 or screen.pending_undo > 0) return true;
         const page = screen.shown orelse return false;
         return page.settling();
@@ -365,6 +375,14 @@ pub const Screen = struct {
             screen.sheet_window.openPath(name["planilha:".len..]);
         } else if (std.mem.startsWith(u8, name, "bloco:")) { // marca o bloco da planilha aberta (prints)
             design.sheets.setRange(&screen.sheet_window.importer, name["bloco:".len..]);
+        } else if (std.mem.startsWith(u8, name, "variante:")) { // variante:<nome>|<caminho>*=<fator> ou =<valor> (prints e exemplos)
+            screen.scriptedVariant(name["variante:".len..]);
+        } else if (std.mem.startsWith(u8, name, "entregar_tudo")) { // entregar_tudo[:<arquivo .aero>]: roda e entrega cada área, e salva
+            var all: DeliverAll = .{};
+            const path = if (std.mem.startsWith(u8, name, "entregar_tudo:")) name["entregar_tudo:".len..] else "";
+            all.save_len = @min(path.len, all.save_to.len);
+            @memcpy(all.save_to[0..all.save_len], path[0..all.save_len]);
+            screen.deliver_all = all;
         } else if (std.mem.startsWith(u8, name, "salvar_em:")) { // salva o avião aberto no caminho (prints)
             screen.save(name["salvar_em:".len..]);
         } else if (std.mem.eql(u8, name, "exportar")) { // "Exportar…": a prévia da planilha de desempenho, e dela se grava
@@ -1424,6 +1442,81 @@ pub const Screen = struct {
         };
     }
 
+    /// `variante:<nome>|<caminho>*=<fator>` (ou `=<valor>`): muda um número do avião montado (o caminho em pontos,
+    /// como `surfaces.0.sections.2.chord`), o que abre uma variante nova com esse nome; depois volta ao avião montado
+    fn scriptedVariant(screen: *Screen, text: []const u8) void {
+        const bar = std.mem.indexOfScalar(u8, text, '|') orelse return;
+        const variant_name = text[0..bar];
+        const change = text[bar + 1 ..];
+        const multiply = std.mem.indexOf(u8, change, "*=");
+        const equal = std.mem.indexOfScalar(u8, change, '=') orelse return;
+        const field_path = change[0 .. multiply orelse equal];
+        const number = std.fmt.parseFloat(f64, change[equal + 1 ..]) catch return;
+        const opened = &(screen.assembly orelse return);
+        if (opened.document != .object) return;
+        const root = if (opened.document.object.getPtr("aeronave")) |inner| inner else &opened.document;
+        var node = root;
+        var parts = std.mem.splitScalar(u8, field_path, '.');
+        while (parts.next()) |part| {
+            node = switch (node.*) {
+                .object => |*object| object.getPtr(part) orelse return ui_kit.toast.show("variante: caminho não existe"),
+                .array => |*array| blk: {
+                    const index = std.fmt.parseInt(usize, part, 10) catch return;
+                    if (index >= array.items.len) return ui_kit.toast.show("variante: índice fora da lista");
+                    break :blk &array.items[index];
+                },
+                else => return ui_kit.toast.show("variante: caminho não existe"),
+            };
+        }
+        const old_value: f64 = switch (node.*) {
+            .float => |value| value,
+            .integer => |value| @floatFromInt(value),
+            else => return ui_kit.toast.show("variante: o campo não é número"),
+        };
+        node.* = .{ .float = if (multiply != null) old_value * number else number };
+        screen.commitDocument(null);
+        if (screen.variant_prompt.open) {
+            screen.variant_prompt.open = false;
+            screen.nameVariant(variant_name);
+        }
+        screen.selectAircraft(screen.variant_base);
+    }
+
+    /// um passo de "entregar_tudo": mostra a próxima análise que entrega, pede a rodada e, quando ela termina, entrega
+    /// o resultado; no fim salva o avião (com as entregas) no arquivo pedido
+    fn stepDeliverAll(screen: *Screen) void {
+        const all = if (screen.deliver_all) |*value| value else return; // aponta para o pedido guardado, não para uma cópia
+        const requirements = aircraft_model.delivery.requirements;
+        while (all.step < requirements.len and requirements[all.step].delivers == null) all.step += 1;
+        if (all.step >= requirements.len) {
+            var path_buffer: [std.fs.max_path_bytes]u8 = undefined; // copiado: o `null` abaixo apaga o pedido
+            const path = path_buffer[0..all.save_len];
+            @memcpy(path, all.save_to[0..all.save_len]);
+            screen.deliver_all = null;
+            if (path.len > 0) screen.save(path);
+            return;
+        }
+        const target = screen.findPage(requirements[all.step].analysis) orelse {
+            all.step += 1;
+            return;
+        };
+        if (!all.asked) {
+            screen.showPage(target);
+            target.command("rodar");
+            all.asked = true;
+            return;
+        }
+        if (screen.shown != target or target.settling()) return;
+        if (target.summary.len > 0 or target.charts.len > 0) {
+            target.deliver("rodada completa do exemplo");
+        } else {
+            var text: [120]u8 = undefined;
+            ui_kit.toast.show(std.fmt.bufPrint(&text, "{s} não deu resultado: sem entrega", .{requirements[all.step].analysis}) catch "sem resultado");
+        }
+        all.step += 1;
+        all.asked = false;
+    }
+
     /// leva a tela até a Montagem
     fn showAssembly(screen: *Screen) void {
         for (screen.areas, 0..) |*area, a| for (area.pages, 0..) |maybe, k| if (maybe == null) {
@@ -1851,6 +1944,7 @@ pub const Screen = struct {
             ui.click_taken = true;
             ui.wheel = 0;
         }
+        screen.stepDeliverAll();
         if (page) |p| {
             p.process_io = screen.io;
             p.phone = phone;

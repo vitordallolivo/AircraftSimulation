@@ -24,6 +24,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Antes, um projeto criado no próprio programa (Novo projeto, Importar .aero ou "Virar projeto" do aerosim) não tinha a chave de ninguém, e os botões só do dono, como Convidar, ficavam travados até para quem criou. Agora, ao abrir, quem está na marca como dono recebe a chave deste PC nos assinantes, com um commit.
 - A aba Equipe ganhou "Sair do Google": a autorização da agenda e o e-mail da conta saem deste PC.
 - A tela Versões ganhou o desenho de planta e mostra o nome da versão em uso em palavras ("0.3.4 em desenvolvimento").
+- Os quatro aviões de exemplo vêm com todas as análises rodadas e entregues (Aerodinâmica, Estabilidade, Desempenho, Cargas e Estruturas) e com duas variantes cada, então a Visão do projeto já tem o que mostrar ao importar um deles.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

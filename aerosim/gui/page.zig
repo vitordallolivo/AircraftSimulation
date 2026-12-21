@@ -927,7 +927,7 @@ pub const Page = struct {
 
     /// "Entregar…": grava a entrega desta área (o resultado de agora, com a impressão do avião e do pedido da rodada)
     /// junto do avião; o "Salvar" leva para o arquivo
-    fn deliver(page: *Page, message: []const u8) void {
+    pub fn deliver(page: *Page, message: []const u8) void {
         const delivery = aircraft_model.delivery;
         const requirement = delivery.requirementOf(page.name) orelse return;
         const area = requirement.delivers orelse return;
