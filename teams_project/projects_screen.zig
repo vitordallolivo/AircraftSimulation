@@ -74,7 +74,7 @@ const max_watch_notices = 8;
 const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
-const JobKind = enum { google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { github_invite, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
 const PromptKind = enum { member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
@@ -1044,6 +1044,9 @@ pub const View = struct {
             const rect: rl.Rectangle = .{ .x = x, .y = top + 120, .width = 200, .height = 40 };
             if (blueprint.button(mono, rect, if (logged) "SAIR DO GITHUB" else "ENTRAR NO GITHUB", !logged, !modal and ui.hovering(rect), !modal and ui.clickedIn(rect)))
                 view.runAction(if (logged) .logout else .login);
+            // o código de entrada deste PC: a pessoa manda ao dono, que cola no "Convidar…"
+            const code_rect: rl.Rectangle = .{ .x = x, .y = top + 176, .width = 320, .height = 40 };
+            if (blueprint.button(mono, code_rect, "COPIAR MEU CÓDIGO DE ENTRADA", false, !modal and ui.hovering(code_rect), !modal and ui.clickedIn(code_rect))) view.copyEntryCode();
         }
 
         // Google: a agenda das reuniões (o aplicativo e a conta ficam só neste PC)
@@ -1069,7 +1072,7 @@ pub const View = struct {
         }
 
         // onde ficam as contas e o arquivo do aplicativo (só neste PC)
-        if (view.account) |where| theme.text(mono, widgets.format(&cell, "GUARDADO EM {s}", .{where.dir}), left, top + 200, 12, blueprint.muted);
+        if (view.account) |where| theme.text(mono, widgets.format(&cell, "GUARDADO EM {s}", .{where.dir}), left, top + 250, 12, blueprint.muted);
         theme.text(mono, std.mem.sliceTo(&view.message, 0), left, frame.y + frame.height - 30, 13, blueprint.muted);
         view.drawWindows(ui, width, height);
         return back and !modal;
@@ -2415,6 +2418,7 @@ pub const View = struct {
             .login_device, .login_token, .list_github => view.accountJob(memory),
             .google_login, .google_create, .google_free, .google_team, .google_update, .google_delete => view.googleJob(memory),
             .publish_github => view.publishJob(memory, &git),
+            .github_invite => view.inviteJob(memory),
             .lan_search, .lan_clone, .host_start => view.lanJob(memory),
         };
         outcome catch |err| {
@@ -2499,6 +2503,18 @@ pub const View = struct {
         const list = memory.alloc([]const u8, 1) catch return &.{};
         list[0] = setting;
         return list;
+    }
+
+    /// copia o código de entrada deste PC (nome, GitHub e a chave pública) para mandar ao dono da equipe
+    fn copyEntryCode(view: *View) void {
+        const where = view.account orelse return view.setMessage("sem a pasta de configuração deste PC", .{});
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const key = team_account.ensureKey(memory, view.io, where, userName(view)) catch |err| return view.setMessage("a chave deste PC não abriu: {s}", .{@errorName(err)});
+        const code = team_account.entryCode(memory, userName(view), view.login, key.publicLine(memory) catch return) catch return;
+        rl.setClipboardText(memory.dupeZ(u8, code) catch return);
+        view.setMessage("código de entrada copiado: mande ao dono da equipe", .{});
     }
 
     /// prepara o repositório do projeto aberto: a chave do PC assina as entregas (criada na primeira vez, sem
@@ -2640,6 +2656,59 @@ pub const View = struct {
     }
 
     /// cria o repositório no GitHub e envia o projeto aberto para lá (na thread)
+    /// dá acesso ao repositório do GitHub a quem entrou: colaborador (com conta) ou a chave do PC dela como chave de
+    /// acesso do repositório (sem conta). `job_name` = `dono/nome`; `job_extra` = GitHub, chave e nome, um por linha
+    fn inviteJob(view: *View, memory: std.mem.Allocator) !void {
+        const where = view.account orelse return error.NotFound;
+        const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        const full_name = view.job_name[0..view.job_name_len];
+        var lines = std.mem.splitScalar(u8, view.job_extra[0..view.job_extra_len], '\n');
+        const github = lines.next() orelse "";
+        const key_line = lines.next() orelse "";
+        const name = lines.next() orelse "";
+        if (github.len > 0) return team_account.addCollaborator(memory, &client, token, full_name, github);
+        const title = try std.fmt.allocPrint(memory, "AircraftSimulation · {s}", .{name});
+        return team_account.addDeployKey(memory, &client, token, full_name, title, key_line);
+    }
+
+    /// o convite com código de entrada: a chave de quem entrou vai para os assinantes (com o GitHub dela, ou o nome,
+    /// como principal), a chave da equipe é lacrada para ela e, com o projeto no GitHub, ela ganha acesso
+    fn approveMember(view: *View, member: team_plan.Member, key_line: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var name_buffer: [100]u8 = undefined;
+        const principal = if (member.github.len > 0) member.github else versioning.slugOf(&name_buffer, member.nome);
+        if (principal.len == 0) return;
+        const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
+        const old = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
+        var kept: std.ArrayList(u8) = .empty;
+        var lines = std.mem.splitScalar(u8, old, '\n');
+        while (lines.next()) |raw| {
+            const line = std.mem.trimEnd(u8, raw, "\r");
+            if (line.len == 0) continue;
+            const first = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
+            if (std.ascii.eqlIgnoreCase(first, principal)) continue; // a chave nova troca a velha
+            kept.print(memory, "{s}\n", .{line}) catch return;
+        }
+        kept.print(memory, "{s} {s}\n", .{ principal, key_line }) catch return;
+        project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = project_folder.signers_path, .data = kept.items }}) catch |err| return view.setMessage("não gravou a chave: {s}", .{@errorName(err)});
+        var message_buffer: [160]u8 = undefined;
+        view.repo().deliver(std.fmt.bufPrint(&message_buffer, "Assinantes: chave de {s} aprovada", .{member.nome}) catch "Assinantes", &.{project_folder.signers_path}) catch |err|
+            return view.setMessage("a chave não versionou: {s}", .{@errorName(err)});
+        view.configureProject(); // lacra a chave da equipe para quem entrou
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse {
+            view.setMessage("{s} aprovado; mande o endereço do projeto para baixar", .{member.nome});
+            return view.reloadProject();
+        };
+        const extra = std.fmt.allocPrint(memory, "{s}\n{s}\n{s}", .{ member.github, key_line, member.nome }) catch return;
+        view.reloadProject();
+        view.startJob(.github_invite, full_name, extra);
+    }
+
     fn publishJob(view: *View, memory: std.mem.Allocator, git: *versioning.GitProcess) !void {
         const where = view.account orelse return error.NotFound;
         const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
@@ -3142,6 +3211,11 @@ pub const View = struct {
             },
         };
         view.writePlan(file, message);
+        const entry_key = std.mem.sliceTo(&form.entry_key, 0);
+        if (kind == .invite and result == .invite and entry_key.len > 0) {
+            view.approveMember(result.invite, entry_key);
+            form.entry_key[0] = 0;
+        }
         if (view.google_email.len == 0) return;
         var index_text: [20]u8 = undefined;
         // com a agenda do Google, a reunião nova já vai para ela (com o Meet e os convites)
@@ -3776,6 +3850,7 @@ fn jobLabel(kind: JobKind) []const u8 {
         .google_login => "Entrar no Google",
         .google_create => "Criar na agenda do Google",
         .google_team => "Agenda da equipe",
+        .github_invite => "Acesso no GitHub",
         .google_update => "Mudar na agenda do Google",
         .google_delete => "Apagar da agenda do Google",
         .google_free => "Horários livres",

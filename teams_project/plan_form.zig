@@ -42,6 +42,8 @@ pub const Form = struct {
     kind: Kind = .task,
     title: [121:0]u8 = [_:0]u8{0} ** 121,
     github: [61:0]u8 = [_:0]u8{0} ** 61,
+    /// a chave pública do código de entrada colado no convite (vazia: convite só com a ficha)
+    entry_key: [160:0]u8 = [_:0]u8{0} ** 160,
     role: [61:0]u8 = [_:0]u8{0} ** 61,
     editing: TextField = .none,
     start: date_picker.DateFields = .{},
@@ -166,6 +168,14 @@ pub const Form = struct {
         if (team_plan.dayOf(sprint.fim)) |day| form.end.set(day);
     }
 
+    /// lê o código de entrada colado (`aircraftsim-entrada-v1 ...`): nome, GitHub e a chave do PC de quem entra
+    pub fn takeEntryCode(form: *Form, text: []const u8) void {
+        const entry = aircraft_model.team_account.parseEntry(text) orelse return;
+        if (entry.name.len > 0) form.setTitle(entry.name);
+        _ = widgets.format(&form.github, "{s}", .{entry.github});
+        _ = widgets.format(&form.entry_key, "{s}", .{entry.key_line});
+    }
+
     fn titleOf(kind: Kind) [:0]const u8 {
         return switch (kind) {
             .task => "Nova tarefa",
@@ -232,6 +242,7 @@ pub const Form = struct {
         const box_height: f32 = switch (form.kind) {
             .meeting => 560,
             .story => 600,
+            .invite => 520,
             else => 470,
         };
         const box: rl.Rectangle = .{ .x = screen.x + (screen.width - width) / 2, .y = screen.y + @max(20, (screen.height - box_height) / 2), .width = width, .height = box_height };
@@ -405,6 +416,13 @@ pub const Form = struct {
                 y += 44;
             },
             .invite => {
+                // o código de entrada que a pessoa mandou: preenche nome e GitHub e traz a chave do PC dela
+                const paste_rect: rl.Rectangle = .{ .x = x, .y = y, .width = 230, .height = 30 };
+                if (dialogs.button(ui, paste_rect, "Colar código de entrada")) form.takeEntryCode(rl.getClipboardText());
+                const key_text = std.mem.sliceTo(&form.entry_key, 0);
+                var key_cell: [80:0]u8 = undefined;
+                if (key_text.len > 0) theme.text(ui.fonts.mono, widgets.format(&key_cell, "chave …{s}", .{key_text[key_text.len -| 12..]}), x + 244, y + 8, 13, theme.colors.ok);
+                y += 44;
                 label(ui, "usuário do GitHub (se tiver)", x, y);
                 y += 20;
                 form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.github, .github);

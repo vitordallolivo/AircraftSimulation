@@ -401,6 +401,73 @@ test "organizações da resposta do GitHub" {
     try std.testing.expectEqualStrings("udesc", names[1]);
 }
 
+/// o "código de entrada" de quem entra numa equipe: uma linha sem segredo com a chave pública do PC, o usuário do
+/// GitHub (`-` sem conta) e o nome, que a pessoa manda ao dono para ele colar no "Convidar…"
+pub const entry_header = "aircraftsim-entrada-v1";
+
+/// o que um código de entrada traz
+pub const Entry = struct { github: []const u8, key_line: []const u8, name: []const u8 };
+
+/// o código de entrada de `name` (GitHub `github`, vazio sem conta) com a linha pública `public_line`
+pub fn entryCode(memory: std.mem.Allocator, name: []const u8, github: []const u8, public_line: []const u8) ![]const u8 {
+    var words = std.mem.tokenizeAny(u8, public_line, " \t\r\n");
+    const key_type = words.next() orelse return error.BadKey;
+    const body = words.next() orelse return error.BadKey;
+    return std.fmt.allocPrint(memory, "{s} {s} {s} {s} {s}", .{ entry_header, if (github.len > 0) github else "-", key_type, body, name });
+}
+
+/// lê um código de entrada (com espaços e quebras de linha em volta, como chega colado de uma mensagem)
+pub fn parseEntry(text: []const u8) ?Entry {
+    const start = std.mem.indexOf(u8, text, entry_header) orelse return null;
+    var words = std.mem.tokenizeAny(u8, text[start + entry_header.len ..], " \t\r\n");
+    const github = words.next() orelse return null;
+    const key_type = words.next() orelse return null;
+    if (!std.mem.eql(u8, key_type, "ssh-ed25519")) return null;
+    const body = words.next() orelse return null;
+    const key_start = std.mem.indexOf(u8, text, key_type).?;
+    const key_line = text[key_start .. std.mem.indexOfPos(u8, text, key_start, body).? + body.len];
+    const name = std.mem.trim(u8, words.rest(), " \t\r\n");
+    return .{ .github = if (std.mem.eql(u8, github, "-")) "" else github, .key_line = key_line, .name = name };
+}
+
+test "código de entrada: ida e volta, com o nome de duas palavras e sem GitHub" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const code = try entryCode(arena.allocator(), "Carla Souza", "", "ssh-ed25519 AAAAC3Nz carla@pc\n");
+    const entry = parseEntry(try std.fmt.allocPrint(arena.allocator(), "oi, segue:\n{s}\n", .{code})).?;
+    try std.testing.expectEqualStrings("", entry.github);
+    try std.testing.expectEqualStrings("ssh-ed25519 AAAAC3Nz", entry.key_line);
+    try std.testing.expectEqualStrings("Carla Souza", entry.name);
+}
+
+/// convida `login` como colaborador (pode enviar) do repositório `full_name`; já colaborador também serve
+pub fn addCollaborator(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8, login: []const u8) !void {
+    const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/collaborators/{s}", .{ api, full_name, login });
+    const reply = try call(memory, client, .PUT, url, token, "{\"permission\":\"push\"}");
+    switch (reply.status) {
+        .created, .no_content => {},
+        .forbidden, .unauthorized => return error.Refused,
+        .not_found => return error.NotFound,
+        else => return error.BadReply,
+    }
+}
+
+/// cadastra a chave pública `key_line` como chave de acesso (com escrita) só do repositório `full_name`: quem não tem
+/// conta no GitHub baixa e envia por SSH com ela. `error.KeyInUse` se a chave já serve outro repositório
+pub fn addDeployKey(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8, title: []const u8, key_line: []const u8) !void {
+    const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/keys", .{ api, full_name });
+    var body: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(.{ .title = title, .key = key_line, .read_only = false }, .{}, &body.writer);
+    const reply = try call(memory, client, .POST, url, token, body.written());
+    switch (reply.status) {
+        .created => {},
+        .unprocessable_entity => return error.KeyInUse,
+        .forbidden, .unauthorized => return error.Refused,
+        .not_found => return error.NotFound,
+        else => return error.BadReply,
+    }
+}
+
 /// cria o repositório `name` (na conta, ou na organização `organization`), privado ou público, com o tópico da marca
 pub fn createRepo(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: ?[]const u8, name: []const u8, private: bool) !Repo {
     const url = if (organization) |org| try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/repos", .{org}) else api ++ "/user/repos";
