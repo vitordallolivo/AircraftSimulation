@@ -779,6 +779,12 @@ pub fn tableRow(ui: *Ui, y: f32, columns: []const f32, cells: []const [:0]const 
 }
 
 /// texto formatado num buffer (para números nas telas)
+/// o texto da área de transferência (vazio se ela não tem texto: o raylib devolve nulo e `rl.getClipboardText` cai)
+pub fn clipboardText() [:0]const u8 {
+    const pointer: ?[*:0]const u8 = @ptrCast(rl.cdef.GetClipboardText());
+    return if (pointer) |text| std.mem.span(text) else "";
+}
+
 pub fn format(buffer: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     return std.fmt.bufPrintZ(buffer, fmt, args) catch "…";
 }

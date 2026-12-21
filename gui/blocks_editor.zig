@@ -207,7 +207,7 @@ pub const Editor = struct {
     /// Ctrl+V: os blocos da área de transferência entram no diagrama, um pouco ao lado, com as ligações entre eles
     pub fn paste(editor: *Editor) void {
         const graph = &(editor.graph orelse return);
-        const text = rl.getClipboardText();
+        const text = widgets.clipboardText();
         var pasted = blocks.Graph.load(editor.gpa, graph.library, text) catch {
             editor.say("A área de transferência não tem um bloco deste editor.", .{});
             return;

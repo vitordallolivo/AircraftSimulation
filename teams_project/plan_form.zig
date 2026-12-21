@@ -418,7 +418,7 @@ pub const Form = struct {
             .invite => {
                 // o código de entrada que a pessoa mandou: preenche nome e GitHub e traz a chave do PC dela
                 const paste_rect: rl.Rectangle = .{ .x = x, .y = y, .width = 230, .height = 30 };
-                if (dialogs.button(ui, paste_rect, "Colar código de entrada")) form.takeEntryCode(rl.getClipboardText());
+                if (dialogs.button(ui, paste_rect, "Colar código de entrada")) form.takeEntryCode(widgets.clipboardText());
                 const key_text = std.mem.sliceTo(&form.entry_key, 0);
                 var key_cell: [80:0]u8 = undefined;
                 if (key_text.len > 0) theme.text(ui.fonts.mono, widgets.format(&key_cell, "chave …{s}", .{key_text[key_text.len -| 12..]}), x + 244, y + 8, 13, theme.colors.ok);
