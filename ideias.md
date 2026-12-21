@@ -42,6 +42,11 @@ Isso é pensado para o aeroopt e para os módulos que ainda vão ser implementad
 por nó, e devolve o resultado. O mesmo caso pode ser mandado para dois nós diferentes: se os dois resultados batem, o
 resultado vale, e assim um nó com problema não estraga a otimização.
 
+## Abrir um projeto da equipe direto no aerosim
+O "Abrir…" do aerosim (e o da tela de início) também lista os projetos da equipe do git, os deste PC e os do GitHub
+ou do servidor da rede local, com a mesma ideia da aba Projetos: escolher, baixar se ainda não está no PC e abrir.
+Tudo dentro do aerosim, sem abrir a tela inicial nem outro programa. O mesmo valeria para o aeroopt.
+
 ## AeroFOAM
 Módulo futuro: o OpenFOAM aplicado ao nosso projeto, para ter CFD do avião projetado dentro da ferramenta. Como cada
 caso de CFD é pesado e independente dos outros, ele é um candidato natural a rodar nessa rede P2P, com cada nó
