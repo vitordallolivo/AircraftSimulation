@@ -283,6 +283,8 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T116 | Projetos em duas partes com barra lateral: "Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua na tela em Zig e "Time" (histórias no jeito do Jira, cronograma, equipe, reuniões) vira página HTML servida pelo programa. Primeiro desenhos para o dono escolher | Interface | T104 | média | Terminado |
 | T117 | Configurações na tela inicial do programa instalado: entrar e sair do GitHub e do Google deste PC e escolher o arquivo do aplicativo do Google | Interface | T106 | média | Terminado |
 | T118 | Sincronizar aerosim e Projetos: abrir um projeto sem avião cria o avião dele; tirar "Novo/Abrir projeto" das etapas (um projeto só, o da equipe); Salvar com histórico (commit com "o que mudou"); "Importar .aero…" num projeto abre numa variante nova | Fundação | T111 | alta | Terminado |
+| T119 | Time dentro do programa em Zig (sem página HTML nem servidor local): Histórias em quadro de arrastar com sprints, Cronograma, Equipe e Reuniões; clicar num item abre para editar ou excluir | Interface | T116 | alta | Terminado |
+| T120 | Dados da equipe no git cifrados (chave do grupo para cada membro, pela chave pública dele) e agenda da equipe no Google Calendar ao criar o grupo | Fundação | T119 | alta | A fazer |
 
 ---
 

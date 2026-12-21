@@ -77,8 +77,9 @@ pub fn draw(ui: *widgets.Ui, width: f32, height: f32) void {
         widgets.roundedLines(box, 6, theme.hex(0xe08a00));
         rl.drawRectangleRec(.{ .x = box.x, .y = box.y + 6, .width = 4, .height = box.height - 12 }, theme.hex(0xe08a00));
         theme.text(ui.fonts.bold, "Aviso", box.x + 12, box.y + 8, 14, theme.hex(0xa35a00));
-        theme.text(ui.fonts.regular, "clique para fechar", box.x + box.width - 128, box.y + 9, 12, theme.colors.muted);
-        _ = widgets.paragraph(ui.fonts.regular, text, box.x + 12, box.y + 28, box_width - 24, 14, theme.colors.ink);
+        // o fundo do aviso é sempre claro: o texto tem cor própria (no modo escuro a do tema some no fundo)
+        theme.text(ui.fonts.regular, "clique para fechar", box.x + box.width - 128, box.y + 9, 12, theme.hex(0x8a6a40));
+        _ = widgets.paragraph(ui.fonts.regular, text, box.x + 12, box.y + 28, box_width - 24, 14, theme.hex(0x2b2110));
         notice.box = box;
         y += box.height + 8;
     }

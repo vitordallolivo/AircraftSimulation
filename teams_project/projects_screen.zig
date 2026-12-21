@@ -18,7 +18,6 @@ const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
-const time_server = @import("time_server.zig");
 const plan_form = @import("plan_form.zig");
 const plane_view_mod = @import("plane_view.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
@@ -40,10 +39,9 @@ const places = @import("platform").places;
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
 pub const folder_env = project_folder.folder_env;
 
-const Tab = enum { visao, areas, massas, variantes, evolucao, otimizacao };
+const Tab = enum { visao, areas, massas, variantes, evolucao, otimizacao, historias, cronograma, equipe, reunioes };
 const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução", "Otimização" };
-/// a parte "Time" da barra lateral: abre a página do Time no navegador (`time_server.zig`), na aba de cada item
-const TimeTab = enum { historias, cronograma, equipe, reunioes };
+/// a parte "Time" da barra lateral (as abas depois das do Projeto)
 const time_labels = [_][:0]const u8{ "Histórias", "Cronograma", "Equipe", "Reuniões" };
 /// a largura da barra lateral do projeto aberto
 const sidebar_width: f32 = 220;
@@ -368,7 +366,6 @@ pub const View = struct {
     host_info: ?HostInfo = null,
 
     /// a página do Time no navegador (aberta na primeira vez que um item do Time é escolhido)
-    time: time_server.TimeServer = .{},
     /// os horários livres pedidos pela página do Time
     free_state: enum { nada, buscando, pronto } = .nada,
 
@@ -985,7 +982,6 @@ pub const View = struct {
     /// confere, em segundo plano e de tempos em tempos, se os projetos com servidor têm mudanças novas lá; quando
     /// a conferência acaba, abre um aviso por projeto com chegada nova, com o botão para atualizar (a cada quadro)
     pub fn watch(view: *View) void {
-        view.serveTime();
         if (in_browser or !view.started) return;
         if (view.watch_job.finished()) view.noticeArrivals();
         if (view.watch_job.running() or view.job.running()) return;
@@ -1088,186 +1084,17 @@ pub const View = struct {
         y += 22;
         blueprint.dashed(left, right, y, blueprint.faint);
         y += 8;
-        for (time_labels, 0..) |caption, index| {
+        for (time_labels, tab_labels.len..) |caption, index| {
             const rect: rl.Rectangle = .{ .x = left, .y = y, .width = right - left, .height = row_height };
-            const hovered = !modal and ui.hovering(rect);
-            if (hovered) rl.drawRectangleRec(rect, blueprint.hover);
-            theme.text(ui.fonts.regular, caption, rect.x + 12, rect.y + 11, 16, blueprint.ink);
-            // o sinal de "abre fora": um quadrado com a seta saindo pelo canto
-            const icon_x = rect.x + rect.width - 26;
-            const icon_y = rect.y + 13;
-            rl.drawRectangleLinesEx(.{ .x = icon_x, .y = icon_y + 3, .width = 11, .height = 11 }, 1, blueprint.muted);
-            rl.drawLineEx(.{ .x = icon_x + 5, .y = icon_y + 9 }, .{ .x = icon_x + 14, .y = icon_y }, 1.4, blueprint.ink);
-            rl.drawLineEx(.{ .x = icon_x + 9, .y = icon_y }, .{ .x = icon_x + 14, .y = icon_y }, 1.4, blueprint.ink);
-            rl.drawLineEx(.{ .x = icon_x + 14, .y = icon_y }, .{ .x = icon_x + 14, .y = icon_y + 5 }, 1.4, blueprint.ink);
-            if (!modal and ui.clickedIn(rect)) view.openTime(@enumFromInt(index));
+            const chosen = view.tab == index;
+            if (chosen) {
+                rl.drawRectangleRec(rect, blueprint.chosen);
+                rl.drawRectangleLinesEx(rect, 1, blueprint.ink);
+            } else if (!modal and ui.hovering(rect)) rl.drawRectangleRec(rect, blueprint.hover);
+            theme.text(if (chosen) ui.fonts.bold else ui.fonts.regular, caption, rect.x + 12, rect.y + 11, 16, blueprint.ink);
+            if (!modal and ui.clickedIn(rect)) view.tab = index;
             y += row_height + 4;
         }
-    }
-
-    /// abre a página do Time no navegador, na aba `tab` (o servidor deste PC começa na primeira vez)
-    pub fn openTime(view: *View, tab: TimeTab) void {
-        if (in_browser) return view.setMessage("o Time abre pelo programa instalado", .{});
-        view.time.start(view.io) catch |err| return view.setMessage("não abriu a página do Time: {s}", .{@errorName(err)});
-        var buffer: [160]u8 = undefined;
-        openBrowser(view, view.time.url(&buffer, @tagName(tab)));
-        view.setMessage("Time aberto no navegador", .{});
-    }
-
-    /// responde o pedido da página do Time que estiver esperando (a cada quadro, na tela)
-    fn serveTime(view: *View) void {
-        if (in_browser or view.time.listener == null) return;
-        const request = view.time.take() orelse return;
-        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-        defer arena.deinit();
-        const memory = arena.allocator();
-        const reply = view.timeRequest(memory, request) catch |err| {
-            const text = std.fmt.allocPrint(memory, "{{\"erro\":\"{s}\"}}", .{@errorName(err)}) catch "{\"erro\":\"falhou\"}";
-            return view.time.answer(400, text);
-        };
-        view.time.answer(200, reply);
-    }
-
-    /// o que a página do Time pediu: `estado` (tudo o que ela mostra) ou uma mudança (grava, versiona e devolve o
-    /// estado novo)
-    fn timeRequest(view: *View, memory: std.mem.Allocator, request: time_server.Request) ![]const u8 {
-        const route = request.route;
-        if (std.mem.eql(u8, route, "estado")) return view.timeState(memory);
-        if (!std.mem.eql(u8, request.method, "POST")) return error.MetodoErrado;
-        if (!view.open or view.overview == null) return error.NenhumProjetoAberto;
-        const options: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .allocate = .alloc_always };
-        if (std.mem.eql(u8, route, "historias")) {
-            const sent = try std.json.parseFromSliceLeaky(struct { historias: team_plan.Stories, mensagem: []const u8 = "Histórias" }, memory, request.body, options);
-            try team_plan.writeStories(memory, view.io, view.root, sent.historias);
-            try view.repo().deliver(sent.mensagem, &.{team_plan.stories_path});
-        } else if (std.mem.eql(u8, route, "cronograma")) {
-            const sent = try std.json.parseFromSliceLeaky(struct { cronograma: team_plan.Schedule, mensagem: []const u8 = "Cronograma" }, memory, request.body, options);
-            try team_plan.writeSchedule(memory, view.io, view.root, sent.cronograma);
-            try view.repo().deliver(sent.mensagem, &.{team_plan.schedule_path});
-        } else if (std.mem.eql(u8, route, "equipe")) {
-            if (!view.overview.?.owner) return error.SoODono;
-            const sent = try std.json.parseFromSliceLeaky(struct { equipe: team_plan.Team, mensagem: []const u8 = "Equipe" }, memory, request.body, options);
-            // os e-mails nunca vão para o repositório: ficam só neste PC (os contatos)
-            const members = try memory.dupe(team_plan.Member, sent.equipe.membros);
-            for (members) |*member| {
-                if (member.email.len > 0) view.saveContactNamed(member.nome, member.email);
-                member.email = "";
-            }
-            var team_file = sent.equipe;
-            team_file.membros = members;
-            team_file.grupo_email = "";
-            try team_plan.writeTeam(memory, view.io, view.root, team_file);
-            try view.repo().deliver(sent.mensagem, &.{team_plan.team_path});
-        } else if (std.mem.eql(u8, route, "email")) {
-            const sent = try std.json.parseFromSliceLeaky(struct { nome: []const u8 = "", email: []const u8 = "" }, memory, request.body, options);
-            if (sent.nome.len == 0) view.saveContact(null, sent.email) else view.saveContactNamed(sent.nome, sent.email);
-        } else if (std.mem.eql(u8, route, "google")) {
-            const sent = try std.json.parseFromSliceLeaky(struct { acao: []const u8, indice: usize = 0, dia: []const u8 = "", areas: []const []const u8 = &.{}, geral: bool = false }, memory, request.body, options);
-            if (std.mem.eql(u8, sent.acao, "entrar")) {
-                view.startJob(.google_login, "", "");
-            } else if (std.mem.eql(u8, sent.acao, "sair")) {
-                view.googleLogout();
-            } else if (std.mem.eql(u8, sent.acao, "criar")) {
-                var index_text: [20]u8 = undefined;
-                view.google_meeting = sent.indice;
-                view.startJob(.google_create, "", std.fmt.bufPrint(&index_text, "{d}", .{sent.indice}) catch "0");
-            } else if (std.mem.eql(u8, sent.acao, "livres")) {
-                const day = team_plan.dayOf(sent.dia) orelse return error.DiaInvalido;
-                _ = view.google_arena.reset(.free_all);
-                const kept = view.google_arena.allocator();
-                var areas: std.ArrayList([]const u8) = .empty;
-                for (sent.areas) |area| areas.append(kept, kept.dupe(u8, area) catch continue) catch {};
-                view.google_guests = view.guestsOf(kept, areas.items, sent.geral or areas.items.len == 0);
-                view.google_free_day = day;
-                view.free_state = .buscando;
-                view.startJob(.google_free, "", "");
-            } else return error.AcaoDesconhecida;
-        } else if (std.mem.eql(u8, route, "aba")) {
-            // um item de "A · Projeto" na página: o programa mostra a aba e vem para a frente
-            const sent = try std.json.parseFromSliceLeaky(struct { aba: []const u8 }, memory, request.body, options);
-            const tab = std.meta.stringToEnum(Tab, sent.aba) orelse return error.AbaDesconhecida;
-            view.tab = @intFromEnum(tab);
-            rl.setWindowFocused();
-        } else if (std.mem.eql(u8, route, "atualizar")) {
-            view.startJob(.update, "", "");
-        } else if (std.mem.eql(u8, route, "enviar")) {
-            if (view.overview.?.status.has_remote) view.startJob(.send, "", "") else return error.SemServidor;
-        } else return error.PedidoDesconhecido;
-        if (route.len > 0 and !std.mem.eql(u8, route, "aba") and !std.mem.eql(u8, route, "google") and !std.mem.eql(u8, route, "atualizar") and !std.mem.eql(u8, route, "enviar")) view.reloadProject();
-        return view.timeState(memory);
-    }
-
-    /// tudo o que a página do Time mostra, em JSON (os e-mails vêm dos contatos deste PC)
-    fn timeState(view: *View, memory: std.mem.Allocator) ![]const u8 {
-        var out: std.Io.Writer.Allocating = .init(memory);
-        var json: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .emit_null_optional_fields = false } };
-        var today_text: [16]u8 = undefined;
-        try json.beginObject();
-        try json.objectField("hoje");
-        try json.write(team_plan.dateOf(&today_text, plan_tabs.today(view.io)));
-        try json.objectField("trabalhando");
-        try json.write(view.job.running());
-        try json.objectField("mensagem");
-        try json.write(std.mem.sliceTo(&view.message, 0));
-        try json.objectField("google");
-        try json.beginObject();
-        try json.objectField("pronto");
-        try json.write(view.google.client_id.len > 0 and view.google.client_secret.len > 0);
-        try json.objectField("email");
-        try json.write(view.google_email);
-        try json.objectField("livres");
-        try json.write(@tagName(view.free_state));
-        try json.objectField("dia_livre");
-        try json.write(team_plan.dateOf(&today_text, view.google_free_day));
-        try json.objectField("inicios");
-        try json.write(view.google_free[0..view.google_free_count]);
-        try json.endObject();
-        const overview = if (view.open) (if (view.overview) |*found| found else null) else null;
-        if (overview) |opened| {
-            try json.objectField("projeto");
-            try json.write(opened.marker.nome);
-            try json.objectField("dono");
-            try json.write(opened.owner);
-            try json.objectField("eu");
-            try json.write(if (view.login.len > 0) view.login else userName(view));
-            try json.objectField("variante");
-            try json.write(shortBranch(opened.status.branch));
-            try json.objectField("servidor");
-            try json.write(opened.status.has_remote);
-            try json.objectField("areas");
-            try json.beginArray();
-            for (opened.areas) |summary| {
-                try json.beginObject();
-                try json.objectField("chave");
-                try json.write(@tagName(summary.area));
-                try json.objectField("nome");
-                try json.write(summary.area.label());
-                try json.objectField("estado");
-                try json.write(@tagName(summary.state));
-                try json.endObject();
-            }
-            try json.endArray();
-            try json.objectField("cronograma");
-            try json.write(view.plan.schedule);
-            try json.objectField("historias");
-            try json.write(team_plan.readStories(memory, view.io, view.root) catch team_plan.Stories{});
-            // a equipe com o e-mail de cada um como está neste PC
-            try json.objectField("equipe");
-            try json.beginObject();
-            try json.objectField("grupo_email");
-            try json.write(if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email);
-            try json.objectField("membros");
-            try json.beginArray();
-            for (view.plan.team.membros) |member| {
-                var shown = member;
-                shown.email = team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome);
-                try json.write(shown);
-            }
-            try json.endArray();
-            try json.endObject();
-        }
-        try json.endObject();
-        return out.written();
     }
 
     /// grava neste PC o e-mail da pessoa `name` (achada pelo nome na equipe)
@@ -1365,7 +1192,12 @@ pub const View = struct {
     fn loadPlan(view: *View) void {
         const memory = view.arena.allocator();
         const selected_run = view.plan.selected_run;
-        view.plan = .{ .selected_run = selected_run };
+        const sprint_filter = view.plan.sprint_filter;
+        view.plan = .{ .selected_run = selected_run, .sprint_filter = sprint_filter };
+        view.plan.stories = team_plan.readStories(memory, view.io, view.root) catch |err| blk: {
+            view.setMessage("não leu as histórias: {s}", .{@errorName(err)});
+            break :blk .{};
+        };
         view.plan.schedule = team_plan.readSchedule(memory, view.io, view.root) catch |err| blk: {
             view.setMessage("não leu o cronograma: {s}", .{@errorName(err)});
             break :blk .{};
@@ -1522,6 +1354,10 @@ pub const View = struct {
                 if (!view.plan.runs_loaded) view.loadRuns();
                 view.answerPlan(plan_tabs.drawOptimization(ui, content, &view.plan, view.arena.allocator()), modal);
             },
+            .historias => view.answerPlan(plan_tabs.drawStories(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
+            .cronograma => view.answerPlan(plan_tabs.drawSchedule(ui, content, &view.plan, overview.deliveries, plan_tabs.today(view.io)), modal),
+            .equipe => view.answerPlan(plan_tabs.drawTeam(ui, content, &view.plan, overview.owner), modal),
+            .reunioes => view.answerPlan(plan_tabs.drawMeetings(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
         }
         theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), sidebar_width + 18, height - 30, 14, theme.colors.muted);
         if (view.variant_menu) view.drawVariantMenu(ui, branch_rect, &overview);
@@ -2848,6 +2684,7 @@ pub const View = struct {
         if (view.plan_form.open) {
             var marked: [64]i64 = undefined;
             const marked_count = plan_tabs.markedDays(&view.plan.schedule, &marked);
+            view.plan_form.sprints = view.plan.stories.sprints;
             if (view.plan_form.draw(ui, screen, view.plan.team.membros, plan_tabs.today(view.io), marked[0..marked_count], view.arena.allocator())) |result| view.savePlanResult(result);
         }
         if (popup.draw(ui, screen)) |answer| {
@@ -2921,7 +2758,63 @@ pub const View = struct {
             .finish_task => |index| view.finishTask(index),
             .calendar => |index| view.openCalendar(index),
             .take_run => |index| view.takeRun(index),
+            .new_story => view.plan_form.show(.story, plan_tabs.today(view.io) + 7),
+            .new_sprint => view.plan_form.show(.sprint, plan_tabs.today(view.io)),
+            .move_story => |move| view.changeStories(move.index, .{ .move = move.state }),
+            .remove_story => |index| view.changeStories(index, .remove),
+            .open_story => |index| if (index < view.plan.stories.historias.len) view.plan_form.editStory(index, view.plan.stories.historias[index], view.plan.team.membros, plan_tabs.today(view.io)),
+            .open_task => |index| if (index < view.plan.schedule.tarefas.len) view.plan_form.editTask(index, view.plan.schedule.tarefas[index], view.plan.team.membros, plan_tabs.today(view.io)),
+            .open_meeting => |index| if (index < view.plan.schedule.reunioes.len) view.plan_form.editMeeting(index, view.plan.schedule.reunioes[index], plan_tabs.today(view.io)),
+            .open_deadline => |index| if (index < view.plan.schedule.prazos.len) view.plan_form.editDeadline(index, view.plan.schedule.prazos[index], plan_tabs.today(view.io)),
         }
+    }
+
+    /// muda o quadro das histórias (arrastar de coluna, tirar), grava e versiona
+    fn changeStories(view: *View, index: usize, change: union(enum) { move: team_plan.StoryState, remove }) void {
+        const memory = view.arena.allocator();
+        var stories = view.plan.stories;
+        if (index >= stories.historias.len) return;
+        var list = memory.dupe(team_plan.Story, stories.historias) catch return;
+        var message_buffer: [200]u8 = undefined;
+        const message = switch (change) {
+            .move => |target| blk: {
+                list[index].estado = target;
+                break :blk std.fmt.bufPrint(&message_buffer, "Histórias: {s} em {s}", .{ list[index].id, @tagName(target) }) catch "Histórias";
+            },
+            .remove => blk: {
+                const removed = list[index].id;
+                std.mem.copyForwards(team_plan.Story, list[index..], list[index + 1 ..]);
+                list = list[0 .. list.len - 1];
+                break :blk std.fmt.bufPrint(&message_buffer, "Histórias: {s} excluída", .{removed}) catch "Histórias";
+            },
+        };
+        stories.historias = list;
+        view.writePlan(.{ .stories = stories }, message);
+    }
+
+    /// o que um dos arquivos do Time vira depois de uma mudança
+    const PlanFile = union(enum) { schedule: team_plan.Schedule, team: team_plan.Team, stories: team_plan.Stories };
+
+    /// grava um arquivo do Time e faz o commit dele com `message`; depois relê
+    fn writePlan(view: *View, file: PlanFile, message: []const u8) void {
+        const memory = view.arena.allocator();
+        const path = switch (file) {
+            .schedule => |schedule| blk: {
+                team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+                break :blk team_plan.schedule_path;
+            },
+            .team => |team_file| blk: {
+                team_plan.writeTeam(memory, view.io, view.root, team_file) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+                break :blk team_plan.team_path;
+            },
+            .stories => |stories| blk: {
+                team_plan.writeStories(memory, view.io, view.root, stories) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+                break :blk team_plan.stories_path;
+            },
+        };
+        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.setMessage("{s}", .{message});
+        view.reloadProject();
     }
 
     fn askPlan(view: *View, kind: PromptKind, title: []const u8, question: []const u8, initial: []const u8) void {
@@ -2929,41 +2822,72 @@ pub const View = struct {
         view.prompt.show(title, question, initial);
     }
 
-    /// grava o que a janela do Cronograma e da Equipe preencheu e versiona o arquivo
+    /// grava o que a janela do Time preencheu (um item novo, o item aberto editado ou excluído) e versiona o arquivo
     fn savePlanResult(view: *View, result: plan_form.Result) void {
         const memory = view.arena.allocator();
+        const form = &view.plan_form;
+        const edit = form.edit_index;
         var schedule = view.plan.schedule;
         var team_file = view.plan.team;
+        var stories = view.plan.stories;
         var message_buffer: [200]u8 = undefined;
-        var message: []const u8 = "";
-        switch (result) {
-            .task => |task| {
-                schedule.tarefas = std.mem.concat(memory, team_plan.Task, &.{ schedule.tarefas, &.{task} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Cronograma: tarefa {s}", .{task.nome}) catch "Cronograma";
+        const verb: []const u8 = if (result == .remove) "excluída" else if (edit != null) "editada" else "nova";
+        const Edit = struct {
+            /// a lista com `item` no lugar de `index` (ou no fim, sem índice), ou sem o `index` (`item` nulo)
+            fn apply(comptime T: type, allocator: std.mem.Allocator, list: []const T, index: ?usize, item: ?T) ![]const T {
+                if (index) |at| {
+                    if (at >= list.len) return error.NotFound;
+                    var copy = try allocator.dupe(T, list);
+                    if (item) |value| {
+                        copy[at] = value;
+                        return copy;
+                    }
+                    std.mem.copyForwards(T, copy[at..], copy[at + 1 ..]);
+                    return copy[0 .. copy.len - 1];
+                }
+                return std.mem.concat(allocator, T, &.{ list, &.{item orelse return list} });
+            }
+        };
+        const kind = form.kind;
+        const file: PlanFile, const message: []const u8 = switch (kind) {
+            .task => blk: {
+                const item: ?team_plan.Task = if (result == .task) result.task else null;
+                schedule.tarefas = Edit.apply(team_plan.Task, memory, schedule.tarefas, edit, item) catch return;
+                break :blk .{ .{ .schedule = schedule }, std.fmt.bufPrint(&message_buffer, "Cronograma: tarefa {s}", .{verb}) catch "Cronograma" };
             },
-            .meeting => |meeting| {
-                schedule.reunioes = std.mem.concat(memory, team_plan.Meeting, &.{ schedule.reunioes, &.{meeting} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Cronograma: reunião {s}", .{meeting.titulo}) catch "Cronograma";
-                if (view.google_email.len > 0) view.google_meeting = schedule.reunioes.len - 1;
+            .meeting => blk: {
+                const item: ?team_plan.Meeting = if (result == .meeting) result.meeting else null;
+                schedule.reunioes = Edit.apply(team_plan.Meeting, memory, schedule.reunioes, edit, item) catch return;
+                if (item != null and edit == null and view.google_email.len > 0) view.google_meeting = schedule.reunioes.len - 1;
+                break :blk .{ .{ .schedule = schedule }, std.fmt.bufPrint(&message_buffer, "Reuniões: reunião {s}", .{verb}) catch "Reuniões" };
             },
-            .deadline => |deadline| {
-                schedule.prazos = std.mem.concat(memory, team_plan.Deadline, &.{ schedule.prazos, &.{deadline} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Cronograma: prazo {s}", .{deadline.nome}) catch "Cronograma";
+            .deadline => blk: {
+                const item: ?team_plan.Deadline = if (result == .deadline) result.deadline else null;
+                schedule.prazos = Edit.apply(team_plan.Deadline, memory, schedule.prazos, edit, item) catch return;
+                break :blk .{ .{ .schedule = schedule }, std.fmt.bufPrint(&message_buffer, "Cronograma: prazo {s}", .{verb}) catch "Cronograma" };
             },
-            .invite => |member| {
-                team_file.membros = std.mem.concat(memory, team_plan.Member, &.{ team_file.membros, &.{member} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{member.nome}) catch "Equipe";
+            .invite => blk: {
+                const item: ?team_plan.Member = if (result == .invite) result.invite else null;
+                team_file.membros = Edit.apply(team_plan.Member, memory, team_file.membros, edit, item) catch return;
+                break :blk .{ .{ .team = team_file }, std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{if (item) |member| member.nome else ""}) catch "Equipe" };
             },
-        }
-        const is_team = result == .invite;
-        const written = if (is_team) team_plan.writeTeam(memory, view.io, view.root, team_file) else team_plan.writeSchedule(memory, view.io, view.root, schedule);
-        written catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-        const path = if (is_team) team_plan.team_path else team_plan.schedule_path;
-        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
-        view.setMessage("{s}", .{message});
-        view.reloadProject();
+            .story => blk: {
+                var item: ?team_plan.Story = if (result == .story) result.story else null;
+                if (item) |*story| if (story.id.len == 0) {
+                    story.id = plan_tabs.nextStoryId(memory, stories) catch return;
+                };
+                stories.historias = Edit.apply(team_plan.Story, memory, stories.historias, edit, item) catch return;
+                break :blk .{ .{ .stories = stories }, std.fmt.bufPrint(&message_buffer, "Histórias: história {s}", .{verb}) catch "Histórias" };
+            },
+            .sprint => blk: {
+                const item: ?team_plan.Sprint = if (result == .sprint) result.sprint else null;
+                stories.sprints = Edit.apply(team_plan.Sprint, memory, stories.sprints, edit, item) catch return;
+                break :blk .{ .{ .stories = stories }, std.fmt.bufPrint(&message_buffer, "Histórias: sprint {s}", .{verb}) catch "Histórias" };
+            },
+        };
+        view.writePlan(file, message);
         // com a agenda do Google, a reunião nova já vai para ela (com o Meet e os convites)
-        if (result == .meeting and view.google_email.len > 0) {
+        if (kind == .meeting and result == .meeting and edit == null and view.google_email.len > 0) {
             var index_text: [20]u8 = undefined;
             view.startJob(.google_create, "", std.fmt.bufPrint(&index_text, "{d}", .{view.google_meeting}) catch "0");
         }
@@ -3363,7 +3287,8 @@ pub const View = struct {
     /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador; `github_vazio` finge uma
     /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu;
     /// `task`, `meeting`, `deadline`, `invite` abrem a janela de preencher do Cronograma e da Equipe; `abrir:<pasta>`
-    /// abre um projeto da lista, `peca:N` escolhe a peça N da Visão e `time:<aba>` abre a página do Time
+    /// abre um projeto da lista, `peca:N` escolhe a peça N da Visão, `time:<aba>` abre a aba do Time e
+    /// `editar_historia:N`, `editar_reuniao:N` abrem o item para editar
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -3384,8 +3309,10 @@ pub const View = struct {
         }
         if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
         if (std.mem.eql(u8, name, "navegador")) return openBrowser(view, token_page);
-        if (std.mem.startsWith(u8, name, "time:")) { // abre a página do Time nessa aba
-            if (std.meta.stringToEnum(TimeTab, name["time:".len..])) |tab| view.openTime(tab);
+        if (std.mem.startsWith(u8, name, "editar_historia:")) return view.answerPlan(.{ .open_story = std.fmt.parseInt(usize, name["editar_historia:".len..], 10) catch 0 }, false);
+        if (std.mem.startsWith(u8, name, "editar_reuniao:")) return view.answerPlan(.{ .open_meeting = std.fmt.parseInt(usize, name["editar_reuniao:".len..], 10) catch 0 }, false);
+        if (std.mem.startsWith(u8, name, "time:")) { // abre a aba do Time
+            if (std.meta.stringToEnum(Tab, name["time:".len..])) |tab| view.tab = @intFromEnum(tab);
             return;
         }
         if (std.mem.eql(u8, name, "github_vazio")) { // a conta vê o GitHub sem nenhum repositório (os do PC sumiram de lá)

@@ -34,6 +34,9 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - O aerosim tem um projeto só: o "Novo" do topo e o "Novo projeto" da tela de início pedem o nome e criam um projeto da equipe (pasta, histórico e avião). Antes, as etapas (Perfis, Projetar, Empenagem, Motores e montagem, Estudo rápido) tinham "Novo projeto…" e "Abrir projeto…" próprios, que criavam outro projeto à parte; agora elas só mostram o nome do projeto aberto, e o que se guarda nelas vai para o projeto.
 - Salvar num projeto da equipe pergunta o que mudou e guarda a mudança no histórico do projeto. O topo mostra o projeto e a variante aberta.
 - "Importar .aero…", no topo do aerosim com um projeto aberto, traz um .aero para dentro do projeto numa variante nova, com o nome do arquivo, e abre essa variante.
+- A parte Time dos Projetos (Histórias, Cronograma, Equipe e Reuniões) agora fica dentro do programa, na mesma barra lateral, e não abre mais no navegador. Histórias é um quadro de quatro colunas: arrastar um cartão muda a coluna e as sprints viram botões para filtrar.
+- Clicar numa história, numa tarefa, numa reunião ou num prazo abre a janela de editar, onde dá para mudar o título, a data, a hora, as áreas e a pessoa, ou excluir (com confirmação).
+- No modo escuro, o texto dos avisos não aparecia no fundo claro; agora aparece.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

@@ -1,5 +1,5 @@
-//! A aba Otimização do painel do projeto e o que a página do Time usa (os dias marcados, o endereço da agenda).
-//! Só desenha o que `team_plan` leu e devolve o que a pessoa pediu (`Request`); quem grava e versiona é a tela dos Projetos.
+//! As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
+//! `team_plan` leu e devolvem o que a pessoa pediu (`Request`); quem pergunta, grava e versiona é a tela dos Projetos.
 const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
@@ -31,6 +31,17 @@ pub const Request = union(enum) {
     calendar: usize,
     take_run: usize,
     pick_run: usize,
+    new_story,
+    new_sprint,
+    /// a história `index` foi arrastada para a coluna `state`
+    move_story: struct { index: usize, state: team_plan.StoryState },
+    /// clique direito na história: sai do quadro
+    remove_story: usize,
+    /// clique num item: abre a janela de editar (com "Excluir")
+    open_story: usize,
+    open_task: usize,
+    open_meeting: usize,
+    open_deadline: usize,
 };
 
 /// o que as três abas leram do projeto
@@ -51,6 +62,10 @@ pub const State = struct {
     google_email: []const u8 = "",
     /// há aplicativo do Google configurado (sem ele, o botão abre a página de criar evento)
     google_ready: bool = false,
+    /// o quadro das histórias, a história sendo arrastada e a sprint escolhida (nula: todas)
+    stories: team_plan.Stories = .{},
+    dragging_story: ?usize = null,
+    sprint_filter: ?usize = null,
 };
 
 /// os dias que têm reunião ou prazo (para marcar no calendário); devolve quantos couberam em `out`
@@ -93,6 +108,314 @@ pub fn today(io: std.Io) i64 {
     const seconds = @divFloor(std.Io.Clock.real.now(io).toNanoseconds(), std.time.ns_per_s);
     return @intCast(@divFloor(seconds, 86400));
 }
+
+// ------------------------------------------------------------------ cronograma
+
+/// o Gantt: uma linha por tarefa (agrupadas por área), o planejado claro, o feito cheio, o atraso em vermelho até
+/// hoje, ◆ nas entregas, as reuniões tracejadas e os prazos cheios
+pub fn drawSchedule(ui: *widgets.Ui, area: rl.Rectangle, state: *State, deliveries: []const delivery.Delivery, day_now: i64) Request {
+    var request: Request = .none;
+    const inner = widgets.card(ui, area, "Cronograma");
+    const buttons = [_]struct { caption: [:0]const u8, request: Request }{
+        .{ .caption = "Nova tarefa", .request = .new_task },
+        .{ .caption = "Marcar reunião", .request = .new_meeting },
+        .{ .caption = "Novo prazo", .request = .new_deadline },
+    };
+    var button_x = area.x + area.width - 12;
+    for (buttons) |item| {
+        const button_width = theme.textWidth(ui.fonts.regular, item.caption, 14) + 26;
+        button_x -= button_width;
+        if (dialogs.button(ui, .{ .x = button_x, .y = area.y + 6, .width = button_width, .height = 26 }, item.caption)) request = item.request;
+        button_x -= 8;
+    }
+    const tasks = state.schedule.tarefas;
+    // o intervalo de datas: tudo o que existe e mais uma semana depois de hoje
+    var first: i64 = day_now - 7;
+    var last: i64 = day_now + 14;
+    for (tasks) |task| {
+        if (team_plan.dayOf(task.inicio)) |day| first = @min(first, day);
+        if (team_plan.dayOf(task.fim)) |day| last = @max(last, day + 1);
+    }
+    for (state.schedule.reunioes) |meeting| if (team_plan.dayOf(meeting.quando)) |day| {
+        first = @min(first, day);
+        last = @max(last, day + 1);
+    };
+    for (state.schedule.prazos) |deadline| if (team_plan.dayOf(deadline.data)) |day| {
+        first = @min(first, day);
+        last = @max(last, day + 1);
+    };
+    if (tasks.len > 0) for (deliveries) |item| if (team_plan.dayOf(item.quando)) |day| {
+        first = @min(first, day);
+    };
+    const label_width: f32 = 250;
+    const chart: rl.Rectangle = .{ .x = inner.x + label_width, .y = inner.y + 30, .width = inner.width - label_width - 8, .height = inner.height - 60 };
+    const span: f32 = @floatFromInt(@max(1, last - first));
+    const xOf = struct {
+        fn at(rect: rl.Rectangle, start: i64, days: f32, day: i64) f32 {
+            return rect.x + rect.width * @as(f32, @floatFromInt(day - start)) / days;
+        }
+    }.at;
+    // a régua das semanas
+    var tick = first;
+    var date_buffer: [16]u8 = undefined;
+    while (tick <= last) : (tick += 7) {
+        const x = xOf(chart, first, span, tick);
+        rl.drawLineV(.{ .x = x, .y = chart.y }, .{ .x = x, .y = chart.y + chart.height }, theme.colors.grid);
+        const date = team_plan.dateOf(&date_buffer, tick);
+        var label: [8:0]u8 = undefined;
+        theme.text(ui.fonts.mono, widgets.format(&label, "{s}/{s}", .{ date[8..10], date[5..7] }), x - 16, chart.y + chart.height + 8, 12, theme.colors.muted);
+    }
+    if (tasks.len == 0) theme.text(ui.fonts.regular, "sem tarefas", inner.x + 6, inner.y + 36, 15, theme.colors.muted);
+    // as tarefas, em ordem de área
+    const row_height: f32 = 32;
+    var order_buffer: [256]usize = undefined;
+    const count = @min(tasks.len, order_buffer.len);
+    const order = order_buffer[0..count];
+    for (order, 0..) |*slot, index| slot.* = index;
+    std.mem.sort(usize, order, tasks, struct {
+        fn before(all: []const team_plan.Task, left: usize, right: usize) bool {
+            const left_area = areaIndex(all[left].area);
+            const right_area = areaIndex(all[right].area);
+            if (left_area != right_area) return left_area < right_area;
+            return std.mem.order(u8, all[left].inicio, all[right].inicio) == .lt;
+        }
+    }.before);
+    if (ui.hovering(chart) or ui.hovering(.{ .x = inner.x, .y = chart.y, .width = label_width, .height = chart.height }))
+        state.schedule_scroll = std.math.clamp(state.schedule_scroll - ui.wheel * 30, 0, @max(0, row_height * @as(f32, @floatFromInt(count)) - chart.height + 10));
+    ui.pushClip(.{ .x = inner.x, .y = chart.y, .width = inner.width, .height = chart.height });
+    var y = chart.y + 6 - state.schedule_scroll;
+    var previous_area: ?usize = null;
+    var first_row_of_area: [8]?f32 = @splat(null);
+    for (order) |index| {
+        const task = tasks[index];
+        const area_index = areaIndex(task.area);
+        const color = areaColor(area_index);
+        if (previous_area != area_index) {
+            if (previous_area != null) y += 6;
+            previous_area = area_index;
+            if (area_index < first_row_of_area.len and first_row_of_area[area_index] == null) first_row_of_area[area_index] = y;
+        }
+        var cell: [160:0]u8 = undefined;
+        rl.drawRectangleRec(.{ .x = inner.x + 4, .y = y + 4, .width = 4, .height = row_height - 8 }, color);
+        theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{task.nome}), inner.x + 16, y + 2, 14, theme.colors.ink);
+        theme.text(ui.fonts.regular, widgets.format(&cell, "{s} · {s}", .{ task.area, task.pessoa }), inner.x + 16, y + 17, 12, theme.colors.muted);
+        const start = team_plan.dayOf(task.inicio) orelse day_now;
+        const end = (team_plan.dayOf(task.fim) orelse start) + 1;
+        const bar: rl.Rectangle = .{ .x = xOf(chart, first, span, start), .y = y + 7, .width = @max(3, xOf(chart, first, span, end) - xOf(chart, first, span, start)), .height = row_height - 14 };
+        widgets.rounded(bar, 4, theme.withAlpha(color, 0.3));
+        widgets.roundedLines(bar, 4, color);
+        switch (team_plan.taskState(task, day_now)) {
+            .feita => {
+                const done = (team_plan.dayOf(task.feito) orelse end - 1) + 1;
+                widgets.rounded(.{ .x = bar.x, .y = bar.y, .width = @max(3, xOf(chart, first, span, done) - bar.x), .height = bar.height }, 4, color);
+            },
+            .atrasada => {
+                const late_end = xOf(chart, first, span, day_now + 1);
+                widgets.rounded(.{ .x = bar.x + bar.width, .y = bar.y + 3, .width = @max(2, late_end - bar.x - bar.width), .height = bar.height - 6 }, 3, theme.colors.failure);
+            },
+            .em_dia => {},
+        }
+        const row_rect: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = row_height };
+        if (task.feito.len == 0 and ui.hovering(row_rect) and rl.isMouseButtonPressed(.right)) request = .{ .finish_task = index };
+        if (ui.clickedIn(row_rect)) request = .{ .open_task = index };
+        y += row_height;
+    }
+    // ◆ as entregas assinadas, na primeira linha da área
+    for (deliveries) |item| {
+        const area_value = item.areaOf() orelse continue;
+        const row_y = first_row_of_area[@intFromEnum(area_value)] orelse continue;
+        const day = team_plan.dayOf(item.quando) orelse continue;
+        const center: rl.Vector2 = .{ .x = xOf(chart, first, span, day), .y = row_y + row_height / 2 };
+        const size: f32 = 7;
+        rl.drawTriangle(.{ .x = center.x, .y = center.y - size }, .{ .x = center.x - size, .y = center.y }, .{ .x = center.x + size, .y = center.y }, theme.colors.ink);
+        rl.drawTriangle(.{ .x = center.x - size, .y = center.y }, .{ .x = center.x, .y = center.y + size }, .{ .x = center.x + size, .y = center.y }, theme.colors.ink);
+    }
+    ui.popClip();
+    // as reuniões (tracejadas), os prazos (cheios) e hoje
+    // (o nome de cada uma é clicável: abre para editar ou excluir)
+    for (state.schedule.reunioes, 0..) |meeting, index| if (team_plan.dayOf(meeting.quando)) |day| {
+        const x = xOf(chart, first, span, day) + 0.5;
+        var dash = chart.y;
+        while (dash < chart.y + chart.height) : (dash += 8) rl.drawLineV(.{ .x = x, .y = dash }, .{ .x = x, .y = @min(dash + 4, chart.y + chart.height) }, theme.colors.accent);
+        var cell: [120:0]u8 = undefined;
+        const caption = widgets.format(&cell, "{s}", .{meeting.titulo});
+        theme.text(ui.fonts.regular, caption, x + 4, chart.y - 18, 12, theme.colors.accent);
+        if (ui.clickedIn(.{ .x = x, .y = chart.y - 20, .width = theme.textWidth(ui.fonts.regular, caption, 12) + 8, .height = 18 })) request = .{ .open_meeting = index };
+    };
+    for (state.schedule.prazos, 0..) |deadline, index| if (team_plan.dayOf(deadline.data)) |day| {
+        const x = xOf(chart, first, span, day);
+        rl.drawLineEx(.{ .x = x, .y = chart.y }, .{ .x = x, .y = chart.y + chart.height }, 2, theme.colors.failure);
+        var cell: [120:0]u8 = undefined;
+        const caption = widgets.format(&cell, "{s}", .{deadline.nome});
+        theme.text(ui.fonts.bold, caption, x + 4, chart.y - 18, 12, theme.colors.failure);
+        if (ui.clickedIn(.{ .x = x, .y = chart.y - 20, .width = theme.textWidth(ui.fonts.bold, caption, 12) + 8, .height = 18 })) request = .{ .open_deadline = index };
+    };
+    const now_x = xOf(chart, first, span, day_now);
+    rl.drawLineEx(.{ .x = now_x, .y = chart.y }, .{ .x = now_x, .y = chart.y + chart.height }, 1.5, theme.colors.warning);
+    theme.text(ui.fonts.mono, "hoje", now_x + 3, chart.y + chart.height - 16, 11, theme.colors.warning);
+    return request;
+}
+
+// ------------------------------------------------------------------ histórias
+
+/// o nome de cada coluna do quadro
+fn columnName(story_state: team_plan.StoryState) [:0]const u8 {
+    return switch (story_state) {
+        .a_fazer => "A fazer",
+        .fazendo => "Fazendo",
+        .revisao => "Revisão",
+        .feito => "Feito",
+    };
+}
+
+/// a história `story` entra no quadro com a sprint escolhida (`filter`, nula: todas)
+fn inSprint(stories: team_plan.Stories, story: team_plan.Story, filter: ?usize) bool {
+    const index = filter orelse return true;
+    if (index >= stories.sprints.len) return true;
+    return std.mem.eql(u8, story.sprint, stories.sprints[index].nome);
+}
+
+/// a aba Histórias: o quadro no jeito do Jira (quatro colunas), as sprints em botões para filtrar, arrastar um
+/// cartão muda a coluna e o clique direito tira do quadro
+pub fn drawStories(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64) Request {
+    var request: Request = .none;
+    const stories = state.stories;
+    const inner = widgets.card(ui, area, "Histórias");
+    const buttons = [_]struct { caption: [:0]const u8, request: Request }{
+        .{ .caption = "Nova história", .request = .new_story },
+        .{ .caption = "Nova sprint", .request = .new_sprint },
+    };
+    var button_x = area.x + area.width - 12;
+    for (buttons) |item| {
+        const button_width = theme.textWidth(ui.fonts.regular, item.caption, 14) + 26;
+        button_x -= button_width;
+        if (dialogs.button(ui, .{ .x = button_x, .y = area.y + 6, .width = button_width, .height = 26 }, item.caption)) request = item.request;
+        button_x -= 8;
+    }
+    // as sprints: "Todas" e uma por sprint (com as datas)
+    var chip_x = inner.x + 4;
+    const chip_y = inner.y + 4;
+    var cell: [200:0]u8 = undefined;
+    for (0..stories.sprints.len + 1) |slot| {
+        const chosen = if (slot == 0) state.sprint_filter == null else (state.sprint_filter != null and state.sprint_filter.? == slot - 1);
+        const caption = if (slot == 0) widgets.format(&cell, "Todas", .{}) else blk: {
+            const sprint = stories.sprints[slot - 1];
+            const from = team_plan.dayOf(sprint.inicio);
+            const to = team_plan.dayOf(sprint.fim);
+            var from_text: [16]u8 = undefined;
+            var to_text: [16]u8 = undefined;
+            if (from != null and to != null) break :blk widgets.format(&cell, "{s} · {s}–{s}", .{ sprint.nome, date_picker.brazilian(&from_text, from.?)[0..5], date_picker.brazilian(&to_text, to.?)[0..5] });
+            break :blk widgets.format(&cell, "{s}", .{sprint.nome});
+        };
+        const chip_width = theme.textWidth(ui.fonts.regular, caption, 13) + 22;
+        if (chip_x + chip_width > inner.x + inner.width) break;
+        const chip: rl.Rectangle = .{ .x = chip_x, .y = chip_y, .width = chip_width, .height = 26 };
+        widgets.rounded(chip, 13, if (chosen) theme.colors.accent else if (ui.hovering(chip)) theme.colors.selected else theme.colors.field);
+        if (!chosen) widgets.roundedLines(chip, 13, theme.colors.line);
+        theme.text(ui.fonts.regular, caption, chip.x + 11, chip.y + 5, 13, if (chosen) theme.colors.on_accent else theme.colors.ink);
+        if (ui.clickedIn(chip)) state.sprint_filter = if (slot == 0) null else slot - 1;
+        chip_x += chip_width + 8;
+    }
+    // as quatro colunas
+    const columns = std.enums.values(team_plan.StoryState);
+    const gap: f32 = 12;
+    const top = chip_y + 40;
+    const column_width = (inner.width - gap * @as(f32, @floatFromInt(columns.len - 1))) / @as(f32, @floatFromInt(columns.len));
+    const column_height = inner.y + inner.height - top;
+    const card_height: f32 = 84;
+    var drop_column: ?team_plan.StoryState = null;
+    var dragged_rect: ?rl.Rectangle = null;
+    for (columns, 0..) |column_state, column_index| {
+        const column: rl.Rectangle = .{ .x = inner.x + @as(f32, @floatFromInt(column_index)) * (column_width + gap), .y = top, .width = column_width, .height = column_height };
+        const over = state.dragging_story != null and ui.hovering(column);
+        if (over) drop_column = column_state;
+        widgets.rounded(column, 8, if (over) theme.colors.selected else theme.colors.hover);
+        var count: usize = 0;
+        var points: u32 = 0;
+        for (stories.historias) |story| if (story.estado == column_state and inSprint(stories, story, state.sprint_filter)) {
+            count += 1;
+            points += story.pontos;
+        };
+        theme.text(ui.fonts.bold, widgets.format(&cell, "{s}  {d}", .{ columnName(column_state), count }), column.x + 10, column.y + 8, 14, theme.colors.label);
+        const points_text = widgets.format(&cell, "{d} pts", .{points});
+        theme.text(ui.fonts.mono, points_text, column.x + column.width - theme.textWidth(ui.fonts.mono, points_text, 12) - 10, column.y + 10, 12, theme.colors.muted);
+        ui.pushClip(.{ .x = column.x, .y = column.y + 32, .width = column.width, .height = column.height - 32 });
+        var card_y = column.y + 34;
+        for (stories.historias, 0..) |story, index| {
+            if (story.estado != column_state or !inSprint(stories, story, state.sprint_filter)) continue;
+            const card: rl.Rectangle = .{ .x = column.x + 6, .y = card_y, .width = column.width - 12, .height = card_height };
+            card_y += card_height + 8;
+            if (state.dragging_story != null and state.dragging_story.? == index) {
+                widgets.roundedLines(card, 6, theme.colors.line);
+                dragged_rect = card;
+                continue;
+            }
+            drawStoryCard(ui, card, story, day_now);
+            if (state.dragging_story == null and ui.hovering(card)) {
+                if (rl.isMouseButtonPressed(.left)) state.dragging_story = index;
+                if (rl.isMouseButtonPressed(.right)) request = .{ .remove_story = index };
+            }
+        }
+        ui.popClip();
+    }
+    if (stories.historias.len == 0) theme.text(ui.fonts.regular, "nenhuma história: \"Nova história\" põe a primeira", inner.x + 10, top + 40, 15, theme.colors.muted);
+    // o cartão arrastado segue o mouse; soltar numa coluna muda o estado
+    if (state.dragging_story) |index| {
+        if (index < stories.historias.len) if (dragged_rect) |from| {
+            drawStoryCard(ui, .{ .x = ui.mouse.x - from.width / 2, .y = ui.mouse.y - 20, .width = from.width, .height = from.height }, stories.historias[index], day_now);
+        };
+        if (rl.isMouseButtonReleased(.left)) {
+            // soltou em outra coluna: muda; na mesma (um clique): abre para editar ou excluir
+            if (drop_column) |target| if (index < stories.historias.len) {
+                request = if (stories.historias[index].estado != target) .{ .move_story = .{ .index = index, .state = target } } else .{ .open_story = index };
+            };
+            state.dragging_story = null;
+        }
+    }
+    return request;
+}
+
+/// um cartão do quadro: a faixa da cor da área, o número, o título, a pessoa, os pontos e o prazo
+fn drawStoryCard(ui: *widgets.Ui, card: rl.Rectangle, story: team_plan.Story, day_now: i64) void {
+    widgets.rounded(card, 6, theme.colors.field);
+    widgets.roundedLines(card, 6, theme.colors.line);
+    const color = if (story.area.len > 0) areaColor(areaIndex(story.area)) else theme.colors.muted;
+    rl.drawRectangleRec(.{ .x = card.x, .y = card.y + 6, .width = 4, .height = card.height - 12 }, color);
+    var cell: [200:0]u8 = undefined;
+    var fitted: [200]u8 = undefined;
+    const room = card.width - 24;
+    theme.text(ui.fonts.mono, widgets.format(&cell, "{s}", .{story.id}), card.x + 12, card.y + 8, 11, theme.colors.muted);
+    theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, story.titulo, 14, room, &fitted), card.x + 12, card.y + 24, 14, theme.colors.ink);
+    const who = widgets.format(&cell, "{s}{s}{s}", .{ story.area, if (story.area.len > 0 and story.pessoa.len > 0) " · " else "", story.pessoa });
+    theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, who, 12, room, &fitted), card.x + 12, card.y + 44, 12, theme.colors.muted);
+    const points = widgets.format(&cell, "{d}", .{story.pontos});
+    const pill: rl.Rectangle = .{ .x = card.x + card.width - 34, .y = card.y + card.height - 26, .width = 24, .height = 18 };
+    widgets.rounded(pill, 9, theme.colors.hover);
+    theme.text(ui.fonts.mono, points, pill.x + (pill.width - theme.textWidth(ui.fonts.mono, points, 12)) / 2, pill.y + 2, 12, theme.colors.ink);
+    if (team_plan.dayOf(story.prazo)) |day| {
+        var date_text: [16]u8 = undefined;
+        const late = day < day_now and story.estado != .feito;
+        theme.text(ui.fonts.regular, widgets.format(&cell, "até {s}", .{date_picker.brazilian(&date_text, day)}), card.x + 12, card.y + card.height - 22, 12, if (late) theme.colors.failure else theme.colors.muted);
+    }
+}
+
+/// o próximo número de história (`H-<n>`), um a mais que o maior do quadro
+pub fn nextStoryId(memory: std.mem.Allocator, stories: team_plan.Stories) ![]const u8 {
+    var highest: u32 = 0;
+    for (stories.historias) |story| if (std.mem.startsWith(u8, story.id, "H-")) {
+        highest = @max(highest, std.fmt.parseInt(u32, story.id[2..], 10) catch 0);
+    };
+    return std.fmt.allocPrint(memory, "H-{d}", .{highest + 1});
+}
+
+test "o número da história nova" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectEqualStrings("H-1", try nextStoryId(arena.allocator(), .{}));
+    try std.testing.expectEqualStrings("H-8", try nextStoryId(arena.allocator(), .{ .historias = &.{ .{ .id = "H-2" }, .{ .id = "H-7" } } }));
+}
+
+// ------------------------------------------------------------------ otimização
 
 /// as rodadas do aeroopt: a lista à esquerda, a convergência e a nuvem nota × massa vazia da escolhida à direita,
 /// com o melhor avião e o "Levar como variante"
@@ -156,6 +479,134 @@ pub fn hasKey(signers: []const u8, member: team_plan.Member) bool {
         }
     }
     return false;
+}
+
+/// a equipe em cartões (nome, GitHub, papel, áreas e se a chave já foi aprovada) e, do lado, o calendário das
+/// reuniões: um clique num dia mostra as reuniões dele e "Marcar reunião" já vem nesse dia
+/// a aba Equipe: um cartão por pessoa (áreas, papel, e-mail deste PC, chave) e o grupo de e-mail
+pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool) Request {
+    var request: Request = .none;
+    const members_card = area;
+    const inner = widgets.card(ui, members_card, "Membros");
+    if (lockedButton(ui, .{ .x = members_card.x + members_card.width - 112, .y = members_card.y + 6, .width = 100, .height = 26 }, "Convidar…", owner, theme.colors.accent)) request = .invite;
+    if (state.team.membros.len == 0) theme.text(ui.fonts.regular, "ninguém ainda: \"Convidar…\" põe a primeira pessoa", inner.x + 6, inner.y + 10, 15, theme.colors.muted);
+    const tile_width: f32 = @max(240, (inner.width - 12) / @max(1, @floor((inner.width - 12) / 260)));
+    const per_row: usize = @intFromFloat(@max(1, @floor((inner.width - 12) / tile_width)));
+    for (state.team.membros, 0..) |member, index| {
+        const column: f32 = @floatFromInt(index % per_row);
+        const row: f32 = @floatFromInt(index / per_row);
+        const tile: rl.Rectangle = .{ .x = inner.x + 4 + column * tile_width, .y = inner.y + 6 + row * 108, .width = tile_width - 10, .height = 98 };
+        if (tile.y + tile.height > inner.y + inner.height - 40) break;
+        widgets.rounded(tile, 8, theme.colors.field);
+        widgets.roundedLines(tile, 8, theme.colors.line);
+        // a bolinha com a inicial, na cor da primeira área
+        const color = if (member.areas.len > 0) areaColor(areaIndex(member.areas[0])) else theme.colors.muted;
+        const center: rl.Vector2 = .{ .x = tile.x + 30, .y = tile.y + 30 };
+        rl.drawCircleV(center, 18, color);
+        var initial: [8:0]u8 = undefined;
+        const first_length = if (member.nome.len > 0) (std.unicode.utf8ByteSequenceLength(member.nome[0]) catch 1) else 0;
+        const initial_text = widgets.format(&initial, "{s}", .{member.nome[0..@min(first_length, member.nome.len)]});
+        const initial_width = theme.textWidth(ui.fonts.bold, initial_text, 18);
+        theme.text(ui.fonts.bold, initial_text, center.x - initial_width / 2, center.y - 11, 18, theme.colors.on_accent);
+        var cell: [200:0]u8 = undefined;
+        var fitted: [200]u8 = undefined;
+        const text_left = tile.x + 58;
+        const text_room = tile.x + tile.width - text_left - 8;
+        theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, member.nome, 15, text_room, &fitted), text_left, tile.y + 10, 15, theme.colors.ink);
+        const second = if (member.github.len > 0)
+            widgets.format(&cell, "@{s}{s}{s}", .{ member.github, if (member.papel.len > 0) " · " else "", member.papel })
+        else
+            widgets.format(&cell, "{s}", .{member.papel});
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, second, 13, text_room, &fitted), text_left, tile.y + 30, 13, theme.colors.muted);
+        // as áreas em bolinhas coloridas com o nome
+        var area_x = tile.x + 12;
+        for (member.areas) |name| {
+            const name_text = widgets.format(&cell, "{s}", .{name});
+            const name_width = theme.textWidth(ui.fonts.regular, name_text, 12);
+            if (area_x + name_width + 14 > tile.x + tile.width - 100) break;
+            rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 76 }, 4, areaColor(areaIndex(name)));
+            theme.text(ui.fonts.regular, name_text, area_x + 11, tile.y + 69, 12, theme.colors.ink);
+            area_x += name_width + 22;
+        }
+        const email = team_plan.emailOf(state.contacts, state.team, member.nome);
+        const email_rect: rl.Rectangle = .{ .x = text_left, .y = tile.y + 44, .width = text_room, .height = 14 };
+        const email_caption = if (email.len > 0) widgets.format(&cell, "{s}", .{email}) else widgets.format(&cell, "pôr o e-mail (só neste PC)", .{});
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, email_caption, 12, text_room, &fitted), text_left, tile.y + 44, 12, if (email.len > 0) theme.colors.muted else theme.colors.accent);
+        if (ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
+        if (ui.clickedIn(email_rect)) request = .{ .member_email = index };
+        const approved = hasKey(state.signers, member);
+        const pill_caption: [:0]const u8 = if (approved) "chave aprovada" else "sem chave";
+        const pill_width = theme.textWidth(ui.fonts.regular, pill_caption, 12) + 16;
+        const pill: rl.Rectangle = .{ .x = tile.x + tile.width - pill_width - 8, .y = tile.y + 66, .width = pill_width, .height = 22 };
+        widgets.roundedLines(pill, 11, if (approved) theme.colors.ok else theme.colors.warning);
+        theme.text(ui.fonts.regular, pill_caption, pill.x + 8, pill.y + 4, 12, if (approved) theme.colors.ok else theme.colors.warning);
+    }
+    // o grupo de e-mail
+    const group_y = inner.y + inner.height - 30;
+    var group_cell: [200:0]u8 = undefined;
+    const group = if (state.contacts.grupo_email.len > 0) state.contacts.grupo_email else if (state.team.grupo_email.len > 0) state.team.grupo_email else "—";
+    theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail (só neste PC): {s}", .{group}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
+    if (dialogs.button(ui, .{ .x = inner.x + inner.width - 110, .y = group_y, .width = 104, .height = 26 }, "Trocar…")) request = .group_email;
+    return request;
+}
+
+/// a aba Reuniões: o calendário com os dias marcados e a lista do dia escolhido (ou as próximas), com o Meet e a
+/// agenda do Google
+pub fn drawMeetings(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64) Request {
+    var request: Request = .none;
+    const meetings_card = area;
+    const meetings = widgets.card(ui, meetings_card, "Reuniões");
+    if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 142, .y = meetings_card.y + 6, .width = 130, .height = 26 }, "Marcar reunião"))
+        request = if (state.team_day) |day| .{ .meeting_on = day } else .new_meeting;
+    if (state.google_email.len > 0) {
+        var account_cell: [160:0]u8 = undefined;
+        var account_fitted: [160]u8 = undefined;
+        const account_text = widgets.format(&account_cell, "Google: {s}", .{state.google_email});
+        const room = meetings_card.width - 142 - 140 - 130;
+        const text_width = @min(theme.textWidth(ui.fonts.regular, account_text, 13), room);
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, account_text, 13, room, &account_fitted), meetings_card.x + meetings_card.width - 282 - text_width, meetings_card.y + 12, 13, theme.colors.muted);
+        if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 272, .y = meetings_card.y + 6, .width = 120, .height = 26 }, "Sair do Google")) request = .google_logout;
+    } else if (state.google_ready) {
+        if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 290, .y = meetings_card.y + 6, .width = 140, .height = 26 }, "Entrar no Google…")) request = .google_login;
+    }
+    var marked: [64]i64 = undefined;
+    const marked_count = markedDays(&state.schedule, &marked);
+    const calendar_rect: rl.Rectangle = .{ .x = meetings.x + 6, .y = meetings.y + 4, .width = @min(meetings.width * 0.4, 420), .height = 0 };
+    if (state.team_calendar.draw(ui, calendar_rect, day_now, state.team_day, null, marked[0..marked_count])) |day| {
+        state.team_day = if (state.team_day != null and state.team_day.? == day) null else day;
+    }
+    // a lista ao lado do calendário
+    const list_x = calendar_rect.x + calendar_rect.width + 24;
+    const list_width = meetings.x + meetings.width - list_x;
+    var meeting_y = meetings.y + 4;
+    var heading: [80:0]u8 = undefined;
+    var date_text: [16]u8 = undefined;
+    const heading_text = if (state.team_day) |day| widgets.format(&heading, "em {s}", .{date_picker.brazilian(&date_text, day)}) else "próximas";
+    theme.text(ui.fonts.bold, heading_text, list_x, meeting_y, 14, theme.colors.label);
+    meeting_y += 24;
+    var shown: usize = 0;
+    for (state.schedule.reunioes, 0..) |meeting, index| {
+        const day = team_plan.dayOf(meeting.quando) orelse continue;
+        if (state.team_day) |chosen| {
+            if (day != chosen) continue;
+        } else if (day < day_now) continue;
+        if (meeting_y + 48 > meetings.y + meetings.height) break;
+        var cell: [200:0]u8 = undefined;
+        var when: [80]u8 = undefined;
+        theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{meeting.titulo}), list_x, meeting_y + 4, 15, theme.colors.ink);
+        theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{meetingWhen(&when, meeting.quando)}), list_x, meeting_y + 24, 13, theme.colors.muted);
+        const action: [:0]const u8 = if (meeting.meet.len > 0) "Abrir o Meet" else if (state.google_email.len > 0) "Criar na agenda" else "Google Agenda";
+        if (dialogs.button(ui, .{ .x = list_x + list_width - 140, .y = meeting_y + 6, .width = 134, .height = 26 }, action)) request = .{ .calendar = index } else {
+            // o resto da linha abre a reunião para editar (data, hora, áreas) ou excluir
+            const row: rl.Rectangle = .{ .x = list_x - 6, .y = meeting_y, .width = list_width - 150, .height = 46 };
+            if (ui.hovering(row)) widgets.roundedLines(row, 6, theme.colors.line);
+            if (ui.clickedIn(row)) request = .{ .open_meeting = index };
+        }
+        meeting_y += 52;
+        shown += 1;
+    }
+    if (shown == 0) theme.text(ui.fonts.regular, if (state.team_day != null) "nenhuma reunião nesse dia" else "nenhuma marcada", list_x, meeting_y + 2, 14, theme.colors.muted);
+    return request;
 }
 
 /// o endereço do Google Agenda que abre a reunião `meeting` já preenchida (uma hora, convidando `guests`), sem login
