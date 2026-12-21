@@ -419,6 +419,27 @@ pub const GitProcess = struct {
         try git.setConfig("gpg.ssh.allowedSignersFile", project_folder.signers_path);
     }
 
+    /// a lista de assinantes vazia (o projeto foi criado sem a chave de ninguém): põe a chave `public_line` deste PC
+    /// como a do dono `owner` e faz o commit. Devolve falso se a lista já tem alguém (aí nada muda)
+    pub fn claimOwner(git: *GitProcess, owner_name: []const u8, public_line: []const u8) Error!bool {
+        const path = std.fs.path.join(git.memory, &.{ git.root, project_folder.signers_path }) catch return error.OutOfMemory;
+        const old = std.Io.Dir.cwd().readFileAlloc(git.io, path, git.memory, .limited(1 << 20)) catch "";
+        var lines = std.mem.tokenizeAny(u8, old, "\r\n");
+        while (lines.next()) |line| {
+            const trimmed = std.mem.trim(u8, line, " \t");
+            if (trimmed.len > 0 and trimmed[0] != '#') return false;
+        }
+        var words = std.mem.tokenizeAny(u8, public_line, " \t\r\n");
+        const key_type = words.next() orelse return false;
+        const body = words.next() orelse return false;
+        const text = std.fmt.allocPrint(git.memory, "{s}{s} {s} {s}\n", .{ signers_header, owner_name, key_type, body }) catch return error.OutOfMemory;
+        if (std.fs.path.dirname(path)) |parent| std.Io.Dir.cwd().createDirPath(git.io, parent) catch return error.GitFailed;
+        std.Io.Dir.cwd().writeFile(git.io, .{ .sub_path = path, .data = text }) catch return error.GitFailed;
+        _ = try git.run(&.{ "add", project_folder.signers_path });
+        _ = try git.run(&.{ "commit", "-q", "-m", "Chave do dono" });
+        return true;
+    }
+
     /// põe o projeto no servidor `url` pela primeira vez (todas as variantes e marcos)
     pub fn publish(git: *GitProcess, url: []const u8) Error!void {
         if (try git.hasRemote()) {
@@ -814,6 +835,9 @@ pub fn keyOf(line: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, kind, "ssh-")) return null;
     return line[@intFromPtr(kind.ptr) - @intFromPtr(line.ptr) .. @intFromPtr(body.ptr) - @intFromPtr(line.ptr) + body.len];
 }
+
+/// o começo da lista de assinantes (o mesmo do `aircraftsim-repo`)
+pub const signers_header = "# quem pode assinar entregas neste projeto (formato allowed_signers do git); só o dono muda\n";
 
 /// a lista de assinantes (`allowed_signers`) dá a `key` o nome `owner`?
 pub fn ownerKeyMatches(signers: []const u8, owner: []const u8, key: []const u8) bool {

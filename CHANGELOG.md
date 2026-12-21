@@ -20,6 +20,9 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Cada pessoa entra com a própria conta do Google, que pode não ser a do GitHub: a reunião vai para a agenda com o Meet e os convites, e a janela sugere os horários livres de quem vai (com "reunião geral" para a equipe inteira). Os e-mails da equipe e a conta ficam só no PC de cada um, nunca no repositório.
 - Um projeto da equipe abre direto no aerosim e no aeroopt ("Abrir no aerosim" e "Abrir no aeroopt" no painel do projeto, ou a pasta do projeto pela linha de comando). O aerosim salva de volta na pasta do projeto, e as mudanças aparecem nos Projetos para enviar; o aeroopt grava as rodadas dentro do projeto, sem perguntar a pasta.
 - Ao salvar um .aero, o aerosim pergunta se ele vira um projeto da equipe ou continua como arquivo, com a caixa "não perguntar de novo para este arquivo". Virar projeto cria a pasta com o primeiro commit (mesmo num PC sem nome configurado no git) e o aerosim passa a trabalhar nela.
+- A Visão do projeto mostra o avião em 3D e a lista das peças. Clicar numa peça, no 3D ou na lista, deixa só ela em destaque e mostra os números dela e as entregas das áreas que trabalham com ela.
+- Antes, um projeto criado no próprio programa (Novo projeto, Importar .aero ou "Virar projeto" do aerosim) não tinha a chave de ninguém, e os botões só do dono, como Convidar, ficavam travados até para quem criou. Agora, ao abrir, quem está na marca como dono recebe a chave deste PC nos assinantes, com um commit.
+- A aba Equipe ganhou "Sair do Google": a autorização da agenda e o e-mail da conta saem deste PC.
 - A tela Versões ganhou o desenho de planta e mostra o nome da versão em uso em palavras ("0.3.4 em desenvolvimento").
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)

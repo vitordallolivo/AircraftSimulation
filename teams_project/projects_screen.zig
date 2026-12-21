@@ -19,6 +19,7 @@ const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
 const plan_form = @import("plan_form.zig");
+const plane_view_mod = @import("plane_view.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
 pub const web_github = @import("web_github.zig");
 
@@ -233,6 +234,9 @@ pub const View = struct {
     git: versioning.GitProcess = undefined,
     overview: ?team.Overview = null,
     graph: ?team.Graph = null,
+    /// o avião em 3D da Visão e a peça escolhida
+    plane_view: plane_view_mod.PlaneView = .{},
+    plane_components: []const plane_view_mod.Component = &.{},
     points: ?[]const team.EvolutionPoint = null,
     selected_area: usize = 0,
     selected_node: ?usize = null,
@@ -898,6 +902,12 @@ pub const View = struct {
         view.side_changes = &.{};
         view.side_numbers = &.{};
         view.selected_node = null;
+        view.plane_components = &.{};
+        const plane: ?*const aircraft_model.aircraft.Aircraft = if (view.overview) |*overview| (if (overview.plane) |*found| found else null) else null;
+        view.plane_view.rebuild(plane);
+        if (view.plane_view.mesh) |*mesh| if (plane) |found| {
+            view.plane_components = plane_view_mod.components(memory, mesh, found) catch &.{};
+        };
         view.loadPlan();
     }
 
@@ -1109,6 +1119,7 @@ pub const View = struct {
     // ------------------------------------------------------------------ Visão
 
     fn drawOverview(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or popup.active();
         // a faixa das áreas
         const strip_height: f32 = 54;
         const gap: f32 = 6;
@@ -1125,37 +1136,46 @@ pub const View = struct {
                 widgets.format(&cell, "{s}", .{summary.state.label()});
             theme.text(ui.fonts.regular, who, box.x + 14, box.y + 30, 13, theme.colors.muted);
         }
-        // os números, com a área de origem e o estado
         const top = area.y + strip_height + 14;
-        const numbers_width = area.width * 0.58;
-        const card_width: f32 = (numbers_width - 30) / 4;
+        const bottom = area.y + area.height;
+        const left_width = area.width * 0.58;
+        // os números (dois de quatro), embaixo do 3D
+        const card_width: f32 = (left_width - 30) / 4;
         const card_height: f32 = 76;
-        var index: usize = 0;
-        const fixed = [_]struct { name: []const u8, value: f64, unit: []const u8, origin: []const u8 }{
-            .{ .name = "Massa vazia", .value = overview.empty_mass, .unit = "kg", .origin = "Montagem" },
-            .{ .name = "CG (x)", .value = overview.cg_x, .unit = "m", .origin = "Montagem" },
-        };
-        if (overview.plane != null) for (fixed) |number| {
-            numberCard(ui, cardRect(area.x, top, card_width, card_height, index), number.name, number.value, number.unit, number.origin, theme.colors.ok);
-            index += 1;
-        };
+        var numbers: [8]struct { name: []const u8, value: f64, unit: []const u8, origin: []const u8, color: rl.Color } = undefined;
+        var number_count: usize = 0;
+        if (overview.plane != null) {
+            numbers[0] = .{ .name = "Massa vazia", .value = overview.empty_mass, .unit = "kg", .origin = "Montagem", .color = theme.colors.ok };
+            numbers[1] = .{ .name = "CG (x)", .value = overview.cg_x, .unit = "m", .origin = "Montagem", .color = theme.colors.ok };
+            number_count = 2;
+        }
         for (overview.areas) |summary| {
             const item = summary.item orelse continue;
             for (item.valores) |entry| {
-                if (index >= 16) break;
-                numberCard(ui, cardRect(area.x, top, card_width, card_height, index), entry.name, entry.value, entry.unit, summary.area.label(), stateColor(summary.state));
-                index += 1;
+                if (number_count >= numbers.len) break;
+                numbers[number_count] = .{ .name = entry.name, .value = entry.value, .unit = entry.unit, .origin = summary.area.label(), .color = stateColor(summary.state) };
+                number_count += 1;
             }
         }
-        // as mudanças (o histórico da variante aberta)
-        const changes: rl.Rectangle = .{ .x = area.x + numbers_width + 14, .y = top, .width = area.width - numbers_width - 14, .height = area.y + area.height - top };
+        const rows: f32 = if (number_count > 4) 2 else if (number_count > 0) 1 else 0;
+        const numbers_height = rows * (card_height + 10);
+        const view_rect: rl.Rectangle = .{ .x = area.x, .y = top, .width = left_width, .height = bottom - top - numbers_height };
+        view.plane_view.draw3d(ui, view_rect, modal);
+        for (numbers[0..number_count], 0..) |number, index| {
+            numberCard(ui, cardRect(area.x, bottom - numbers_height + 10, card_width, card_height, index), number.name, number.value, number.unit, number.origin, number.color);
+        }
+        // à direita: as peças, a peça escolhida (os números dela e as entregas das áreas que a usam) e as mudanças
+        const right_x = area.x + left_width + 14;
+        const right_width = area.width - left_width - 14;
+        const right_height = bottom - top;
+        const list_rect: rl.Rectangle = .{ .x = right_x, .y = top, .width = right_width, .height = right_height * 0.32 };
+        view.plane_view.drawList(ui, list_rect, view.plane_components, modal);
+        const detail_rect: rl.Rectangle = .{ .x = right_x, .y = list_rect.y + list_rect.height + 10, .width = right_width, .height = right_height * 0.43 };
+        view.drawPiece(ui, detail_rect, overview);
+        const changes: rl.Rectangle = .{ .x = right_x, .y = detail_rect.y + detail_rect.height + 10, .width = right_width, .height = bottom - detail_rect.y - detail_rect.height - 10 };
         const inner = widgets.card(ui, changes, "Mudanças");
         const columns = [_]f32{ inner.x + 6, inner.x + 100, inner.x + 190 };
-        var y = inner.y + 4;
-        theme.text(ui.fonts.regular, "quando", columns[0], y, 13, theme.colors.muted);
-        theme.text(ui.fonts.regular, "quem", columns[1], y, 13, theme.colors.muted);
-        theme.text(ui.fonts.regular, "mudança", columns[2], y, 13, theme.colors.muted);
-        y += 22;
+        var y = inner.y + 2;
         const line = team.lineOf(view.arena.allocator(), overview.history, overview.status.branch) catch &.{};
         var position = line.len;
         while (position > 0) {
@@ -1167,7 +1187,63 @@ pub const View = struct {
             var fitted_buffer: [200]u8 = undefined;
             const subject = widgets.format(&cell, "{s}", .{commit.subject});
             theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, subject, 14, inner.x + inner.width - columns[2] - 6, &fitted_buffer), columns[2], y, 14, if (commit.signature == .member) theme.colors.ink else theme.colors.warning);
-            y += 24;
+            y += 22;
+        }
+    }
+
+    /// o cartão da peça escolhida no 3D ou na lista: os números dela e, de cada área que trabalha nela, a entrega
+    /// (método, quem, quando e os primeiros números) ou "falta"
+    fn drawPiece(view: *View, ui: *widgets.Ui, rect: rl.Rectangle, overview: *const team.Overview) void {
+        const plane = &(overview.plane orelse {
+            _ = widgets.card(ui, rect, "Peça");
+            return;
+        });
+        const mesh = view.plane_view.mesh orelse return;
+        const selected = view.plane_view.selected orelse {
+            const inner = widgets.card(ui, rect, "Peça");
+            theme.text(ui.fonts.regular, "clique numa peça no 3D ou na lista", inner.x + 6, inner.y + 4, 14, theme.colors.muted);
+            return;
+        };
+        const key = mesh.components[selected];
+        var title_buffer: [120:0]u8 = undefined;
+        var label: []const u8 = key;
+        for (view.plane_components) |component| if (component.index == selected) {
+            label = component.label;
+        };
+        const inner = widgets.card(ui, rect, widgets.format(&title_buffer, "{s}", .{label}));
+        var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer scratch.deinit();
+        const memory = scratch.allocator();
+        var cell: [200:0]u8 = undefined;
+        var fitted_buffer: [200]u8 = undefined;
+        // os números da peça em duas colunas
+        const facts = plane_view_mod.facts(memory, key, plane) catch &.{};
+        const half = inner.width / 2;
+        var y = inner.y + 2;
+        for (facts, 0..) |fact, index| {
+            const x = inner.x + 6 + @as(f32, @floatFromInt(index % 2)) * half;
+            if (index % 2 == 0 and index > 0) y += 20;
+            if (y > inner.y + inner.height - 18) break;
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{fact.name}), 13, half * 0.5 - 6, &fitted_buffer), x, y, 13, theme.colors.muted);
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{fact.text}), 14, half * 0.5 - 8, &fitted_buffer), x + half * 0.5, y - 1, 14, theme.colors.ink);
+        }
+        y += 28;
+        // o que rodou: as entregas das áreas que trabalham com este tipo de peça
+        for (plane_view_mod.areasOf(plane_view_mod.kindOf(key))) |area_id| {
+            if (y > inner.y + inner.height - 18) break;
+            const summary = overview.areas[@intFromEnum(area_id)];
+            rl.drawCircleV(.{ .x = inner.x + 11, .y = y + 8 }, 4, stateColor(summary.state));
+            const text = if (summary.item) |item| blk: {
+                var values_buffer: [120]u8 = undefined;
+                var writer: std.Io.Writer = .fixed(&values_buffer);
+                for (item.valores[0..@min(item.valores.len, 2)]) |entry| {
+                    var digits: [40]u8 = undefined;
+                    writer.print(" · {s} {s} {s}", .{ entry.name, ui_kit.numbers.significant(&digits, entry.value, 4), entry.unit }) catch {};
+                }
+                break :blk widgets.format(&cell, "{s}: {s}, {s}, {s}{s}", .{ area_id.label(), if (item.metodo.len > 0) item.metodo else item.analise, item.quem, shortDateStatic(item.quando), writer.buffered() });
+            } else widgets.format(&cell, "{s}: {s}", .{ area_id.label(), summary.state.label() });
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, text, 14, inner.width - 30, &fitted_buffer), inner.x + 22, y, 14, if (summary.item != null) theme.colors.ink else theme.colors.muted);
+            y += 22;
         }
     }
 
@@ -1910,8 +1986,17 @@ pub const View = struct {
         const memory = arena.allocator();
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program, .timeout_seconds = 20 };
         if (view.account) |where| if (view.signer.len > 0) {
-            if (team_account.ensureKey(memory, view.io, where, userName(view))) |_| {
+            if (team_account.ensureKey(memory, view.io, where, userName(view))) |key| {
                 git.configureSigning(view.signer, where.public) catch {};
+                // um projeto criado sem a chave de ninguém: quem é o dono na marca vira dono com a chave deste PC
+                if (project_folder.openMarker(memory, view.io, view.root)) |marker| {
+                    if (std.mem.eql(u8, marker.dono, userName(view)) or (view.login.len > 0 and std.mem.eql(u8, marker.dono, view.login))) {
+                        const public_line = key.publicLine(memory) catch "";
+                        if (git.claimOwner(marker.dono, public_line)) |claimed| {
+                            if (claimed) view.setMessage("este PC virou o dono de {s} (a chave dele entrou nos assinantes)", .{marker.nome});
+                        } else |err| view.setMessage("não pôs a chave do dono: {s} {s}", .{ @errorName(err), git.failure });
+                    }
+                } else |_| {}
             } else |err| view.setMessage("a chave deste PC não abriu: {s}", .{@errorName(err)});
         };
         const helper = view.helperCommand(memory);
@@ -1920,6 +2005,20 @@ pub const View = struct {
             const name = git.getConfig("user.name") catch "";
             if (name.len == 0) git.setConfig("user.name", view.login) catch {};
         }
+    }
+
+    /// "Sair do Google": apaga deste PC a autorização da agenda (do cofre do sistema) e o e-mail da conta; nada muda
+    /// no Google nem no projeto
+    fn googleLogout(view: *View) void {
+        const where = view.account orelse return;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        team_account.forgetSecret(memory, view.io, where, .google);
+        if (std.fs.path.join(memory, &.{ where.dir, "google_conta.txt" })) |file| std.Io.Dir.cwd().deleteFile(view.io, file) catch {} else |_| {}
+        view.google_email = "";
+        view.plan.google_email = "";
+        view.setMessage("a conta do Google saiu deste PC", .{});
     }
 
     /// tira da lista do GitHub e da rede os que já estão neste PC
@@ -2370,6 +2469,7 @@ pub const View = struct {
                 view.askPlan(.member_email, "E-mail", std.fmt.bufPrint(&question, "e-mail de {s} (fica só neste PC)", .{member.nome}) catch "e-mail (fica só neste PC)", team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome));
             },
             .google_login => view.startJob(.google_login, "", ""),
+            .google_logout => view.googleLogout(),
             .pick_run => |index| view.plan.selected_run = index,
             .finish_task => |index| view.finishTask(index),
             .calendar => |index| view.openCalendar(index),
@@ -2822,7 +2922,8 @@ pub const View = struct {
     /// `evolucao` trocam a aba; `bolinha` escolhe a última bolinha; `menu` abre o menu dela;
     /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador; `github_vazio` finge uma
     /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu;
-    /// `task`, `meeting`, `deadline`, `invite` abrem a janela de preencher do Cronograma e da Equipe
+    /// `task`, `meeting`, `deadline`, `invite` abrem a janela de preencher do Cronograma e da Equipe; `abrir:<pasta>`
+    /// abre um projeto da lista e `peca:N` escolhe a peça N da Visão
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -2830,6 +2931,15 @@ pub const View = struct {
         }
         if (std.mem.eql(u8, name, "abrir")) {
             if (view.entries.len > 0) view.openProject(view.entries[0].root);
+            return;
+        }
+        if (std.mem.startsWith(u8, name, "abrir:")) { // o projeto da lista com esse nome de pasta
+            for (view.entries) |entry| if (std.mem.eql(u8, std.fs.path.basename(entry.root), name["abrir:".len..])) return view.openProject(entry.root);
+            return;
+        }
+        if (std.mem.startsWith(u8, name, "peca:")) { // escolhe a peça N da lista da Visão
+            const index = std.fmt.parseInt(usize, name["peca:".len..], 10) catch return;
+            if (index < view.plane_components.len) view.plane_view.selected = view.plane_components[index].index;
             return;
         }
         if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);

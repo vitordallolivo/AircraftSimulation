@@ -8,6 +8,9 @@ pub const plot = @import("plot.zig");
 pub const numbers = @import("numbers.zig");
 pub const app = @import("app.zig");
 pub const view3d = @import("view3d.zig");
+/// as peças de um avião em triângulos para a vista 3D, com o clique que escolhe a peça; precisa do módulo
+/// "aircraft_model" do núcleo
+pub const aircraft_mesh = @import("aircraft_mesh.zig");
 pub const dialogs = @import("dialogs.zig");
 pub const room_lobby = @import("room_lobby.zig");
 pub const native_dialog = @import("native_dialog.zig");

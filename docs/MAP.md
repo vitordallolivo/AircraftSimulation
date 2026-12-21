@@ -158,7 +158,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `importAero:788`, `findGit:803`, `keyOf:810`, `ownerKeyMatches:819`
+  fn `importAero:809`, `findGit:824`, `keyOf:831`, `ownerKeyMatches:843`
 
 **core/src/analysis/**
 
@@ -836,8 +836,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/**
 
 - `aerosim/gui/assembly.zig` — O avião da Montagem: lê o `.json` pela capacidade "aircraft" do núcleo (`core/src/aircraft`, a mesma que o simulador
-  tipos `Triangle:17`, `Mesh:26`, `Assembly:191`, `Balance:238`
-  fn `buildMesh:150`, `balance:248`, `loadAircraft:260`, `loadAircraftText:268`, `readAircraftText:277`, `load:299`, `fromBytes:307`, `fillAirfoilFiles:325`, `parseDat:360`, `findExample:392`
+  tipos `Assembly:24`, `Balance:71`
+  fn `balance:81`, `loadAircraft:93`, `loadAircraftText:101`, `readAircraftText:110`, `load:132`, `fromBytes:140`, `fillAirfoilFiles:158`, `parseDat:193`, `findExample:225`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
   tipos `Kind:39`, `shared:44`, `Page:401`
@@ -990,10 +990,13 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/plan_form.zig` — A janela de preencher o Cronograma e a Equipe: nova tarefa, reunião, prazo e convite. Cada coisa tem o seu campo
   tipos `Kind:17`, `Result:20`, `Form:32`
 - `teams_project/plan_tabs.zig` — As abas Cronograma, Otimização e Equipe do painel do projeto. Só desenham o que `team_plan` leu e devolvem o que a
-  tipos `Request:16`, `State:35`
-  fn `markedDays:55`, `today:90`, `drawSchedule:99`, `drawOptimization:240`, `hasKey:289`, `drawTeam:304`, `calendarUrl:418`, `parts:448`, `drawLock:483`, `lockedButton:489`
+  tipos `Request:16`, `State:37`
+  fn `markedDays:57`, `today:92`, `drawSchedule:101`, `drawOptimization:242`, `hasKey:291`, `drawTeam:306`, `calendarUrl:421`, `parts:451`, `drawLock:486`, `lockedButton:492`
+- `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
+  tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
+  fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:210`, `View:212`
+  tipos `ProgramRequest:211`, `View:213`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -1009,6 +1012,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **gui/**
 
+- `gui/aircraft_mesh.zig` — As peças de um avião prontas para a vista 3D (`view3d`): o esqueleto do AeroDrive (`aircraft_model.skeleton`)
+  tipos `Triangle:13`, `Mesh:22`
+  fn `buildMesh:146`
 - `gui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
   tipos `Args:17`, `Click:33`
   fn `parseArgs:40`, `run:101`, `runBrowser:214`, `openFromPage:269`

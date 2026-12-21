@@ -54,6 +54,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raygui", .module = raygui },
             .{ .name = "aerosim", .module = core },
             .{ .name = "design", .module = design }, // a planilha (importar e a prévia do Excel)
+            .{ .name = "aircraft_model", .module = aircraft_model }, // as peças do avião no 3D
         },
     });
     // a versão e a impressão dos fontes deste programa (o que a sala confere ao entrar)

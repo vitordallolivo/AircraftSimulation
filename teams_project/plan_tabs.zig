@@ -23,6 +23,8 @@ pub const Request = union(enum) {
     /// guardar neste PC o e-mail da pessoa (índice em `team.membros`)
     member_email: usize,
     google_login,
+    /// tira a conta do Google deste PC
+    google_logout,
     new_deadline,
     invite,
     group_email,
@@ -375,9 +377,10 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: i64
         var account_cell: [160:0]u8 = undefined;
         var account_fitted: [160]u8 = undefined;
         const account_text = widgets.format(&account_cell, "Google: {s}", .{state.google_email});
-        const room = meetings_card.width - 142 - 140;
+        const room = meetings_card.width - 142 - 140 - 130;
         const text_width = @min(theme.textWidth(ui.fonts.regular, account_text, 13), room);
-        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, account_text, 13, room, &account_fitted), meetings_card.x + meetings_card.width - 152 - text_width, meetings_card.y + 12, 13, theme.colors.muted);
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, account_text, 13, room, &account_fitted), meetings_card.x + meetings_card.width - 282 - text_width, meetings_card.y + 12, 13, theme.colors.muted);
+        if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 272, .y = meetings_card.y + 6, .width = 120, .height = 26 }, "Sair do Google")) request = .google_logout;
     } else if (state.google_ready) {
         if (dialogs.button(ui, .{ .x = meetings_card.x + meetings_card.width - 290, .y = meetings_card.y + 6, .width = 140, .height = 26 }, "Entrar no Google…")) request = .google_login;
     }
