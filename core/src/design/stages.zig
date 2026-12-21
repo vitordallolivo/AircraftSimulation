@@ -28,6 +28,7 @@ const catalog = @import("aircraft_model").catalog;
 const aircraft_model = @import("aircraft_model");
 const zon_json = @import("aerosim").zon_json;
 const aero_file = aircraft_model.aero_file;
+const project_folder = aircraft_model.project_folder;
 
 const Value = std.json.Value;
 const ObjectMap = std.json.ObjectMap;
@@ -139,7 +140,16 @@ pub fn writeIntoDocument(context: *Context, memory: std.mem.Allocator, json: ?[]
     const temporary = std.fmt.allocPrint(memory, "{s}.tmp", .{path}) catch return false;
     std.Io.Dir.cwd().writeFile(context.io, .{ .sub_path = temporary, .data = written }) catch return false;
     std.Io.Dir.rename(std.Io.Dir.cwd(), temporary, std.Io.Dir.cwd(), path, context.io) catch return false;
+    // o `.aero` de trabalho de um projeto da equipe: o que se guardou volta para a pasta do projeto (o commit é no
+    // "Salvar")
+    if (project_folder.rootOfWorking(path)) |root| project_folder.replaceAircraft(memory, context.io, root, written) catch return false;
     return true;
+}
+
+/// a pasta que dá nome ao projeto do `.aero` em `path`: a do projeto da equipe, se é o `.aero` de trabalho dele;
+/// senão o caminho sem a extensão
+fn folderOf(path: []const u8) []const u8 {
+    return project_folder.rootOfWorking(path) orelse path[0 .. path.len - std.fs.path.extension(path).len];
 }
 
 /// a parte do projeto em ZON, para gravar junto com o avião ("Salvar"); nula: o arquivo aberto não tem projeto
@@ -172,8 +182,7 @@ pub fn projectFileStem(session: *Session) ?[]const u8 {
     defer session.lock.unlock();
     const current = if (session.shared) |*existing| existing else return null;
     if (!current.has_project) return null;
-    const source = if (current.project.document.len > 0) current.project.document else current.project.folder;
-    const name = std.fs.path.stem(source);
+    const name = if (current.project.document.len > 0) std.fs.path.stem(folderOf(current.project.document)) else std.fs.path.stem(current.project.folder);
     return if (name.len > 0) name else "projeto";
 }
 
@@ -182,11 +191,11 @@ fn documentContext(io: std.Io, path: []const u8) !Context {
     const gpa = std.heap.page_allocator;
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
-    const stem = path[0 .. path.len - std.fs.path.extension(path).len];
-    var project = try store.empty(gpa, stem);
+    var project = try store.empty(gpa, folderOf(path));
     errdefer project.deinit();
     project.document = try project.memory().dupe(u8, path);
-    var found = false;
+    // um projeto da equipe sempre tem as etapas, mesmo antes da primeira coisa guardada
+    var found = project_folder.rootOfWorking(path) != null;
     if (std.Io.Dir.cwd().readFileAlloc(io, path, scratch.allocator(), .limited(1 << 26))) |bytes| {
         var diagnosis: aircraft_model.aircraft.Diag = .{};
         if (aero_file.readDocument(scratch.allocator(), bytes, &diagnosis)) |document| {
@@ -237,7 +246,7 @@ pub fn adoptDocument(session: *Session, io: std.Io, path: []const u8) void {
     const current = if (session.shared) |*existing| existing else return;
     const memory = current.project.memory();
     current.project.document = memory.dupe(u8, path) catch return;
-    current.project.folder = memory.dupe(u8, path[0 .. path.len - std.fs.path.extension(path).len]) catch return;
+    current.project.folder = memory.dupe(u8, folderOf(path)) catch return;
     if (current.has_project) current.named = true;
     rememberProject(io, path);
 }
@@ -676,8 +685,7 @@ fn useContext(session: *Session, context: Context) void {
 }
 
 /// o aviso das etapas quando o arquivo aberto não tem projeto: o que se mexe aqui não muda o avião aberto
-pub const no_project_note = "Este avião foi aberto sem projeto: o que se mexe nas etapas não muda ele. " ++
-    "\"Novo projeto…\" começa um projeto (e o avião dele); \"Abrir projeto…\" ou Abrir… num .aero com projeto traz um pronto.";
+pub const no_project_note = "Sem projeto aberto: Novo ou Abrir… no topo.";
 
 fn noProject(page: *simulation.StagePage) void {
     page.project = "";

@@ -16,6 +16,7 @@
 const std = @import("std");
 const core = @import("aerosim");
 const aero_file = @import("aero_file.zig");
+const templates = @import("templates.zig");
 
 const zip = core.zip;
 
@@ -332,6 +333,36 @@ pub fn fromAero(memory: std.mem.Allocator, io: std.Io, bytes: []const u8, root: 
     return marker;
 }
 
+/// o `.aero` do avião com que um projeto novo começa: o primeiro modelo padrão, com o nome `name` (o do projeto)
+pub fn startingAero(memory: std.mem.Allocator, io: std.Io, name: []const u8) ![]const u8 {
+    var plane = try std.json.parseFromSliceLeaky(std.json.Value, memory, templates.all[0].json, .{});
+    if (plane == .object) try plane.object.put(memory, "name", .{ .string = name });
+    var out: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(plane, .{}, &out.writer);
+    return aero_file.writeDocument(memory, out.written(), .{ .program = "aerosim", .now = try aero_file.isoNow(memory, io) }, &.{});
+}
+
+/// a variante aberta na pasta `root` (o nome curto, sem `variante/`), lida do `.git/HEAD` sem chamar o git;
+/// `null` se a pasta não é um repositório
+pub fn currentBranch(memory: std.mem.Allocator, io: std.Io, root: []const u8) ?[]const u8 {
+    const head_path = std.fs.path.join(memory, &.{ root, ".git", "HEAD" }) catch return null;
+    const head = std.Io.Dir.cwd().readFileAlloc(io, head_path, memory, .limited(4096)) catch return null;
+    const prefix = "ref: refs/heads/";
+    const line = std.mem.trim(u8, head, " \r\n");
+    if (!std.mem.startsWith(u8, line, prefix)) return null;
+    const branch = line[prefix.len..];
+    const variant_prefix = "variante/";
+    return if (std.mem.startsWith(u8, branch, variant_prefix)) branch[variant_prefix.len..] else branch;
+}
+
+/// a pasta `root` já tem avião (`aerosim/aviao.zon`)?
+pub fn hasAircraft(io: std.Io, root: []const u8) bool {
+    var dir = std.Io.Dir.cwd().openDir(io, root, .{}) catch return false;
+    defer dir.close(io);
+    dir.access(io, aerosim_folder ++ "/" ++ aero_file.aircraft_name, .{}) catch return false;
+    return true;
+}
+
 /// a variável de ambiente que troca a pasta dos projetos da equipe
 pub const folder_env = "AIRCRAFTSIM_PROJETOS";
 
@@ -407,8 +438,14 @@ fn excludeWorking(memory: std.mem.Allocator, io: std.Io, root: []const u8) !void
 /// `aerosim/` e apaga os que saíram do avião (ex.: uma variante removida); a marca fica como está
 pub fn saveWorking(memory: std.mem.Allocator, io: std.Io, working_path: []const u8) !void {
     const root = rootOfWorking(working_path) orelse return error.NotProject;
-    const marker = try openMarker(memory, io, root);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, working_path, memory, .limited(max_file_size));
+    try replaceAircraft(memory, io, root, bytes);
+}
+
+/// troca o avião da pasta `root` pelo `.aero` em `bytes`: grava os arquivos de `aerosim/` e apaga os que não estão
+/// nele; a marca fica como está
+pub fn replaceAircraft(memory: std.mem.Allocator, io: std.Io, root: []const u8, bytes: []const u8) !void {
+    const marker = try openMarker(memory, io, root);
     const before = try readFiles(memory, io, root);
     _ = try fromAero(memory, io, bytes, root, marker);
     const after = try partsOf(memory, bytes);

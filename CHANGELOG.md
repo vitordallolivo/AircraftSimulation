@@ -30,6 +30,10 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Os Projetos da equipe ganharam uma barra lateral em duas partes. "A · Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua no programa; "B · Time" (Histórias, Cronograma, Equipe, Reuniões) abre no navegador, numa página servida pelo próprio programa só para este PC. Histórias é um quadro no jeito do Jira, com sprints, pontos, colunas de arrastar e a entrega da área que fecha cada história. Cada mudança na página vira um commit no projeto, como no programa.
 - Antes, num PC sem nome configurado no git, entregar num projeto clonado falhava; agora o commit sai com o nome do dono do projeto.
 - A tela inicial ganhou "Configurações": entrar e sair do GitHub e do Google deste PC e escolher o arquivo do aplicativo do Google (o JSON baixado do Google Cloud), que fica só neste PC.
+- Antes, "Abrir no aerosim" num projeto recém-criado dava "não abriu o projeto: NoAircraft", porque o projeto não tinha avião. Agora o projeto nasce com um avião que leva o nome dele, tanto no "Novo projeto" dos Projetos quanto no aerosim, e um projeto antigo sem avião ganha um ao abrir.
+- O aerosim tem um projeto só: o "Novo" do topo e o "Novo projeto" da tela de início pedem o nome e criam um projeto da equipe (pasta, histórico e avião). Antes, as etapas (Perfis, Projetar, Empenagem, Motores e montagem, Estudo rápido) tinham "Novo projeto…" e "Abrir projeto…" próprios, que criavam outro projeto à parte; agora elas só mostram o nome do projeto aberto, e o que se guarda nelas vai para o projeto.
+- Salvar num projeto da equipe pergunta o que mudou e guarda a mudança no histórico do projeto. O topo mostra o projeto e a variante aberta.
+- "Importar .aero…", no topo do aerosim com um projeto aberto, traz um .aero para dentro do projeto numa variante nova, com o nome do arquivo, e abre essa variante.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

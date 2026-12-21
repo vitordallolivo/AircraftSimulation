@@ -3287,26 +3287,14 @@ pub const View = struct {
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        var slug_buffer: [100]u8 = undefined;
-        const slug = slugOf(&slug_buffer, name);
-        if (slug.len == 0) return view.setMessage("nome sem letras", .{});
-        const root = std.fs.path.join(memory, &.{ view.base, slug }) catch return;
-        if (std.Io.Dir.cwd().access(view.io, root, .{})) |_| return view.setMessage("já existe {s}", .{root}) else |_| {}
-        const marker: project_folder.Marker = .{ .id = newId(view), .nome = name, .dono = userName(view) };
-        const marker_text = project_folder.markerText(memory, marker) catch return;
-        const files = [_]project_folder.File{
-            .{ .path = project_folder.marker_name, .data = marker_text },
-            .{ .path = project_folder.signers_path, .data = "" },
+        // o mesmo "Novo projeto" do aerosim: a pasta, a marca, o avião de começo com o nome do projeto e o commit
+        const bytes = project_folder.startingAero(memory, view.io, name) catch |err| return view.setMessage("não criou o avião: {s}", .{@errorName(err)});
+        std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
+        const root = versioning.createProject(memory, view.io, view.git_program, view.base, name, userName(view), bytes) catch |err| switch (err) {
+            error.EmptyName => return view.setMessage("nome sem letras", .{}),
+            error.PathAlreadyExists => return view.setMessage("já existe um projeto chamado {s}", .{name}),
+            else => return view.setMessage("não criou o projeto: {s}", .{@errorName(err)}),
         };
-        for (files) |file| {
-            const path = std.fs.path.join(memory, &.{ root, file.path }) catch return;
-            if (std.fs.path.dirname(path)) |folder| std.Io.Dir.cwd().createDirPath(view.io, folder) catch |err|
-                return view.setMessage("não criou a pasta: {s}", .{@errorName(err)});
-            std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = path, .data = file.data }) catch |err|
-                return view.setMessage("não gravou {s}: {s}", .{ file.path, @errorName(err) });
-        }
-        versioning.GitProcess.initialize(view.io, memory, view.git_program, root, "Projeto criado") catch |err|
-            return view.setMessage("não criou o repositório: {s}", .{@errorName(err)});
         view.reloadList();
         view.openProject(root);
     }
@@ -3524,20 +3512,7 @@ fn jobLabel(kind: JobKind) []const u8 {
 
 /// o nome do projeto como nome de repositório ("Albatroz 2027" → "albatroz-2027")
 fn slugOf(buffer: []u8, name: []const u8) []const u8 {
-    var length: usize = 0;
-    for (name) |char| {
-        if (length >= buffer.len) break;
-        const lower = std.ascii.toLower(char);
-        if (std.ascii.isAlphanumeric(lower)) {
-            buffer[length] = lower;
-            length += 1;
-        } else if (length > 0 and buffer[length - 1] != '-') {
-            buffer[length] = '-';
-            length += 1;
-        }
-    }
-    while (length > 0 and buffer[length - 1] == '-') length -= 1;
-    return buffer[0..length];
+    return versioning.slugOf(buffer, name);
 }
 
 /// o nome do repositório que a linha de comando dá na pasta do servidor (`publicar`: o que não é letra, número,

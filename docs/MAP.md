@@ -140,8 +140,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Info:33`, `Coeffs:102`, `DryMass:340`
   fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:592`, `setupWith:598`, `calibrate:611`, `staticCharacteristics:636`, `fillAeroTable:852`
 - `core/src/aircraft/project_folder.zig` — A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
-  tipos `Marker:45`, `File:55`, `Stage:58`
-  fn `readMarker:61`, `markerText:74`, `splitProject:95`, `joinProject:136`, `safePath:151`, `partsToFiles:160`, `filesToParts:182`, `openMarker:228`, `readFiles:238`, `writeFiles:273`, `toAero:284`, `fromAero:309`, `defaultBase:340`, `newId:352`, `rootOfWorking:364`, `projectRoot:375`, `openWorking:383`, `saveWorking:408`
+  tipos `Marker:46`, `File:56`, `Stage:59`
+  fn `readMarker:62`, `markerText:75`, `splitProject:96`, `joinProject:137`, `safePath:152`, `partsToFiles:161`, `filesToParts:183`, `openMarker:229`, `readFiles:239`, `writeFiles:274`, `toAero:285`, `fromAero:310`, `startingAero:337`, `currentBranch:347`, `hasAircraft:359`, `defaultBase:371`, `newId:383`, `rootOfWorking:395`, `projectRoot:406`, `openWorking:414`, `saveWorking:439`, `replaceAircraft:447`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -158,7 +158,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `importAero:859`, `findGit:874`, `keyOf:881`, `ownerKeyMatches:893`
+  fn `importAero:859`, `slugOf:873`, `createProject:892`, `commitChanges:911`, `importAsVariant:928`, `findGit:954`, `keyOf:961`, `ownerKeyMatches:973`
 
 **core/src/analysis/**
 
@@ -300,8 +300,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Shape:119`
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
-  tipos `Context:36`, `Request:246`, `Stage:260`, `Session:291`
-  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `documentProject:207`, `openDocument:218`, `closeProject:226`, `adoptDocument:234`, `find:281`, `projectsRoot:327`, `continueLastProject:370`, `lastProjectPath:403`, `startIn:409`, `openProject:451`, `isProject:459`, `projectName:557`, `connect:562`, `projectAircraft:575`, `use:655`, `handle:690`, `fieldParam:766`, `applyFields:776`, `nextName:807`, `put:825`, `clone:835`, `within:853`
+  tipos `Context:37`, `Request:255`, `Stage:269`, `Session:300`
+  fn `writeIntoDocument:134`, `projectPart:156`, `projectDocument:166`, `projectFileStem:180`, `documentProject:216`, `openDocument:227`, `closeProject:235`, `adoptDocument:243`, `find:290`, `projectsRoot:336`, `continueLastProject:379`, `lastProjectPath:412`, `startIn:418`, `openProject:460`, `isProject:468`, `projectName:566`, `connect:571`, `projectAircraft:584`, `use:664`, `handle:698`, `fieldParam:774`, `applyFields:784`, `nextName:815`, `put:833`, `clone:843`, `within:861`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`

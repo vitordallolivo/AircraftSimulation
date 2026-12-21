@@ -869,6 +869,86 @@ pub fn importAero(memory: std.mem.Allocator, io: std.Io, program: []const u8, ba
     return root;
 }
 
+/// o nome da pasta de um projeto a partir do nome dele: minúsculas, letras e números, o resto vira `-`
+pub fn slugOf(buffer: []u8, name: []const u8) []const u8 {
+    var length: usize = 0;
+    for (name) |char| {
+        if (length >= buffer.len) break;
+        const lower = std.ascii.toLower(char);
+        if (std.ascii.isAlphanumeric(lower)) {
+            buffer[length] = lower;
+            length += 1;
+        } else if (length > 0 and buffer[length - 1] != '-') {
+            buffer[length] = '-';
+            length += 1;
+        }
+    }
+    while (length > 0 and buffer[length - 1] == '-') length -= 1;
+    return buffer[0..length];
+}
+
+/// "Novo projeto" dos programas: cria `<base>/<nome>` com a marca (dono `owner_name`), a lista de assinantes vazia,
+/// o avião do `.aero` em `aero_bytes` e o primeiro commit; devolve a pasta. `error.PathAlreadyExists` se já existe
+pub fn createProject(memory: std.mem.Allocator, io: std.Io, program: []const u8, base: []const u8, name: []const u8, owner_name: []const u8, aero_bytes: []const u8) ![]const u8 {
+    var slug_buffer: [100]u8 = undefined;
+    const slug = slugOf(&slug_buffer, name);
+    if (slug.len == 0) return error.EmptyName;
+    const root = try std.fs.path.join(memory, &.{ base, slug });
+    if (std.Io.Dir.cwd().access(io, root, .{})) |_| return error.PathAlreadyExists else |_| {}
+    try std.Io.Dir.cwd().createDirPath(io, root);
+    errdefer std.Io.Dir.cwd().deleteTree(io, root) catch {}; // sem o repositório, a pasta pela metade não fica
+    const marker: project_folder.Marker = .{ .id = try project_folder.newId(memory, io), .nome = name, .dono = owner_name };
+    _ = try project_folder.fromAero(memory, io, aero_bytes, root, marker);
+    try project_folder.writeFiles(memory, io, root, &.{.{ .path = project_folder.signers_path, .data = "" }});
+    try GitProcess.initialize(io, memory, program, root, "Projeto criado");
+    return root;
+}
+
+const aero_manifest_suffix = "/manifesto.zon";
+
+/// faz o commit de tudo o que mudou em `paths` da pasta `root` (vazio: a pasta inteira) com a mensagem `message`;
+/// falso se nada mudou (o commit não sai)
+pub fn commitChanges(memory: std.mem.Allocator, io: std.Io, program: []const u8, root: []const u8, message: []const u8, paths: []const []const u8) Error!bool {
+    var git: GitProcess = .{ .io = io, .memory = memory, .root = root, .program = program };
+    var arguments: std.ArrayList([]const u8) = .empty;
+    try arguments.appendSlice(memory, &.{ "status", "--porcelain", "--" });
+    if (paths.len == 0) try arguments.append(memory, ".") else try arguments.appendSlice(memory, paths);
+    // só a data do manifesto (que todo "Salvar" refaz) não é mudança
+    var real_change = false;
+    var lines = std.mem.tokenizeAny(u8, try git.run(arguments.items), "\r\n");
+    while (lines.next()) |line| real_change = real_change or !std.mem.endsWith(u8, line, aero_manifest_suffix);
+    if (!real_change) return false;
+    try git.versioning().deliver(message, paths);
+    return true;
+}
+
+/// "Importar .aero" num projeto aberto: guarda o que estava por gravar na variante aberta, cria a variante
+/// `variante/<nome do arquivo>` (com número se o nome já existe), troca o avião dela pelo do `.aero` e faz o commit;
+/// devolve o nome da variante
+pub fn importAsVariant(memory: std.mem.Allocator, io: std.Io, program: []const u8, root: []const u8, aero_path: []const u8) ![]const u8 {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, aero_path, memory, .limited(project_folder.max_file_size));
+    var git: GitProcess = .{ .io = io, .memory = memory, .root = root, .program = program };
+    const repo = git.versioning();
+    _ = try commitChanges(memory, io, program, root, "Salvo antes de importar um .aero", &.{project_folder.aerosim_folder});
+    var slug_buffer: [100]u8 = undefined;
+    const stem = slugOf(&slug_buffer, std.fs.path.stem(aero_path));
+    const base_name = if (stem.len > 0) stem else "importado";
+    const taken = try repo.variants();
+    var name: []const u8 = try memory.dupe(u8, base_name);
+    var number: usize = 2;
+    while (true) : (number += 1) {
+        var used = false;
+        for (taken) |variant| used = used or std.mem.eql(u8, variant.shortName(), name);
+        if (!used) break;
+        name = try std.fmt.allocPrint(memory, "{s}-{d}", .{ base_name, number });
+    }
+    try repo.create(name);
+    try project_folder.replaceAircraft(memory, io, root, bytes);
+    const message = try std.fmt.allocPrint(memory, "Importado {s}", .{std.fs.path.basename(aero_path)});
+    _ = try commitChanges(memory, io, program, root, message, &.{project_folder.aerosim_folder});
+    return name;
+}
+
 /// o git a usar: o portátil que vai no instalador do Windows (`<pasta do programa>/app/git/cmd/git.exe`), se tem;
 /// senão o do sistema (`git`, no PATH)
 pub fn findGit(memory: std.mem.Allocator, io: std.Io, program_folder: []const u8) ![]const u8 {
@@ -958,6 +1038,36 @@ test "entregar, criar variante, juntar e o histórico pelo git (pula sem git)" {
     try std.testing.expectError(error.OwnerOnly, repo.remove("leve")); // sem chave de assinatura: não é o dono
     try repo.archive("leve");
     try std.testing.expect((try repo.variants())[1].archived);
+}
+
+test "projeto novo com avião, salvar no histórico e importar .aero numa variante (pula sem git)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const base = try std.fmt.allocPrint(memory, ".zig-cache/tmp/{s}", .{temporary.sub_path});
+    const bytes = try project_folder.startingAero(memory, io, "Albatroz 2027");
+    const root = createProject(memory, io, "git", base, "Albatroz 2027", "vitor", bytes) catch |err| switch (err) {
+        error.NoGit => return error.SkipZigTest,
+        else => return err,
+    };
+    try std.testing.expectEqualStrings("albatroz-2027", std.fs.path.basename(root));
+    try std.testing.expect(project_folder.hasAircraft(io, root));
+    try std.testing.expectEqualStrings("Albatroz 2027", (try project_folder.openMarker(memory, io, root)).nome);
+    // nada mudou: sem commit; só a data do manifesto também não conta
+    try std.testing.expect(!try commitChanges(memory, io, "git", root, "nada", &.{project_folder.aerosim_folder}));
+    var git: GitProcess = .{ .io = io, .memory = memory, .root = root };
+    _ = try git.run(&.{ "config", "commit.gpgsign", "false" });
+    // o .aero importado vira a variante com o nome do arquivo, aberta, com o avião dele
+    const other = try std.fs.path.join(memory, &.{ base, "Outro avião.aero" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = other, .data = try project_folder.startingAero(memory, io, "Outro") });
+    try std.testing.expectEqualStrings("outro-avi-o", try importAsVariant(memory, io, "git", root, other));
+    try std.testing.expectEqualStrings("outro-avi-o", project_folder.currentBranch(memory, io, root).?);
+    try std.testing.expectEqualStrings("outro-avi-o-2", try importAsVariant(memory, io, "git", root, other));
+    const commits = try git.versioning().history(10);
+    try std.testing.expect(commits.len >= 2);
 }
 
 test "conflito no mesmo campo: a junção campo a campo pergunta só ele (pula sem git)" {

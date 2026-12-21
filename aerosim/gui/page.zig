@@ -452,7 +452,6 @@ pub const Page = struct {
     requirements: [:0]const u8 = "",
     project: [:0]const u8 = "", // a pasta do projeto da sprint
     project_named: bool = true, // falso: projeto novo sem pasta (pede antes de guardar)
-    pending_project: enum { none, create, create_then_keep, open } = .none, // a janela de arquivo é para o projeto
     pending_keep: bool = false, // guardar assim que a pasta do projeto foi criada
     edit_due: ?i96 = null, // quando mandar o que se editou
     edited_while_busy: bool = false, // editou enquanto a conta corria: o formulário da resposta não vale
@@ -463,6 +462,7 @@ pub const Page = struct {
     go_to: [64]u8 = undefined, // "Usar em Desempenho": a análise que a tela mostra depois de abrir o arquivo
     go_to_len: usize = 0,
     wants_requirements: bool = false, // apertou "Condições e restrições…"
+    wants_new_project: bool = false, // "Guardar" sem projeto aberto: a tela pede o nome do projeto novo
     user_stopped: bool = false, // apertou "Parar" numa conta do Python (a falha que volta é o próprio parar)
     prompt: dialogs.TextPrompt = .{},
     picker: dialogs.FilePicker = .{},
@@ -792,9 +792,6 @@ pub const Page = struct {
         if (page.prompt.draw(ui, whole)) |answer| page.act(page.actions[page.pending_action].key, answer);
         if (page.delivery_prompt.draw(ui, whole)) |message| page.deliver(message);
         if (page.picker.draw(ui, whole)) |path| {
-            const for_project = page.pending_project;
-            page.pending_project = .none;
-            if (for_project != .none) return page.projectChosen(for_project, path);
             if (page.pending_file) |index| {
                 page.pending_file = null;
                 if (index < page.fields.len) page.fields[index].setText(path);
@@ -1870,46 +1867,26 @@ pub const Page = struct {
         return y;
     }
 
-    /// a linha do projeto no topo da etapa: a pasta (ou o aviso de que ainda não tem) e os botões de criar e abrir
+    /// a linha do projeto no topo da etapa: o nome do projeto aberto. Criar e abrir são do Novo e do Abrir… do topo:
+    /// o projeto é um só para o programa inteiro
     fn drawProject(page: *Page, ui: *widgets.Ui, x: f32, top: f32, width: f32) f32 {
-        var y = top;
+        const y = top;
         var line: [600]u8 = undefined;
         // no navegador o projeto é o do arquivo aberto ("Abrir…") e vai para o computador pelo "Salvar": só o nome
         if (ui_kit.system.in_browser) {
             const name = if (page.project_named and page.project.len > 0) widgets.format(&line, "Projeto: {s}", .{std.fs.path.stem(page.project)}) else "Projeto novo";
             return y + widgets.paragraph(ui.fonts.regular, name, x, y, width, 12, theme.colors.label) + 8;
         }
-        const caption = if (page.project_named and page.project.len == 0) "Sem projeto" else if (page.project_named) widgets.format(&line, "Projeto: {s}", .{std.fs.path.basename(page.project)}) else "Projeto novo, ainda sem pasta: nada é gravado até escolher uma (o primeiro Guardar pede)";
-        y += widgets.paragraph(ui.fonts.regular, caption, x, y, width, 12, if (page.project_named) theme.colors.label else theme.colors.failure) + 4;
-        const half = (width - 8) / 2;
-        if (dialogs.button(ui, .{ .x = x, .y = y, .width = half, .height = 28 }, "Novo projeto…")) page.askProject(.create);
-        if (dialogs.button(ui, .{ .x = x + half + 8, .y = y, .width = half, .height = 28 }, "Abrir projeto…")) page.askProject(.open);
-        return y + 36;
+        const caption = if (page.project_named and page.project.len > 0) widgets.format(&line, "Projeto: {s}", .{std.fs.path.basename(page.project)}) else "Sem projeto";
+        return y + widgets.paragraph(ui.fonts.regular, caption, x, y, width, 12, if (page.project.len > 0) theme.colors.label else theme.colors.failure) + 8;
     }
 
-    /// abre a janela de arquivo para criar a pasta de um projeto ou abrir um
-    fn askProject(page: *Page, what: @FieldType(Page, "pending_project")) void {
-        page.pending_project = what;
-        var buffer: [512]u8 = undefined;
-        const folder = projectsFolder(&buffer);
-        if (what == .open) {
-            page.picker.show("Abrir projeto: o sprint.json da pasta (ou um .json antigo)", folder, &.{".json"});
-        } else page.picker.showSave("Pasta do novo projeto (o nome é a pasta)", folder, &.{}, "meu_projeto");
-    }
-
-    /// a pasta escolhida na janela do projeto
-    fn projectChosen(page: *Page, what: @FieldType(Page, "pending_project"), path: []const u8) void {
-        if (what == .open) {
-            design.stages.openProject(page.session, clockIo(), path) catch |err| {
-                var text: [160]u8 = undefined;
-                return page.reportFailure(widgets.format(&text, "não abriu o projeto ({s})", .{@errorName(err)}));
-            };
-            return page.stageRequest("show", "");
-        }
+    /// no navegador, o primeiro "Guardar": o projeto passa a gravar na pasta `path` da memória da página e guarda
+    fn startBrowserProject(page: *Page, path: []const u8) void {
         var text: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
         defer text.deinit();
         text.writer.print("\"key\": \"new\", \"arg\": {f}", .{std.json.fmt(path, .{})}) catch return;
-        page.pending_keep = what == .create_then_keep;
+        page.pending_keep = true;
         page.stageRequest("project", text.written());
     }
 
@@ -2010,8 +1987,8 @@ pub const Page = struct {
                 if (page.project_named) page.stageRequest("keep", "") else if (ui_kit.system.in_browser) {
                     var buffer: [512]u8 = undefined;
                     var path: [600]u8 = undefined;
-                    page.projectChosen(.create_then_keep, std.fmt.bufPrint(&path, "{s}/projeto", .{projectsFolder(&buffer)}) catch "projeto");
-                } else page.askProject(.create_then_keep);
+                    page.startBrowserProject(std.fmt.bufPrint(&path, "{s}/projeto", .{projectsFolder(&buffer)}) catch "projeto");
+                } else page.wants_new_project = true;
             }
             y += 42;
         }
