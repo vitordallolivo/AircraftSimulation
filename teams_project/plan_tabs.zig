@@ -29,6 +29,8 @@ pub const Request = union(enum) {
     invite,
     group_email,
     calendar: usize,
+    /// criar a agenda da equipe no Google (ou compartilhar de novo com os membros)
+    team_calendar,
     take_run: usize,
     pick_run: usize,
     new_story,
@@ -547,6 +549,12 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
     const group = if (state.contacts.grupo_email.len > 0) state.contacts.grupo_email else if (state.team.grupo_email.len > 0) state.team.grupo_email else "—";
     theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail (só neste PC): {s}", .{group}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
     if (dialogs.button(ui, .{ .x = inner.x + inner.width - 110, .y = group_y, .width = 104, .height = 26 }, "Trocar…")) request = .group_email;
+    // a agenda da equipe no Google: criar uma vez, depois compartilhar de novo com quem tem e-mail
+    if (state.google_email.len > 0) {
+        const caption: [:0]const u8 = if (state.team.agenda_google.len > 0) "Compartilhar agenda" else "Criar agenda da equipe";
+        const caption_width = theme.textWidth(ui.fonts.regular, caption, 14) + 24;
+        if (dialogs.button(ui, .{ .x = inner.x + inner.width - 118 - caption_width, .y = group_y, .width = caption_width, .height = 26 }, caption)) request = .team_calendar;
+    }
     return request;
 }
 

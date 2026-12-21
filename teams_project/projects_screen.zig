@@ -72,7 +72,7 @@ const max_watch_notices = 8;
 const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
-const JobKind = enum { google_login, google_create, google_free, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
 const PromptKind = enum { member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
@@ -333,6 +333,15 @@ pub const View = struct {
     google_meeting: usize = 0,
     google_meet: [200]u8 = undefined,
     google_meet_len: usize = 0,
+    /// o evento que o Google criou e a agenda dele (para a reunião ficar ligada a ele)
+    google_event: [256]u8 = undefined,
+    google_event_len: usize = 0,
+    google_event_calendar: [256]u8 = undefined,
+    google_event_calendar_len: usize = 0,
+    /// a agenda da equipe que o trabalho criou (vazio: já existia) e quantos membros a receberam
+    google_team_calendar: [256]u8 = undefined,
+    google_team_calendar_len: usize = 0,
+    google_shared: usize = 0,
     /// o pedido de horários livres: o dia, os convidados e o que voltou (minutos do dia)
     google_free_day: i64 = 0,
     google_guests: []const []const u8 = &.{},
@@ -2300,7 +2309,7 @@ pub const View = struct {
             .archive => repository.archive(name),
             .rename => repository.rename(name, extra),
             .login_device, .login_token, .list_github => view.accountJob(memory),
-            .google_login, .google_create, .google_free => view.googleJob(memory),
+            .google_login, .google_create, .google_free, .google_team, .google_update, .google_delete => view.googleJob(memory),
             .publish_github => view.publishJob(memory, &git),
             .lan_search, .lan_clone, .host_start => view.lanJob(memory),
         };
@@ -2329,7 +2338,7 @@ pub const View = struct {
             view.setMessage("{s}: {s}", .{ jobLabel(kind), if (reason.len > 0) reason else @errorName(err) });
         } else view.setMessage("{s}: feito", .{jobLabel(kind)});
         switch (kind) {
-            .google_login, .google_create, .google_free => return view.finishGoogle(kind),
+            .google_login, .google_create, .google_free, .google_team, .google_update, .google_delete => return view.finishGoogle(kind),
             .login_device, .login_token => {
                 view.device_ready.store(false, .release);
                 if (view.job_error == null) {
@@ -2886,6 +2895,7 @@ pub const View = struct {
             .pick_run => |index| view.plan.selected_run = index,
             .finish_task => |index| view.finishTask(index),
             .calendar => |index| view.openCalendar(index),
+            .team_calendar => view.startJob(.google_team, "", ""),
             .take_run => |index| view.takeRun(index),
             .new_story => view.plan_form.show(.story, plan_tabs.today(view.io) + 7),
             .new_sprint => view.plan_form.show(.sprint, plan_tabs.today(view.io)),
@@ -2978,6 +2988,8 @@ pub const View = struct {
             }
         };
         const kind = form.kind;
+        // a reunião ligada a um evento do Google: o evento muda ou sai junto
+        const old_meeting: ?team_plan.Meeting = if (kind == .meeting) (if (edit) |at| (if (at < schedule.reunioes.len) schedule.reunioes[at] else null) else null) else null;
         const file: PlanFile, const message: []const u8 = switch (kind) {
             .task => blk: {
                 const item: ?team_plan.Task = if (result == .task) result.task else null;
@@ -3015,11 +3027,20 @@ pub const View = struct {
             },
         };
         view.writePlan(file, message);
+        if (view.google_email.len == 0) return;
+        var index_text: [20]u8 = undefined;
         // com a agenda do Google, a reunião nova já vai para ela (com o Meet e os convites)
-        if (kind == .meeting and result == .meeting and edit == null and view.google_email.len > 0) {
-            var index_text: [20]u8 = undefined;
+        if (kind == .meeting and result == .meeting and edit == null) {
             view.startJob(.google_create, "", std.fmt.bufPrint(&index_text, "{d}", .{view.google_meeting}) catch "0");
         }
+        if (old_meeting) |meeting| if (meeting.evento.len > 0) {
+            if (result == .remove) {
+                const ids = std.fmt.allocPrint(memory, "{s}\n{s}", .{ meeting.agenda, meeting.evento }) catch return;
+                view.startJob(.google_delete, "", ids);
+            } else view.startJob(.google_update, "", std.fmt.bufPrint(&index_text, "{d}", .{edit.?}) catch "0");
+        };
+        // quem entra na equipe recebe a agenda dela
+        if (kind == .invite and result == .invite and view.plan.team.agenda_google.len > 0) view.startJob(.google_team, "", "");
     }
 
     /// grava o cronograma ou a equipe com o que a pessoa escreveu e versiona o arquivo
@@ -3158,6 +3179,23 @@ pub const View = struct {
     }
 
     /// o trabalho do Google na thread: entrar, criar a reunião ou ver os horários livres
+    /// a reunião como evento do Google: hora local, uma hora de duração, convidados das áreas dela
+    fn meetingEvent(view: *View, memory: std.mem.Allocator, meeting: team_plan.Meeting, start_text: []u8, end_text: []u8) !google_calendar.Event {
+        const day = team_plan.dayOf(meeting.quando) orelse return error.NotFound;
+        const start_minutes: i64 = if (meeting.quando.len >= 16) (std.fmt.parseInt(i64, meeting.quando[11..13], 10) catch 14) * 60 + (std.fmt.parseInt(i64, meeting.quando[14..16], 10) catch 0) else 14 * 60;
+        var areas_text: std.Io.Writer.Allocating = .init(memory);
+        for (meeting.areas, 0..) |area, area_index| try areas_text.writer.print("{s}{s}", .{ if (area_index > 0) ", " else "", area });
+        return .{
+            .title = meeting.titulo,
+            .description = try std.fmt.allocPrint(memory, "Projeto {s}{s}{s}", .{ view.projectName(), if (meeting.areas.len > 0) " · " else "", areas_text.written() }),
+            .start = localTime(start_text, day, start_minutes),
+            .end = localTime(end_text, day, start_minutes + meeting_minutes),
+            .time_zone = view.google_zone,
+            .guests = view.guestsOf(memory, meeting.areas, meeting.geral),
+            .request_id = try std.fmt.allocPrint(memory, "aircraftsim-{d}-{d}", .{ day, start_minutes }),
+        };
+    }
+
     fn googleJob(view: *View, memory: std.mem.Allocator) !void {
         const where = view.account orelse return error.NotFound;
         var client = view.httpClient(memory);
@@ -3188,29 +3226,53 @@ pub const View = struct {
         }
         const refresh_token = team_account.loadSecret(memory, view.io, where, .google) orelse return error.NoToken;
         const access = try google_calendar.refresh(memory, &client, view.google, refresh_token);
-        if (view.job_kind == .google_create) {
-            const index = std.fmt.parseInt(usize, view.job_extra[0..view.job_extra_len], 10) catch return error.NotFound;
-            if (index >= view.plan.schedule.reunioes.len) return error.NotFound;
-            const meeting = view.plan.schedule.reunioes[index];
-            const day = team_plan.dayOf(meeting.quando) orelse return error.NotFound;
-            const start_minutes: i64 = if (meeting.quando.len >= 16) (std.fmt.parseInt(i64, meeting.quando[11..13], 10) catch 14) * 60 + (std.fmt.parseInt(i64, meeting.quando[14..16], 10) catch 0) else 14 * 60;
-            var start_text: [32]u8 = undefined;
-            var end_text: [32]u8 = undefined;
-            var areas_text: std.Io.Writer.Allocating = .init(memory);
-            for (meeting.areas, 0..) |area, area_index| try areas_text.writer.print("{s}{s}", .{ if (area_index > 0) ", " else "", area });
-            const created = try google_calendar.createEvent(memory, &client, access, .{
-                .title = meeting.titulo,
-                .description = try std.fmt.allocPrint(memory, "Projeto {s}{s}{s}", .{ view.projectName(), if (meeting.areas.len > 0) " · " else "", areas_text.written() }),
-                .start = localTime(&start_text, day, start_minutes),
-                .end = localTime(&end_text, day, start_minutes + meeting_minutes),
-                .time_zone = view.google_zone,
-                .guests = view.guestsOf(memory, meeting.areas, meeting.geral),
-                .request_id = try std.fmt.allocPrint(memory, "aircraftsim-{d}-{d}", .{ day, start_minutes }),
-            });
-            view.google_meet_len = @min(created.meet.len, view.google_meet.len);
-            @memcpy(view.google_meet[0..view.google_meet_len], created.meet[0..view.google_meet_len]);
-            view.google_meeting = index;
-            return;
+        switch (view.job_kind) {
+            .google_create, .google_update => {
+                const index = std.fmt.parseInt(usize, view.job_extra[0..view.job_extra_len], 10) catch return error.NotFound;
+                if (index >= view.plan.schedule.reunioes.len) return error.NotFound;
+                const meeting = view.plan.schedule.reunioes[index];
+                var start_text: [32]u8 = undefined;
+                var end_text: [32]u8 = undefined;
+                const event = try view.meetingEvent(memory, meeting, &start_text, &end_text);
+                view.google_meeting = index;
+                if (view.job_kind == .google_update) return google_calendar.updateEvent(memory, &client, access, meeting.agenda, meeting.evento, event);
+                const calendar = view.plan.team.agenda_google;
+                const created = try google_calendar.createEvent(memory, &client, access, calendar, event);
+                copyInto(&view.google_meet, &view.google_meet_len, created.meet);
+                copyInto(&view.google_event, &view.google_event_len, created.id);
+                copyInto(&view.google_event_calendar, &view.google_event_calendar_len, calendar);
+                return;
+            },
+            .google_delete => {
+                var lines = std.mem.splitScalar(u8, view.job_extra[0..view.job_extra_len], '\n');
+                const calendar = lines.next() orelse "";
+                const event_id = lines.next() orelse return error.NotFound;
+                return google_calendar.deleteEvent(memory, &client, access, calendar, event_id);
+            },
+            .google_team => {
+                // a agenda da equipe: cria uma vez (o id vai para a equipe, cifrada) e compartilha com quem tem e-mail
+                var calendar = view.plan.team.agenda_google;
+                view.google_team_calendar_len = 0;
+                if (calendar.len == 0) {
+                    const title = try std.fmt.allocPrint(memory, "{s} · equipe", .{view.projectName()});
+                    calendar = try google_calendar.createCalendar(memory, &client, access, title, view.google_zone);
+                    copyInto(&view.google_team_calendar, &view.google_team_calendar_len, calendar);
+                }
+                view.google_shared = 0;
+                const group = if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email;
+                if (group.len > 0) {
+                    try google_calendar.share(memory, &client, access, calendar, group, .group);
+                    view.google_shared += 1;
+                }
+                for (view.plan.team.membros) |member| {
+                    const email = team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome);
+                    if (email.len == 0 or std.ascii.eqlIgnoreCase(email, view.google_email)) continue;
+                    try google_calendar.share(memory, &client, access, calendar, email, .user);
+                    view.google_shared += 1;
+                }
+                return;
+            },
+            else => {},
         }
         // os horários livres: um dia antes e um depois em UTC cobrem qualquer fuso; as horas voltam na hora local
         var ids: std.ArrayList([]const u8) = .empty;
@@ -3238,6 +3300,7 @@ pub const View = struct {
                 error.Canceled => "cancelado",
                 error.Refused => "o Google recusou",
                 error.NoToken => "entre no Google de novo (aba Equipe)",
+                error.NeedsLogin => "saia e entre no Google de novo (a agenda da equipe pede permissão nova)",
                 else => @errorName(err),
             };
             view.setMessage("{s}: {s}", .{ jobLabel(kind), reason });
@@ -3258,14 +3321,27 @@ pub const View = struct {
                 if (index >= view.plan.schedule.reunioes.len) return;
                 const meetings = memory.dupe(team_plan.Meeting, view.plan.schedule.reunioes) catch return;
                 meetings[index].meet = memory.dupe(u8, view.google_meet[0..view.google_meet_len]) catch "";
+                meetings[index].evento = memory.dupe(u8, view.google_event[0..view.google_event_len]) catch "";
+                meetings[index].agenda = memory.dupe(u8, view.google_event_calendar[0..view.google_event_calendar_len]) catch "";
                 var schedule = view.plan.schedule;
                 schedule.reunioes = meetings;
                 team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
                 var message_buffer: [200]u8 = undefined;
                 const message = std.fmt.bufPrint(&message_buffer, "Cronograma: Meet da reunião {s}", .{meetings[index].titulo}) catch "Cronograma";
                 view.deliverPlan(message, team_plan.schedule_path) catch {};
-                view.setMessage("reunião criada na sua agenda; os convites foram enviados", .{});
+                view.setMessage("reunião criada na {s}; os convites foram enviados", .{if (view.google_event_calendar_len > 0) "agenda da equipe" else "sua agenda"});
                 view.reloadProject();
+            },
+            .google_update => view.setMessage("reunião mudada no Google; os convidados foram avisados", .{}),
+            .google_delete => view.setMessage("reunião apagada do Google; os convidados foram avisados", .{}),
+            .google_team => {
+                if (view.google_team_calendar_len > 0) {
+                    const memory = view.arena.allocator();
+                    var team_file = view.plan.team;
+                    team_file.agenda_google = memory.dupe(u8, view.google_team_calendar[0..view.google_team_calendar_len]) catch return;
+                    view.writePlan(.{ .team = team_file }, "Equipe: agenda do Google criada");
+                }
+                view.setMessage("agenda da equipe compartilhada com {d} e-mail(s)", .{view.google_shared});
             },
             .google_free => {
                 const form = &view.plan_form;
@@ -3550,6 +3626,9 @@ fn jobLabel(kind: JobKind) []const u8 {
         .login_device, .login_token => "Entrar no GitHub",
         .google_login => "Entrar no Google",
         .google_create => "Criar na agenda do Google",
+        .google_team => "Agenda da equipe",
+        .google_update => "Mudar na agenda do Google",
+        .google_delete => "Apagar da agenda do Google",
         .google_free => "Horários livres",
         .list_github => "Procurar no GitHub",
         .publish_github => "Enviar para o GitHub",
@@ -3711,6 +3790,12 @@ fn dashedCurve(from: rl.Vector2, to: rl.Vector2, color: rl.Color) void {
 }
 
 /// `AAAA-MM-DDTHH:MM:00` do dia `day` e dos minutos `minutes` (hora local, para a agenda com o fuso dela)
+/// copia `text` para o buffer fixo (cortando no tamanho dele)
+fn copyInto(buffer: []u8, length: *usize, text: []const u8) void {
+    length.* = @min(text.len, buffer.len);
+    @memcpy(buffer[0..length.*], text[0..length.*]);
+}
+
 fn localTime(buffer: []u8, day: i64, minutes: i64) []const u8 {
     var date_text: [16]u8 = undefined;
     const whole_day = day + @divFloor(minutes, 1440);

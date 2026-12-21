@@ -129,8 +129,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Src:15`
   fn `check:56`, `checkScaled:65`
 - `core/src/aircraft/google_calendar.zig` — A agenda do Google de quem está no PC: entrar com a própria conta do Google (que não precisa ser a do GitHub),
-  tipos `Config:19`, `Pkce:36`, `Loopback:125`, `Tokens:182`, `Primary:269`, `Event:279`, `Created:318`, `Busy:330`, `BusyAnswer:350`
-  fn `authUrl:80`, `parseCallback:99`, `exchange:240`, `refresh:255`, `primary:271`, `eventJson:291`, `createEvent:321`, `minutesOf:333`, `busy:354`, `freeStarts:407`
+  tipos `Config:19`, `Pkce:38`, `Loopback:127`, `Tokens:184`, `Primary:290`, `Event:300`, `Created:339`, `Sharee:409`, `Busy:434`, `BusyAnswer:454`
+  fn `authUrl:82`, `parseCallback:101`, `exchange:261`, `refresh:276`, `primary:292`, `eventJson:312`, `createEvent:351`, `updateEvent:362`, `deleteEvent:384`, `createCalendar:398`, `shareJson:412`, `share:426`, `minutesOf:437`, `busy:458`, `freeStarts:511`
 - `core/src/aircraft/methods.zig` — Os métodos fixos do AeroDrive, num lugar só.
 - `core/src/aircraft/mission.zig` — Percurso -> segmentos, eventos e mesas/plataformas do núcleo (`aerosim/model/mission.py` e
   fn `autoRadius:13`, `segments:20`, `events:76`, `pads:92`
@@ -992,8 +992,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/plan_form.zig` — A janela de preencher o Time: tarefa, reunião, prazo, convite, história e sprint, nova ou aberta para editar (com
   tipos `Kind:18`, `Result:22`, `Form:40`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
-  tipos `Request:16`, `State:48`
-  fn `markedDays:72`, `today:107`, `drawSchedule:116`, `drawStories:280`, `nextStoryId:403`, `drawOptimization:422`, `hasKey:471`, `drawTeam:487`, `drawMeetings:555`, `calendarUrl:614`, `parts:644`, `drawLock:679`, `lockedButton:685`
+  tipos `Request:16`, `State:50`
+  fn `markedDays:74`, `today:109`, `drawSchedule:118`, `drawStories:282`, `nextStoryId:405`, `drawOptimization:424`, `hasKey:473`, `drawTeam:489`, `drawMeetings:563`, `calendarUrl:622`, `parts:652`, `drawLock:687`, `lockedButton:693`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
@@ -1003,8 +1003,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
-  tipos `Task:19`, `Meeting:29`, `Deadline:40`, `Schedule:46`, `Member:53`, `Team:62`, `StoryState:68`, `Story:71`, `Sprint:88`, `Stories:95`, `Contact:153`, `Contacts:160`, `TaskState:250`, `Run:262`
-  fn `readStories:101`, `writeStories:106`, `readSchedule:133`, `writeSchedule:138`, `readTeam:143`, `writeTeam:148`, `contactsPath:166`, `readContacts:174`, `writeContacts:179`, `emailOf:184`, `withEmail:191`, `dayOf:220`, `dateOf:236`, `taskState:253`, `parseRun:301`, `readRuns:364`, `convergence:395`
+  tipos `Task:19`, `Meeting:29`, `Deadline:43`, `Schedule:49`, `Member:56`, `Team:65`, `StoryState:73`, `Story:76`, `Sprint:93`, `Stories:100`, `Contact:158`, `Contacts:165`, `TaskState:255`, `Run:267`
+  fn `readStories:106`, `writeStories:111`, `readSchedule:138`, `writeSchedule:143`, `readTeam:148`, `writeTeam:153`, `contactsPath:171`, `readContacts:179`, `writeContacts:184`, `emailOf:189`, `withEmail:196`, `dayOf:225`, `dateOf:241`, `taskState:258`, `parseRun:306`, `readRuns:369`, `convergence:400`
 - `teams_project/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
   tipos `WebRepo:62`
   fn `request:26`, `openPage:39`, `readFile:44`, `blobSha:286`

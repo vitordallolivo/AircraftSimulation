@@ -34,6 +34,9 @@ pub const Meeting = struct {
     meet: []const u8 = "",
     /// reunião geral: chama a equipe inteira (sem olhar as áreas)
     geral: bool = false,
+    /// o evento no Google (para mudar ou apagar junto) e a agenda dele (vazio: a principal de quem criou)
+    evento: []const u8 = "",
+    agenda: []const u8 = "",
 };
 
 /// um prazo (o da competição, o do relatório)
@@ -61,6 +64,8 @@ pub const Member = struct {
 /// o arquivo `gestao/equipe.zon`
 pub const Team = struct {
     grupo_email: []const u8 = "",
+    /// a agenda da equipe no Google (o id dela), compartilhada com os membros
+    agenda_google: []const u8 = "",
     membros: []const Member = &.{},
 };
 

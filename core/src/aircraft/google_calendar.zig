@@ -25,10 +25,12 @@ pub const Config = struct {
 pub const auth_endpoint = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const token_endpoint = "https://oauth2.googleapis.com/token";
 pub const calendar_api = "https://www.googleapis.com/calendar/v3";
-/// criar eventos, ver os horários ocupados e ler a agenda principal (o e-mail e o fuso dela)
-pub const scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+/// criar eventos, ver os horários ocupados, ler a agenda principal (o e-mail e o fuso dela) e criar a agenda da
+/// equipe (só as agendas que o programa criou: `calendar.app.created`)
+pub const scopes = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.app.created";
 
-pub const Error = error{ Refused, BadReply, Canceled, NoCode };
+/// `NeedsLogin`: a conta entrou antes da permissão nova (agenda da equipe) e tem que entrar de novo
+pub const Error = error{ Refused, BadReply, Canceled, NoCode, NeedsLogin };
 
 const base64url = std.base64.url_safe_no_pad;
 
@@ -199,6 +201,25 @@ fn post(memory: std.mem.Allocator, client: *std.http.Client, url: []const u8, co
     return .{ .status = result.status, .body = out.written() };
 }
 
+/// PATCH ou DELETE com o token (o corpo vazio no DELETE)
+fn send(memory: std.mem.Allocator, client: *std.http.Client, method: std.http.Method, url: []const u8, token: []const u8, body: ?[]const u8) !struct { status: std.http.Status, body: []const u8 } {
+    var out: std.Io.Writer.Allocating = .init(memory);
+    const authorization = try std.fmt.allocPrint(memory, "Bearer {s}", .{token});
+    const result = try client.fetch(.{
+        .location = .{ .url = url },
+        .method = method,
+        .payload = body,
+        .response_writer = &out.writer,
+        .headers = .{
+            .authorization = .{ .override = authorization },
+            .user_agent = .{ .override = "AircraftSimulation" },
+            .content_type = .{ .override = "application/json" },
+            .accept_encoding = .{ .override = "identity" },
+        },
+    });
+    return .{ .status = result.status, .body = out.written() };
+}
+
 fn get(memory: std.mem.Allocator, client: *std.http.Client, url: []const u8, token: []const u8) !struct { status: std.http.Status, body: []const u8 } {
     var out: std.Io.Writer.Allocating = .init(memory);
     const authorization = try std.fmt.allocPrint(memory, "Bearer {s}", .{token});
@@ -314,16 +335,99 @@ test "o evento leva os convidados e o pedido do Meet" {
     try std.testing.expectEqualStrings("hangoutsMeet", value.object.get("conferenceData").?.object.get("createRequest").?.object.get("conferenceSolutionKey").?.object.get("type").?.string);
 }
 
-/// o que a agenda devolveu do evento criado: a página dele e o link do Meet
-pub const Created = struct { page: []const u8, meet: []const u8 };
+/// o que a agenda devolveu do evento criado: o id dele, a página e o link do Meet
+pub const Created = struct { id: []const u8, page: []const u8, meet: []const u8 };
 
-/// cria a reunião na agenda principal, com o Meet, e manda o convite aos convidados
-pub fn createEvent(memory: std.mem.Allocator, client: *std.http.Client, access: []const u8, event: Event) !Created {
+/// `/calendars/<agenda>` com o id da agenda escapado (`primary` ou `...@group.calendar.google.com`)
+fn calendarUrl(memory: std.mem.Allocator, calendar: []const u8, rest: []const u8) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(memory);
+    try out.writer.writeAll(calendar_api ++ "/calendars/");
+    try percent(&out.writer, if (calendar.len > 0) calendar else "primary");
+    try out.writer.writeAll(rest);
+    return out.written();
+}
+
+/// cria a reunião na agenda `calendar` (vazio: a principal), com o Meet, e manda o convite aos convidados
+pub fn createEvent(memory: std.mem.Allocator, client: *std.http.Client, access: []const u8, calendar: []const u8, event: Event) !Created {
     const body = try eventJson(memory, event);
-    const reply = try post(memory, client, calendar_api ++ "/calendars/primary/events?conferenceDataVersion=1&sendUpdates=all", "application/json", access, body);
+    const url = try calendarUrl(memory, calendar, "/events?conferenceDataVersion=1&sendUpdates=all");
+    const reply = try post(memory, client, url, "application/json", access, body);
+    if (reply.status == .forbidden) return error.NeedsLogin;
     if (reply.status != .ok) return error.Refused;
     const object = try objectOf(memory, reply.body);
-    return .{ .page = textOf(object, "htmlLink"), .meet = textOf(object, "hangoutLink") };
+    return .{ .id = textOf(object, "id"), .page = textOf(object, "htmlLink"), .meet = textOf(object, "hangoutLink") };
+}
+
+/// muda título, hora e convidados da reunião `event_id` (o Meet fica o mesmo) e avisa os convidados
+pub fn updateEvent(memory: std.mem.Allocator, client: *std.http.Client, access: []const u8, calendar: []const u8, event_id: []const u8, event: Event) !void {
+    const Attendee = struct { email: []const u8 };
+    const attendees = try memory.alloc(Attendee, event.guests.len);
+    for (event.guests, attendees) |guest, *attendee| attendee.* = .{ .email = guest };
+    var body: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(.{
+        .summary = event.title,
+        .description = event.description,
+        .start = .{ .dateTime = event.start, .timeZone = event.time_zone },
+        .end = .{ .dateTime = event.end, .timeZone = event.time_zone },
+        .attendees = attendees,
+    }, .{}, &body.writer);
+    var rest: std.Io.Writer.Allocating = .init(memory);
+    try rest.writer.writeAll("/events/");
+    try percent(&rest.writer, event_id);
+    try rest.writer.writeAll("?sendUpdates=all");
+    const reply = try send(memory, client, .PATCH, try calendarUrl(memory, calendar, rest.written()), access, body.written());
+    if (reply.status == .forbidden) return error.NeedsLogin;
+    if (reply.status != .ok) return error.Refused;
+}
+
+/// apaga a reunião `event_id` e avisa os convidados (já apagada no Google: segue sem erro)
+pub fn deleteEvent(memory: std.mem.Allocator, client: *std.http.Client, access: []const u8, calendar: []const u8, event_id: []const u8) !void {
+    var rest: std.Io.Writer.Allocating = .init(memory);
+    try rest.writer.writeAll("/events/");
+    try percent(&rest.writer, event_id);
+    try rest.writer.writeAll("?sendUpdates=all");
+    const reply = try send(memory, client, .DELETE, try calendarUrl(memory, calendar, rest.written()), access, null);
+    switch (reply.status) {
+        .ok, .no_content, .gone, .not_found => {},
+        .forbidden => return error.NeedsLogin,
+        else => return error.Refused,
+    }
+}
+
+/// cria uma agenda nova (a da equipe) com o nome `title` no fuso `time_zone`; devolve o id dela
+pub fn createCalendar(memory: std.mem.Allocator, client: *std.http.Client, access: []const u8, title: []const u8, time_zone: []const u8) ![]const u8 {
+    var body: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(.{ .summary = title, .timeZone = time_zone }, .{}, &body.writer);
+    const reply = try post(memory, client, calendar_api ++ "/calendars", "application/json", access, body.written());
+    if (reply.status == .forbidden) return error.NeedsLogin;
+    if (reply.status != .ok) return error.Refused;
+    const id = textOf(try objectOf(memory, reply.body), "id");
+    return if (id.len > 0) try memory.dupe(u8, id) else error.BadReply;
+}
+
+/// quem recebe a agenda: uma pessoa ou um grupo de e-mail
+pub const Sharee = enum { user, group };
+
+/// o corpo da regra de acesso: `email` pode ver e mudar os eventos da agenda
+pub fn shareJson(memory: std.mem.Allocator, email: []const u8, kind: Sharee) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(memory);
+    try std.json.Stringify.value(.{ .role = "writer", .scope = .{ .type = @tagName(kind), .value = email } }, .{}, &out.writer);
+    return out.written();
+}
+
+test "a regra de acesso dá escrita à pessoa" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const json = try shareJson(arena.allocator(), "a@x.com", .group);
+    try std.testing.expectEqualStrings("{\"role\":\"writer\",\"scope\":{\"type\":\"group\",\"value\":\"a@x.com\"}}", json);
+}
+
+/// dá a `email` acesso de escrita à agenda `calendar` (o Google avisa a pessoa por e-mail)
+pub fn share(memory: std.mem.Allocator, client: *std.http.Client, access: []const u8, calendar: []const u8, email: []const u8, kind: Sharee) !void {
+    const url = try calendarUrl(memory, calendar, "/acl?sendNotifications=true");
+    const reply = try post(memory, client, url, "application/json", access, try shareJson(memory, email, kind));
+    if (reply.status == .forbidden) return error.NeedsLogin;
+    if (reply.status != .ok) return error.Refused;
 }
 
 /// um intervalo ocupado, em minutos desde 1970 (UTC)

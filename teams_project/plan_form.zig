@@ -61,6 +61,9 @@ pub const Form = struct {
     /// o que o item aberto tem e a janela não mostra (o estado da história, o número, o Meet da reunião)
     kept_story: team_plan.Story = .{},
     kept_meet: []const u8 = "",
+    /// o evento do Google da reunião editada (e a agenda dele), para ela continuar ligada
+    kept_event: []const u8 = "",
+    kept_calendar: []const u8 = "",
     kept_done: []const u8 = "",
     /// a história: os pontos (índice em `point_choices`), a sprint (índice em `sprints`, nula: backlog) e as sprints
     /// do quadro (a tela põe antes de desenhar)
@@ -124,6 +127,8 @@ pub const Form = struct {
         form.chooseAreas(meeting.areas);
         form.general = meeting.geral;
         form.kept_meet = meeting.meet;
+        form.kept_event = meeting.evento;
+        form.kept_calendar = meeting.agenda;
         if (meeting.quando.len >= 16) {
             @memcpy(&form.time.hour, meeting.quando[11..13]);
             @memcpy(&form.time.minute, meeting.quando[14..16]);
@@ -549,7 +554,7 @@ pub const Form = struct {
                 const minutes = form.time.value() orelse return error.BadTime;
                 var day_text: [16]u8 = undefined;
                 const when = try std.fmt.allocPrint(memory, "{s} {d:0>2}:{d:0>2}", .{ team_plan.dateOf(&day_text, day), @as(u64, @intCast(@divFloor(minutes, 60))), @as(u64, @intCast(@mod(minutes, 60))) });
-                return .{ .meeting = .{ .titulo = title, .quando = when, .areas = chosen.items, .geral = form.general, .meet = form.kept_meet } };
+                return .{ .meeting = .{ .titulo = title, .quando = when, .areas = chosen.items, .geral = form.general, .meet = form.kept_meet, .evento = form.kept_event, .agenda = form.kept_calendar } };
             },
             .deadline => {
                 const day = form.start.value() orelse return error.BadDate;
