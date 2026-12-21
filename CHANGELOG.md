@@ -4,6 +4,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 ## v0.3.4 (na `0.3_dev`, em andamento)
 
+- O projeto da equipe inteiro vai cifrado para o git: o avião, as variantes, as entregas e as rodadas, não só o Time. No PC de cada membro a pasta continua aberta, e quem baixa o projeto sem a chave da equipe só vê texto embaralhado. A marca do projeto e a lista de chaves ficam abertas, para o programa reconhecer o projeto. O histórico de antes da cifra continua aberto.
 - A lista dos Projetos ganhou uma barra lateral com as ações separadas em Projeto, Rede e Conta, e a tabela ocupa o resto da tela. Antes não havia como excluir um projeto pela lista; agora "Excluir" (ou a tecla Delete) pergunta se apaga do PC ou só tira da lista, avisa se há mudanças não enviadas, e a cópia do servidor fica como está.
 - As sprints agora se editam e se excluem: clicar na sprint já escolhida (ou clique direito nela) abre nome e datas com "Excluir"; as histórias dela mudam de nome junto ou voltam ao backlog.
 - Convidar ficou de um clique: quem entra copia o "código de entrada" nas Configurações e manda ao dono; o dono cola no "Convidar…", e o programa aprova a chave da pessoa, entrega a chave da equipe e, com o projeto no GitHub, convida a pessoa como colaboradora (ou, sem conta no GitHub, cadastra a chave dela como chave de acesso do repositório). Antes, o convite só criava a ficha e a pessoa ficava "sem chave".

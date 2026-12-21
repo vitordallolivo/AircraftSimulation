@@ -15,6 +15,7 @@
 const std = @import("std");
 const project_folder = @import("project_folder.zig");
 const field_merge = @import("field_merge.zig");
+const team_crypto = @import("team_crypto.zig");
 
 /// o que pode dar errado ao versionar
 pub const Error = error{ NoGit, GitFailed, NotProject, OwnerOnly, Conflict, NoRemote, OutOfMemory };
@@ -422,6 +423,74 @@ pub const GitProcess = struct {
         try git.setConfig("gpg.ssh.allowedSignersFile", project_folder.signers_path);
     }
 
+    /// liga o filtro da cifra neste repositório: o git chama `program cifra limpa|abre|texto` (qualquer programa do
+    /// AircraftSimulation responde) e falha em vez de guardar aberto se o filtro não roda
+    pub fn configureCipher(git: *GitProcess, program: []const u8) Error!void {
+        const path = git.memory.dupe(u8, program) catch return error.OutOfMemory;
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        const command = std.fmt.allocPrint(git.memory, "\"{s}\" cifra", .{path}) catch return error.OutOfMemory;
+        try git.setConfig("filter.aircraftsim.clean", std.fmt.allocPrint(git.memory, "{s} limpa", .{command}) catch return error.OutOfMemory);
+        try git.setConfig("filter.aircraftsim.smudge", std.fmt.allocPrint(git.memory, "{s} abre", .{command}) catch return error.OutOfMemory);
+        try git.setConfig("filter.aircraftsim.required", "true");
+        try git.setConfig("diff.aircraftsim.textconv", std.fmt.allocPrint(git.memory, "{s} texto", .{command}) catch return error.OutOfMemory);
+    }
+
+    /// o projeto pede o filtro da cifra (as regras têm a linha dele)?
+    pub fn cipherRequired(git: *GitProcess) bool {
+        const path = std.fs.path.join(git.memory, &.{ git.root, ".gitattributes" }) catch return false;
+        const text = std.Io.Dir.cwd().readFileAlloc(git.io, path, git.memory, .limited(1 << 16)) catch return false;
+        return std.mem.indexOf(u8, text, team_crypto.attributes_mark) != null;
+    }
+
+    /// antes de entregar num projeto cifrado: sem o filtro ligado neste repositório (outro programa abriu o projeto
+    /// primeiro), liga com este programa
+    fn ensureCipher(git: *GitProcess) Error!void {
+        if (!git.cipherRequired()) return;
+        const current = try git.getConfig("filter.aircraftsim.clean");
+        if (current.len > 0) {
+            // o programa do filtro ainda existe? (uma versão nova fica em outra pasta)
+            const quoted_end = std.mem.indexOfScalarPos(u8, current, 1, '"') orelse current.len;
+            const program = if (current.len > 1 and current[0] == '"') current[1..quoted_end] else current;
+            if (std.Io.Dir.cwd().access(git.io, program, .{})) |_| return else |_| {}
+        }
+        const own = std.process.executablePathAlloc(git.io, git.memory) catch return error.GitFailed;
+        try git.configureCipher(own);
+    }
+
+    /// cifra o projeto inteiro daqui para a frente: grava as regras do filtro, passa tudo o que o git guarda pelo
+    /// filtro (o filtro já tem que estar ligado, com a chave em `.git`) e faz o commit `message`. O histórico de
+    /// antes continua aberto
+    pub fn encryptProject(git: *GitProcess, message: []const u8) Error!void {
+        project_folder.writeFiles(git.memory, git.io, git.root, &.{.{ .path = ".gitattributes", .data = team_crypto.attributes }}) catch return error.GitFailed;
+        _ = try git.run(&.{ "add", "--", ".gitattributes" });
+        _ = try git.run(&.{ "add", "--renormalize", "--", "." });
+        try git.ensureProjectAuthor();
+        _ = try git.run(&.{ "commit", "-q", "-m", message });
+    }
+
+    /// abre na pasta os arquivos que chegaram cifrados (um projeto baixado antes deste PC ter a chave): o git, com o
+    /// filtro, vê o aberto igual ao que guarda, e nada aparece como mudado
+    pub fn revealWorkingTree(git: *GitProcess) Error!usize {
+        const key = team_crypto.loadLocal(git.io, git.root) orelse return 0;
+        var opened: usize = 0;
+        var paths = std.mem.splitScalar(u8, try git.run(&.{ "ls-files", "-z" }), 0);
+        while (paths.next()) |path| {
+            if (path.len == 0 or std.mem.endsWith(u8, path, team_crypto.encrypted_suffix) or !project_folder.safePath(path)) continue;
+            const full = std.fs.path.join(git.memory, &.{ git.root, path }) catch return error.OutOfMemory;
+            const text = std.Io.Dir.cwd().readFileAlloc(git.io, full, git.memory, .limited(project_folder.max_file_size)) catch continue;
+            if (!team_crypto.isEncrypted(text)) continue;
+            const plain = team_crypto.decrypt(git.memory, key, text) catch continue;
+            std.Io.Dir.cwd().writeFile(git.io, .{ .sub_path = full, .data = plain }) catch continue;
+            opened += 1;
+        }
+        return opened;
+    }
+
+    /// o arquivo aberto de um conteúdo que veio do git (cifrado, com a chave deste PC)
+    fn revealed(git: *GitProcess, bytes: []const u8) []const u8 {
+        return team_crypto.reveal(git.memory, team_crypto.loadLocal(git.io, git.root), bytes);
+    }
+
     /// a lista de assinantes vazia (o projeto foi criado sem a chave de ninguém): põe a chave `public_line` deste PC
     /// como a do dono `owner` e faz o commit. Devolve falso se a lista já tem alguém (aí nada muda)
     pub fn claimOwner(git: *GitProcess, owner_name: []const u8, public_line: []const u8) Error!bool {
@@ -577,6 +646,7 @@ pub const GitProcess = struct {
         var arguments: std.ArrayList([]const u8) = .empty;
         try arguments.appendSlice(git.memory, &.{ "add", "-A", "--" });
         if (paths.len == 0) try arguments.append(git.memory, ".") else try arguments.appendSlice(git.memory, paths);
+        try git.ensureCipher();
         _ = try git.run(arguments.items);
         try git.ensureProjectAuthor();
         _ = try git.run(&.{ "commit", "-q", "-m", message });
@@ -787,7 +857,7 @@ pub const GitProcess = struct {
     fn stage(git: *GitProcess, number: u8, path: []const u8) Error!?[]const u8 {
         const spec = try std.fmt.allocPrint(git.memory, ":{d}:{s}", .{ number, path });
         const result = try git.runAllowingFailure(&.{ "show", spec });
-        return if (result.ok) result.output else null;
+        return if (result.ok) git.revealed(result.output) else null;
     }
 
     fn writeResolved(context: *anyopaque, path: []const u8, merged: std.json.Value) Error!void {
@@ -796,12 +866,14 @@ pub const GitProcess = struct {
         const text = field_merge.toZon(git.memory, merged) catch return error.OutOfMemory;
         const full = try std.fs.path.join(git.memory, &.{ git.root, path });
         std.Io.Dir.cwd().writeFile(git.io, .{ .sub_path = full, .data = try std.mem.concat(git.memory, u8, &.{ text, "\n" }) }) catch return error.GitFailed;
+        try git.ensureCipher();
         _ = try git.run(&.{ "add", "--", path });
     }
 
     fn takeSide(context: *anyopaque, path: []const u8, side: Side) Error!void {
         const git = self(context);
         _ = try git.run(&.{ "checkout", if (side == .ours) "--ours" else "--theirs", "--", path });
+        try git.ensureCipher();
         _ = try git.run(&.{ "add", "--", path });
     }
 
@@ -853,7 +925,7 @@ pub const GitProcess = struct {
         if (!project_folder.safePath(path)) return null;
         const spec = try std.fmt.allocPrint(git.memory, "{s}:{s}", .{ revision, path });
         const result = try git.runAllowingFailure(&.{ "show", spec });
-        return if (result.ok) result.output else null;
+        return if (result.ok) git.revealed(result.output) else null;
     }
 
     fn owner(context: *anyopaque) Error!bool {

@@ -153,14 +153,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`
   fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `createRepo:472`, `addSigningKey:486`, `credentialReply:495`
 - `core/src/aircraft/team_crypto.zig` — Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
-  fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:136`, `openAny:154`
+  fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:142`, `storeLocal:184`, `loadLocal:192`, `encryptFixed:205`, `isEncrypted:212`, `reveal:217`, `runFilter:226`, `openAny:256`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
-  tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `importAero:867`, `slugOf:881`, `createProject:900`, `commitChanges:919`, `importAsVariant:936`, `findGit:962`, `keyOf:969`, `ownerKeyMatches:981`
+  tipos `Signature:31`, `Variant:63`, `Commit:82`, `Status:95`, `MergeResult:106`, `FileMerge:110`, `Side:113`, `Versioning:116`, `None:239`, `GitProcess:321`
+  fn `importAero:939`, `slugOf:953`, `createProject:972`, `commitChanges:991`, `importAsVariant:1008`, `findGit:1034`, `keyOf:1041`, `ownerKeyMatches:1053`
 
 **core/src/analysis/**
 
@@ -1019,7 +1019,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `buildMesh:146`
 - `gui/app.zig` — O que os dois programas têm igual em volta da tela: a linha de comando, a janela e o laço de desenho, com o
   tipos `Args:17`, `Click:33`
-  fn `parseArgs:40`, `run:101`, `runBrowser:214`, `openFromPage:269`
+  fn `parseArgs:40`, `run:117`, `runBrowser:232`, `openFromPage:287`
 - `gui/blocks_editor.zig` — O editor de blocos, quase em tela cheia: a paleta de blocos à esquerda (em gavetas), a área de desenho no meio
   tipos `Action:23`, `Preview:26`, `Editor:42`
   fn `matches:1193`

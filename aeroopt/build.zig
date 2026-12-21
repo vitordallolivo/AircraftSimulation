@@ -52,6 +52,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raygui", .module = raygui },
             .{ .name = "aerosim", .module = core },
             .{ .name = "design", .module = design }, // a planilha (importar e a prévia do Excel)
+            .{ .name = "aircraft_model", .module = aircraft_model }, // o filtro da cifra dos projetos (app.run)
         },
     });
     const program = b.createModule(.{

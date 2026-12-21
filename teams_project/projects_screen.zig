@@ -1430,7 +1430,17 @@ pub const View = struct {
             }
         }
         view.team_key = key;
+        // o projeto inteiro cifrado no git: a chave fica em .git (o filtro lê de lá), o filtro é este programa e o
+        // que chegou cifrado (baixado antes de ter a chave) abre na pasta
+        team_crypto.storeLocal(view.io, view.root, key) catch |err| view.setMessage("não guardou a chave da equipe: {s}", .{@errorName(err)});
+        if (view.signer.len > 0) git.configureCipher(view.signer) catch |err| view.setMessage("não ligou a cifra: {s} {s}", .{ @errorName(err), git.failure });
+        _ = git.revealWorkingTree() catch 0;
         if (changed.items.len > 0) git.versioning().deliver(message, changed.items) catch |err| view.setMessage("a chave da equipe não versionou: {s} {s}", .{ @errorName(err), git.failure });
+        if (!git.cipherRequired()) {
+            if (git.encryptProject("Projeto cifrado: no git tudo vai com a chave da equipe")) {
+                view.setMessage("projeto cifrado: no git só vai embaralhado (o histórico antigo continua aberto)", .{});
+            } else |err| view.setMessage("não cifrou o projeto: {s} {s}", .{ @errorName(err), git.failure });
+        }
         view.unlockFiles(memory);
     }
 

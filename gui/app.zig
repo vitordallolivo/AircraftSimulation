@@ -96,11 +96,29 @@ fn isFile(value: []const u8) bool {
     return std.mem.indexOfAny(u8, value, "/\\") != null;
 }
 
+/// o filtro da cifra para o git: lê a entrada inteira (menos no `texto`, que lê o arquivo) e escreve a resposta
+fn answerCipher(memory: std.mem.Allocator, io: std.Io, arguments: []const [:0]const u8) !u8 {
+    var plain: std.ArrayList([]const u8) = .empty;
+    for (arguments) |argument| try plain.append(memory, argument);
+    var input: []const u8 = "";
+    if (plain.items.len == 0 or !std.mem.eql(u8, plain.items[0], "texto")) {
+        var buffer: [4096]u8 = undefined;
+        var reader = std.Io.File.stdin().reader(io, &buffer);
+        input = try reader.interface.allocRemaining(memory, .limited(1 << 30));
+    }
+    const answer = try @import("aircraft_model").team_crypto.runFilter(memory, io, plain.items, input);
+    const out = if (answer.code == 0) std.Io.File.stdout() else std.Io.File.stderr();
+    try out.writeStreamingAll(io, answer.output);
+    return answer.code;
+}
+
 /// abre a janela `title` e desenha `screen` até fechar (ou uma foto, com --shot); `screen` é um ponteiro para uma
 /// tela com `start()` (chamado com a janela aberta), `draw(ui, largura, altura)` e o campo `scroll`
 pub fn run(init: std.process.Init, title: [:0]const u8, screen: anytype) !void {
     const arena = init.arena.allocator();
     const argv = try init.minimal.args.toSlice(arena);
+    // o git chama o programa como filtro da cifra do projeto (sem janela): `cifra limpa|abre|texto`
+    if (argv.len > 1 and std.mem.eql(u8, argv[1], "cifra")) std.process.exit(answerCipher(arena, init.io, argv[2..]) catch 1);
     const args = parseArgs(argv) catch {
         std.debug.print("uso: {s} [LxA]\n     {s} --shot <saída.png> [arquivo] [LxA] [aba=N] [rolar=PIXELS] [acao=NOME]\n", .{ title, title });
         std.process.exit(2);

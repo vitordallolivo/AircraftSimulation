@@ -116,9 +116,15 @@ pub fn open(text: []const u8, own: ssh_signature.Key) Error!TeamKey {
 
 /// cifra `plain` com a chave da equipe: um texto (cabeçalho e base64 do nonce, do cifrado e da etiqueta)
 pub fn encrypt(memory: std.mem.Allocator, io: std.Io, team_key: TeamKey, plain: []const u8) ![]const u8 {
+    var nonce: [Aead.nonce_length]u8 = undefined;
+    io.random(&nonce);
+    return encryptWithNonce(memory, team_key, plain, nonce);
+}
+
+fn encryptWithNonce(memory: std.mem.Allocator, team_key: TeamKey, plain: []const u8, chosen_nonce: [Aead.nonce_length]u8) ![]const u8 {
     const raw = try memory.alloc(u8, Aead.nonce_length + plain.len + Aead.tag_length);
     const nonce = raw[0..Aead.nonce_length];
-    io.random(nonce);
+    nonce.* = chosen_nonce;
     const body = raw[Aead.nonce_length..][0..plain.len];
     const tag = raw[Aead.nonce_length + plain.len ..][0..Aead.tag_length];
     Aead.encrypt(body, tag, plain, encrypted_header, nonce.*, team_key);
@@ -147,6 +153,102 @@ pub fn decrypt(memory: std.mem.Allocator, team_key: TeamKey, text: []const u8) !
     const tag = raw[Aead.nonce_length + plain_length ..][0..Aead.tag_length].*;
     Aead.decrypt(plain, raw[Aead.nonce_length..][0..plain_length], tag, encrypted_header, nonce, team_key) catch return error.Tampered;
     return plain;
+}
+
+// ------------------------------------------------------------------ o projeto inteiro cifrado no git
+
+/// as regras do git para o projeto cifrado (`.gitattributes`): tudo passa pelo filtro `aircraftsim` (o git guarda o
+/// cifrado, a pasta do PC fica aberta), menos o que precisa ser lido sem a chave: a marca, as chaves e as próprias
+/// regras. Cifrado não se junta linha a linha (`merge=binary`): o programa junta campo a campo, aberto
+pub const attributes =
+    \\# AircraftSimulation: no git tudo vai cifrado com a chave da equipe (no PC fica aberto)
+    \\* filter=aircraftsim diff=aircraftsim merge=binary
+    \\.gitattributes -filter -diff -merge
+    \\.gitignore -filter -diff -merge
+    \\**/.gitignore -filter -diff -merge
+    \\.gitkeep -filter -diff -merge
+    \\**/.gitkeep -filter -diff -merge
+    \\aircraftsim.zon -filter -diff -merge
+    \\.aircraftsim/** -filter -diff -merge
+    \\*.cifrado -filter -diff merge=binary
+    \\
+;
+
+/// a marca de que o projeto já está cifrado inteiro (a linha do filtro nas regras)
+pub const attributes_mark = "filter=aircraftsim";
+
+/// onde o PC guarda a chave da equipe aberta, dentro da pasta `.git` (nunca vai para o servidor)
+pub const local_key_path = ".git/aircraftsim-chave";
+
+/// guarda a chave da equipe aberta em `.git` do projeto `root` (o filtro do git a lê de lá)
+pub fn storeLocal(io: std.Io, root: []const u8, key: TeamKey) !void {
+    var path_buffer: [1024]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "{s}/{s}", .{ root, local_key_path });
+    const hex = std.fmt.bytesToHex(key, .lower);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = &hex });
+}
+
+/// a chave da equipe guardada em `.git` do projeto `root` (nula sem ela)
+pub fn loadLocal(io: std.Io, root: []const u8) ?TeamKey {
+    var path_buffer: [1024]u8 = undefined;
+    const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}", .{ root, local_key_path }) catch return null;
+    var text: [2 * key_length + 4]u8 = undefined;
+    const read = std.Io.Dir.cwd().readFile(io, path, &text) catch return null;
+    if (read.len < 2 * key_length) return null;
+    var key: TeamKey = undefined;
+    _ = std.fmt.hexToBytes(&key, read[0 .. 2 * key_length]) catch return null;
+    return key;
+}
+
+/// cifra sempre igual para o mesmo conteúdo (o nonce sai do HMAC do conteúdo, como no git-crypt): sem isso o git
+/// veria todo arquivo como mudado a cada vez que olha a pasta
+pub fn encryptFixed(memory: std.mem.Allocator, team_key: TeamKey, plain: []const u8) ![]const u8 {
+    var mac: [std.crypto.auth.hmac.sha2.HmacSha256.mac_length]u8 = undefined;
+    std.crypto.auth.hmac.sha2.HmacSha256.create(&mac, plain, &team_key);
+    return encryptWithNonce(memory, team_key, plain, mac[0..Aead.nonce_length].*);
+}
+
+/// o conteúdo é um cifrado deste formato?
+pub fn isEncrypted(text: []const u8) bool {
+    return std.mem.startsWith(u8, text, encrypted_header);
+}
+
+/// o conteúdo aberto quando dá (cifrado com a chave `key`); o mesmo conteúdo quando não é cifrado ou não abre
+pub fn reveal(memory: std.mem.Allocator, key: ?TeamKey, text: []const u8) []const u8 {
+    if (!isEncrypted(text)) return text;
+    const known = key orelse return text;
+    return decrypt(memory, known, text) catch text;
+}
+
+/// o filtro do git (`<programa> cifra limpa|abre|texto [arquivo]`): `limpa` cifra o que vai para o git (recusa sem
+/// a chave, para nada sair aberto), `abre` decifra o que vem dele (sem a chave fica como veio) e `texto` mostra um
+/// arquivo aberto para o `git diff`. Devolve a saída e o código de saída
+pub fn runFilter(memory: std.mem.Allocator, io: std.Io, arguments: []const []const u8, input: []const u8) !struct { output: []const u8, code: u8 } {
+    const mode = if (arguments.len > 0) arguments[0] else "";
+    const root = findRoot(memory, io) orelse ".";
+    const key = loadLocal(io, root);
+    if (std.mem.eql(u8, mode, "limpa")) {
+        if (input.len == 0 or isEncrypted(input)) return .{ .output = input, .code = 0 }; // vazio não diz nada
+        const known = key orelse return .{ .output = "sem a chave da equipe neste PC: o arquivo não vai aberto para o git\n", .code = 1 };
+        return .{ .output = try encryptFixed(memory, known, input), .code = 0 };
+    }
+    if (std.mem.eql(u8, mode, "abre")) return .{ .output = reveal(memory, key, input), .code = 0 };
+    if (std.mem.eql(u8, mode, "texto")) {
+        const file = if (arguments.len > 1) arguments[1] else return .{ .output = "", .code = 1 };
+        const text = std.Io.Dir.cwd().readFileAlloc(io, file, memory, .limited(1 << 30)) catch return .{ .output = "", .code = 1 };
+        return .{ .output = reveal(memory, key, text), .code = 0 };
+    }
+    return .{ .output = "uso: cifra limpa | abre | texto <arquivo>\n", .code = 2 };
+}
+
+/// a pasta do projeto (a que tem `.git`) subindo da pasta atual
+fn findRoot(memory: std.mem.Allocator, io: std.Io) ?[]const u8 {
+    var current: []const u8 = std.process.currentPathAlloc(io, memory) catch return null;
+    while (true) {
+        const candidate = std.fs.path.join(memory, &.{ current, ".git" }) catch return null;
+        if (std.Io.Dir.cwd().access(io, candidate, .{})) |_| return current else |_| {}
+        current = std.fs.path.dirname(current) orelse return null;
+    }
 }
 
 /// a chave da equipe que o PC consegue abrir entre as lacradas em `sealed` (o conteúdo de cada arquivo de
