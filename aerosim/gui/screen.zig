@@ -159,17 +159,20 @@ pub const Screen = struct {
         screen.requirements.session = &screen.design_session;
         screen.sheet_window.importer.program_library = &screen.design_session.library;
         design.stages.connect(&screen.design_session, &screen.workspace, io());
-        // com janela de verdade (não no print nem no navegador): a tela de início. Com um projeto da última vez,
-        // a janela "Continuar"; sem nenhum, pede a pasta do projeto novo
+        screen.noteInUse(); // "nada aberto" até a pessoa escolher
+        // com janela de verdade (não no print nem no navegador): a tela de início, sempre, com nada aberto. Com um
+        // projeto da última vez, o "Continuar" dele
         if (!ui_kit.system.in_browser and ui_kit.system.process_io != null) {
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
             if (design.stages.lastProjectPath(arena.allocator(), io())) |path| return screen.offerContinue(path);
-            return screen.askStartFolder();
+            return screen.start_window.show("", ""); // nada para continuar: "Novo projeto", "Abrir…" ou os Projetos
         }
-        // no navegador: o trabalho que a página guardou da última vez (posto em /trabalho antes do programa começar)
-        if (ui_kit.system.in_browser) if (screen.browserWork()) return;
-        screen.continueLast();
+        // no navegador: o trabalho que a página guardou da última vez (posto em /trabalho antes do programa começar);
+        // sem nada guardado, a tela de início sem o "Continuar". Nunca abre um avião sozinho
+        if (ui_kit.system.in_browser) {
+            if (!screen.browserWork()) screen.start_window.show("", "");
+        }
     }
 
     /// a pasta, na memória da página, onde fica o trabalho guardado no navegador
@@ -231,11 +234,15 @@ pub const Screen = struct {
         ui_kit.system.keepWork(path);
     }
 
-    /// o avião do projeto aberto (o último), se ele já tiver um: a Montagem e as análises começam com ele
+    /// "Continuar": abre o último projeto (ou `.aero`) e o avião dele, se ele já tiver um
     fn continueLast(screen: *Screen) void {
+        if (!design.stages.continueLastProject(&screen.design_session, io())) return ui_kit.toast.show("o último projeto não existe mais");
+        screen.markStagesStale();
+        screen.fresh_open = true;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         if (design.stages.projectAircraft(&screen.design_session, io(), arena.allocator())) |path| screen.openAircraft(path);
+        screen.noteInUse();
     }
 
     /// a janela "Continuar <projeto> (data)": o nome é o da pasta (ou do .aero) e a data a da última mudança
@@ -332,7 +339,7 @@ pub const Screen = struct {
     /// aberta assim que os campos chegam)
     pub fn command(screen: *Screen, name: []const u8) void {
         if (std.mem.eql(u8, name, "novo")) {
-            screen.newAircraft();
+            screen.newProject();
         } else if (std.mem.eql(u8, name, "inicio")) { // a janela "Continuar" com o último projeto (prints)
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
@@ -1686,18 +1693,40 @@ pub const Screen = struct {
     }
 
     /// "Novo": um avião novo, do modelo padrão, no lugar de tudo o que estava aberto ("Salvar" pede onde gravar)
-    fn newAircraft(screen: *Screen) void {
-        var diagnosis: assembly_mod.Diagnosis = .{};
-        const loaded = assembly_mod.fromBytes(std.heap.page_allocator, io(), "novo.aero", templates.all[0].json, &diagnosis) catch |err| {
-            _ = std.fmt.bufPrintZ(&screen.assembly_note, "o avião novo não abriu: {s}", .{if (diagnosis.len > 0) diagnosis.text() else @errorName(err)}) catch {};
+    /// "Novo": fecha tudo (o avião, as variantes, o projeto e os resultados) e começa um projeto vazio; no PC a
+    /// janela do sistema pergunta onde gravar, como na tela de início
+    fn newProject(screen: *Screen) void {
+        screen.closeEverything();
+        if (ui_kit.system.in_browser or ui_kit.system.process_io == null) {
+            design.stages.closeProject(&screen.design_session, io()) catch {};
+            _ = std.fmt.bufPrintZ(&screen.assembly_note, "projeto novo, vazio · Salvar escolhe onde gravar", .{}) catch {};
             return;
+        }
+        screen.askStartFolder();
+    }
+
+    /// nada aberto: sem avião, sem variantes, sem resultados, e as etapas pedem a página de novo
+    fn closeEverything(screen: *Screen) void {
+        screen.variant_prompt.open = false;
+        if (screen.assembly) |*old| old.deinit();
+        screen.assembly = null;
+        for (screen.fleet[0..screen.fleet_count]) |*slot| if (slot.*) |*other| {
+            other.deinit();
+            slot.* = null;
         };
+        screen.fleet_count = 0;
+        screen.fleet_current = 0;
+        if (screen.assembly_panel) |*old| old.deinit();
+        screen.assembly_panel = null;
+        if (screen.assembly_editor) |*editor| editor.stopImport();
+        screen.assembly_editor = null;
+        screen.assembly_drag = null;
+        for (screen.areas) |area| for (area.pages) |maybe| if (maybe) |page| page.setAircraftPath(null);
+        if (screen.workspace.tables(aircraft_model.delivery.Store)) |store| store.clear() else |_| {}
+        screen.clearResults();
         design.stages.closeProject(&screen.design_session, io()) catch {};
         screen.markStagesStale();
-        screen.fresh_open = true;
-        screen.adoptAircraft(loaded);
-        screen.showAssembly();
-        _ = std.fmt.bufPrintZ(&screen.assembly_note, "avião novo ({s}) · Salvar escolhe onde gravar", .{templates.all[0].name}) catch {};
+        screen.noteInUse();
     }
 
     /// depois de trocar o avião atual (abrir, variante, troca, fechar): o resumo, a lista e o editor são do novo, e as
@@ -1739,7 +1768,11 @@ pub const Screen = struct {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const project = design.stages.projectName(&screen.design_session, arena.allocator());
-        const opened = &(screen.assembly orelse return);
+        const opened = &(screen.assembly orelse {
+            screen.in_use_name[0] = 0;
+            _ = (if (project.len > 0) std.fmt.bufPrintZ(&screen.in_use, "projeto: {s} · sem avião", .{project}) else std.fmt.bufPrintZ(&screen.in_use, "nada aberto", .{})) catch {};
+            return;
+        });
         _ = std.fmt.bufPrintZ(&screen.in_use_name, "{s}", .{opened.loaded.ac.name}) catch {};
         const team_root = aircraft_model.project_folder.rootOfWorking(opened.path);
         _ = (if (team_root) |root|
@@ -2017,7 +2050,7 @@ pub const Screen = struct {
                 &.{ "Novo", "Abrir…", "Salvar", "Sala…", "Início" }
             else
                 &.{ "Novo", "Abrir…", "Salvar", "Início" };
-            if (widgets.header(ui, width, "AeroSim", header_buttons, &screen.in_use_name, &screen.in_use)) |button| {
+            if (widgets.header(ui, width, "AeroSim", header_buttons, std.mem.sliceTo(&screen.in_use_name, 0), std.mem.sliceTo(&screen.in_use, 0))) |button| {
                 // no navegador, "Abrir" pega o arquivo do computador (o seletor do sistema), não a pasta da página
                 switch (button) {
                     0 => screen.command("novo"),

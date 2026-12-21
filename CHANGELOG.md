@@ -26,6 +26,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - A tela Versões ganhou o desenho de planta e mostra o nome da versão em uso em palavras ("0.3.4 em desenvolvimento").
 - Os quatro aviões de exemplo vêm com todas as análises rodadas e entregues (Aerodinâmica, Estabilidade, Desempenho, Cargas e Estruturas) e com duas variantes cada, então a Visão do projeto já tem o que mostrar ao importar um deles.
 - Avisos de atualização: quando sai uma versão nova no canal escolhido, a tela inicial abre um aviso com "Atualizar" (baixa e põe em uso) e a caixa "não avisar desta versão". De cinco em cinco minutos, os projetos com servidor são conferidos, e um projeto com mudanças novas lá ganha um aviso dizendo quantas e de quem, com o botão para trazê-las.
+- O aerosim abre sempre sem nada aberto e pergunta: "Continuar" o último projeto, "Abrir…", "Projetos da equipe" ou "Novo projeto" (no navegador também). Antes ele reabria sozinho o último avião, e as etapas do Dimensionamento gravavam por cima dele sem a pessoa perceber. "Novo" no topo agora fecha tudo (avião, variantes, projeto e resultados) e começa um projeto vazio, perguntando onde gravar.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

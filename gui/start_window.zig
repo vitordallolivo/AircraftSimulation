@@ -40,24 +40,30 @@ pub const Window = struct {
         // "Continuar": o projeto em destaque e a data embaixo, no botão principal
         const main: rl.Rectangle = .{ .x = box.x + 24, .y = box.y + 72, .width = box.width - 48, .height = 74 };
         var caption: [200:0]u8 = undefined;
-        if (widgets.primaryButton(ui, main, widgets.format(&caption, "Continuar {s}", .{std.mem.sliceTo(&window.name, 0)}), true)) choice = .continue_last;
+        // sem nada para continuar (`name` vazio), o botão principal é o "Novo projeto"
+        const last = std.mem.sliceTo(&window.name, 0);
+        const main_choice: Choice = if (last.len > 0) .continue_last else .new_project;
+        const main_caption = if (last.len > 0) widgets.format(&caption, "Continuar {s}", .{last}) else widgets.format(&caption, "Novo projeto", .{});
+        if (widgets.primaryButton(ui, main, main_caption, true)) choice = main_choice;
         const date = std.mem.sliceTo(&window.date, 0);
         if (date.len > 0) {
             const date_z = widgets.format(&caption, "{s}", .{date});
             theme.text(ui.fonts.regular, date_z, main.x + (main.width - theme.textWidth(ui.fonts.regular, date_z, 13)) / 2, main.y + main.height - 20, 13, theme.withAlpha(theme.colors.panel, 0.85));
         }
-        const items = [_]struct { caption: [:0]const u8, choice: Choice }{
+        const Item = struct { caption: [:0]const u8, choice: Choice };
+        const all_items = [_]Item{
             .{ .caption = "Abrir…", .choice = .open },
             .{ .caption = "Projetos da equipe", .choice = .team_projects },
             .{ .caption = "Novo projeto", .choice = .new_project },
         };
+        const items: []const Item = if (last.len > 0) &all_items else all_items[0..2];
         const gap: f32 = 10;
         const item_width = (main.width - gap * @as(f32, @floatFromInt(items.len - 1))) / @as(f32, @floatFromInt(items.len));
         for (items, 0..) |item, index| {
             const rect: rl.Rectangle = .{ .x = main.x + @as(f32, @floatFromInt(index)) * (item_width + gap), .y = main.y + main.height + 18, .width = item_width, .height = 40 };
             if (dialogs.button(ui, rect, item.caption)) choice = item.choice;
         }
-        if (rl.isKeyPressed(.enter)) choice = .continue_last;
+        if (rl.isKeyPressed(.enter)) choice = main_choice;
         ui.click_taken = true;
         if (choice) |picked| {
             if (picked != .team_projects) window.open = false;

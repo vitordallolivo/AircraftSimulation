@@ -301,7 +301,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
   tipos `Context:36`, `Request:246`, `Stage:260`, `Session:291`
-  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `documentProject:207`, `openDocument:218`, `closeProject:226`, `adoptDocument:234`, `find:281`, `projectsRoot:327`, `lastProjectPath:399`, `startIn:405`, `openProject:447`, `isProject:455`, `projectName:553`, `connect:558`, `projectAircraft:571`, `use:651`, `handle:686`, `fieldParam:762`, `applyFields:772`, `nextName:803`, `put:821`, `clone:831`, `within:849`
+  fn `writeIntoDocument:133`, `projectPart:146`, `projectDocument:156`, `projectFileStem:170`, `documentProject:207`, `openDocument:218`, `closeProject:226`, `adoptDocument:234`, `find:281`, `projectsRoot:327`, `continueLastProject:370`, `lastProjectPath:403`, `startIn:409`, `openProject:451`, `isProject:459`, `projectName:557`, `connect:562`, `projectAircraft:575`, `use:655`, `handle:690`, `fieldParam:766`, `applyFields:776`, `nextName:807`, `put:825`, `clone:835`, `within:853`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`

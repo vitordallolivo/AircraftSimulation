@@ -356,23 +356,27 @@ fn openedContext(session: *Session, io: std.Io) !*Context {
     const gpa = std.heap.page_allocator;
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
-    // volta ao último projeto, de onde parou; senão, um vazio sem pasta (no navegador, com pasta na memória)
-    if (try lastProject(scratch.allocator(), io)) |path| {
-        if (std.mem.endsWith(u8, path, aero_file.extension)) {
-            if (documentContext(io, path)) |context| {
-                session.shared = context;
-                return &session.shared.?;
-            } else |_| {}
-        } else if (store.open(gpa, io, path)) |project| {
-            session.shared = .{ .project = project, .io = io };
-            return &session.shared.?;
-        } else |_| {}
-    }
-    // no navegador o projeto mora na memória da página desde o começo (sem pedir pasta) e vai para o computador
+    // o programa começa sem nada aberto: o último projeto só volta pelo "Continuar" da tela de início
+    // (`continueLastProject`), nunca sozinho, para nada ser gravado por cima sem a pessoa saber o que está aberto.
+    // No navegador o projeto mora na memória da página desde o começo (sem pedir pasta) e vai para o computador
     // pelo "Salvar"
     const in_browser = builtin.os.tag == .emscripten;
     session.shared = .{ .project = try store.empty(gpa, try newFolder(scratch.allocator(), io)), .io = io, .named = in_browser, .has_project = in_browser };
     return &session.shared.?;
+}
+
+/// o "Continuar" da tela de início: abre o último projeto (a pasta ou o `.aero`), no lugar do que estiver aberto;
+/// falso se ele não existe mais
+pub fn continueLastProject(session: *Session, io: std.Io) bool {
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const path = (lastProject(scratch.allocator(), io) catch return false) orelse return false;
+    if (std.mem.endsWith(u8, path, aero_file.extension)) {
+        openDocument(session, io, path) catch return false;
+        return true;
+    }
+    openProject(session, io, path) catch return false;
+    return true;
 }
 
 /// o arquivo que guarda a pasta do último projeto aberto ou criado
@@ -560,7 +564,7 @@ pub fn connect(session: *Session, workspace: *simulation.Workspace, io: std.Io) 
     // os motores e as hélices da biblioteca do usuário entram no catálogo, que as análises também leem
     library_stage.reload(&session.library, io);
     workspace.catalog = &session.library.catalog;
-    // o projeto abre já (o último, de onde parou): o Analisar e o Mini-MDO leem ele antes de qualquer etapa
+    // um projeto vazio já de começo (o Analisar e o Mini-MDO leem ele antes de qualquer etapa); o último só pelo "Continuar"
     while (!session.lock.tryLock()) std.atomic.spinLoopHint();
     defer session.lock.unlock();
     _ = opened(session, io) catch {};
