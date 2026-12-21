@@ -27,6 +27,9 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - Os quatro aviões de exemplo vêm com todas as análises rodadas e entregues (Aerodinâmica, Estabilidade, Desempenho, Cargas e Estruturas) e com duas variantes cada, então a Visão do projeto já tem o que mostrar ao importar um deles.
 - Avisos de atualização: quando sai uma versão nova no canal escolhido, a tela inicial abre um aviso com "Atualizar" (baixa e põe em uso) e a caixa "não avisar desta versão". De cinco em cinco minutos, os projetos com servidor são conferidos, e um projeto com mudanças novas lá ganha um aviso dizendo quantas e de quem, com o botão para trazê-las.
 - O aerosim abre sempre sem nada aberto e pergunta: "Continuar" o último projeto, "Abrir…", "Projetos da equipe" ou "Novo projeto" (no navegador também). Antes ele reabria sozinho o último avião, e as etapas do Dimensionamento gravavam por cima dele sem a pessoa perceber. "Novo" no topo agora fecha tudo (avião, variantes, projeto e resultados) e começa um projeto vazio, perguntando onde gravar.
+- Os Projetos da equipe ganharam uma barra lateral em duas partes. "A · Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua no programa; "B · Time" (Histórias, Cronograma, Equipe, Reuniões) abre no navegador, numa página servida pelo próprio programa só para este PC. Histórias é um quadro no jeito do Jira, com sprints, pontos, colunas de arrastar e a entrega da área que fecha cada história. Cada mudança na página vira um commit no projeto, como no programa.
+- Antes, num PC sem nome configurado no git, entregar num projeto clonado falhava; agora o commit sai com o nome do dono do projeto.
+- A tela inicial ganhou "Configurações": entrar e sair do GitHub e do Google deste PC e escolher o arquivo do aplicativo do Google (o JSON baixado do Google Cloud), que fica só neste PC.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

@@ -25,7 +25,7 @@ const version_popup_tag: u32 = 0x7e5;
 const in_browser = @import("builtin").os.tag == .emscripten;
 
 
-const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, docs, code_map, tracking, quit };
+const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, settings, docs, code_map, tracking, quit };
 
 /// um dos quatro programas no alto da tela
 const Tile = struct { caption: [:0]const u8, program: ?theme.Program, action: Action };
@@ -47,6 +47,7 @@ const links = if (in_browser) [_]Link{
     .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
 } else [_]Link{
     .{ .caption = "SAIR", .action = .quit },
+    .{ .caption = "CONFIGURAÇÕES", .action = .settings },
     .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
     .{ .caption = "VERSÕES", .action = .versions },
 };
@@ -90,6 +91,7 @@ pub const Screen = struct {
     showing_versions: bool = false,
     projects: projects_screen.View = .{},
     showing_projects: bool = false,
+    showing_settings: bool = false,
     update_notice: bool = false, // o aviso de versão nova já foi dado
     notice_tag: [64]u8 = undefined, // a versão nova do aviso aberto
     notice_tag_len: usize = 0,
@@ -116,10 +118,11 @@ pub const Screen = struct {
         if (screen.store != null) screen.versions.refresh();
     }
 
-    /// `acao=versoes` (no print): abre a tela "Versões"; `acao=projetos` abre a aba Projetos, e os comandos seguintes
+    /// `acao=versoes` (no print): abre a tela "Versões"; `acao=configuracoes` abre as Configurações; `acao=projetos` abre a aba Projetos, e os comandos seguintes
     /// vão para ela (`abrir`, `variantes`, `menu`...)
     pub fn command(screen: *Screen, name: []const u8) void {
         if (std.mem.eql(u8, name, "versoes")) screen.showing_versions = true;
+        if (std.mem.eql(u8, name, "configuracoes")) screen.showing_settings = true;
         if (std.mem.eql(u8, name, "projetos")) {
             screen.showing_projects = true;
             return;
@@ -184,7 +187,7 @@ pub const Screen = struct {
             .docs => ui_kit.system.goPage("livro.html"),
             .code_map => ui_kit.system.goPage("mapa.html"),
             .tracking => ui_kit.system.goPage("tracking.html"),
-            .versions, .quit => {},
+            .versions, .settings, .quit => {},
         };
         switch (action) {
             .aerosim => screen.launch(.aerosim, null),
@@ -196,6 +199,7 @@ pub const Screen = struct {
                 screen.versions.reloadInstalled();
             },
             .docs => screen.openDocs(),
+            .settings => screen.showing_settings = true,
             .code_map, .tracking => {},
             .quit => std.process.exit(0),
         }
@@ -216,6 +220,10 @@ pub const Screen = struct {
                 }, request.root);
                 screen.projects.setMessage("{s}", .{std.mem.sliceTo(&screen.message, 0)});
             }
+            return;
+        }
+        if (!in_browser and screen.showing_settings) {
+            if (screen.projects.drawSettings(ui, width, height)) screen.showing_settings = false;
             return;
         }
         if (!in_browser and screen.showing_versions) {

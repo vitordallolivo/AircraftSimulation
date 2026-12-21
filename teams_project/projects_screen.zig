@@ -18,6 +18,7 @@ const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
+const time_server = @import("time_server.zig");
 const plan_form = @import("plan_form.zig");
 const plane_view_mod = @import("plane_view.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
@@ -39,8 +40,13 @@ const places = @import("platform").places;
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
 pub const folder_env = project_folder.folder_env;
 
-const Tab = enum { visao, areas, massas, variantes, evolucao, cronograma, otimizacao, equipe };
-const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução", "Cronograma", "Otimização", "Equipe" };
+const Tab = enum { visao, areas, massas, variantes, evolucao, otimizacao };
+const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução", "Otimização" };
+/// a parte "Time" da barra lateral: abre a página do Time no navegador (`time_server.zig`), na aba de cada item
+const TimeTab = enum { historias, cronograma, equipe, reunioes };
+const time_labels = [_][:0]const u8{ "Histórias", "Cronograma", "Equipe", "Reuniões" };
+/// a largura da barra lateral do projeto aberto
+const sidebar_width: f32 = 220;
 
 /// uma linha da lista
 const Entry = struct {
@@ -222,7 +228,7 @@ const Tone = enum {
 };
 
 /// o que a janela de arquivo aberta pede
-const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses };
+const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses, google_client };
 
 /// o menu do botão direito numa variante
 const menu_items = [_][:0]const u8{ "Trocar para esta", "Comparar com a principal", "Juntar na principal…", "Tornar principal", "Renomear", "Arquivar", "Remover" };
@@ -360,6 +366,11 @@ pub const View = struct {
     host_child: ?std.process.Child = null,
     host_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     host_info: ?HostInfo = null,
+
+    /// a página do Time no navegador (aberta na primeira vez que um item do Time é escolhido)
+    time: time_server.TimeServer = .{},
+    /// os horários livres pedidos pela página do Time
+    free_state: enum { nada, buscando, pronto } = .nada,
 
     // a conferência dos servidores (em segundo plano, a cada `watch_interval_seconds`)
     watch_job: jobs.Job = .{},
@@ -686,7 +697,12 @@ pub const View = struct {
             std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
             return view.startJob(.clone, path, repo_item.clone_url);
         }
-        switch (view.listActions()[row - view.entries.len - view.remoteRows()]) {
+        view.runAction(view.listActions()[row - view.entries.len - view.remoteRows()]);
+    }
+
+    /// faz uma ação da lista (os botões de baixo dela; Entrar e Sair também vêm das Configurações)
+    fn runAction(view: *View, action: ListAction) void {
+        switch (action) {
             .clone_url => {
                 view.prompt_kind = .clone_url;
                 view.prompt.show("Abrir de um endereço", "endereço do repositório (servidor, GitHub, pasta)", "");
@@ -878,6 +894,87 @@ pub const View = struct {
         view.prompt.show("Novo projeto", "nome do projeto", "");
     }
 
+    /// a tela "Configurações" da tela inicial (no desenho de planta): entrar e sair do GitHub e do Google deste PC,
+    /// e o arquivo do aplicativo do Google. Devolve verdadeiro quando é para voltar à tela inicial
+    pub fn drawSettings(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
+        view.ensureStarted();
+        view.poll();
+        blueprint.background(width, height);
+        const mono = ui.fonts.mono;
+        const frame = blueprint.sheet(width, height, 24);
+        const left = frame.x + 28;
+        const right = frame.x + frame.width - 28;
+        const modal = view.prompt.open or view.files.open or view.loggingIn() or (view.job.running() and view.job_kind == .google_login);
+        var back = false;
+
+        theme.text(ui.fonts.bold, "CONFIGURAÇÕES", left, frame.y + 20, 22, blueprint.ink);
+        const back_rect: rl.Rectangle = .{ .x = right - 120, .y = frame.y + 12, .width = 120, .height = 40 };
+        if (blueprint.button(mono, back_rect, "← INÍCIO", false, !modal and ui.hovering(back_rect), !modal and ui.clickedIn(back_rect))) back = true;
+        if (!modal and rl.isKeyPressed(.escape)) back = true;
+        blueprint.rule(frame.x, frame.x + frame.width, frame.y + 64, blueprint.line);
+
+        const column_width = @min((right - left - 40) / 2, 620);
+        const top = frame.y + 100;
+        var cell: [200:0]u8 = undefined;
+        var second: [200:0]u8 = undefined;
+
+        // GitHub: a conta que versiona e assina as entregas
+        {
+            const x = left;
+            theme.text(mono, "A · GITHUB", x, top, 14, blueprint.ink);
+            blueprint.dashed(x, x + column_width, top + 28, blueprint.faint);
+            const logged = view.login.len > 0;
+            theme.text(ui.fonts.bold, if (logged) widgets.format(&cell, "{s}", .{view.login}) else "sem conta", x, top + 48, 24, blueprint.ink);
+            theme.text(mono, if (logged) "CONTA DESTE PC" else if (view.client_id.len > 0) "ENTRA PELO NAVEGADOR, COM UM CÓDIGO" else "ENTRA COM UM TOKEN DO GITHUB", x, top + 84, 12, blueprint.muted);
+            const rect: rl.Rectangle = .{ .x = x, .y = top + 120, .width = 200, .height = 40 };
+            if (blueprint.button(mono, rect, if (logged) "SAIR DO GITHUB" else "ENTRAR NO GITHUB", !logged, !modal and ui.hovering(rect), !modal and ui.clickedIn(rect)))
+                view.runAction(if (logged) .logout else .login);
+        }
+
+        // Google: a agenda das reuniões (o aplicativo e a conta ficam só neste PC)
+        {
+            const x = left + column_width + 40;
+            theme.text(mono, "B · GOOGLE AGENDA", x, top, 14, blueprint.ink);
+            blueprint.dashed(x, x + column_width, top + 28, blueprint.faint);
+            const ready = view.google.client_id.len > 0 and view.google.client_secret.len > 0;
+            const signed = view.google_email.len > 0;
+            theme.text(ui.fonts.bold, if (signed) widgets.format(&cell, "{s}", .{view.google_email}) else "sem conta", x, top + 48, 24, blueprint.ink);
+            theme.text(mono, if (ready) "APLICATIVO: PRONTO" else widgets.format(&second, "APLICATIVO: FALTA O {s}", .{google_client_file}), x, top + 84, 12, if (ready) blueprint.muted else blueprint.warning);
+            const sign_rect: rl.Rectangle = .{ .x = x, .y = top + 120, .width = 200, .height = 40 };
+            if (signed) {
+                if (blueprint.button(mono, sign_rect, "SAIR DO GOOGLE", false, !modal and ui.hovering(sign_rect), !modal and ui.clickedIn(sign_rect))) view.googleLogout();
+            } else if (ready) {
+                if (blueprint.button(mono, sign_rect, "ENTRAR NO GOOGLE", true, !modal and ui.hovering(sign_rect), !modal and ui.clickedIn(sign_rect))) view.startJob(.google_login, "", "");
+            }
+            const file_rect: rl.Rectangle = .{ .x = if (signed or ready) x + 216 else x, .y = top + 120, .width = 260, .height = 40 };
+            if (blueprint.button(mono, file_rect, if (ready) "TROCAR O ARQUIVO DO APP…" else "ESCOLHER O ARQUIVO DO APP…", !ready, !modal and ui.hovering(file_rect), !modal and ui.clickedIn(file_rect))) {
+                view.file_kind = .google_client;
+                view.files.show("Arquivo do aplicativo do Google (.json)", homeOr(view), &.{".json"});
+            }
+        }
+
+        // onde ficam as contas e o arquivo do aplicativo (só neste PC)
+        if (view.account) |where| theme.text(mono, widgets.format(&cell, "GUARDADO EM {s}", .{where.dir}), left, top + 200, 12, blueprint.muted);
+        theme.text(mono, std.mem.sliceTo(&view.message, 0), left, frame.y + frame.height - 30, 13, blueprint.muted);
+        view.drawWindows(ui, width, height);
+        return back and !modal;
+    }
+
+    /// copia o JSON do aplicativo do Google (o que o Google Cloud baixa) para a pasta de configuração deste PC
+    fn installGoogleClient(view: *View, path: []const u8) void {
+        const where = view.account orelse return view.setMessage("sem a pasta de configuração deste PC", .{});
+        const memory = view.account_arena.allocator();
+        const text = std.Io.Dir.cwd().readFileAlloc(view.io, path, memory, .limited(1 << 16)) catch return view.setMessage("não abriu {s}", .{path});
+        const client = googleClient(memory, text) catch return view.setMessage("não é o JSON do Google Cloud (\"App para computador\")", .{});
+        if (client.client_id.len == 0 or client.client_secret.len == 0) return view.setMessage("o JSON não tem o id e a chave do aplicativo", .{});
+        std.Io.Dir.cwd().createDirPath(view.io, where.dir) catch {};
+        const target = std.fs.path.join(memory, &.{ where.dir, google_client_file }) catch return;
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = target, .data = text }) catch return view.setMessage("não gravou {s}", .{target});
+        view.google.client_id = client.client_id;
+        view.google.client_secret = client.client_secret;
+        view.setMessage("aplicativo do Google pronto neste PC", .{});
+    }
+
     /// lê a lista dos projetos na primeira vez (a tela inicial mostra a tabela antes de abrir a aba)
     pub fn ensureStarted(view: *View) void {
         if (view.started) return;
@@ -888,6 +985,7 @@ pub const View = struct {
     /// confere, em segundo plano e de tempos em tempos, se os projetos com servidor têm mudanças novas lá; quando
     /// a conferência acaba, abre um aviso por projeto com chegada nova, com o botão para atualizar (a cada quadro)
     pub fn watch(view: *View) void {
+        view.serveTime();
         if (in_browser or !view.started) return;
         if (view.watch_job.finished()) view.noticeArrivals();
         if (view.watch_job.running() or view.job.running()) return;
@@ -956,6 +1054,232 @@ pub const View = struct {
         view.openProject(root);
         view.startJob(.update, "", "");
         return true;
+    }
+
+    /// a barra lateral do projeto aberto, no desenho de planta: "A · Projeto" (as abas desenhadas aqui) e "B · Time"
+    /// (a página do Time no navegador, na aba escolhida)
+    fn drawSidebar(view: *View, ui: *widgets.Ui, area: rl.Rectangle, modal: bool) void {
+        rl.beginScissorMode(@intFromFloat(area.x), @intFromFloat(area.y), @intFromFloat(area.width), @intFromFloat(area.height));
+        blueprint.background(area.x + area.width, area.y + area.height);
+        rl.endScissorMode();
+        rl.drawRectangleRec(.{ .x = area.x + area.width - 1.5, .y = area.y, .width = 1.5, .height = area.height }, blueprint.line);
+        const mono = ui.fonts.mono;
+        var y = area.y + 18;
+        const left = area.x + 14;
+        const right = area.x + area.width - 14;
+        const row_height: f32 = 40;
+        theme.text(mono, "A · PROJETO", left + 8, y, 12, blueprint.muted);
+        y += 22;
+        blueprint.dashed(left, right, y, blueprint.faint);
+        y += 8;
+        for (tab_labels, 0..) |caption, index| {
+            const rect: rl.Rectangle = .{ .x = left, .y = y, .width = right - left, .height = row_height };
+            const chosen = view.tab == index;
+            if (chosen) {
+                rl.drawRectangleRec(rect, blueprint.chosen);
+                rl.drawRectangleLinesEx(rect, 1, blueprint.ink);
+            } else if (!modal and ui.hovering(rect)) rl.drawRectangleRec(rect, blueprint.hover);
+            theme.text(if (chosen) ui.fonts.bold else ui.fonts.regular, caption, rect.x + 12, rect.y + 11, 16, blueprint.ink);
+            if (!modal and ui.clickedIn(rect)) view.tab = index;
+            y += row_height + 4;
+        }
+        y += 18;
+        theme.text(mono, "B · TIME", left + 8, y, 12, blueprint.muted);
+        y += 22;
+        blueprint.dashed(left, right, y, blueprint.faint);
+        y += 8;
+        for (time_labels, 0..) |caption, index| {
+            const rect: rl.Rectangle = .{ .x = left, .y = y, .width = right - left, .height = row_height };
+            const hovered = !modal and ui.hovering(rect);
+            if (hovered) rl.drawRectangleRec(rect, blueprint.hover);
+            theme.text(ui.fonts.regular, caption, rect.x + 12, rect.y + 11, 16, blueprint.ink);
+            // o sinal de "abre fora": um quadrado com a seta saindo pelo canto
+            const icon_x = rect.x + rect.width - 26;
+            const icon_y = rect.y + 13;
+            rl.drawRectangleLinesEx(.{ .x = icon_x, .y = icon_y + 3, .width = 11, .height = 11 }, 1, blueprint.muted);
+            rl.drawLineEx(.{ .x = icon_x + 5, .y = icon_y + 9 }, .{ .x = icon_x + 14, .y = icon_y }, 1.4, blueprint.ink);
+            rl.drawLineEx(.{ .x = icon_x + 9, .y = icon_y }, .{ .x = icon_x + 14, .y = icon_y }, 1.4, blueprint.ink);
+            rl.drawLineEx(.{ .x = icon_x + 14, .y = icon_y }, .{ .x = icon_x + 14, .y = icon_y + 5 }, 1.4, blueprint.ink);
+            if (!modal and ui.clickedIn(rect)) view.openTime(@enumFromInt(index));
+            y += row_height + 4;
+        }
+    }
+
+    /// abre a página do Time no navegador, na aba `tab` (o servidor deste PC começa na primeira vez)
+    pub fn openTime(view: *View, tab: TimeTab) void {
+        if (in_browser) return view.setMessage("o Time abre pelo programa instalado", .{});
+        view.time.start(view.io) catch |err| return view.setMessage("não abriu a página do Time: {s}", .{@errorName(err)});
+        var buffer: [160]u8 = undefined;
+        openBrowser(view, view.time.url(&buffer, @tagName(tab)));
+        view.setMessage("Time aberto no navegador", .{});
+    }
+
+    /// responde o pedido da página do Time que estiver esperando (a cada quadro, na tela)
+    fn serveTime(view: *View) void {
+        if (in_browser or view.time.listener == null) return;
+        const request = view.time.take() orelse return;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const reply = view.timeRequest(memory, request) catch |err| {
+            const text = std.fmt.allocPrint(memory, "{{\"erro\":\"{s}\"}}", .{@errorName(err)}) catch "{\"erro\":\"falhou\"}";
+            return view.time.answer(400, text);
+        };
+        view.time.answer(200, reply);
+    }
+
+    /// o que a página do Time pediu: `estado` (tudo o que ela mostra) ou uma mudança (grava, versiona e devolve o
+    /// estado novo)
+    fn timeRequest(view: *View, memory: std.mem.Allocator, request: time_server.Request) ![]const u8 {
+        const route = request.route;
+        if (std.mem.eql(u8, route, "estado")) return view.timeState(memory);
+        if (!std.mem.eql(u8, request.method, "POST")) return error.MetodoErrado;
+        if (!view.open or view.overview == null) return error.NenhumProjetoAberto;
+        const options: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .allocate = .alloc_always };
+        if (std.mem.eql(u8, route, "historias")) {
+            const sent = try std.json.parseFromSliceLeaky(struct { historias: team_plan.Stories, mensagem: []const u8 = "Histórias" }, memory, request.body, options);
+            try team_plan.writeStories(memory, view.io, view.root, sent.historias);
+            try view.repo().deliver(sent.mensagem, &.{team_plan.stories_path});
+        } else if (std.mem.eql(u8, route, "cronograma")) {
+            const sent = try std.json.parseFromSliceLeaky(struct { cronograma: team_plan.Schedule, mensagem: []const u8 = "Cronograma" }, memory, request.body, options);
+            try team_plan.writeSchedule(memory, view.io, view.root, sent.cronograma);
+            try view.repo().deliver(sent.mensagem, &.{team_plan.schedule_path});
+        } else if (std.mem.eql(u8, route, "equipe")) {
+            if (!view.overview.?.owner) return error.SoODono;
+            const sent = try std.json.parseFromSliceLeaky(struct { equipe: team_plan.Team, mensagem: []const u8 = "Equipe" }, memory, request.body, options);
+            // os e-mails nunca vão para o repositório: ficam só neste PC (os contatos)
+            const members = try memory.dupe(team_plan.Member, sent.equipe.membros);
+            for (members) |*member| {
+                if (member.email.len > 0) view.saveContactNamed(member.nome, member.email);
+                member.email = "";
+            }
+            var team_file = sent.equipe;
+            team_file.membros = members;
+            team_file.grupo_email = "";
+            try team_plan.writeTeam(memory, view.io, view.root, team_file);
+            try view.repo().deliver(sent.mensagem, &.{team_plan.team_path});
+        } else if (std.mem.eql(u8, route, "email")) {
+            const sent = try std.json.parseFromSliceLeaky(struct { nome: []const u8 = "", email: []const u8 = "" }, memory, request.body, options);
+            if (sent.nome.len == 0) view.saveContact(null, sent.email) else view.saveContactNamed(sent.nome, sent.email);
+        } else if (std.mem.eql(u8, route, "google")) {
+            const sent = try std.json.parseFromSliceLeaky(struct { acao: []const u8, indice: usize = 0, dia: []const u8 = "", areas: []const []const u8 = &.{}, geral: bool = false }, memory, request.body, options);
+            if (std.mem.eql(u8, sent.acao, "entrar")) {
+                view.startJob(.google_login, "", "");
+            } else if (std.mem.eql(u8, sent.acao, "sair")) {
+                view.googleLogout();
+            } else if (std.mem.eql(u8, sent.acao, "criar")) {
+                var index_text: [20]u8 = undefined;
+                view.google_meeting = sent.indice;
+                view.startJob(.google_create, "", std.fmt.bufPrint(&index_text, "{d}", .{sent.indice}) catch "0");
+            } else if (std.mem.eql(u8, sent.acao, "livres")) {
+                const day = team_plan.dayOf(sent.dia) orelse return error.DiaInvalido;
+                _ = view.google_arena.reset(.free_all);
+                const kept = view.google_arena.allocator();
+                var areas: std.ArrayList([]const u8) = .empty;
+                for (sent.areas) |area| areas.append(kept, kept.dupe(u8, area) catch continue) catch {};
+                view.google_guests = view.guestsOf(kept, areas.items, sent.geral or areas.items.len == 0);
+                view.google_free_day = day;
+                view.free_state = .buscando;
+                view.startJob(.google_free, "", "");
+            } else return error.AcaoDesconhecida;
+        } else if (std.mem.eql(u8, route, "aba")) {
+            // um item de "A · Projeto" na página: o programa mostra a aba e vem para a frente
+            const sent = try std.json.parseFromSliceLeaky(struct { aba: []const u8 }, memory, request.body, options);
+            const tab = std.meta.stringToEnum(Tab, sent.aba) orelse return error.AbaDesconhecida;
+            view.tab = @intFromEnum(tab);
+            rl.setWindowFocused();
+        } else if (std.mem.eql(u8, route, "atualizar")) {
+            view.startJob(.update, "", "");
+        } else if (std.mem.eql(u8, route, "enviar")) {
+            if (view.overview.?.status.has_remote) view.startJob(.send, "", "") else return error.SemServidor;
+        } else return error.PedidoDesconhecido;
+        if (route.len > 0 and !std.mem.eql(u8, route, "aba") and !std.mem.eql(u8, route, "google") and !std.mem.eql(u8, route, "atualizar") and !std.mem.eql(u8, route, "enviar")) view.reloadProject();
+        return view.timeState(memory);
+    }
+
+    /// tudo o que a página do Time mostra, em JSON (os e-mails vêm dos contatos deste PC)
+    fn timeState(view: *View, memory: std.mem.Allocator) ![]const u8 {
+        var out: std.Io.Writer.Allocating = .init(memory);
+        var json: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .emit_null_optional_fields = false } };
+        var today_text: [16]u8 = undefined;
+        try json.beginObject();
+        try json.objectField("hoje");
+        try json.write(team_plan.dateOf(&today_text, plan_tabs.today(view.io)));
+        try json.objectField("trabalhando");
+        try json.write(view.job.running());
+        try json.objectField("mensagem");
+        try json.write(std.mem.sliceTo(&view.message, 0));
+        try json.objectField("google");
+        try json.beginObject();
+        try json.objectField("pronto");
+        try json.write(view.google.client_id.len > 0 and view.google.client_secret.len > 0);
+        try json.objectField("email");
+        try json.write(view.google_email);
+        try json.objectField("livres");
+        try json.write(@tagName(view.free_state));
+        try json.objectField("dia_livre");
+        try json.write(team_plan.dateOf(&today_text, view.google_free_day));
+        try json.objectField("inicios");
+        try json.write(view.google_free[0..view.google_free_count]);
+        try json.endObject();
+        const overview = if (view.open) (if (view.overview) |*found| found else null) else null;
+        if (overview) |opened| {
+            try json.objectField("projeto");
+            try json.write(opened.marker.nome);
+            try json.objectField("dono");
+            try json.write(opened.owner);
+            try json.objectField("eu");
+            try json.write(if (view.login.len > 0) view.login else userName(view));
+            try json.objectField("variante");
+            try json.write(shortBranch(opened.status.branch));
+            try json.objectField("servidor");
+            try json.write(opened.status.has_remote);
+            try json.objectField("areas");
+            try json.beginArray();
+            for (opened.areas) |summary| {
+                try json.beginObject();
+                try json.objectField("chave");
+                try json.write(@tagName(summary.area));
+                try json.objectField("nome");
+                try json.write(summary.area.label());
+                try json.objectField("estado");
+                try json.write(@tagName(summary.state));
+                try json.endObject();
+            }
+            try json.endArray();
+            try json.objectField("cronograma");
+            try json.write(view.plan.schedule);
+            try json.objectField("historias");
+            try json.write(team_plan.readStories(memory, view.io, view.root) catch team_plan.Stories{});
+            // a equipe com o e-mail de cada um como está neste PC
+            try json.objectField("equipe");
+            try json.beginObject();
+            try json.objectField("grupo_email");
+            try json.write(if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email);
+            try json.objectField("membros");
+            try json.beginArray();
+            for (view.plan.team.membros) |member| {
+                var shown = member;
+                shown.email = team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome);
+                try json.write(shown);
+            }
+            try json.endArray();
+            try json.endObject();
+        }
+        try json.endObject();
+        return out.written();
+    }
+
+    /// grava neste PC o e-mail da pessoa `name` (achada pelo nome na equipe)
+    fn saveContactNamed(view: *View, name: []const u8, email: []const u8) void {
+        for (view.plan.team.membros, 0..) |member, index| {
+            if (std.mem.eql(u8, member.nome, name)) return view.saveContact(index, email);
+        }
+        const where = view.account orelse return;
+        const memory = view.arena.allocator();
+        const contacts = team_plan.withEmail(memory, view.plan.contacts, name, email) catch return;
+        team_plan.writeContacts(memory, view.io, where.dir, view.projectName(), contacts) catch return;
+        view.plan.contacts = contacts;
     }
 
     /// a tabela dos projetos deste PC no desenho de planta, dentro de `area`; `highlighted` é a linha escolhida pelo
@@ -1143,7 +1467,7 @@ pub const View = struct {
         const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or popup.active();
         // só a parte de cima (cabeçalho e abas) em desenho de planta; os dados e os gráficos ficam no tema comum
         const normal_colors = theme.colors;
-        const top_height = widgets.header_height + 44;
+        const top_height = widgets.header_height;
         rl.beginScissorMode(0, 0, @intFromFloat(width), @intFromFloat(top_height));
         blueprint.background(width, top_height);
         rl.endScissorMode();
@@ -1184,25 +1508,22 @@ pub const View = struct {
         rl.drawTriangle(.{ .x = arrow_x, .y = arrow_y - 3 }, .{ .x = arrow_x + 5, .y = arrow_y + 4 }, .{ .x = arrow_x + 10, .y = arrow_y - 3 }, theme.colors.accent);
         if (ui.clickedIn(branch_rect) and !modal) view.variant_menu = !view.variant_menu;
 
-        const tabs_rect: rl.Rectangle = .{ .x = 0, .y = widgets.header_height, .width = width, .height = 44 };
-        _ = widgets.tabBar(ui, tabs_rect, &tab_labels, &view.tab, 16);
         theme.colors = normal_colors;
+        view.drawSidebar(ui, .{ .x = 0, .y = top_height, .width = sidebar_width, .height = height - top_height }, modal);
         rl.drawRectangleRec(.{ .x = 0, .y = top_height - 1, .width = width, .height = 1.5 }, blueprint.line);
-        const content: rl.Rectangle = .{ .x = 16, .y = tabs_rect.y + tabs_rect.height + 14, .width = width - 32, .height = height - tabs_rect.y - tabs_rect.height - 54 };
+        const content: rl.Rectangle = .{ .x = sidebar_width + 16, .y = top_height + 14, .width = width - sidebar_width - 32, .height = height - top_height - 54 };
         switch (@as(Tab, @enumFromInt(view.tab))) {
             .visao => view.drawOverview(ui, content, &overview),
             .areas => view.drawAreas(ui, content, &overview),
             .massas => view.drawMasses(ui, content, &overview),
             .variantes => view.drawVariants(ui, content, &overview),
             .evolucao => view.drawEvolution(ui, content),
-            .cronograma => view.answerPlan(plan_tabs.drawSchedule(ui, content, &view.plan, overview.deliveries, plan_tabs.today(view.io)), modal),
             .otimizacao => {
                 if (!view.plan.runs_loaded) view.loadRuns();
                 view.answerPlan(plan_tabs.drawOptimization(ui, content, &view.plan, view.arena.allocator()), modal);
             },
-            .equipe => view.answerPlan(plan_tabs.drawTeam(ui, content, &view.plan, plan_tabs.today(view.io), overview.owner), modal),
         }
-        theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), 18, height - 30, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), sidebar_width + 18, height - 30, 14, theme.colors.muted);
         if (view.variant_menu) view.drawVariantMenu(ui, branch_rect, &overview);
         if (view.merge != null) view.drawMerge(ui, width, height);
         view.drawWindows(ui, width, height);
@@ -2856,7 +3177,10 @@ pub const View = struct {
     /// recolhe o fim do trabalho do Google (na tela)
     fn finishGoogle(view: *View, kind: JobKind) void {
         if (view.job_error) |err| {
-            if (kind == .google_free) view.plan_form.suggest_state = .none;
+            if (kind == .google_free) {
+                view.plan_form.suggest_state = .none;
+                view.free_state = .nada;
+            }
             const reason: []const u8 = switch (err) {
                 error.Canceled => "cancelado",
                 error.Refused => "o Google recusou",
@@ -2897,6 +3221,7 @@ pub const View = struct {
                 form.hidden_count = view.google_hidden;
                 form.suggest_state = .ready;
                 form.suggest_day = view.google_free_day;
+                view.free_state = .pronto;
             },
             else => {},
         }
@@ -2937,6 +3262,7 @@ pub const View = struct {
             .import_variant => view.importVariant(path),
             .export_aero => view.exportAero(path),
             .export_masses => view.exportMasses(path),
+            .google_client => view.installGoogleClient(path),
         }
     }
 
@@ -3049,7 +3375,7 @@ pub const View = struct {
     /// `novo:<nome>` cria um projeto novo; `navegador` abre a página do token no navegador; `github_vazio` finge uma
     /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu;
     /// `task`, `meeting`, `deadline`, `invite` abrem a janela de preencher do Cronograma e da Equipe; `abrir:<pasta>`
-    /// abre um projeto da lista e `peca:N` escolhe a peça N da Visão
+    /// abre um projeto da lista, `peca:N` escolhe a peça N da Visão e `time:<aba>` abre a página do Time
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -3070,6 +3396,10 @@ pub const View = struct {
         }
         if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
         if (std.mem.eql(u8, name, "navegador")) return openBrowser(view, token_page);
+        if (std.mem.startsWith(u8, name, "time:")) { // abre a página do Time nessa aba
+            if (std.meta.stringToEnum(TimeTab, name["time:".len..])) |tab| view.openTime(tab);
+            return;
+        }
         if (std.mem.eql(u8, name, "github_vazio")) { // a conta vê o GitHub sem nenhum repositório (os do PC sumiram de lá)
             view.login = "vitordallolivo";
             view.github_orgs = &.{ "equipe-albatroz", "udesc-aerodesign" };

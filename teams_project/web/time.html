@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time · AircraftSimulation</title>
+<style>
+:root {
+  --planta: #1d5fa6; --planta-escura: #1a5596; --tinta: #fff; --tinta-fraca: #d5e5f7; --aviso: #ffe1a3;
+  --fundo: #eef2f7; --cartao: #fff; --linha: #d7dee8; --texto: #1b2430; --fraco: #5b6777; --destaque: #1d5fa6;
+  --ok: #2f9e44; --atraso: #e8590c; --nada: #adb5bd;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--texto); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.planta { background-color: var(--planta);
+  background-image: linear-gradient(rgba(255,255,255,.16) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.16) 1px, transparent 1px),
+    linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px);
+  background-size: 80px 80px, 80px 80px, 16px 16px, 16px 16px; color: var(--tinta); }
+.mono { font-family: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; letter-spacing: .12em; }
+header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 2px solid rgba(255,255,255,.8); }
+header h1 { margin: 2px 0 0; font-size: 26px; }
+header .rotulo { font-size: 12px; color: var(--tinta-fraca); }
+.carimbo { display: grid; grid-template-columns: repeat(3, auto); border: 1.5px solid #fff; font-size: 12px; }
+.carimbo div { padding: 5px 12px; border-right: 1px solid rgba(255,255,255,.55); }
+.carimbo div:last-child { border-right: 0; }
+.carimbo b { display: block; font-weight: 600; }
+.carimbo span { color: var(--tinta-fraca); }
+.corpo { display: flex; flex-wrap: wrap; min-height: calc(100vh - 82px); }
+nav { flex: 1 1 200px; max-width: 220px; padding: 18px 12px; display: flex; flex-direction: column; gap: 4px; border-right: 2px solid rgba(255,255,255,.8); }
+nav .grupo { font-size: 11px; color: var(--tinta-fraca); padding: 14px 10px 8px; border-bottom: 1px dashed rgba(255,255,255,.5); margin-bottom: 6px; }
+nav .grupo:first-child { padding-top: 4px; }
+nav button { text-align: left; font: inherit; font-size: 15px; color: #fff; background: transparent; border: 0; border-radius: 4px; padding: 10px 12px; min-height: 40px; cursor: pointer; }
+nav button:hover { background: rgba(255,255,255,.09); }
+nav button.escolhido { background: rgba(255,255,255,.18); outline: 1px solid #fff; font-weight: 600; }
+main { flex: 999 1 560px; min-width: 0; padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+.barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.barra .espaco { flex: 1; }
+.cartao { background: var(--cartao); border: 1px solid var(--linha); border-radius: 8px; padding: 14px 16px; }
+h2 { margin: 0 0 10px; font-size: 16px; }
+button.acao, a.acao { font: inherit; font-size: 14px; font-weight: 600; background: var(--destaque); color: #fff; border: 0; border-radius: 6px; padding: 9px 14px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+button.leve { font: inherit; font-size: 14px; background: #fff; color: var(--destaque); border: 1px solid var(--destaque); border-radius: 6px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+select, input, textarea { font: inherit; font-size: 14px; border: 1px solid var(--linha); border-radius: 6px; padding: 8px 10px; background: #fff; color: var(--texto); min-height: 40px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--fraco); }
+.progresso { flex: 1 1 200px; height: 8px; background: #e3e8ef; border-radius: 4px; overflow: hidden; }
+.progresso div { height: 100%; background: var(--destaque); }
+.quadro { overflow-x: auto; }
+.colunas { display: grid; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 14px; }
+.coluna { background: #e6ecf4; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 380px; }
+.coluna.alvo { outline: 2px dashed var(--destaque); }
+.coluna h3 { margin: 0; font-size: 14px; display: flex; justify-content: space-between; }
+.coluna h3 span { color: var(--fraco); font-weight: 500; }
+.historia { background: #fff; border: 1px solid var(--linha); border-radius: 6px; padding: 11px; display: flex; flex-direction: column; gap: 7px; cursor: grab; text-align: left; font: inherit; color: inherit; width: 100%; }
+.historia:hover { border-color: var(--destaque); }
+.historia .topo, .historia .pe { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--fraco); gap: 6px; }
+.historia .titulo { font-size: 14px; font-weight: 600; }
+.etiqueta { padding: 2px 8px; border-radius: 10px; font-weight: 600; font-size: 12px; }
+.pessoa { display: inline-flex; align-items: center; gap: 6px; }
+.inicial { width: 22px; height: 22px; border-radius: 50%; background: var(--destaque); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
+.entrega { font-size: 12px; color: #24603a; background: #e9f6ec; border-radius: 4px; padding: 3px 8px; }
+.ponto { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--linha); }
+th { font-size: 12px; color: var(--fraco); font-weight: 600; }
+.gantt { overflow-x: auto; }
+.gantt-linha { display: grid; grid-template-columns: 300px 1fr; gap: 10px; align-items: center; min-height: 34px; border-bottom: 1px solid #eef1f5; }
+.gantt-faixa { position: relative; height: 34px; }
+.gantt-barra { position: absolute; top: 7px; height: 20px; border-radius: 4px; font-size: 11px; color: #fff; padding: 2px 6px; overflow: hidden; white-space: nowrap; }
+.gantt-hoje { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--atraso); }
+.gantt-prazo { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--fraco); }
+.grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.membro { display: flex; flex-direction: column; gap: 6px; }
+.membro .nome { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.membro .linha { font-size: 13px; color: var(--fraco); }
+.reuniao { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.livres { display: flex; flex-wrap: wrap; gap: 6px; }
+.livres button { font: inherit; font-size: 13px; background: #e3edf9; color: #123f70; border: 1px solid #b9d0ec; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+dialog { border: 1px solid var(--linha); border-radius: 10px; padding: 0; width: min(560px, 94vw); }
+dialog form { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+dialog .lado { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+dialog .botoes { display: flex; gap: 8px; justify-content: flex-end; }
+dialog::backdrop { background: rgba(20, 30, 45, .35); }
+.recado { font-size: 13px; color: var(--fraco); }
+.vazio { color: var(--fraco); font-size: 14px; padding: 6px 0; }
+button.link { font: inherit; font-size: 13px; background: none; border: 0; padding: 0; color: var(--destaque); text-decoration: underline; cursor: pointer; }
+.trava { font-size: 12px; color: var(--fraco); }
+@media (max-width: 720px) { nav { max-width: none; flex-direction: row; flex-wrap: wrap; } nav .grupo { width: 100%; } }
+</style>
+</head>
+<body>
+<header class="planta">
+  <div>
+    <div class="rotulo mono">TIME · <span id="nome-projeto">—</span></div>
+    <h1 id="titulo">Histórias</h1>
+  </div>
+  <div class="carimbo mono">
+    <div><span>VARIANTE</span><b id="carimbo-variante">—</b></div>
+    <div><span>CONTA</span><b id="carimbo-conta">—</b></div>
+    <div><span>GOOGLE</span><b id="carimbo-google">—</b></div>
+  </div>
+</header>
+<div class="corpo">
+  <nav class="planta" aria-label="Partes do projeto">
+    <div class="grupo mono">A · PROJETO</div>
+    <button data-projeto="visao">Visão</button>
+    <button data-projeto="areas">Áreas</button>
+    <button data-projeto="massas">Massas</button>
+    <button data-projeto="variantes">Variantes</button>
+    <button data-projeto="evolucao">Evolução</button>
+    <button data-projeto="otimizacao">Otimização</button>
+    <div class="grupo mono">B · TIME</div>
+    <button data-aba="historias">Histórias</button>
+    <button data-aba="cronograma">Cronograma</button>
+    <button data-aba="equipe">Equipe</button>
+    <button data-aba="reunioes">Reuniões</button>
+  </nav>
+  <main id="conteudo"><p class="vazio">carregando…</p></main>
+</div>
+
+<dialog id="janela-historia">
+  <form method="dialog" id="form-historia">
+    <h2 id="janela-historia-titulo">Nova história</h2>
+    <label>Título <input name="titulo" required maxlength="160"></label>
+    <label>Descrição <textarea name="descricao" rows="3"></textarea></label>
+    <div class="lado">
+      <label>Área <select name="area"></select></label>
+      <label>Pessoa <select name="pessoa"></select></label>
+    </div>
+    <div class="lado">
+      <label>Pontos <input name="pontos" type="number" min="1" max="40" value="1"></label>
+      <label>Prazo <input name="prazo" type="date"></label>
+    </div>
+    <div class="lado">
+      <label>Sprint <select name="sprint"></select></label>
+      <label>Coluna <select name="estado">
+        <option value="a_fazer">A fazer</option><option value="fazendo">Fazendo</option><option value="revisao">Revisão</option><option value="feito">Feito</option>
+      </select></label>
+    </div>
+    <label>Fecha com a entrega de <select name="entrega"></select></label>
+    <div class="botoes">
+      <button type="button" class="leve" id="apagar-historia">Apagar</button>
+      <button value="cancelar" class="leve" formnovalidate>Cancelar</button>
+      <button value="ok" class="acao">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="janela-sprint">
+  <form method="dialog" id="form-sprint">
+    <h2>Nova sprint</h2>
+    <label>Nome <input name="nome" required maxlength="60"></label>
+    <div class="lado">
+      <label>Início <input name="inicio" type="date" required></label>
+      <label>Fim <input name="fim" type="date" required></label>
+    </div>
+    <div class="botoes"><button value="cancelar" class="leve" formnovalidate>Cancelar</button><button value="ok" class="acao">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="janela-tarefa">
+  <form method="dialog" id="form-tarefa">
+    <h2>Nova tarefa</h2>
+    <label>Tarefa <input name="nome" required maxlength="160"></label>
+    <div class="lado">
+      <label>Área <select name="area"></select></label>
+      <label>Pessoa <select name="pessoa"></select></label>
+    </div>
+    <div class="lado">
+      <label>Início <input name="inicio" type="date" required></label>
+      <label>Fim <input name="fim" type="date" required></label>
+    </div>
+    <div class="botoes"><button value="cancelar" class="leve" formnovalidate>Cancelar</button><button value="ok" class="acao">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="janela-prazo">
+  <form method="dialog" id="form-prazo">
+    <h2>Novo prazo</h2>
+    <label>Prazo <input name="nome" required maxlength="120"></label>
+    <label>Data <input name="data" type="date" required></label>
+    <div class="botoes"><button value="cancelar" class="leve" formnovalidate>Cancelar</button><button value="ok" class="acao">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="janela-reuniao">
+  <form method="dialog" id="form-reuniao">
+    <h2>Marcar reunião</h2>
+    <label>Assunto <input name="titulo" required maxlength="160"></label>
+    <div class="lado">
+      <label>Dia <input name="dia" type="date" required></label>
+      <label>Hora <input name="hora" type="time" required value="14:00"></label>
+    </div>
+    <label style="flex-direction: row; align-items: center; gap: 8px; color: var(--texto)"><input type="checkbox" name="geral" style="min-height: auto"> reunião geral (a equipe toda)</label>
+    <fieldset id="reuniao-areas" style="border: 1px solid var(--linha); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 10px">
+      <legend class="recado">Áreas</legend>
+    </fieldset>
+    <div class="barra"><button type="button" class="leve" id="sugerir">Sugerir horários livres</button><span class="recado" id="sugestao-recado"></span></div>
+    <div class="livres" id="sugestoes"></div>
+    <div class="botoes"><button value="cancelar" class="leve" formnovalidate>Cancelar</button><button value="ok" class="acao">Marcar</button></div>
+  </form>
+</dialog>
+
+<dialog id="janela-membro">
+  <form method="dialog" id="form-membro">
+    <h2>Convidar</h2>
+    <div class="lado">
+      <label>Nome <input name="nome" required maxlength="80"></label>
+      <label>GitHub <input name="github" maxlength="60"></label>
+    </div>
+    <label>E-mail (fica só neste PC) <input name="email" type="email"></label>
+    <label>Papel <input name="papel" maxlength="60"></label>
+    <fieldset id="membro-areas" style="border: 1px solid var(--linha); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 10px">
+      <legend class="recado">Áreas</legend>
+    </fieldset>
+    <div class="botoes"><button value="cancelar" class="leve" formnovalidate>Cancelar</button><button value="ok" class="acao">Guardar</button></div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+// a senha deste programa aberto vem no endereço; sem ela o programa recusa os pedidos
+const senha = new URLSearchParams(location.search).get("t") || "";
+const colunas = [["a_fazer", "A fazer"], ["fazendo", "Fazendo"], ["revisao", "Revisão"], ["feito", "Feito"]];
+const coresArea = {
+  aerodinamica: ["#dbe8fb", "#123f70", "#3b7dd8"], estabilidade: ["#e8e1fb", "#4b2d8f", "#7a5cd6"], desempenho: ["#fde8d6", "#8a3d0a", "#e07a2e"],
+  cargas: ["#dff3e4", "#24603a", "#3a9a5b"], estruturas: ["#eceff3", "#3b4654", "#6b7685"], estabilidade_dinamica: ["#fbe3ee", "#8a2457", "#c9488a"],
+};
+const textoEstado = { definido: "em dia", desatualizado: "desatualizada", falta: "falta" };
+let estado = null;
+let aba = (location.hash || "#historias").slice(1);
+let sprintEscolhida = "";
+let areaEscolhida = "";
+let historiaAberta = -1;
+
+async function api(rota, corpo) {
+  const pedido = { method: corpo === undefined ? "GET" : "POST", headers: { "X-Token": senha } };
+  if (corpo !== undefined) { pedido.body = JSON.stringify(corpo); pedido.headers["Content-Type"] = "application/json"; }
+  const resposta = await fetch("/api/" + rota, pedido);
+  const texto = await resposta.text();
+  if (!resposta.ok) throw new Error(texto || resposta.statusText);
+  return JSON.parse(texto);
+}
+
+async function recarregar() {
+  try { estado = await api("estado"); } catch (erro) { mostrarErro(erro); return; }
+  desenhar();
+}
+
+async function mudar(rota, corpo) {
+  try { estado = await api(rota, corpo); } catch (erro) { mostrarErro(erro); return; }
+  desenhar();
+}
+
+function mostrarErro(erro) {
+  const texto = String(erro.message || erro);
+  const legivel = texto.includes("SoODono") ? "só o dono do projeto pode" : texto.includes("NenhumProjetoAberto") ? "abra um projeto no programa" : texto.includes("sem a senha") ? "abra esta página pelo programa" : texto;
+  document.getElementById("conteudo").insertAdjacentHTML("afterbegin", `<div class="cartao" role="alert" style="border-color: var(--atraso)">${escapar(legivel)}</div>`);
+}
+
+function escapar(texto) {
+  return String(texto ?? "").replace(/[&<>"']/g, (letra) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[letra]);
+}
+
+function dataBR(iso) { if (!iso) return ""; const [a, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}/${a}`; }
+function diaDe(iso) { return iso ? Math.floor(Date.parse(iso.slice(0, 10) + "T00:00:00Z") / 86400000) : null; }
+function iniciais(nome) { return (nome || "?").split(/\s+/).map((parte) => parte[0]).join("").slice(0, 2).toUpperCase(); }
+function areas() { return estado.areas || []; }
+function nomeArea(chave) { const achada = areas().find((area) => area.chave === chave || area.nome === chave); return achada ? achada.nome : chave; }
+function chaveArea(texto) { const achada = areas().find((area) => area.chave === texto || area.nome === texto); return achada ? achada.chave : texto; }
+function etiqueta(area) {
+  const cor = coresArea[chaveArea(area)] || ["#eceff3", "#3b4654"];
+  return `<span class="etiqueta" style="background:${cor[0]};color:${cor[1]}">${escapar(nomeArea(area))}</span>`;
+}
+function membros() { return (estado.equipe && estado.equipe.membros) || []; }
+function opcoes(lista, escolhido, vazio) {
+  return (vazio !== undefined ? `<option value="">${escapar(vazio)}</option>` : "") +
+    lista.map(([valor, texto]) => `<option value="${escapar(valor)}"${valor === escolhido ? " selected" : ""}>${escapar(texto)}</option>`).join("");
+}
+
+function desenhar() {
+  document.querySelectorAll("nav button[data-aba]").forEach((botao) => botao.classList.toggle("escolhido", botao.dataset.aba === aba));
+  const titulos = { historias: "Histórias", cronograma: "Cronograma", equipe: "Equipe", reunioes: "Reuniões" };
+  document.getElementById("titulo").textContent = titulos[aba] || "Histórias";
+  document.getElementById("nome-projeto").textContent = estado.projeto || "nenhum projeto aberto";
+  document.getElementById("carimbo-variante").textContent = estado.variante || "—";
+  document.getElementById("carimbo-conta").textContent = estado.eu || "—";
+  document.getElementById("carimbo-google").textContent = estado.google.email || (estado.google.pronto ? "não entrou" : "sem o app");
+  document.title = `${titulos[aba] || "Time"} · ${estado.projeto || "AircraftSimulation"}`;
+  const conteudo = document.getElementById("conteudo");
+  if (!estado.projeto) { conteudo.innerHTML = `<div class="cartao vazio">Abra um projeto em Projetos da equipe, no programa.</div>`; return; }
+  if (aba === "cronograma") conteudo.innerHTML = cronograma();
+  else if (aba === "equipe") conteudo.innerHTML = equipe();
+  else if (aba === "reunioes") conteudo.innerHTML = reunioes();
+  else conteudo.innerHTML = historias();
+  ligar();
+}
+
+// ------------------------------------------------------------------ histórias
+
+function dadosHistorias() { return estado.historias || { sprints: [], historias: [] }; }
+
+function historias() {
+  const dados = dadosHistorias();
+  const sprints = dados.sprints || [];
+  if (!sprintEscolhida && sprints.length) sprintEscolhida = sprints[sprints.length - 1].nome;
+  const visiveis = (dados.historias || []).map((historia, indice) => ({ ...historia, indice }))
+    .filter((historia) => (sprintEscolhida === "*" || (historia.sprint || "") === (sprintEscolhida === "-" ? "" : sprintEscolhida)) && (!areaEscolhida || chaveArea(historia.area) === areaEscolhida));
+  const total = visiveis.reduce((soma, historia) => soma + (historia.pontos || 0), 0);
+  const feitos = visiveis.filter((historia) => historia.estado === "feito").reduce((soma, historia) => soma + (historia.pontos || 0), 0);
+  const sprint = sprints.find((item) => item.nome === sprintEscolhida);
+  const listaSprints = [["*", "Todas"], ["-", "Sem sprint"], ...sprints.map((item) => [item.nome, `${item.nome} (${dataBR(item.inicio)} – ${dataBR(item.fim)})`])];
+  let html = `<div class="barra">
+    <label>Sprint <select id="filtro-sprint">${opcoes(listaSprints, sprintEscolhida)}</select></label>
+    <label>Área <select id="filtro-area">${opcoes(areas().map((area) => [area.chave, area.nome]), areaEscolhida, "Todas")}</select></label>
+    <span class="espaco"></span>
+    <button class="leve" id="nova-sprint">Nova sprint</button>
+    <button class="acao" id="nova-historia">Nova história</button>
+  </div>
+  <div class="cartao barra"><b>${sprint ? "Prazo da sprint " + dataBR(sprint.fim) : "Pontos"}</b>
+    <div class="progresso"><div style="width:${total ? Math.round(100 * feitos / total) : 0}%"></div></div>
+    <span class="recado">${feitos} de ${total} pontos feitos</span></div>
+  <div class="quadro"><div class="colunas">`;
+  for (const [chave, nome] of colunas) {
+    const nestas = visiveis.filter((historia) => (historia.estado || "a_fazer") === chave);
+    html += `<section class="coluna" data-coluna="${chave}"><h3>${nome} <span>${nestas.reduce((soma, historia) => soma + (historia.pontos || 0), 0)} pts</span></h3>`;
+    for (const historia of nestas) {
+      const entregue = historia.entrega && areas().find((area) => area.chave === chaveArea(historia.entrega));
+      html += `<button class="historia" draggable="true" data-historia="${historia.indice}">
+        <span class="topo">${historia.area ? etiqueta(historia.area) : "<span></span>"}<span class="mono">${escapar(historia.id)}</span></span>
+        <span class="titulo">${escapar(historia.titulo)}</span>
+        <span class="pe"><span class="pessoa">${historia.pessoa ? `<span class="inicial">${escapar(iniciais(historia.pessoa))}</span>${escapar(historia.pessoa)}` : "sem pessoa"}</span>
+        <span>${historia.prazo ? dataBR(historia.prazo) + " · " : ""}${historia.pontos || 0} pts</span></span>
+        ${entregue ? `<span class="entrega">entrega de ${escapar(entregue.nome)}: ${escapar(textoEstado[entregue.estado] || entregue.estado)}</span>` : ""}
+      </button>`;
+    }
+    html += `</section>`;
+  }
+  return html + `</div></div>`;
+}
+
+function guardarHistorias(dados, mensagem) { return mudar("historias", { historias: dados, mensagem }); }
+
+function abrirHistoria(indice) {
+  historiaAberta = indice;
+  const dados = dadosHistorias();
+  const historia = indice >= 0 ? dados.historias[indice] : { estado: "a_fazer", pontos: 1, sprint: sprintEscolhida === "*" || sprintEscolhida === "-" ? "" : sprintEscolhida };
+  const form = document.getElementById("form-historia");
+  document.getElementById("janela-historia-titulo").textContent = indice >= 0 ? historia.id : "Nova história";
+  document.getElementById("apagar-historia").hidden = indice < 0;
+  form.titulo.value = historia.titulo || "";
+  form.descricao.value = historia.descricao || "";
+  form.area.innerHTML = opcoes(areas().map((area) => [area.chave, area.nome]), chaveArea(historia.area || ""), "—");
+  form.pessoa.innerHTML = opcoes(membros().map((membro) => [membro.nome, membro.nome]), historia.pessoa || "", "—");
+  form.pontos.value = historia.pontos || 1;
+  form.prazo.value = historia.prazo || "";
+  form.sprint.innerHTML = opcoes((dados.sprints || []).map((item) => [item.nome, item.nome]), historia.sprint || "", "sem sprint");
+  form.estado.value = historia.estado || "a_fazer";
+  form.entrega.innerHTML = opcoes(areas().map((area) => [area.chave, area.nome]), chaveArea(historia.entrega || ""), "nenhuma");
+  document.getElementById("janela-historia").showModal();
+}
+
+function proximoId(lista) {
+  const maior = lista.reduce((maximo, historia) => Math.max(maximo, parseInt(String(historia.id || "").replace(/\D/g, ""), 10) || 0), 0);
+  return `H-${maior + 1}`;
+}
+
+document.getElementById("janela-historia").addEventListener("close", () => {
+  const janela = document.getElementById("janela-historia");
+  if (janela.returnValue !== "ok") return;
+  const form = document.getElementById("form-historia");
+  const dados = structuredClone(dadosHistorias());
+  dados.historias = dados.historias || [];
+  const antiga = historiaAberta >= 0 ? dados.historias[historiaAberta] : null;
+  const historia = {
+    id: antiga ? antiga.id : proximoId(dados.historias), titulo: form.titulo.value.trim(), descricao: form.descricao.value.trim(),
+    area: form.area.value, pessoa: form.pessoa.value, estado: form.estado.value, pontos: Math.max(1, parseInt(form.pontos.value, 10) || 1),
+    prazo: form.prazo.value, sprint: form.sprint.value, entrega: form.entrega.value,
+  };
+  if (antiga) dados.historias[historiaAberta] = historia; else dados.historias.push(historia);
+  guardarHistorias(dados, `Histórias: ${historia.id} ${historia.titulo}`);
+});
+
+document.getElementById("apagar-historia").addEventListener("click", () => {
+  const dados = structuredClone(dadosHistorias());
+  const [tirada] = dados.historias.splice(historiaAberta, 1);
+  document.getElementById("janela-historia").close("apagada");
+  if (confirm(`Apagar ${tirada.id} ${tirada.titulo}?`)) guardarHistorias(dados, `Histórias: ${tirada.id} apagada`);
+});
+
+document.getElementById("janela-sprint").addEventListener("close", () => {
+  const janela = document.getElementById("janela-sprint");
+  if (janela.returnValue !== "ok") return;
+  const form = document.getElementById("form-sprint");
+  const dados = structuredClone(dadosHistorias());
+  dados.sprints = [...(dados.sprints || []), { nome: form.nome.value.trim(), inicio: form.inicio.value, fim: form.fim.value }];
+  sprintEscolhida = form.nome.value.trim();
+  guardarHistorias(dados, `Histórias: sprint ${sprintEscolhida}`);
+});
+
+// ------------------------------------------------------------------ cronograma
+
+function cronograma() {
+  const plano = estado.cronograma || { tarefas: [], reunioes: [], prazos: [] };
+  const tarefas = plano.tarefas || [];
+  const prazos = plano.prazos || [];
+  const hoje = diaDe(estado.hoje);
+  const dias = tarefas.flatMap((tarefa) => [diaDe(tarefa.inicio), diaDe(tarefa.fim)]).concat(prazos.map((prazo) => diaDe(prazo.data)), [hoje]).filter((dia) => dia !== null);
+  const primeiro = Math.min(...dias) - 3;
+  const ultimo = Math.max(...dias) + 3;
+  const largura = Math.max(ultimo - primeiro, 14);
+  const posicao = (dia) => `${(100 * (dia - primeiro) / largura).toFixed(2)}%`;
+  let html = `<div class="barra"><span class="espaco"></span><button class="leve" id="novo-prazo">Novo prazo</button><button class="acao" id="nova-tarefa">Nova tarefa</button></div>
+    <div class="cartao gantt"><h2>Tarefas</h2>`;
+  if (!tarefas.length) html += `<p class="vazio">Nenhuma tarefa ainda.</p>`;
+  const marcas = `<div class="gantt-hoje" style="left:${posicao(hoje)}" title="hoje"></div>` + prazos.map((prazo) => `<div class="gantt-prazo" style="left:${posicao(diaDe(prazo.data))}" title="${escapar(prazo.nome)} ${dataBR(prazo.data)}"></div>`).join("");
+  tarefas.forEach((tarefa, indice) => {
+    const inicio = diaDe(tarefa.inicio), fim = diaDe(tarefa.fim);
+    const atrasada = !tarefa.feito && fim < hoje;
+    const cor = tarefa.feito ? "var(--ok)" : atrasada ? "var(--atraso)" : (coresArea[chaveArea(tarefa.area)] || [0, 0, "#3b7dd8"])[2];
+    html += `<div class="gantt-linha"><div>${tarefa.area ? etiqueta(tarefa.area) : ""} <b style="font-size:13px">${escapar(tarefa.nome)}</b><div class="recado">${escapar(tarefa.pessoa || "")} · ${dataBR(tarefa.inicio)} – ${dataBR(tarefa.fim)}${tarefa.feito ? "" : ` · <button class="link" data-feita="${indice}">marcar feita</button>`}</div></div>
+      <div class="gantt-faixa">${marcas}<div class="gantt-barra" style="left:${posicao(inicio)};width:calc(${posicao(fim + 1)} - ${posicao(inicio)});background:${cor}">${tarefa.feito ? "feita " + dataBR(tarefa.feito) : atrasada ? "atrasada" : ""}</div></div></div>`;
+  });
+  html += `</div><div class="cartao"><h2>Prazos</h2>`;
+  html += prazos.length ? `<table><tr><th>Prazo</th><th>Data</th><th>Faltam</th></tr>${prazos.map((prazo) => `<tr><td>${escapar(prazo.nome)}</td><td>${dataBR(prazo.data)}</td><td>${diaDe(prazo.data) - hoje} dias</td></tr>`).join("")}</table>` : `<p class="vazio">Nenhum prazo ainda.</p>`;
+  return html + `</div>`;
+}
+
+function guardarCronograma(plano, mensagem) { return mudar("cronograma", { cronograma: plano, mensagem }); }
+function planoCopia() { const plano = structuredClone(estado.cronograma || {}); plano.tarefas ||= []; plano.reunioes ||= []; plano.prazos ||= []; return plano; }
+
+document.getElementById("janela-tarefa").addEventListener("close", () => {
+  if (document.getElementById("janela-tarefa").returnValue !== "ok") return;
+  const form = document.getElementById("form-tarefa");
+  if (form.fim.value < form.inicio.value) { alert("o fim vem antes do início"); return; }
+  const plano = planoCopia();
+  plano.tarefas.push({ area: nomeArea(form.area.value), pessoa: form.pessoa.value, nome: form.nome.value.trim(), inicio: form.inicio.value, fim: form.fim.value, feito: "" });
+  guardarCronograma(plano, `Cronograma: tarefa ${form.nome.value.trim()}`);
+});
+
+document.getElementById("janela-prazo").addEventListener("close", () => {
+  if (document.getElementById("janela-prazo").returnValue !== "ok") return;
+  const form = document.getElementById("form-prazo");
+  const plano = planoCopia();
+  plano.prazos.push({ nome: form.nome.value.trim(), data: form.data.value });
+  guardarCronograma(plano, `Cronograma: prazo ${form.nome.value.trim()}`);
+});
+
+// ------------------------------------------------------------------ equipe
+
+function equipe() {
+  const lista = membros();
+  let html = `<div class="barra"><label>Grupo de e-mail (fica só neste PC) <input id="grupo-email" type="email" value="${escapar(estado.equipe.grupo_email || "")}" style="min-width:280px"></label>
+    <button class="leve" id="guardar-grupo">Guardar</button><span class="espaco"></span>
+    <button class="acao" id="convidar" ${estado.dono ? "" : "disabled"}>Convidar</button>${estado.dono ? "" : `<span class="trava">só o dono convida</span>`}</div><div class="grade">`;
+  if (!lista.length) html += `<div class="cartao vazio">Ninguém na equipe ainda.</div>`;
+  lista.forEach((membro, indice) => {
+    html += `<div class="cartao membro"><div class="nome"><span class="inicial">${escapar(iniciais(membro.nome))}</span>${escapar(membro.nome)}</div>
+      <div class="linha">${escapar(membro.papel || "")}${membro.github ? ` · GitHub ${escapar(membro.github)}` : ""}</div>
+      <div>${(membro.areas || []).map(etiqueta).join(" ")}</div>
+      <label>E-mail (fica só neste PC) <span class="barra"><input type="email" data-email="${indice}" value="${escapar(membro.email || "")}" style="flex:1"><button class="leve" data-guardar-email="${indice}">Guardar</button></span></label></div>`;
+  });
+  return html + `</div>`;
+}
+
+document.getElementById("janela-membro").addEventListener("close", () => {
+  if (document.getElementById("janela-membro").returnValue !== "ok") return;
+  const form = document.getElementById("form-membro");
+  const escolhidas = [...document.querySelectorAll("#membro-areas input:checked")].map((caixa) => caixa.value);
+  const time = structuredClone(estado.equipe);
+  time.membros = [...(time.membros || []), { nome: form.nome.value.trim(), github: form.github.value.trim(), email: form.email.value.trim(), areas: escolhidas, papel: form.papel.value.trim() }];
+  mudar("equipe", { equipe: time, mensagem: `Equipe: ${form.nome.value.trim()} entrou` });
+});
+
+// ------------------------------------------------------------------ reuniões
+
+function reunioes() {
+  const lista = ((estado.cronograma && estado.cronograma.reunioes) || []).map((reuniao, indice) => ({ ...reuniao, indice }));
+  const agora = estado.hoje;
+  const proximas = lista.filter((reuniao) => reuniao.quando.slice(0, 10) >= agora).sort((a, b) => a.quando.localeCompare(b.quando));
+  const passadas = lista.filter((reuniao) => reuniao.quando.slice(0, 10) < agora).sort((a, b) => b.quando.localeCompare(a.quando));
+  const google = estado.google;
+  let html = `<div class="cartao barra"><b>Google Agenda</b><span class="recado">${google.email ? escapar(google.email) : google.pronto ? "não entrou" : "falta o google_cliente.json deste PC"}</span><span class="espaco"></span>
+    ${google.pronto ? (google.email ? `<button class="leve" id="google-sair">Sair do Google</button>` : `<button class="acao" id="google-entrar">Entrar no Google…</button>`) : ""}
+    <button class="acao" id="nova-reuniao">Marcar reunião</button></div>`;
+  const linha = (reuniao) => `<div class="cartao reuniao"><div><b>${escapar(reuniao.titulo)}</b><div class="recado">${dataBR(reuniao.quando)} ${escapar(reuniao.quando.slice(11, 16))} · ${reuniao.geral ? "geral" : (reuniao.areas || []).map(nomeArea).join(", ") || "—"}</div></div>
+    <div class="barra">${reuniao.meet ? `<a class="acao" href="${escapar(reuniao.meet)}" target="_blank" rel="noopener">Abrir o Meet</a>` : google.email ? `<button class="leve" data-criar="${reuniao.indice}">Criar na agenda</button>` : ""}</div></div>`;
+  html += `<h2>Próximas</h2>` + (proximas.length ? proximas.map(linha).join("") : `<p class="vazio">Nenhuma reunião marcada.</p>`);
+  if (passadas.length) html += `<h2 style="margin-top:8px">Passadas</h2>` + passadas.map(linha).join("");
+  return html;
+}
+
+function abrirReuniao() {
+  const form = document.getElementById("form-reuniao");
+  form.reset();
+  form.dia.value = estado.hoje;
+  document.getElementById("reuniao-areas").innerHTML = `<legend class="recado">Áreas</legend>` + caixasAreas("reuniao");
+  document.getElementById("sugestoes").innerHTML = "";
+  document.getElementById("sugestao-recado").textContent = estado.google.email ? "" : "entre no Google para ver os horários livres";
+  document.getElementById("sugerir").disabled = !estado.google.email;
+  document.getElementById("janela-reuniao").showModal();
+}
+
+function caixasAreas(prefixo) {
+  return areas().map((area) => `<label style="flex-direction:row;align-items:center;gap:6px;color:var(--texto)"><input type="checkbox" value="${escapar(area.nome)}" style="min-height:auto">${escapar(area.nome)}</label>`).join("");
+}
+
+async function sugerir() {
+  const form = document.getElementById("form-reuniao");
+  const escolhidas = [...document.querySelectorAll("#reuniao-areas input:checked")].map((caixa) => caixa.value);
+  document.getElementById("sugestao-recado").textContent = "procurando…";
+  try { estado = await api("google", { acao: "livres", dia: form.dia.value, areas: escolhidas, geral: form.geral.checked }); } catch (erro) { document.getElementById("sugestao-recado").textContent = String(erro.message || erro); return; }
+  for (let volta = 0; volta < 60 && estado.google.livres === "buscando"; volta++) {
+    await new Promise((pronto) => setTimeout(pronto, 500));
+    estado = await api("estado");
+  }
+  const inicios = estado.google.inicios || [];
+  document.getElementById("sugestao-recado").textContent = estado.google.livres === "pronto" ? (inicios.length ? "livres para todos:" : "ninguém livre nesse dia") : "o Google não respondeu";
+  document.getElementById("sugestoes").innerHTML = inicios.map((minutos) => {
+    const hora = `${String(Math.floor(minutos / 60)).padStart(2, "0")}:${String(minutos % 60).padStart(2, "0")}`;
+    return `<button type="button" data-hora="${hora}">${hora}</button>`;
+  }).join("");
+}
+
+document.getElementById("sugerir").addEventListener("click", sugerir);
+document.getElementById("sugestoes").addEventListener("click", (evento) => {
+  const hora = evento.target.dataset.hora;
+  if (hora) document.getElementById("form-reuniao").hora.value = hora;
+});
+
+document.getElementById("janela-reuniao").addEventListener("close", () => {
+  if (document.getElementById("janela-reuniao").returnValue !== "ok") return;
+  const form = document.getElementById("form-reuniao");
+  const plano = planoCopia();
+  const escolhidas = [...document.querySelectorAll("#reuniao-areas input:checked")].map((caixa) => caixa.value);
+  plano.reunioes.push({ titulo: form.titulo.value.trim(), quando: `${form.dia.value} ${form.hora.value}`, areas: escolhidas, meet: "", geral: form.geral.checked });
+  const indice = plano.reunioes.length - 1;
+  guardarCronograma(plano, `Cronograma: reunião ${form.titulo.value.trim()}`).then(() => {
+    if (estado.google.email) mudar("google", { acao: "criar", indice }).then(esperarTrabalho);
+  });
+});
+
+async function esperarTrabalho() {
+  for (let volta = 0; volta < 120 && estado.trabalhando; volta++) {
+    await new Promise((pronto) => setTimeout(pronto, 500));
+    estado = await api("estado");
+  }
+  desenhar();
+}
+
+// ------------------------------------------------------------------ ligações
+
+function ligar() {
+  const em = (id, evento, funcao) => { const elemento = document.getElementById(id); if (elemento) elemento.addEventListener(evento, funcao); };
+  em("filtro-sprint", "change", (evento) => { sprintEscolhida = evento.target.value; desenhar(); });
+  em("filtro-area", "change", (evento) => { areaEscolhida = evento.target.value; desenhar(); });
+  em("nova-historia", "click", () => abrirHistoria(-1));
+  em("nova-sprint", "click", () => { document.getElementById("form-sprint").reset(); document.getElementById("janela-sprint").showModal(); });
+  em("nova-tarefa", "click", () => {
+    const form = document.getElementById("form-tarefa");
+    form.reset();
+    form.area.innerHTML = opcoes(areas().map((area) => [area.chave, area.nome]), "");
+    form.pessoa.innerHTML = opcoes(membros().map((membro) => [membro.nome, membro.nome]), "", "—");
+    form.inicio.value = estado.hoje;
+    document.getElementById("janela-tarefa").showModal();
+  });
+  em("novo-prazo", "click", () => { document.getElementById("form-prazo").reset(); document.getElementById("janela-prazo").showModal(); });
+  em("convidar", "click", () => {
+    document.getElementById("form-membro").reset();
+    document.getElementById("membro-areas").innerHTML = `<legend class="recado">Áreas</legend>` + caixasAreas("membro");
+    document.getElementById("janela-membro").showModal();
+  });
+  em("guardar-grupo", "click", () => mudar("email", { nome: "", email: document.getElementById("grupo-email").value.trim() }));
+  em("nova-reuniao", "click", abrirReuniao);
+  em("google-entrar", "click", () => mudar("google", { acao: "entrar" }).then(esperarTrabalho));
+  em("google-sair", "click", () => mudar("google", { acao: "sair" }));
+  document.querySelectorAll("[data-historia]").forEach((cartao) => {
+    cartao.addEventListener("click", () => abrirHistoria(Number(cartao.dataset.historia)));
+    cartao.addEventListener("dragstart", (evento) => evento.dataTransfer.setData("text/plain", cartao.dataset.historia));
+  });
+  document.querySelectorAll("[data-coluna]").forEach((coluna) => {
+    coluna.addEventListener("dragover", (evento) => { evento.preventDefault(); coluna.classList.add("alvo"); });
+    coluna.addEventListener("dragleave", () => coluna.classList.remove("alvo"));
+    coluna.addEventListener("drop", (evento) => {
+      evento.preventDefault();
+      coluna.classList.remove("alvo");
+      const indice = Number(evento.dataTransfer.getData("text/plain"));
+      const dados = structuredClone(dadosHistorias());
+      const historia = dados.historias[indice];
+      if (!historia || historia.estado === coluna.dataset.coluna) return;
+      historia.estado = coluna.dataset.coluna;
+      guardarHistorias(dados, `Histórias: ${historia.id} em ${colunas.find(([chave]) => chave === historia.estado)[1]}`);
+    });
+  });
+  document.querySelectorAll("[data-feita]").forEach((botao) => botao.addEventListener("click", () => {
+    const plano = planoCopia();
+    const tarefa = plano.tarefas[Number(botao.dataset.feita)];
+    tarefa.feito = estado.hoje;
+    guardarCronograma(plano, `Cronograma: ${tarefa.nome} feita`);
+  }));
+  document.querySelectorAll("[data-guardar-email]").forEach((botao) => botao.addEventListener("click", () => {
+    const indice = Number(botao.dataset.guardarEmail);
+    mudar("email", { nome: membros()[indice].nome, email: document.querySelector(`[data-email="${indice}"]`).value.trim() });
+  }));
+  document.querySelectorAll("[data-criar]").forEach((botao) => botao.addEventListener("click", () => mudar("google", { acao: "criar", indice: Number(botao.dataset.criar) }).then(esperarTrabalho)));
+}
+
+document.querySelectorAll("nav button[data-aba]").forEach((botao) => botao.addEventListener("click", () => {
+  aba = botao.dataset.aba;
+  history.replaceState(null, "", "#" + aba);
+  desenhar();
+}));
+document.querySelectorAll("nav button[data-projeto]").forEach((botao) => botao.addEventListener("click", () => api("aba", { aba: botao.dataset.projeto }).catch(mostrarErro)));
+window.addEventListener("hashchange", () => { aba = (location.hash || "#historias").slice(1); if (estado) desenhar(); });
+window.addEventListener("focus", recarregar);
+recarregar();
+</script>
+</body>
+</html>

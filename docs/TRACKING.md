@@ -280,7 +280,8 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T113 | Aviões de exemplo completos: rodar todas as análises deles (só rodar, sem criar nada novo), gravar as entregas no `.aero` e criar variantes, para a visão dos Projetos ter o que mostrar. Ficam em `data/aircraft` mesmo (exceção à regra 7 dada pelo dono em 2026-12-20, por serem os exemplos) | Ferramenta | T112 | média | Terminado |
 | T114 | Suspeita: no carimbo da tela inicial, o texto longo (a versão "0.3.4 em desenvolvimento (…)") passa por cima da coluna do lado; cortar o texto na largura da célula | Interface | — | alta | Terminado (commit 6b49ed6) |
 | T115 | Suspeita: no Debian do dono, "Abrir no navegador" do login do GitHub não abre nada (nem o link). Conferir os abridores (`xdg-open`, `gio`) e o ambiente do processo | Interface | — | alta | Em andamento (o log e o aviso estão prontos; falta o navegador.log do PC do dono) |
-| T116 | Projetos em duas partes com barra lateral: "Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua na tela em Zig e "Time" (histórias no jeito do Jira, cronograma, equipe, reuniões) vira página HTML servida pelo programa. Primeiro desenhos para o dono escolher | Interface | T104 | média | Não iniciado |
+| T116 | Projetos em duas partes com barra lateral: "Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua na tela em Zig e "Time" (histórias no jeito do Jira, cronograma, equipe, reuniões) vira página HTML servida pelo programa. Primeiro desenhos para o dono escolher | Interface | T104 | média | Terminado |
+| T117 | Configurações na tela inicial do programa instalado: entrar e sair do GitHub e do Google deste PC e escolher o arquivo do aplicativo do Google | Interface | T106 | média | Terminado |
 
 ---
 

@@ -158,7 +158,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `importAero:843`, `findGit:858`, `keyOf:865`, `ownerKeyMatches:877`
+  fn `importAero:859`, `findGit:874`, `keyOf:881`, `ownerKeyMatches:893`
 
 **core/src/analysis/**
 
@@ -970,7 +970,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
-  tipos `Screen:79`
+  tipos `Screen:80`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
   tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:270`, `Store:308`
@@ -989,20 +989,22 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 - `teams_project/plan_form.zig` — A janela de preencher o Cronograma e a Equipe: nova tarefa, reunião, prazo e convite. Cada coisa tem o seu campo
   tipos `Kind:17`, `Result:20`, `Form:32`
-- `teams_project/plan_tabs.zig` — As abas Cronograma, Otimização e Equipe do painel do projeto. Só desenham o que `team_plan` leu e devolvem o que a
+- `teams_project/plan_tabs.zig` — A aba Otimização do painel do projeto e o que a página do Time usa (os dias marcados, o endereço da agenda).
   tipos `Request:16`, `State:37`
-  fn `markedDays:57`, `today:92`, `drawSchedule:101`, `drawOptimization:242`, `hasKey:291`, `drawTeam:306`, `calendarUrl:421`, `parts:451`, `drawLock:486`, `lockedButton:492`
+  fn `markedDays:57`, `today:92`, `drawOptimization:99`, `hasKey:148`, `calendarUrl:163`, `parts:193`, `drawLock:228`, `lockedButton:234`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:241`, `View:243`
+  tipos `ProgramRequest:247`, `View:249`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
-  tipos `Task:18`, `Meeting:28`, `Deadline:39`, `Schedule:45`, `Member:52`, `Team:61`, `Contact:109`, `Contacts:116`, `TaskState:206`, `Run:218`
-  fn `readSchedule:89`, `writeSchedule:94`, `readTeam:99`, `writeTeam:104`, `contactsPath:122`, `readContacts:130`, `writeContacts:135`, `emailOf:140`, `withEmail:147`, `dayOf:176`, `dateOf:192`, `taskState:209`, `parseRun:257`, `readRuns:320`, `convergence:351`
+  tipos `Task:19`, `Meeting:29`, `Deadline:40`, `Schedule:46`, `Member:53`, `Team:62`, `StoryState:68`, `Story:71`, `Sprint:88`, `Stories:95`, `Contact:153`, `Contacts:160`, `TaskState:250`, `Run:262`
+  fn `readStories:101`, `writeStories:106`, `readSchedule:133`, `writeSchedule:138`, `readTeam:143`, `writeTeam:148`, `contactsPath:166`, `readContacts:174`, `writeContacts:179`, `emailOf:184`, `withEmail:191`, `dayOf:220`, `dateOf:236`, `taskState:253`, `parseRun:301`, `readRuns:364`, `convergence:395`
+- `teams_project/time_server.zig` — A página do Time (histórias, cronograma, equipe e reuniões) no navegador, servida pelo próprio programa num
+  tipos `Request:19`, `TimeServer:29`
 - `teams_project/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
   tipos `WebRepo:62`
   fn `request:26`, `openPage:39`, `readFile:44`, `blobSha:286`

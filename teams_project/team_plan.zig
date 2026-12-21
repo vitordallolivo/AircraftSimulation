@@ -11,6 +11,7 @@ const std = @import("std");
 pub const folder = "gestao";
 pub const schedule_path = "gestao/cronograma.zon";
 pub const team_path = "gestao/equipe.zon";
+pub const stories_path = "gestao/historias.zon";
 /// as rodadas do aeroopt que a equipe guarda no projeto
 pub const runs_folder = "aeroopt";
 
@@ -62,6 +63,49 @@ pub const Team = struct {
     grupo_email: []const u8 = "",
     membros: []const Member = &.{},
 };
+
+/// em que coluna do quadro a história está
+pub const StoryState = enum { a_fazer, fazendo, revisao, feito };
+
+/// uma história do quadro (o que a equipe quer pronto, de quem é e de que área); datas em `AAAA-MM-DD`
+pub const Story = struct {
+    /// `H-1`, `H-2`… (o número não se repete no projeto)
+    id: []const u8 = "",
+    titulo: []const u8 = "",
+    descricao: []const u8 = "",
+    area: []const u8 = "",
+    pessoa: []const u8 = "",
+    estado: StoryState = .a_fazer,
+    pontos: u32 = 1,
+    prazo: []const u8 = "",
+    /// a sprint da história (o nome); vazio: fica no backlog
+    sprint: []const u8 = "",
+    /// a área cuja entrega fecha a história (vazio: nenhuma)
+    entrega: []const u8 = "",
+};
+
+/// um ciclo de trabalho, do início ao fim
+pub const Sprint = struct {
+    nome: []const u8 = "",
+    inicio: []const u8 = "",
+    fim: []const u8 = "",
+};
+
+/// o arquivo `gestao/historias.zon`
+pub const Stories = struct {
+    sprints: []const Sprint = &.{},
+    historias: []const Story = &.{},
+};
+
+/// as histórias do projeto em `root` (vazio sem o arquivo)
+pub fn readStories(memory: std.mem.Allocator, io: std.Io, root: []const u8) !Stories {
+    return readOptional(Stories, memory, io, root, stories_path);
+}
+
+/// grava as histórias do projeto em `root`
+pub fn writeStories(memory: std.mem.Allocator, io: std.Io, root: []const u8, stories: Stories) !void {
+    return writeZon(memory, io, root, stories_path, stories);
+}
 
 /// lê um ZON opcional da pasta `root` (sem o arquivo: o valor padrão)
 fn readOptional(comptime T: type, memory: std.mem.Allocator, io: std.Io, root: []const u8, path: []const u8) !T {
@@ -397,4 +441,31 @@ test "rodada do aeroopt: as colunas, o melhor e a convergência" {
     const curve = try convergence(arena.allocator(), run);
     try std.testing.expectEqualSlices(f64, &.{ 0, 1, 2 }, curve.xs);
     try std.testing.expectEqualSlices(f64, &.{ 131, 131, 142 }, curve.ys);
+}
+
+test "histórias: gravar e ler de volta (acentos e as colunas)" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const io = std.testing.io;
+    var scratch = std.testing.tmpDir(.{});
+    defer scratch.cleanup();
+    const root = try scratch.dir.realPathFileAlloc(io, ".", memory);
+    try std.testing.expectEqual(@as(usize, 0), (try readStories(memory, io, root)).historias.len);
+    const written: Stories = .{
+        .sprints = &.{.{ .nome = "Sprint 1", .inicio = "2026-12-21", .fim = "2027-01-04" }},
+        .historias = &.{
+            .{ .id = "H-1", .titulo = "Margem estática com CG novo", .area = "estabilidade", .estado = .revisao, .pontos = 3, .sprint = "Sprint 1", .entrega = "estabilidade" },
+            .{ .id = "H-2", .titulo = "Polar \"com\" flap" },
+        },
+    };
+    try writeStories(memory, io, root, written);
+    const read = try readStories(memory, io, root);
+    try std.testing.expectEqual(@as(usize, 2), read.historias.len);
+    try std.testing.expectEqualStrings("Margem estática com CG novo", read.historias[0].titulo);
+    try std.testing.expectEqual(StoryState.revisao, read.historias[0].estado);
+    try std.testing.expectEqual(@as(u32, 3), read.historias[0].pontos);
+    try std.testing.expectEqualStrings("Polar \"com\" flap", read.historias[1].titulo);
+    try std.testing.expectEqual(StoryState.a_fazer, read.historias[1].estado);
+    try std.testing.expectEqualStrings("2027-01-04", read.sprints[0].fim);
 }

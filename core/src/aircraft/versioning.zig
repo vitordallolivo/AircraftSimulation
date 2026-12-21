@@ -366,12 +366,7 @@ pub const GitProcess = struct {
         var git: GitProcess = .{ .io = io, .memory = memory, .root = folder, .program = program };
         _ = try git.run(&.{ "init", "-q", "-b", principal });
         _ = try git.run(&.{ "config", "core.symlinks", "false" });
-        const named = git.runAllowingFailure(&.{ "config", "user.name" }) catch Outcome{ .ok = false, .output = "" };
-        if (!named.ok or std.mem.trim(u8, named.output, " \r\n").len == 0) {
-            const author = if (marker.dono.len > 0) marker.dono else "aircraftsim";
-            _ = try git.run(&.{ "config", "user.name", author });
-            _ = try git.run(&.{ "config", "user.email", std.fmt.allocPrint(memory, "{s}@aircraftsim.local", .{author}) catch return error.OutOfMemory });
-        }
+        try git.ensureAuthor(marker.dono);
         _ = try git.run(&.{ "add", "-A" });
         _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
@@ -436,8 +431,26 @@ pub const GitProcess = struct {
         if (std.fs.path.dirname(path)) |parent| std.Io.Dir.cwd().createDirPath(git.io, parent) catch return error.GitFailed;
         std.Io.Dir.cwd().writeFile(git.io, .{ .sub_path = path, .data = text }) catch return error.GitFailed;
         _ = try git.run(&.{ "add", project_folder.signers_path });
+        try git.ensureAuthor(owner_name);
         _ = try git.run(&.{ "commit", "-q", "-m", "Chave do dono" });
         return true;
+    }
+
+    /// sem nome no git deste PC (`user.name`, nem no repositório), o repositório ganha `fallback` (senão
+    /// "aircraftsim") como nome e um e-mail que não é de ninguém (`<nome>@aircraftsim.local`), só para o commit sair
+    pub fn ensureAuthor(git: *GitProcess, fallback: []const u8) Error!void {
+        const named = git.runAllowingFailure(&.{ "config", "user.name" }) catch Outcome{ .ok = false, .output = "" };
+        if (named.ok and std.mem.trim(u8, named.output, " \r\n").len > 0) return;
+        const author = if (fallback.len > 0) fallback else "aircraftsim";
+        _ = try git.run(&.{ "config", "user.name", author });
+        const email = std.fmt.allocPrint(git.memory, "{s}@aircraftsim.local", .{author}) catch return error.OutOfMemory;
+        _ = try git.run(&.{ "config", "user.email", email });
+    }
+
+    /// `ensureAuthor` com o dono da marca do projeto
+    fn ensureProjectAuthor(git: *GitProcess) Error!void {
+        const marker = project_folder.openMarker(git.memory, git.io, git.root) catch return git.ensureAuthor("");
+        return git.ensureAuthor(marker.dono);
     }
 
     /// põe o projeto no servidor `url` pela primeira vez (todas as variantes e marcos)
@@ -557,6 +570,7 @@ pub const GitProcess = struct {
         try arguments.appendSlice(git.memory, &.{ "add", "-A", "--" });
         if (paths.len == 0) try arguments.append(git.memory, ".") else try arguments.appendSlice(git.memory, paths);
         _ = try git.run(arguments.items);
+        try git.ensureProjectAuthor();
         _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
 
@@ -786,6 +800,7 @@ pub const GitProcess = struct {
     fn finishMerge(context: *anyopaque, message: []const u8) Error!void {
         const git = self(context);
         if ((try git.conflicts()).len > 0) return error.Conflict;
+        try git.ensureProjectAuthor();
         _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
 
@@ -793,6 +808,7 @@ pub const GitProcess = struct {
         const git = self(context);
         try git.requireOwner();
         for (try git.conflicts()) |path| try takeSide(context, path, side);
+        try git.ensureProjectAuthor();
         _ = try git.run(&.{ "commit", "-q", "--no-edit" });
     }
 
