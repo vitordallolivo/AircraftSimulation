@@ -3,6 +3,7 @@
 //! - `aircraft`: o formato do avião (leitura e escrita do `.json`/`.aero`) e as variáveis dele;
 //! - `aero_file`: o arquivo `.aero` (avião e projeto juntos);
 //! - `delivery`: as entregas entre as áreas e o que cada análise lê e usa;
+//! - `team_crypto`: os dados da equipe cifrados no git (a chave da equipe lacrada para cada membro);
 //! - `versioning`: o versionamento do projeto da equipe (entregar, variantes, atualizar, enviar, juntar);
 //! - `field_merge`: a junção campo a campo de dois ZON;
 //! - `team_account`: a conta no GitHub, o cofre do token e a chave do PC;
@@ -33,6 +34,7 @@ pub const team_account = @import("team_account.zig");
 /// a agenda do Google de quem está no PC (login no navegador, reunião com Meet, horários ocupados)
 pub const google_calendar = @import("google_calendar.zig");
 pub const ssh_signature = @import("ssh_signature.zig");
+pub const team_crypto = @import("team_crypto.zig");
 pub const airfoil = @import("airfoil.zig");
 pub const skeleton = @import("skeleton.zig");
 pub const features = @import("features.zig");
@@ -59,6 +61,7 @@ test {
     _ = team_account;
     _ = google_calendar;
     _ = ssh_signature;
+    _ = team_crypto;
     _ = airfoil;
     _ = skeleton;
     _ = features;

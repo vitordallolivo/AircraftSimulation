@@ -31,6 +31,7 @@ const field_merge = aircraft_model.field_merge;
 const aero_file = aircraft_model.aero_file;
 const team_account = aircraft_model.team_account;
 const google_calendar = aircraft_model.google_calendar;
+const team_crypto = aircraft_model.team_crypto;
 const places = @import("platform").places;
 
 
@@ -318,6 +319,10 @@ pub const View = struct {
     // a agenda do Google de quem está no PC (a conta e os e-mails ficam só aqui)
     google: google_calendar.Config = google_app,
     google_email: []const u8 = "",
+    /// a chave da equipe aberta com a chave deste PC (os arquivos do Time vão cifrados para o git); nula: sem chave
+    team_key: ?team_crypto.TeamKey = null,
+    /// o projeto já cifra o Time, mas este PC ainda não recebeu a chave (não grava nada do Time)
+    team_locked: bool = false,
     google_zone: []const u8 = "America/Sao_Paulo",
     google_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     google_loopback: ?*google_calendar.Loopback = null,
@@ -1193,6 +1198,7 @@ pub const View = struct {
         const memory = view.arena.allocator();
         const selected_run = view.plan.selected_run;
         const sprint_filter = view.plan.sprint_filter;
+        view.unlockFiles(memory); // o que chegou cifrado (Atualizar) abre antes de ler
         view.plan = .{ .selected_run = selected_run, .sprint_filter = sprint_filter };
         view.plan.stories = team_plan.readStories(memory, view.io, view.root) catch |err| blk: {
             view.setMessage("não leu as histórias: {s}", .{@errorName(err)});
@@ -1231,6 +1237,128 @@ pub const View = struct {
         view.plan.runs = team_plan.readRuns(memory, view.io, folders[0..count]) catch &.{};
         view.plan.runs_loaded = true;
         if (view.plan.selected_run >= view.plan.runs.len) view.plan.selected_run = 0;
+    }
+
+    /// os arquivos do Time que vão cifrados para o git
+    const secret_paths = [_][]const u8{ team_plan.schedule_path, team_plan.team_path, team_plan.stories_path };
+
+    /// abre a chave da equipe com a chave deste PC. Projeto que ainda não cifra: cria a chave, lacra para cada
+    /// assinante, cifra o que já existe, tira os abertos do git e faz o commit. Com a chave: lacra para quem entrou
+    /// na lista de assinantes depois e abre os arquivos do Time neste PC
+    fn prepareTeamKey(view: *View, memory: std.mem.Allocator, git: *versioning.GitProcess, own: aircraft_model.ssh_signature.Key) void {
+        view.team_key = null;
+        view.team_locked = false;
+        const sealed_dir = std.fs.path.join(memory, &.{ view.root, team_crypto.sealed_folder }) catch return;
+        var sealed_texts: std.ArrayList([]const u8) = .empty;
+        var sealed_names: std.ArrayList([]const u8) = .empty;
+        if (std.Io.Dir.cwd().openDir(view.io, sealed_dir, .{ .iterate = true })) |dir_const| {
+            var dir = dir_const;
+            defer dir.close(view.io);
+            var walker = dir.iterate();
+            while (walker.next(view.io) catch null) |item| {
+                if (item.kind != .file) continue;
+                const text = dir.readFileAlloc(view.io, item.name, memory, .limited(4096)) catch continue;
+                sealed_texts.append(memory, text) catch {};
+                sealed_names.append(memory, memory.dupe(u8, item.name) catch continue) catch {};
+            }
+        } else |_| {}
+        const signers_path = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
+        const signers = std.Io.Dir.cwd().readFileAlloc(view.io, signers_path, memory, .limited(1 << 20)) catch "";
+        var changed: std.ArrayList([]const u8) = .empty;
+        var message: []const u8 = "";
+        const key = if (sealed_texts.items.len == 0) blk: {
+            // o primeiro a abrir cria a chave da equipe e cifra o Time
+            const fresh = team_crypto.newTeamKey(view.io);
+            for (secret_paths) |path| {
+                const locked = view.lockFile(memory, fresh, path) catch continue;
+                if (locked) |locked_path| changed.append(memory, locked_path) catch {};
+            }
+            git.untrack(&secret_paths) catch {};
+            const ignore_path = std.fmt.allocPrint(memory, "{s}/.gitignore", .{team_plan.folder}) catch return;
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = ignore_path, .data = "# o Time aberto fica só no PC; no git vão os .cifrado\n*.zon\n" }}) catch {};
+            changed.append(memory, ignore_path) catch {};
+            message = "Time cifrado: os dados da equipe vão para o git só com a chave da equipe";
+            break :blk fresh;
+        } else team_crypto.openAny(sealed_texts.items, own) orelse {
+            view.team_locked = true;
+            return view.setMessage("este PC ainda não tem a chave da equipe: o dono (ou quem já tem) entrega ao abrir o projeto", .{});
+        };
+        // lacra para cada assinante que ainda não tem (e para este PC, se ele não está na lista)
+        var lines = std.mem.tokenizeAny(u8, signers, "\r\n");
+        var own_listed = false;
+        const own_public = own.pair.public_key.toBytes();
+        while (lines.next()) |line| {
+            if (line[0] == '#') continue;
+            const public = team_crypto.publicOfLine(line) orelse continue;
+            if (std.mem.eql(u8, &public, &own_public)) own_listed = true;
+            const principal = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse continue];
+            var name_buffer: [100]u8 = undefined;
+            const file_name = versioning.slugOf(&name_buffer, principal);
+            if (file_name.len == 0) continue;
+            var has = false;
+            for (sealed_names.items) |name| has = has or std.mem.eql(u8, name, file_name);
+            if (has) continue;
+            const sealed = team_crypto.seal(memory, view.io, key, public) catch continue;
+            const path = std.fmt.allocPrint(memory, "{s}/{s}", .{ team_crypto.sealed_folder, file_name }) catch continue;
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = sealed }}) catch continue;
+            changed.append(memory, path) catch {};
+            if (message.len == 0) message = std.fmt.allocPrint(memory, "Chave da equipe para {s}", .{principal}) catch "Chave da equipe";
+        }
+        if (!own_listed and sealed_texts.items.len == 0) {
+            const sealed = team_crypto.seal(memory, view.io, key, own_public) catch "";
+            var name_buffer: [100]u8 = undefined;
+            const path = std.fmt.allocPrint(memory, "{s}/{s}", .{ team_crypto.sealed_folder, versioning.slugOf(&name_buffer, userName(view)) }) catch "";
+            if (sealed.len > 0 and path.len > 0) {
+                project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = sealed }}) catch {};
+                changed.append(memory, path) catch {};
+            }
+        }
+        view.team_key = key;
+        if (changed.items.len > 0) git.versioning().deliver(message, changed.items) catch |err| view.setMessage("a chave da equipe não versionou: {s} {s}", .{ @errorName(err), git.failure });
+        view.unlockFiles(memory);
+    }
+
+    /// cifra o arquivo do Time `path` (o aberto, no PC) para `path.cifrado`; devolve o caminho do cifrado, ou nulo se
+    /// o aberto não existe. Sem mudança no conteúdo, o cifrado fica como está (o git não vê mudança)
+    fn lockFile(view: *View, memory: std.mem.Allocator, key: team_crypto.TeamKey, path: []const u8) !?[]const u8 {
+        const plain_full = try std.fs.path.join(memory, &.{ view.root, path });
+        const plain = std.Io.Dir.cwd().readFileAlloc(view.io, plain_full, memory, .limited(project_folder.max_file_size)) catch return null;
+        const locked_path = try std.fmt.allocPrint(memory, "{s}{s}", .{ path, team_crypto.encrypted_suffix });
+        const locked_full = try std.fs.path.join(memory, &.{ view.root, locked_path });
+        if (std.Io.Dir.cwd().readFileAlloc(view.io, locked_full, memory, .limited(project_folder.max_file_size))) |old| {
+            if (team_crypto.decrypt(memory, key, old)) |same| {
+                if (std.mem.eql(u8, same, plain)) return locked_path;
+            } else |_| {}
+        } else |_| {}
+        const text = try team_crypto.encrypt(memory, view.io, key, plain);
+        try project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = locked_path, .data = text }});
+        return locked_path;
+    }
+
+    /// abre neste PC os arquivos do Time cifrados (depois de abrir o projeto ou de trazer mudanças)
+    fn unlockFiles(view: *View, memory: std.mem.Allocator) void {
+        const key = view.team_key orelse return;
+        for (secret_paths) |path| {
+            const locked_full = std.fmt.allocPrint(memory, "{s}/{s}{s}", .{ view.root, path, team_crypto.encrypted_suffix }) catch continue;
+            const text = std.Io.Dir.cwd().readFileAlloc(view.io, locked_full, memory, .limited(project_folder.max_file_size)) catch continue;
+            const plain = team_crypto.decrypt(memory, key, text) catch |err| {
+                view.setMessage("{s} não abriu com a chave da equipe: {s}", .{ path, @errorName(err) });
+                continue;
+            };
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = plain }}) catch {};
+        }
+    }
+
+    /// versiona um arquivo do Time: com a chave da equipe vai só o cifrado; sem a chave de um projeto que cifra,
+    /// nada é gravado no git
+    fn deliverPlan(view: *View, message: []const u8, path: []const u8) !void {
+        const memory = view.arena.allocator();
+        if (view.team_key) |key| {
+            const locked = (try view.lockFile(memory, key, path)) orelse return;
+            return view.repo().deliver(message, &.{locked});
+        }
+        if (view.team_locked or in_browser) return error.SemChaveDaEquipe;
+        return view.repo().deliver(message, &.{path});
     }
 
     fn repo(view: *View) versioning.Versioning {
@@ -2280,6 +2408,7 @@ pub const View = struct {
                         } else |err| view.setMessage("não pôs a chave do dono: {s} {s}", .{ @errorName(err), git.failure });
                     }
                 } else |_| {}
+                view.prepareTeamKey(memory, &git, key);
             } else |err| view.setMessage("a chave deste PC não abriu: {s}", .{@errorName(err)});
         };
         const helper = view.helperCommand(memory);
@@ -2812,7 +2941,7 @@ pub const View = struct {
                 break :blk team_plan.stories_path;
             },
         };
-        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.deliverPlan(message, path) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
         view.setMessage("{s}", .{message});
         view.reloadProject();
     }
@@ -2937,7 +3066,7 @@ pub const View = struct {
         const written = if (is_team) team_plan.writeTeam(memory, view.io, view.root, team_file) else team_plan.writeSchedule(memory, view.io, view.root, schedule);
         written catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
         const path = if (is_team) team_plan.team_path else team_plan.schedule_path;
-        view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.deliverPlan(message, path) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
         view.setMessage("{s}", .{message});
         view.reloadProject();
     }
@@ -2954,7 +3083,7 @@ pub const View = struct {
         team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
         var message_buffer: [200]u8 = undefined;
         const message = std.fmt.bufPrint(&message_buffer, "Cronograma: {s} feita", .{tasks[index].nome}) catch "Cronograma";
-        view.repo().deliver(message, &.{team_plan.schedule_path}) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
+        view.deliverPlan(message, team_plan.schedule_path) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
         view.setMessage("{s}", .{message});
         view.reloadProject();
     }
@@ -3134,7 +3263,7 @@ pub const View = struct {
                 team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
                 var message_buffer: [200]u8 = undefined;
                 const message = std.fmt.bufPrint(&message_buffer, "Cronograma: Meet da reunião {s}", .{meetings[index].titulo}) catch "Cronograma";
-                view.repo().deliver(message, &.{team_plan.schedule_path}) catch {};
+                view.deliverPlan(message, team_plan.schedule_path) catch {};
                 view.setMessage("reunião criada na sua agenda; os convites foram enviados", .{});
                 view.reloadProject();
             },

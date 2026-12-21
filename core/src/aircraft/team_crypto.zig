@@ -1,0 +1,184 @@
+//! Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
+//! arquivos de gestão vão para o repositório cifrados com ela (XChaCha20-Poly1305) e a chave vai para cada membro
+//! lacrada com a chave pública Ed25519 dele (a mesma da lista de assinantes), convertida para X25519.
+//!
+//!   .aircraftsim/chaves/<nome>   a chave da equipe lacrada para <nome> (uma linha de texto)
+//!   gestao/<arquivo>.cifrado     o arquivo de gestão cifrado (o `.zon` aberto fica só no PC, fora do git)
+//!
+//! Lacrar: um par X25519 de uso único, o segredo comum com a pública do membro, a chave de cifrar tirada dele por
+//! HKDF-SHA256 (com as duas públicas no `info`) e a chave da equipe cifrada com XChaCha20-Poly1305. Abrir: o mesmo
+//! segredo pela privada Ed25519 do PC convertida para X25519. Fontes: RFC 7748 (X25519), RFC 5869 (HKDF),
+//! draft-irtf-cfrg-xchacha (XChaCha20-Poly1305) e a conversão Ed25519 → X25519 da biblioteca do Zig
+//! (`std.crypto.dh.X25519.KeyPair.fromEd25519`, a mesma do libsodium).
+//!
+//!     const chave = team_crypto.newTeamKey(io);
+//!     const lacrada = try team_crypto.seal(memory, io, chave, publica_ed25519);
+//!     const texto = try team_crypto.encrypt(memory, io, chave, "dados");
+//!     const de_volta = try team_crypto.decrypt(memory, try team_crypto.open(lacrada, chave_do_pc), texto);
+const std = @import("std");
+const ssh_signature = @import("ssh_signature.zig");
+
+const X25519 = std.crypto.dh.X25519;
+const Ed25519 = std.crypto.sign.Ed25519;
+const Aead = std.crypto.aead.chacha_poly.XChaCha20Poly1305;
+const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
+const base64 = std.base64.standard;
+
+/// a pasta das chaves lacradas, uma por membro
+pub const sealed_folder = ".aircraftsim/chaves";
+/// o fim do nome de um arquivo cifrado
+pub const encrypted_suffix = ".cifrado";
+
+const sealed_header = "aircraftsim-chave-v1 ";
+const encrypted_header = "aircraftsim-cifrado-v1\n";
+const info_prefix = "aircraftsim chave da equipe";
+
+pub const key_length = 32;
+pub const TeamKey = [key_length]u8;
+
+pub const Error = error{ BadFormat, NotForThisKey, Tampered, BadKey };
+
+/// uma chave nova da equipe (aleatória)
+pub fn newTeamKey(io: std.Io) TeamKey {
+    var key: TeamKey = undefined;
+    io.random(&key);
+    return key;
+}
+
+/// a chave pública Ed25519 de uma linha de chave (`ssh-ed25519 AAAA...` ou `nome ssh-ed25519 AAAA...`, como a lista
+/// de assinantes); nula se a linha não tem uma
+pub fn publicOfLine(line: []const u8) ?[32]u8 {
+    var words = std.mem.tokenizeAny(u8, line, " \t\r");
+    while (words.next()) |word| {
+        if (!std.mem.eql(u8, word, ssh_signature.key_type)) continue;
+        const encoded = words.next() orelse return null;
+        var blob: [64]u8 = undefined;
+        const size = base64.Decoder.calcSizeForSlice(encoded) catch return null;
+        if (size != 51) return null; // 4 + 11 ("ssh-ed25519") + 4 + 32
+        base64.Decoder.decode(blob[0..size], encoded) catch return null;
+        return blob[size - 32 ..][0..32].*;
+    }
+    return null;
+}
+
+/// a chave de cifrar do lacre: HKDF-SHA256 do segredo comum, com as duas públicas no `info`
+fn wrapKey(shared: [32]u8, ephemeral_public: [32]u8, recipient_public: [32]u8) [Aead.key_length]u8 {
+    const prk = Hkdf.extract("", &shared);
+    var info: [info_prefix.len + 64]u8 = undefined;
+    @memcpy(info[0..info_prefix.len], info_prefix);
+    @memcpy(info[info_prefix.len..][0..32], &ephemeral_public);
+    @memcpy(info[info_prefix.len + 32 ..][0..32], &recipient_public);
+    var key: [Aead.key_length]u8 = undefined;
+    Hkdf.expand(&key, &info, prk);
+    return key;
+}
+
+/// lacra a chave da equipe para o membro de pública Ed25519 `recipient`: uma linha de texto
+pub fn seal(memory: std.mem.Allocator, io: std.Io, team_key: TeamKey, recipient: [32]u8) ![]const u8 {
+    const recipient_x = X25519.publicKeyFromEd25519(Ed25519.PublicKey.fromBytes(recipient) catch return error.BadKey) catch return error.BadKey;
+    const ephemeral = X25519.KeyPair.generate(io);
+    const shared = X25519.scalarmult(ephemeral.secret_key, recipient_x) catch return error.BadKey;
+    const key = wrapKey(shared, ephemeral.public_key, recipient_x);
+    var raw: [32 + Aead.nonce_length + key_length + Aead.tag_length]u8 = undefined;
+    @memcpy(raw[0..32], &ephemeral.public_key);
+    const nonce = raw[32..][0..Aead.nonce_length];
+    io.random(nonce);
+    const sealed_body = raw[32 + Aead.nonce_length ..][0..key_length];
+    const tag = raw[32 + Aead.nonce_length + key_length ..][0..Aead.tag_length];
+    Aead.encrypt(sealed_body, tag, &team_key, sealed_header, nonce.*, key);
+    const text = try memory.alloc(u8, sealed_header.len + base64.Encoder.calcSize(raw.len) + 1);
+    @memcpy(text[0..sealed_header.len], sealed_header);
+    _ = base64.Encoder.encode(text[sealed_header.len .. text.len - 1], &raw);
+    text[text.len - 1] = '\n';
+    return text;
+}
+
+/// abre a chave da equipe lacrada em `text` com a chave do PC; `error.NotForThisKey` se ela é de outra pessoa
+pub fn open(text: []const u8, own: ssh_signature.Key) Error!TeamKey {
+    const line = std.mem.trim(u8, text, " \r\n");
+    if (!std.mem.startsWith(u8, line, sealed_header)) return error.BadFormat;
+    var raw: [32 + Aead.nonce_length + key_length + Aead.tag_length]u8 = undefined;
+    const encoded = line[sealed_header.len..];
+    const size = base64.Decoder.calcSizeForSlice(encoded) catch return error.BadFormat;
+    if (size != raw.len) return error.BadFormat;
+    base64.Decoder.decode(&raw, encoded) catch return error.BadFormat;
+    const own_x = X25519.KeyPair.fromEd25519(own.pair) catch return error.BadKey;
+    const ephemeral_public = raw[0..32].*;
+    const shared = X25519.scalarmult(own_x.secret_key, ephemeral_public) catch return error.BadKey;
+    const key = wrapKey(shared, ephemeral_public, own_x.public_key);
+    var team_key: TeamKey = undefined;
+    const nonce = raw[32..][0..Aead.nonce_length].*;
+    const sealed_body = raw[32 + Aead.nonce_length ..][0..key_length];
+    const tag = raw[32 + Aead.nonce_length + key_length ..][0..Aead.tag_length].*;
+    Aead.decrypt(&team_key, sealed_body, tag, sealed_header, nonce, key) catch return error.NotForThisKey;
+    return team_key;
+}
+
+/// cifra `plain` com a chave da equipe: um texto (cabeçalho e base64 do nonce, do cifrado e da etiqueta)
+pub fn encrypt(memory: std.mem.Allocator, io: std.Io, team_key: TeamKey, plain: []const u8) ![]const u8 {
+    const raw = try memory.alloc(u8, Aead.nonce_length + plain.len + Aead.tag_length);
+    const nonce = raw[0..Aead.nonce_length];
+    io.random(nonce);
+    const body = raw[Aead.nonce_length..][0..plain.len];
+    const tag = raw[Aead.nonce_length + plain.len ..][0..Aead.tag_length];
+    Aead.encrypt(body, tag, plain, encrypted_header, nonce.*, team_key);
+    var out: std.Io.Writer.Allocating = .init(memory);
+    try out.writer.writeAll(encrypted_header);
+    // em linhas de 76, para o git mostrar a mudança em pedaços
+    const encoded = try memory.alloc(u8, base64.Encoder.calcSize(raw.len));
+    _ = base64.Encoder.encode(encoded, raw);
+    var start: usize = 0;
+    while (start < encoded.len) : (start += 76) try out.writer.print("{s}\n", .{encoded[start..@min(start + 76, encoded.len)]});
+    return out.written();
+}
+
+/// decifra o texto de `encrypt`; `error.Tampered` se a chave não é a da equipe ou o arquivo foi mexido
+pub fn decrypt(memory: std.mem.Allocator, team_key: TeamKey, text: []const u8) ![]const u8 {
+    if (!std.mem.startsWith(u8, text, encrypted_header)) return error.BadFormat;
+    var encoded: std.ArrayList(u8) = .empty;
+    for (text[encrypted_header.len..]) |char| if (char != '\n' and char != '\r' and char != ' ') try encoded.append(memory, char);
+    const size = base64.Decoder.calcSizeForSlice(encoded.items) catch return error.BadFormat;
+    if (size < Aead.nonce_length + Aead.tag_length) return error.BadFormat;
+    const raw = try memory.alloc(u8, size);
+    base64.Decoder.decode(raw, encoded.items) catch return error.BadFormat;
+    const plain_length = size - Aead.nonce_length - Aead.tag_length;
+    const plain = try memory.alloc(u8, plain_length);
+    const nonce = raw[0..Aead.nonce_length].*;
+    const tag = raw[Aead.nonce_length + plain_length ..][0..Aead.tag_length].*;
+    Aead.decrypt(plain, raw[Aead.nonce_length..][0..plain_length], tag, encrypted_header, nonce, team_key) catch return error.Tampered;
+    return plain;
+}
+
+/// a chave da equipe que o PC consegue abrir entre as lacradas em `sealed` (o conteúdo de cada arquivo de
+/// `.aircraftsim/chaves`); nula se nenhuma é para ele
+pub fn openAny(sealed: []const []const u8, own: ssh_signature.Key) ?TeamKey {
+    for (sealed) |text| if (open(text, own)) |key| return key else |_| {};
+    return null;
+}
+
+test "lacrar para um membro, abrir só com a chave dele, cifrar e decifrar" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const io = std.testing.io;
+    const ana = ssh_signature.Key.generate(io, "ana");
+    const bruno = ssh_signature.Key.generate(io, "bruno");
+    // a pública lida de uma linha da lista de assinantes
+    const line = try std.fmt.allocPrint(memory, "ana {s}", .{try ana.publicLine(memory)});
+    const public = publicOfLine(line).?;
+    try std.testing.expectEqualSlices(u8, &ana.pair.public_key.toBytes(), &public);
+    const team_key = newTeamKey(io);
+    const sealed = try seal(memory, io, team_key, public);
+    try std.testing.expectEqualSlices(u8, &team_key, &(try open(sealed, ana)));
+    try std.testing.expectError(error.NotForThisKey, open(sealed, bruno));
+    try std.testing.expect(openAny(&.{sealed}, bruno) == null);
+    const plain = ".{ .reunioes = .{.{ .titulo = \"bom dia\" }} }";
+    const text = try encrypt(memory, io, team_key, plain);
+    try std.testing.expect(std.mem.indexOf(u8, text, "bom dia") == null);
+    try std.testing.expectEqualStrings(plain, try decrypt(memory, team_key, text));
+    // outra chave ou um byte trocado: não abre
+    try std.testing.expectError(error.Tampered, decrypt(memory, newTeamKey(io), text));
+    var tampered = try memory.dupe(u8, text);
+    tampered[encrypted_header.len + 40] = if (tampered[encrypted_header.len + 40] == 'A') 'B' else 'A';
+    try std.testing.expectError(error.Tampered, decrypt(memory, team_key, tampered));
+}

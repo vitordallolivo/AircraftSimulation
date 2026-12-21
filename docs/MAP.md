@@ -152,13 +152,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
   tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`
   fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `createRepo:405`, `addSigningKey:419`, `credentialReply:428`
+- `core/src/aircraft/team_crypto.zig` — Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
+  fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:136`, `openAny:154`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:30`, `Variant:62`, `Commit:81`, `Status:94`, `MergeResult:105`, `FileMerge:109`, `Side:112`, `Versioning:115`, `None:238`, `GitProcess:320`
-  fn `importAero:859`, `slugOf:873`, `createProject:892`, `commitChanges:911`, `importAsVariant:928`, `findGit:954`, `keyOf:961`, `ownerKeyMatches:973`
+  fn `importAero:867`, `slugOf:881`, `createProject:900`, `commitChanges:919`, `importAsVariant:936`, `findGit:962`, `keyOf:969`, `ownerKeyMatches:981`
 
 **core/src/analysis/**
 
@@ -996,7 +998,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:245`, `View:247`
+  tipos `ProgramRequest:246`, `View:248`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`

@@ -371,6 +371,14 @@ pub const GitProcess = struct {
         _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
 
+    /// tira `paths` do git sem apagar do disco (`git rm --cached`): o arquivo continua no PC e sai do próximo commit
+    pub fn untrack(git: *GitProcess, paths: []const []const u8) Error!void {
+        var arguments: std.ArrayList([]const u8) = .empty;
+        try arguments.appendSlice(git.memory, &.{ "rm", "-q", "--cached", "--ignore-unmatch", "--" });
+        try arguments.appendSlice(git.memory, paths);
+        _ = try git.run(arguments.items);
+    }
+
     /// clona `url` em `folder` (sem submódulos, sem links) e confere a marca; sem marca: `error.NotProject` (a
     /// pasta fica, quem chamou apaga)
     pub fn clone(io: std.Io, memory: std.mem.Allocator, program: []const u8, url: []const u8, folder: []const u8) Error!void {
