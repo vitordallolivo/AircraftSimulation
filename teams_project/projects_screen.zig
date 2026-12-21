@@ -3001,6 +3001,7 @@ pub const View = struct {
             .new_sprint => view.plan_form.show(.sprint, plan_tabs.today(view.io)),
             .move_story => |move| view.changeStories(move.index, .{ .move = move.state }),
             .remove_story => |index| view.changeStories(index, .remove),
+            .open_sprint => |index| if (index < view.plan.stories.sprints.len) view.plan_form.editSprint(index, view.plan.stories.sprints[index], plan_tabs.today(view.io)),
             .open_story => |index| if (index < view.plan.stories.historias.len) view.plan_form.editStory(index, view.plan.stories.historias[index], view.plan.team.membros, plan_tabs.today(view.io)),
             .open_task => |index| if (index < view.plan.schedule.tarefas.len) view.plan_form.editTask(index, view.plan.schedule.tarefas[index], view.plan.team.membros, plan_tabs.today(view.io)),
             .open_meeting => |index| if (index < view.plan.schedule.reunioes.len) view.plan_form.editMeeting(index, view.plan.schedule.reunioes[index], plan_tabs.today(view.io)),
@@ -3122,6 +3123,16 @@ pub const View = struct {
             },
             .sprint => blk: {
                 const item: ?team_plan.Sprint = if (result == .sprint) result.sprint else null;
+                // as histórias acompanham a sprint: o nome novo, ou o backlog quando ela sai
+                if (edit) |at| if (at < stories.sprints.len) {
+                    const old_name = stories.sprints[at].nome;
+                    const moved = memory.dupe(team_plan.Story, stories.historias) catch return;
+                    for (moved) |*story| if (std.mem.eql(u8, story.sprint, old_name)) {
+                        story.sprint = if (item) |sprint| sprint.nome else "";
+                    };
+                    stories.historias = moved;
+                    if (item == null) view.plan.sprint_filter = null;
+                };
                 stories.sprints = Edit.apply(team_plan.Sprint, memory, stories.sprints, edit, item) catch return;
                 break :blk .{ .{ .stories = stories }, std.fmt.bufPrint(&message_buffer, "Histórias: sprint {s}", .{verb}) catch "Histórias" };
             },
@@ -3593,7 +3604,7 @@ pub const View = struct {
     /// conta sem repositórios; `enviar` abre a janela Enviar para o GitHub; `sumido` pergunta do projeto que sumiu;
     /// `task`, `meeting`, `deadline`, `invite` abrem a janela de preencher do Cronograma e da Equipe; `abrir:<pasta>`
     /// abre um projeto da lista, `peca:N` escolhe a peça N da Visão, `time:<aba>` abre a aba do Time e
-    /// `editar_historia:N`, `editar_reuniao:N` abrem o item para editar
+    /// `editar_historia:N`, `editar_sprint:N`, `editar_reuniao:N` abrem o item para editar
     pub fn command(view: *View, name: []const u8) void {
         if (!view.started) {
             view.started = true;
@@ -3615,6 +3626,7 @@ pub const View = struct {
         if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
         if (std.mem.eql(u8, name, "navegador")) return openBrowser(view, token_page);
         if (std.mem.startsWith(u8, name, "editar_historia:")) return view.answerPlan(.{ .open_story = std.fmt.parseInt(usize, name["editar_historia:".len..], 10) catch 0 }, false);
+        if (std.mem.startsWith(u8, name, "editar_sprint:")) return view.answerPlan(.{ .open_sprint = std.fmt.parseInt(usize, name["editar_sprint:".len..], 10) catch 0 }, false);
         if (std.mem.startsWith(u8, name, "editar_reuniao:")) return view.answerPlan(.{ .open_meeting = std.fmt.parseInt(usize, name["editar_reuniao:".len..], 10) catch 0 }, false);
         if (std.mem.startsWith(u8, name, "time:")) { // abre a aba do Time
             if (std.meta.stringToEnum(Tab, name["time:".len..])) |tab| view.tab = @intFromEnum(tab);

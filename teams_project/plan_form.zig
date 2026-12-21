@@ -158,6 +158,14 @@ pub const Form = struct {
         };
     }
 
+    /// abre a sprint `index` para editar (nome e datas; "Excluir" devolve as histórias dela ao backlog)
+    pub fn editSprint(form: *Form, index: usize, sprint: team_plan.Sprint, today: i64) void {
+        form.show(.sprint, team_plan.dayOf(sprint.inicio) orelse today);
+        form.edit_index = index;
+        form.setTitle(sprint.nome);
+        if (team_plan.dayOf(sprint.fim)) |day| form.end.set(day);
+    }
+
     fn titleOf(kind: Kind) [:0]const u8 {
         return switch (kind) {
             .task => "Nova tarefa",

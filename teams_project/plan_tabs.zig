@@ -41,6 +41,8 @@ pub const Request = union(enum) {
     remove_story: usize,
     /// clique num item: abre a janela de editar (com "Excluir")
     open_story: usize,
+    /// clique na sprint já escolhida (ou clique direito): editar ou excluir
+    open_sprint: usize,
     open_task: usize,
     open_meeting: usize,
     open_deadline: usize,
@@ -315,7 +317,9 @@ pub fn drawStories(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: 
         widgets.rounded(chip, 13, if (chosen) theme.colors.accent else if (ui.hovering(chip)) theme.colors.selected else theme.colors.field);
         if (!chosen) widgets.roundedLines(chip, 13, theme.colors.line);
         theme.text(ui.fonts.regular, caption, chip.x + 11, chip.y + 5, 13, if (chosen) theme.colors.on_accent else theme.colors.ink);
-        if (ui.clickedIn(chip)) state.sprint_filter = if (slot == 0) null else slot - 1;
+        if (slot > 0 and ((chosen and ui.clickedIn(chip)) or (ui.hovering(chip) and rl.isMouseButtonPressed(.right)))) {
+            request = .{ .open_sprint = slot - 1 };
+        } else if (ui.clickedIn(chip)) state.sprint_filter = if (slot == 0) null else slot - 1;
         chip_x += chip_width + 8;
     }
     // as quatro colunas

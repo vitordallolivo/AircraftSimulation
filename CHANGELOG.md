@@ -5,6 +5,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 ## v0.3.4 (na `0.3_dev`, em andamento)
 
 - A lista dos Projetos ganhou uma barra lateral com as ações separadas em Projeto, Rede e Conta, e a tabela ocupa o resto da tela. Antes não havia como excluir um projeto pela lista; agora "Excluir" (ou a tecla Delete) pergunta se apaga do PC ou só tira da lista, avisa se há mudanças não enviadas, e a cópia do servidor fica como está.
+- As sprints agora se editam e se excluem: clicar na sprint já escolhida (ou clique direito nela) abre nome e datas com "Excluir"; as histórias dela mudam de nome junto ou voltam ao backlog.
 - Antes, as histórias, o cronograma e as reuniões do Time iam abertos para o git, e qualquer um com acesso ao repositório lia tudo. Agora vão cifrados com uma chave da equipe, guardada no repositório trancada para cada membro pela chave dele; só quem está no grupo abre. No PC de cada um o Time continua aberto e fora do git.
 - A Equipe ganhou a agenda da equipe no Google: um botão cria uma agenda só do projeto e a compartilha com os e-mails dos membros (e com o grupo de e-mail); quem entra depois recebe também. As reuniões novas vão para essa agenda. Antes, mudar ou excluir uma reunião no programa deixava a do Google como estava; agora ela muda ou sai junto, e os convidados são avisados.
 - A tela inicial ganhou o desenho de planta: fundo azul quadriculado, as logos dos programas em cima, os projetos deste PC logo abaixo e o carimbo com versão, canal e conta.
