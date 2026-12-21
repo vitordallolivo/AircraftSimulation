@@ -1743,7 +1743,7 @@ pub const View = struct {
             const name = if (variant) |known| known.shortName() else lane.branch;
             theme.text(if (row == 0) ui.fonts.bold else ui.fonts.regular, widgets.format(&cell, "{s}", .{name}), label.x + 14, label.y + 4, 16, theme.colors.ink);
             const note = if (variant) |known|
-                (if (row == 0 and known.current) widgets.format(&cell, "★ principal · você está aqui", .{}) else if (row == 0) widgets.format(&cell, "★ principal", .{}) else if (known.current) widgets.format(&cell, "{s} · você está aqui", .{known.author}) else widgets.format(&cell, "{s}{s}", .{ known.author, if (known.archived) " · arquivada" else "" }))
+                (if (row == 0 and known.current) widgets.format(&cell, "principal · você está aqui", .{}) else if (row == 0) widgets.format(&cell, "principal", .{}) else if (known.current) widgets.format(&cell, "{s} · você está aqui", .{known.author}) else widgets.format(&cell, "{s}{s}", .{ known.author, if (known.archived) " · arquivada" else "" }))
             else
                 widgets.format(&cell, "", .{});
             theme.text(ui.fonts.regular, note, label.x + 14, label.y + 25, 12, if (row == 0) theme.colors.accent else theme.colors.muted);
