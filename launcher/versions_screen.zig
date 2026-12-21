@@ -219,6 +219,16 @@ pub const View = struct {
         return false;
     }
 
+    /// baixa e põe em uso a versão `tag` da lista (o "Atualizar" do aviso de versão nova); falso se ela não está
+    /// na lista ou outra já está baixando
+    pub fn installTag(view: *View, tag: []const u8) bool {
+        for (view.releases) |release| {
+            if (!std.mem.eql(u8, release.tag, tag)) continue;
+            return !view.activate(.{ .kind = .release, .tag = release.tag, .release = release }) and view.installing != null;
+        }
+        return false;
+    }
+
     fn failed(view: *View, err: anyerror) bool {
         view.setMessage("não deu: {s}", .{@errorName(err)});
         return false;

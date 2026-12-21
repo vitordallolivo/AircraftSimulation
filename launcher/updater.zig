@@ -364,6 +364,17 @@ pub const Store = struct {
         try store.writeSmall(gpa, io, "versao_ativa.txt", tag orelse "");
     }
 
+    /// a versão nova que a pessoa pediu para não ser avisada de novo ("não avisar desta versão"); null: nenhuma
+    pub fn ignoredTag(store: Store, gpa: std.mem.Allocator, io: Io) ?[]u8 {
+        return store.readSmall(gpa, io, "aviso_ignorado.txt");
+    }
+
+    /// grava a versão de que a pessoa não quer mais aviso
+    pub fn setIgnoredTag(store: Store, gpa: std.mem.Allocator, io: Io, tag: []const u8) !void {
+        if (!validTag(tag)) return error.TagInvalida;
+        try store.writeSmall(gpa, io, "aviso_ignorado.txt", tag);
+    }
+
     /// o canal escolhido (oficial, se nunca foi escolhido)
     pub fn channel(store: Store, gpa: std.mem.Allocator, io: Io) Channel {
         const text = store.readSmall(gpa, io, "canal.txt") orelse return .oficial;

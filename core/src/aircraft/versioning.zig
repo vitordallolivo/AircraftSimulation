@@ -451,6 +451,40 @@ pub const GitProcess = struct {
         _ = try git.run(&.{ "push", "-q", "origin", "--tags" });
     }
 
+    /// o que chegou no servidor e ainda não está nesta cópia: quantos commits, de quem e o commit mais novo de lá
+    pub const Incoming = struct {
+        count: usize = 0,
+        /// os autores, sem repetir, separados por vírgula
+        authors: []const u8 = "",
+        /// o commit mais novo do servidor (para avisar uma vez só por chegada)
+        newest: []const u8 = "",
+    };
+
+    /// busca o servidor (`git fetch`, sem mexer nos arquivos) e conta o que chegou na variante aberta. Sem servidor,
+    /// ou com a variante ainda não enviada, devolve zero
+    pub fn incoming(git: *GitProcess) Error!Incoming {
+        if (!try git.hasRemote()) return .{};
+        _ = try git.run(&.{ "fetch", "-q", "--prune", "origin" });
+        const upstream = try git.runAllowingFailure(&.{ "rev-parse", "@{u}" });
+        if (!upstream.ok) return .{};
+        const log = try git.run(&.{ "log", "--format=%an", "HEAD..@{u}" });
+        var result: Incoming = .{ .newest = std.mem.trim(u8, upstream.output, " \r\n") };
+        var authors: std.ArrayList(u8) = .empty;
+        var lines = std.mem.tokenizeAny(u8, log, "\r\n");
+        while (lines.next()) |author| {
+            result.count += 1;
+            var seen = std.mem.splitSequence(u8, authors.items, ", ");
+            const known = while (seen.next()) |name| {
+                if (std.mem.eql(u8, name, author)) break true;
+            } else false;
+            if (known) continue;
+            if (authors.items.len > 0) try authors.appendSlice(git.memory, ", ");
+            try authors.appendSlice(git.memory, author);
+        }
+        result.authors = authors.items;
+        return result;
+    }
+
     /// roda o git com `arguments` na pasta do projeto; devolve a saída
     fn run(git: *GitProcess, arguments: []const []const u8) Error![]const u8 {
         const result = try git.runAllowingFailure(arguments);

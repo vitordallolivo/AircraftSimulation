@@ -16,6 +16,10 @@ const updater = @import("updater.zig");
 const versions_screen = @import("versions_screen.zig");
 const projects_screen = @import("teams_project");
 const build_info = @import("build_info");
+const popup = ui_kit.popup;
+
+/// o tag do aviso de versão nova (os avisos dos projetos têm os deles, na aba Projetos)
+const version_popup_tag: u32 = 0x7e5;
 
 /// no site, em wasm: sem processos, sem versões baixadas e sem os projetos do PC
 const in_browser = @import("builtin").os.tag == .emscripten;
@@ -87,6 +91,8 @@ pub const Screen = struct {
     projects: projects_screen.View = .{},
     showing_projects: bool = false,
     update_notice: bool = false, // o aviso de versão nova já foi dado
+    notice_tag: [64]u8 = undefined, // a versão nova do aviso aberto
+    notice_tag_len: usize = 0,
     logos: blueprint.Logos = .{},
 
     /// acha a pasta do executável e a dos dados
@@ -198,6 +204,7 @@ pub const Screen = struct {
     /// desenha a tela inicial (no desenho de planta) e trata o teclado e o mouse: os quatro programas em cima, os
     /// projetos deste PC embaixo e o carimbo com a versão no canto
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
+        if (!in_browser) screen.projects.watch();
         if (screen.showing_projects) {
             if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
             // "Abrir no aerosim/aeroopt": o programa abre com a pasta do projeto
@@ -221,13 +228,13 @@ pub const Screen = struct {
         if (!in_browser) screen.versions.poll();
         if (!in_browser and !screen.update_notice and screen.versions.fetched) {
             screen.update_notice = true;
-            if (screen.versions.newer()) |tag| screen.setMessage("versão nova no canal {s}: {s} (abra Versões)", .{ @tagName(screen.versions.channel), tag });
+            if (screen.versions.newer()) |tag| screen.askUpdate(tag);
         }
         const mono = ui.fonts.mono;
         const project_count = if (in_browser) 0 else screen.projects.entries.len;
         const choices = tiles.len + project_count;
         if (screen.selected >= choices) screen.selected = 0;
-        if (!screen.files.open) {
+        if (!screen.blocked()) {
             const in_tiles = screen.selected < tiles.len;
             if (rl.isKeyPressed(.right) or rl.isKeyPressedRepeat(.right)) {
                 if (in_tiles) screen.selected = (screen.selected + 1) % tiles.len;
@@ -256,10 +263,10 @@ pub const Screen = struct {
             const link_width = theme.textWidth(mono, link.caption, 13);
             link_x -= link_width;
             const rect: rl.Rectangle = .{ .x = link_x - 8, .y = frame.y + 12, .width = link_width + 16, .height = 40 };
-            const hovered = !screen.files.open and ui.hovering(rect);
+            const hovered = !screen.blocked() and ui.hovering(rect);
             if (hovered) blueprint.rule(link_x, link_x + link_width, frame.y + 44, blueprint.ink);
             theme.text(mono, link.caption, link_x, frame.y + 26, 13, if (hovered) blueprint.ink else blueprint.muted);
-            if (!screen.files.open and ui.clickedIn(rect)) screen.activate(link.action);
+            if (!screen.blocked() and ui.clickedIn(rect)) screen.activate(link.action);
             link_x -= 28;
         }
         blueprint.rule(frame.x, frame.x + frame.width, frame.y + header_height, blueprint.line);
@@ -270,7 +277,7 @@ pub const Screen = struct {
         const tile_width = frame.width / @as(f32, @floatFromInt(tiles.len));
         for (tiles, 0..) |tile, index| {
             const rect: rl.Rectangle = .{ .x = frame.x + tile_width * @as(f32, @floatFromInt(index)), .y = tile_top, .width = tile_width, .height = tile_height };
-            const hovered = !screen.files.open and ui.hovering(rect);
+            const hovered = !screen.blocked() and ui.hovering(rect);
             if (in_browser and hovered) screen.selected = index; // no site, o mouse em cima já mostra o que muda
             if (index == screen.selected) {
                 rl.drawRectangleRec(rect, blueprint.chosen);
@@ -282,7 +289,7 @@ pub const Screen = struct {
             var number: [8:0]u8 = undefined;
             theme.text(mono, widgets.format(&number, "{d:0>2}", .{index + 1}), rect.x + 124, rect.y + 40, 12, blueprint.muted);
             theme.text(ui.fonts.bold, tile.caption, rect.x + 124, rect.y + 60, 21, blueprint.ink);
-            if (!screen.files.open and ui.clickedIn(rect)) {
+            if (!screen.blocked() and ui.clickedIn(rect)) {
                 screen.selected = index;
                 screen.choose(index);
             }
@@ -316,6 +323,45 @@ pub const Screen = struct {
         if (!in_browser) {
             if (screen.files.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |path| screen.launch(.aerodrive, path);
         }
+        if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |answer| {
+            if (answer.tag == version_popup_tag) screen.answerUpdate(answer) else if (screen.projects.answerWatch(answer)) screen.showing_projects = true;
+        }
+    }
+
+    /// verdadeiro com uma janela por cima (o seletor de arquivos ou um aviso): a tela inicial não reage ao mouse
+    fn blocked(screen: *const Screen) bool {
+        return screen.files.open or popup.active();
+    }
+
+    /// o aviso de versão nova do canal, com o botão para atualizar (a não ser que a pessoa tenha pedido para não
+    /// ser avisada desta versão)
+    fn askUpdate(screen: *Screen, tag: []const u8) void {
+        const gpa = std.heap.page_allocator;
+        if (screen.store) |store| if (store.ignoredTag(gpa, screen.io.?)) |ignored| {
+            defer gpa.free(ignored);
+            if (std.mem.eql(u8, ignored, tag)) return;
+        };
+        screen.notice_tag_len = @min(tag.len, screen.notice_tag.len);
+        @memcpy(screen.notice_tag[0..screen.notice_tag_len], tag[0..screen.notice_tag_len]);
+        const current = screen.versions.currentTag();
+        defer if (current.owned) gpa.free(current.tag);
+        var asked = popup.Popup.init(.info, "Versão nova", version_popup_tag);
+        var line: [160]u8 = undefined;
+        asked.addText(std.fmt.bufPrint(&line, "{s} no canal {s}", .{ tag, @tagName(screen.versions.channel) }) catch tag);
+        asked.addText(std.fmt.bufPrint(&line, "em uso: {s}", .{if (current.owned) current.tag else build_info.nome}) catch "");
+        asked.addCheck("não avisar desta versão", false);
+        asked.addButton("Depois");
+        asked.addButton("Atualizar");
+        _ = popup.show(asked);
+    }
+
+    /// a resposta do aviso de versão nova: "Atualizar" baixa a versão e mostra a tela Versões com o progresso
+    fn answerUpdate(screen: *Screen, answer: popup.Answer) void {
+        const tag = screen.notice_tag[0..screen.notice_tag_len];
+        if (answer.checked) if (screen.store) |store| store.setIgnoredTag(std.heap.page_allocator, screen.io.?, tag) catch {};
+        if (answer.button != 1) return;
+        screen.showing_versions = true;
+        if (!screen.versions.installTag(tag)) screen.versions.reloadInstalled();
     }
 
     /// no site, no lugar dos projetos do PC: o que muda no navegador para o programa escolhido
@@ -340,7 +386,7 @@ pub const Screen = struct {
         theme.text(mono, "PROJETOS", left, section_top + 12, 14, blueprint.ink);
         const new_rect: rl.Rectangle = .{ .x = right - 170, .y = section_top, .width = 170, .height = 40 };
         const all_rect: rl.Rectangle = .{ .x = new_rect.x - 12 - 200, .y = section_top, .width = 200, .height = 40 };
-        const modal = screen.files.open;
+        const modal = screen.blocked();
         if (blueprint.button(mono, new_rect, "+ NOVO PROJETO", true, !modal and ui.hovering(new_rect), !modal and ui.clickedIn(new_rect))) {
             screen.projects.askNewProject();
             screen.showing_projects = true;

@@ -60,6 +60,11 @@ const Entry = struct {
 
 /// o tag do popup do projeto que sumiu do GitHub
 const gone_popup_tag: u32 = 0x60e;
+/// o tag dos avisos de mudança no servidor: este mais o número do aviso (até `max_watch_notices`)
+const watch_popup_tag: u32 = 0x700;
+const max_watch_notices = 8;
+/// de quanto em quanto tempo os projetos com servidor são conferidos (segundos)
+const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
 const JobKind = enum { google_login, google_create, google_free, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
@@ -195,6 +200,13 @@ fn tryOpeners(io: std.Io, url: []const u8, log_path: ?[]u8, state: *std.atomic.V
 }
 
 /// o tom do estado de um projeto na lista; a cor sai do tema na hora de desenhar
+/// um projeto com mudanças novas no servidor
+const Arrival = struct {
+    root: []const u8,
+    name: []const u8,
+    incoming: versioning.GitProcess.Incoming,
+};
+
 const Tone = enum {
     ok,
     warning,
@@ -349,6 +361,18 @@ pub const View = struct {
     host_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     host_info: ?HostInfo = null,
 
+    // a conferência dos servidores (em segundo plano, a cada `watch_interval_seconds`)
+    watch_job: jobs.Job = .{},
+    watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    watch_roots: []const []const u8 = &.{},
+    watch_found: []Arrival = &.{},
+    /// quando a última conferência começou (`rl.getTime`); null: ainda nenhuma
+    watch_started: ?f64 = null,
+    /// os commits do servidor já avisados (um aviso só por chegada)
+    watch_seen: std.ArrayList([]const u8) = .empty,
+    /// a pasta de cada aviso aberto (o número do aviso é a posição; null: posição livre)
+    watch_notices: [max_watch_notices]?[]const u8 = @splat(null),
+
     // a thread
     job: jobs.Job = .{},
     job_kind: JobKind = .update,
@@ -430,7 +454,7 @@ pub const View = struct {
     /// verdadeiro enquanto a thread trabalha ou o servidor ainda não disse o endereço (o print espera)
     pub fn busy(view: *View) bool {
         if (view.host_child != null and view.host_info == null) view.readHostInfo();
-        return view.job.running() or (view.host_child != null and view.host_info == null);
+        return view.job.running() or view.watch_job.running() or (view.host_child != null and view.host_info == null);
     }
 
     // ------------------------------------------------------------------ lista
@@ -859,6 +883,79 @@ pub const View = struct {
         if (view.started) return;
         view.started = true;
         view.reloadList();
+    }
+
+    /// confere, em segundo plano e de tempos em tempos, se os projetos com servidor têm mudanças novas lá; quando
+    /// a conferência acaba, abre um aviso por projeto com chegada nova, com o botão para atualizar (a cada quadro)
+    pub fn watch(view: *View) void {
+        if (in_browser or !view.started) return;
+        if (view.watch_job.finished()) view.noticeArrivals();
+        if (view.watch_job.running() or view.job.running()) return;
+        const now = rl.getTime();
+        if (view.watch_started) |last| if (now - last < watch_interval_seconds) return;
+        view.watch_started = now;
+        _ = view.watch_arena.reset(.free_all);
+        const memory = view.watch_arena.allocator();
+        var roots: std.ArrayList([]const u8) = .empty;
+        for (view.entries) |entry| roots.append(memory, memory.dupe(u8, entry.root) catch continue) catch {};
+        view.watch_roots = roots.items;
+        view.watch_found = &.{};
+        _ = view.watch_job.start(watchThread, .{view});
+    }
+
+    fn watchThread(view: *View) void {
+        const memory = view.watch_arena.allocator();
+        var found: std.ArrayList(Arrival) = .empty;
+        for (view.watch_roots) |root| {
+            var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = root, .program = view.git_program, .timeout_seconds = 30 };
+            const arrived = git.incoming() catch continue;
+            if (arrived.count == 0) continue;
+            const marker = project_folder.openMarker(memory, view.io, root) catch null;
+            found.append(memory, .{
+                .root = root,
+                .name = if (marker) |known| known.nome else std.fs.path.basename(root),
+                .incoming = arrived,
+            }) catch {};
+        }
+        view.watch_found = found.items;
+    }
+
+    /// um aviso por projeto com chegada nova (a mesma chegada não avisa duas vezes); a lista relê o estado
+    fn noticeArrivals(view: *View) void {
+        if (view.watch_found.len > 0) view.reloadList();
+        const gpa = std.heap.page_allocator;
+        for (view.watch_found) |arrival| {
+            const already = for (view.watch_seen.items) |seen| {
+                if (std.mem.eql(u8, seen, arrival.incoming.newest)) break true;
+            } else false;
+            if (already) continue;
+            const slot = for (view.watch_notices, 0..) |taken, index| {
+                if (taken == null) break index;
+            } else continue;
+            view.watch_seen.append(gpa, gpa.dupe(u8, arrival.incoming.newest) catch continue) catch continue;
+            var asked = popup.Popup.init(.info, "Mudanças no servidor", watch_popup_tag + @as(u32, @intCast(slot)));
+            var line: [240]u8 = undefined;
+            asked.addText(arrival.name);
+            asked.addText(std.fmt.bufPrint(&line, "{d} mudança{s} de {s}", .{ arrival.incoming.count, plural(arrival.incoming.count), arrival.incoming.authors }) catch "mudanças novas");
+            asked.addButton("Depois");
+            asked.addButton("Atualizar");
+            if (!popup.show(asked)) continue;
+            view.watch_notices[slot] = gpa.dupe(u8, arrival.root) catch null;
+        }
+    }
+
+    /// a resposta de um aviso de mudança no servidor: "Atualizar" traz as mudanças para o projeto e o abre.
+    /// Devolve verdadeiro se o aviso era um destes (e a aba Projetos deve aparecer)
+    pub fn answerWatch(view: *View, answer: popup.Answer) bool {
+        if (answer.tag < watch_popup_tag or answer.tag >= watch_popup_tag + max_watch_notices) return false;
+        const slot = answer.tag - watch_popup_tag;
+        const root = view.watch_notices[slot] orelse return false;
+        view.watch_notices[slot] = null;
+        defer std.heap.page_allocator.free(root);
+        if (answer.button != 1) return false;
+        view.openProject(root);
+        view.startJob(.update, "", "");
+        return true;
     }
 
     /// a tabela dos projetos deste PC no desenho de planta, dentro de `area`; `highlighted` é a linha escolhida pelo
@@ -2433,7 +2530,7 @@ pub const View = struct {
             if (view.plan_form.draw(ui, screen, view.plan.team.membros, plan_tabs.today(view.io), marked[0..marked_count], view.arena.allocator())) |result| view.savePlanResult(result);
         }
         if (popup.draw(ui, screen)) |answer| {
-            if (answer.tag == gone_popup_tag) view.answerGone(answer.button);
+            if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else _ = view.answerWatch(answer);
         }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
     }
