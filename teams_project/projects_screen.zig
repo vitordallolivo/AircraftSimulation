@@ -654,7 +654,10 @@ pub const View = struct {
         const out_hosting = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .stop_host, .login };
         const out_alone = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .host, .login };
         if (in_browser) {
+            // no GitHub a página também cria projetos (repositório privado); no anfitrião da rede, só abre
+            const logged_github = [_]ListAction{ .new_project, .import_aero, .refresh_github, .logout };
             const logged = [_]ListAction{ .refresh_github, .logout };
+            if (view.login.len > 0 and view.web_server.len == 0) return &logged_github;
             const not_logged = [_]ListAction{.login};
             return if (view.login.len > 0) &logged else &not_logged;
         }
@@ -778,6 +781,7 @@ pub const View = struct {
                 view.prompt.show("Abrir de um endereço", "endereço do repositório (servidor, GitHub, pasta)", "");
             },
             .import_aero => {
+                if (in_browser) return web_github.request(.{ .op = "escolher_aero" }); // o seletor do navegador
                 view.file_kind = .import_new;
                 view.files.show("Importar .aero", homeOr(view), &.{".aero"});
             },
@@ -1497,7 +1501,7 @@ pub const View = struct {
         const said = std.mem.trim(u8, web_github.readFile(memory, view.io, "mensagem.txt"), " \r\n");
         if (said.len > 0) view.setMessage("{s}", .{said});
         if (view.selected >= view.rowCount()) view.selected = 0;
-        if (root.len == 0) return;
+        if (root.len == 0) return view.takeChosenAero();
         if (view.open and std.mem.eql(u8, root, view.root)) view.reloadProject() else view.openProject(root);
     }
 
@@ -3529,6 +3533,7 @@ pub const View = struct {
         const memory = arena.allocator();
         // o mesmo "Novo projeto" do aerosim: a pasta, a marca, o avião de começo com o nome do projeto e o commit
         const bytes = project_folder.startingAero(memory, view.io, name) catch |err| return view.setMessage("não criou o avião: {s}", .{@errorName(err)});
+        if (in_browser) return view.createInBrowser(name, bytes);
         std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
         const root = versioning.createProject(memory, view.io, view.git_program, view.base, name, userName(view), bytes) catch |err| switch (err) {
             error.EmptyName => return view.setMessage("nome sem letras", .{}),
@@ -3537,6 +3542,38 @@ pub const View = struct {
         };
         view.reloadList();
         view.openProject(root);
+    }
+
+    /// no navegador: a pasta do projeto na memória da página (a marca, o avião, a lista de assinantes vazia) e a página
+    /// cria o repositório privado no GitHub com tudo no primeiro commit
+    fn createInBrowser(view: *View, name: []const u8, aero_bytes: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var slug_buffer: [100]u8 = undefined;
+        const slug = versioning.slugOf(&slug_buffer, name);
+        if (slug.len == 0) return view.setMessage("nome sem letras", .{});
+        for (view.github_repos) |repo_item| if (std.ascii.eqlIgnoreCase(repo_item.name, slug)) return view.setMessage("já existe um projeto chamado {s}", .{slug});
+        const root = std.fs.path.join(memory, &.{ web_github.projects_root, slug }) catch return;
+        std.Io.Dir.cwd().deleteTree(view.io, root) catch {};
+        std.Io.Dir.cwd().createDirPath(view.io, root) catch {};
+        const marker: project_folder.Marker = .{ .id = project_folder.newId(memory, view.io) catch "", .nome = name, .dono = view.login };
+        _ = project_folder.fromAero(memory, view.io, aero_bytes, root, marker) catch |err| return view.setMessage("não abriu o .aero: {s}", .{@errorName(err)});
+        project_folder.writeFiles(memory, view.io, root, &.{.{ .path = project_folder.signers_path, .data = "" }}) catch {};
+        view.setMessage("criando {s} no GitHub…", .{slug});
+        web_github.request(.{ .op = "criar", .raiz = root, .nome = slug });
+    }
+
+    /// o .aero que o seletor do navegador gravou na memória da página vira um projeto novo
+    fn takeChosenAero(view: *View) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const chosen = web_github.folder ++ "/importado.aero";
+        const bytes = std.Io.Dir.cwd().readFileAlloc(view.io, chosen, memory, .limited(project_folder.max_file_size)) catch return;
+        const name = std.mem.trim(u8, web_github.readFile(memory, view.io, "importado.txt"), " \r\n");
+        std.Io.Dir.cwd().deleteFile(view.io, chosen) catch {};
+        view.createInBrowser(if (name.len > 0) std.fs.path.stem(name) else "importado", bytes);
     }
 
     /// "Importar .aero": um projeto novo na pasta dos projetos, com o .aero dentro e o primeiro commit
