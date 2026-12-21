@@ -285,6 +285,7 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T118 | Sincronizar aerosim e Projetos: abrir um projeto sem avião cria o avião dele; tirar "Novo/Abrir projeto" das etapas (um projeto só, o da equipe); Salvar com histórico (commit com "o que mudou"); "Importar .aero…" num projeto abre numa variante nova | Fundação | T111 | alta | Terminado |
 | T119 | Time dentro do programa em Zig (sem página HTML nem servidor local): Histórias em quadro de arrastar com sprints, Cronograma, Equipe e Reuniões; clicar num item abre para editar ou excluir | Interface | T116 | alta | Terminado |
 | T120 | Dados da equipe no git cifrados (chave do grupo para cada membro, pela chave pública dele) e agenda da equipe no Google Calendar ao criar o grupo | Fundação | T119 | alta | Terminado |
+| T121 | Lista dos Projetos com barra lateral e Excluir; cifrar o projeto inteiro (avião e variantes, como o git-crypt) e chave própria do navegador no site | Interface | T120 | alta | Em andamento (lista e Excluir feitos) |
 
 ---
 

@@ -65,6 +65,8 @@ const Entry = struct {
 
 /// o tag do popup do projeto que sumiu do GitHub
 const gone_popup_tag: u32 = 0x60e;
+/// o tag da pergunta de excluir um projeto deste PC
+const remove_popup_tag: u32 = 0x60f;
 /// o tag dos avisos de mudança no servidor: este mais o número do aviso (até `max_watch_notices`)
 const watch_popup_tag: u32 = 0x700;
 const max_watch_notices = 8;
@@ -677,8 +679,9 @@ pub const View = struct {
         return view.github_repos.len + view.lan_projects.len;
     }
 
+    /// as linhas da tabela: os projetos deste PC, os do GitHub e os da rede (as ações ficam na barra lateral)
     fn rowCount(view: *const View) usize {
-        return view.entries.len + view.remoteRows() + view.listActions().len;
+        return view.entries.len + view.remoteRows();
     }
 
     fn activateRow(view: *View, row: usize) void {
@@ -708,7 +711,63 @@ pub const View = struct {
             std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
             return view.startJob(.clone, path, repo_item.clone_url);
         }
-        view.runAction(view.listActions()[row - view.entries.len - view.remoteRows()]);
+    }
+
+    /// pergunta se tira da lista ou apaga deste PC o projeto `entry` (o servidor, se houver, fica como está)
+    fn askRemove(view: *View, entry: Entry) void {
+        view.gone_root_len = @min(entry.root.len, view.gone_root.len);
+        @memcpy(view.gone_root[0..view.gone_root_len], entry.root[0..view.gone_root_len]);
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = arena.allocator(), .root = entry.root, .program = view.git_program };
+        const status: ?versioning.Status = git.versioning().status() catch null;
+        var asked = popup.Popup.init(.warning, "Excluir projeto", remove_popup_tag);
+        var line: [200]u8 = undefined;
+        asked.addText(std.fmt.bufPrint(&line, "{s}", .{entry.root}) catch entry.name);
+        if (status) |known| {
+            if (known.changed.len > 0 or known.ahead > 0)
+                asked.addText(std.fmt.bufPrint(&line, "{d} mudança(s) não enviada(s) se perdem ao apagar", .{known.changed.len + known.ahead}) catch "há mudanças não enviadas");
+            if (known.has_remote) asked.addText("A cópia do servidor continua lá.");
+        }
+        asked.addButton("Apagar do PC");
+        asked.addButton("Tirar da lista");
+        asked.addButton("Cancelar");
+        _ = popup.show(asked);
+    }
+
+    fn answerRemove(view: *View, button: u8) void {
+        const root = view.gone_root[0..view.gone_root_len];
+        switch (button) {
+            0 => {
+                std.Io.Dir.cwd().deleteTree(view.io, root) catch |err| {
+                    // no Windows o git deixa arquivos só de leitura: sem apagar, o projeto vai para os arquivados
+                    view.archiveLocal(root);
+                    return view.setMessage("não apagou ({s}); foi para os arquivados", .{@errorName(err)});
+                };
+                view.forgetListed(root);
+                view.setMessage("apagado deste PC: {s}", .{std.fs.path.basename(root)});
+                view.selected = 0;
+                view.reloadList();
+            },
+            1 => view.archiveLocal(root),
+            else => {},
+        }
+    }
+
+    /// tira `root` da `lista.txt` (os projetos de fora da pasta padrão)
+    fn forgetListed(view: *View, root: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const list_path = std.fs.path.join(memory, &.{ view.base, "lista.txt" }) catch return;
+        const text = std.Io.Dir.cwd().readFileAlloc(view.io, list_path, memory, .limited(1 << 16)) catch return;
+        var kept: std.ArrayList(u8) = .empty;
+        var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+        while (lines.next()) |line| if (!std.mem.eql(u8, line, root)) {
+            kept.appendSlice(memory, line) catch return;
+            kept.append(memory, '\n') catch return;
+        };
+        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = list_path, .data = kept.items }) catch {};
     }
 
     /// faz uma ação da lista (os botões de baixo dela; Entrar e Sair também vêm das Configurações)
@@ -770,6 +829,45 @@ pub const View = struct {
         return drawn;
     }
 
+    /// as ações da lista em grupos, como na barra do painel: o projeto, a rede e a conta
+    const action_groups = [_]struct { caption: [:0]const u8, actions: []const ListAction }{
+        .{ .caption = "A · PROJETO", .actions = &.{ .new_project, .import_aero, .open_folder, .clone_url } },
+        .{ .caption = "B · REDE", .actions = &.{ .search_lan, .host, .stop_host, .refresh_github } },
+        .{ .caption = "C · CONTA", .actions = &.{ .login, .logout } },
+    };
+
+    /// a barra lateral da lista: as ações em grupos (só as que valem agora)
+    fn drawListSidebar(view: *View, ui: *widgets.Ui, area: rl.Rectangle, modal: bool) void {
+        rl.drawRectangleRec(.{ .x = area.x + area.width - 1.5, .y = area.y, .width = 1.5, .height = area.height }, blueprint.line);
+        const mono = ui.fonts.mono;
+        const left = area.x + 14;
+        const right = area.x + area.width - 14;
+        blueprint.teamSymbol(left + 4, area.y + 16, 44);
+        theme.text(ui.fonts.bold, "Projetos", left + 60, area.y + 26, 24, blueprint.ink);
+        var y = area.y + 84;
+        const row_height: f32 = 38;
+        const available = view.listActions();
+        for (action_groups) |group| {
+            var shown: usize = 0;
+            for (group.actions) |action| shown += @intFromBool(std.mem.indexOfScalar(ListAction, available, action) != null);
+            if (shown == 0) continue;
+            theme.text(mono, group.caption, left + 8, y, 12, blueprint.muted);
+            y += 22;
+            blueprint.dashed(left, right, y, blueprint.faint);
+            y += 8;
+            for (group.actions) |action| {
+                if (std.mem.indexOfScalar(ListAction, available, action) == null) continue;
+                const rect: rl.Rectangle = .{ .x = left, .y = y, .width = right - left, .height = row_height };
+                if (!modal and ui.hovering(rect)) rl.drawRectangleRec(rect, blueprint.hover);
+                var cell: [120:0]u8 = undefined;
+                theme.text(ui.fonts.regular, view.captionOf(action, &cell), rect.x + 12, rect.y + 10, 16, blueprint.ink);
+                if (!modal and ui.clickedIn(rect)) view.runAction(action);
+                y += row_height + 2;
+            }
+            y += 16;
+        }
+    }
+
     fn drawListBody(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
         const font = ui.fonts.regular;
         const ink_color = theme.colors.ink;
@@ -777,22 +875,19 @@ pub const View = struct {
         const modal = view.files.open or view.prompt.open or view.loggingIn() or view.publish_open or view.plan_form.open or popup.active();
         const rows = view.rowCount();
         if (!modal) {
-            if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) view.selected = (view.selected + 1) % rows;
-            if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) view.selected = (view.selected + rows - 1) % rows;
-            if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)) view.activateRow(view.selected);
+            if (rows > 0) {
+                if (rl.isKeyPressed(.down) or rl.isKeyPressedRepeat(.down)) view.selected = (view.selected + 1) % rows;
+                if (rl.isKeyPressed(.up) or rl.isKeyPressedRepeat(.up)) view.selected = (view.selected + rows - 1) % rows;
+                if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter)) view.activateRow(view.selected);
+                if (rl.isKeyPressed(.delete) and view.selected < view.entries.len) view.askRemove(view.entries[view.selected]);
+            }
             if (rl.isKeyPressed(.escape)) return true;
             if (rl.isKeyPressed(.f5)) view.reloadList();
         }
-        const row_height: f32 = 34;
-        const box_width = @min(width - 32, 1200);
-        view.readHostInfo();
-        const host_height: f32 = if (view.host_info != null) 190 else 0;
-        const box_height: f32 = 200 + row_height * @as(f32, @floatFromInt(rows)) + 70 + host_height;
-        const box: rl.Rectangle = .{ .x = (width - box_width) / 2, .y = @max(16, (height - box_height) / 2 - 16), .width = box_width, .height = box_height };
-        rl.drawRectangleRec(box, blueprint.rgba(0x1a5596, 200));
-        rl.drawRectangleLinesEx(box, 1.5, blueprint.line);
-        blueprint.teamSymbol(box.x + 20, box.y + 16, 56);
-        centered(ui.fonts.bold, "Projetos da equipe", box, box.y + 34, 26, theme.colors.accent);
+        const side_width: f32 = 260;
+        view.drawListSidebar(ui, .{ .x = 0, .y = 0, .width = side_width, .height = height }, modal);
+        const left = side_width + 32;
+        const usable = width - left - 32;
         var line_buffer: [400:0]u8 = undefined;
         var cell_account: [120:0]u8 = undefined;
         const account_text = if (view.web_server.len > 0)
@@ -802,50 +897,54 @@ pub const View = struct {
             widgets.format(&line_buffer, "{s} · {d} projeto{s}", .{ account_text, view.github_repos.len, plural(view.github_repos.len) })
         else
             widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) });
-        centered(font, subtitle, box, box.y + 70, 15, muted);
-        const left = box.x + 30;
-        const usable = box.width - 60;
-        const columns = [_]f32{ 0, 0.26, 0.42, 0.52, 0.80 };
+        theme.text(ui.fonts.bold, "Projetos da equipe", left, 26, 26, theme.colors.accent);
+        theme.text(font, subtitle, left, 62, 15, muted);
+        const row_height: f32 = 36;
+        const columns = [_]f32{ 0, 0.28, 0.42, 0.52, 0.78 };
         const headers = [_][:0]const u8{ "projeto", "dono", "variantes", "última entrega", "estado" };
-        var y = box.y + 112;
-        for (headers, columns) |caption, fraction| theme.text(font, caption, left + 10 + fraction * usable, y, 17, ink_color);
-        y += 30;
+        var y: f32 = 108;
+        for (headers, columns) |caption, fraction| theme.text(ui.fonts.mono, caption, left + 10 + fraction * usable, y, 13, muted);
+        y += 26;
+        blueprint.dashed(left, left + usable, y - 4, blueprint.faint);
+        if (rows == 0) theme.text(font, "nenhum projeto neste PC", left + 10, y + 12, 17, muted);
+        const remove_width: f32 = 84;
         for (0..rows) |row| {
             const rect: rl.Rectangle = .{ .x = left, .y = y, .width = usable, .height = row_height };
-            if (!modal and ui.hovering(rect) and (rl.getMouseDelta().x != 0 or rl.getMouseDelta().y != 0)) view.selected = row;
+            const hovered = !modal and ui.hovering(rect);
+            if (hovered and (rl.getMouseDelta().x != 0 or rl.getMouseDelta().y != 0)) view.selected = row;
             const active = row == view.selected;
             if (active) widgets.rounded(rect, 6, theme.colors.selected);
             const ink = ink_color;
+            var cell: [200:0]u8 = undefined;
+            var remove_hit = false;
             if (row < view.entries.len) {
                 const entry = view.entries[row];
-                var cell: [200:0]u8 = undefined;
-                theme.text(font, widgets.format(&cell, "{s}", .{ entry.name }), left + 10, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{entry.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{d}", .{entry.variants}), left + 10 + columns[2] * usable, y + 8, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.name}), left + 10, y + 9, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.owner}), left + 10 + columns[1] * usable, y + 9, 17, ink);
+                theme.text(font, widgets.format(&cell, "{d}", .{entry.variants}), left + 10 + columns[2] * usable, y + 9, 17, ink);
                 var fitted_buffer: [200]u8 = undefined;
-                theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 8, 17, entry.state_tone.color());
-            } else if (row >= view.entries.len + view.github_repos.len and row < view.entries.len + view.remoteRows()) {
+                theme.text(font, widgets.fitted(font, widgets.format(&cell, "{s}", .{entry.last}), 17, (columns[4] - columns[3]) * usable - 16, &fitted_buffer), left + 10 + columns[3] * usable, y + 9, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{entry.state}), left + 10 + columns[4] * usable, y + 9, 17, entry.state_tone.color());
+                // "Excluir" no fim da linha escolhida (ou sob o mouse); Delete faz o mesmo
+                if (!in_browser and (active or hovered)) {
+                    const remove_rect: rl.Rectangle = .{ .x = rect.x + rect.width - remove_width - 6, .y = y + 5, .width = remove_width, .height = row_height - 10 };
+                    const over = !modal and ui.hovering(remove_rect);
+                    remove_hit = !modal and ui.clickedIn(remove_rect);
+                    if (blueprint.button(ui.fonts.mono, remove_rect, "EXCLUIR", false, over, remove_hit)) view.askRemove(entry);
+                }
+            } else if (row >= view.entries.len + view.github_repos.len) {
                 const item = view.lan_projects[row - view.entries.len - view.github_repos.len];
-                var cell: [200:0]u8 = undefined;
-                theme.text(font, widgets.format(&cell, "{s}", .{ item.name }), left + 10, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{item.server}), left + 10 + columns[1] * usable, y + 8, 17, ink);
-                theme.text(font, "na rede local", left + 10 + columns[4] * usable, y + 8, 17, muted);
-            } else if (row < view.entries.len + view.remoteRows()) {
-                const repo_item = view.github_repos[row - view.entries.len];
-                var cell: [200:0]u8 = undefined;
-                theme.text(font, widgets.format(&cell, "{s}", .{ repo_item.name }), left + 10, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{repo_item.owner}), left + 10 + columns[1] * usable, y + 8, 17, ink);
-                theme.text(font, widgets.format(&cell, "{s}", .{if (repo_item.pushed_at.len >= 10) shortDay(repo_item.pushed_at) else "—"}), left + 10 + columns[3] * usable, y + 8, 17, ink);
-                theme.text(font, if (view.web_server.len > 0) "na rede" else "no GitHub", left + 10 + columns[4] * usable, y + 8, 17, muted);
+                theme.text(font, widgets.format(&cell, "{s}", .{item.name}), left + 10, y + 9, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{item.server}), left + 10 + columns[1] * usable, y + 9, 17, ink);
+                theme.text(font, "na rede local", left + 10 + columns[4] * usable, y + 9, 17, muted);
             } else {
-                var cell: [120:0]u8 = undefined;
-                if (row == view.entries.len + view.remoteRows()) y += 12;
-                const shifted: rl.Rectangle = .{ .x = rect.x, .y = y, .width = rect.width, .height = row_height };
-                if (active) widgets.rounded(shifted, 6, theme.colors.selected);
-                theme.text(font, view.captionOf(view.listActions()[row - view.entries.len - view.remoteRows()], &cell), left + 10, y + 8, 17, ink);
+                const repo_item = view.github_repos[row - view.entries.len];
+                theme.text(font, widgets.format(&cell, "{s}", .{repo_item.name}), left + 10, y + 9, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{repo_item.owner}), left + 10 + columns[1] * usable, y + 9, 17, ink);
+                theme.text(font, widgets.format(&cell, "{s}", .{if (repo_item.pushed_at.len >= 10) shortDay(repo_item.pushed_at) else "—"}), left + 10 + columns[3] * usable, y + 9, 17, ink);
+                theme.text(font, if (view.web_server.len > 0) "na rede" else "no GitHub", left + 10 + columns[4] * usable, y + 9, 17, muted);
             }
-            if (!modal and ui.clickedIn(.{ .x = rect.x, .y = y, .width = rect.width, .height = row_height })) {
+            if (!modal and !remove_hit and ui.clickedIn(rect)) {
                 view.selected = row;
                 view.activateRow(row);
             }
@@ -876,8 +975,9 @@ pub const View = struct {
             view.copyLine(ui, font, widgets.format(&cell, "senha da equipe: {s}", .{host.password}), host.password, "senha", text_left, qr_top + 64, theme.colors.warning, modal);
             theme.text(font, widgets.format(&cell, "{s}", .{host.folder}), text_left, qr_top + 100, 14, muted);
         }
-        theme.text(font, std.mem.sliceTo(&view.message, 0), left, box.y + box.height - 34, 14, muted);
-        centered(font, "setas: escolher    Enter: abrir o painel    F5: reler    Esc: voltar", .{ .x = 0, .y = 0, .width = width, .height = height }, box.y + box.height + 14, 15, muted);
+        view.readHostInfo();
+        theme.text(font, std.mem.sliceTo(&view.message, 0), left, height - 56, 14, muted);
+        theme.text(font, "setas: escolher    Enter: abrir    Delete: excluir    F5: reler    Esc: voltar", left, height - 30, 14, muted);
         return false;
     }
 
@@ -2826,7 +2926,7 @@ pub const View = struct {
             if (view.plan_form.draw(ui, screen, view.plan.team.membros, plan_tabs.today(view.io), marked[0..marked_count], view.arena.allocator())) |result| view.savePlanResult(result);
         }
         if (popup.draw(ui, screen)) |answer| {
-            if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else _ = view.answerWatch(answer);
+            if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else _ = view.answerWatch(answer);
         }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
     }
