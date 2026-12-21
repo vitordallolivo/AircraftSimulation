@@ -1,8 +1,10 @@
 // O aplicativo do Google dos Projetos da equipe (Google Cloud, cliente OAuth do tipo "App para computador"), para
 // marcar reuniões na agenda de quem está no PC. Vazio: "Google Agenda" abre a página de criar evento já preenchida,
 // sem login. O Google chama o client_secret de segredo, mas num aplicativo instalado ele não é secreto (vai dentro
-// do programa). As variáveis AIRCRAFTSIM_GOOGLE_CLIENT_ID e AIRCRAFTSIM_GOOGLE_CLIENT_SECRET trocam estes valores.
+// do programa). Mesmo assim a chave não entra no repositório: cada PC põe o JSON baixado do Google Cloud em
+// <pasta de configuração>/google_cliente.json (~/.config/aircraftsim no Linux, %APPDATA%\aircraftsim no Windows).
+// As variáveis AIRCRAFTSIM_GOOGLE_CLIENT_ID e AIRCRAFTSIM_GOOGLE_CLIENT_SECRET trocam estes valores.
 .{
-    .client_id = "",
+    .client_id = "645392769990-1hscoes86selqh9of74h22dq85t167nn.apps.googleusercontent.com",
     .client_secret = "",
 }

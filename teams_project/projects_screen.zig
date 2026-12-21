@@ -99,6 +99,24 @@ const github_app: struct { client_id: []const u8 } = @import("github_app.zon");
 /// o aplicativo do Google (`google_app.zon`, ao lado), para as reuniões na agenda de quem está no PC
 const google_app: google_calendar.Config = @import("google_app.zon");
 const google_id_env = "AIRCRAFTSIM_GOOGLE_CLIENT_ID";
+/// o JSON do cliente do Google na pasta de configuração deste PC (`~/.config/aircraftsim` ou `%APPDATA%\aircraftsim`)
+const google_client_file = "google_cliente.json";
+
+/// o id e a chave do JSON que o Google Cloud baixa (`{"installed": {"client_id": ..., "client_secret": ...}}`)
+fn googleClient(memory: std.mem.Allocator, text: []const u8) !google_calendar.Config {
+    const parsed = try std.json.parseFromSliceLeaky(struct {
+        installed: struct { client_id: []const u8 = "", client_secret: []const u8 = "" } = .{},
+    }, memory, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    return .{ .client_id = parsed.installed.client_id, .client_secret = parsed.installed.client_secret };
+}
+
+test "o JSON do cliente do Google" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const client = try googleClient(arena.allocator(), "{\"installed\":{\"client_id\":\"1-a.apps.googleusercontent.com\",\"project_id\":\"x\",\"client_secret\":\"abc\",\"redirect_uris\":[\"http://localhost\"]}}");
+    try std.testing.expectEqualStrings("1-a.apps.googleusercontent.com", client.client_id);
+    try std.testing.expectEqualStrings("abc", client.client_secret);
+}
 const google_secret_env = "AIRCRAFTSIM_GOOGLE_CLIENT_SECRET";
 /// a duração das reuniões criadas na agenda e a janela das sugestões de horário (hora local)
 const meeting_minutes = 60;
@@ -361,6 +379,17 @@ pub const View = struct {
         if (environ) |map| if (map.get(client_id_env)) |chosen| {
             view.client_id = memory.dupe(u8, chosen) catch chosen;
         };
+        // o JSON que o Google Cloud baixa para o cliente ("App para computador"), copiado para a pasta de
+        // configuração deste PC como google_cliente.json: a chave fica só no PC, fora do repositório
+        if (view.account) |where| {
+            const client_file = std.fs.path.join(memory, &.{ where.dir, google_client_file }) catch "";
+            if (std.Io.Dir.cwd().readFileAlloc(io, client_file, memory, .limited(1 << 16))) |text| {
+                if (googleClient(memory, text)) |client| {
+                    if (client.client_id.len > 0) view.google.client_id = client.client_id;
+                    view.google.client_secret = client.client_secret;
+                } else |_| view.setMessage("o {s} não abriu (é o JSON baixado do Google Cloud?)", .{google_client_file});
+            } else |_| {}
+        }
         if (environ) |map| {
             if (map.get(google_id_env)) |chosen| view.google.client_id = memory.dupe(u8, chosen) catch chosen;
             if (map.get(google_secret_env)) |chosen| view.google.client_secret = memory.dupe(u8, chosen) catch chosen;
@@ -926,7 +955,7 @@ pub const View = struct {
         };
         if (view.account) |where| view.plan.contacts = team_plan.readContacts(memory, view.io, where.dir, view.projectName()) catch .{};
         view.plan.google_email = view.google_email;
-        view.plan.google_ready = view.google.client_id.len > 0 and !in_browser;
+        view.plan.google_ready = view.google.client_id.len > 0 and view.google.client_secret.len > 0 and !in_browser;
         const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
         view.plan.signers = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
     }
