@@ -252,7 +252,7 @@ pub const Form = struct {
         const box_height: f32 = switch (form.kind) {
             .meeting => 560,
             .story => 600,
-            .invite => 520,
+            .invite => 470,
             else => 470,
         };
         const box: rl.Rectangle = .{ .x = screen.x + (screen.width - width) / 2, .y = screen.y + @max(20, (screen.height - box_height) / 2), .width = width, .height = box_height };
@@ -261,6 +261,12 @@ pub const Form = struct {
         const x = inner.x + 10;
         var y = inner.y + 6;
 
+        if (form.kind == .invite) {
+            label(ui, "usuário do GitHub", x, y);
+            y += 20;
+            form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.github, .github);
+            y += 44;
+        }
         // o título (ou o nome, no convite)
         label(ui, switch (form.kind) {
             .task => "tarefa",
@@ -426,17 +432,6 @@ pub const Form = struct {
                 y += 44;
             },
             .invite => {
-                // o código de entrada que a pessoa mandou: preenche nome e GitHub e traz a chave do PC dela
-                const paste_rect: rl.Rectangle = .{ .x = x, .y = y, .width = 230, .height = 30 };
-                if (dialogs.button(ui, paste_rect, "Colar código de entrada")) form.takeEntryCode(widgets.clipboardText());
-                const key_text = std.mem.sliceTo(&form.entry_key, 0);
-                var key_cell: [80:0]u8 = undefined;
-                if (key_text.len > 0) theme.text(ui.fonts.mono, widgets.format(&key_cell, "chave …{s}", .{key_text[key_text.len -| 12..]}), x + 244, y + 8, 13, theme.colors.ok);
-                y += 44;
-                label(ui, "usuário do GitHub (se tiver)", x, y);
-                y += 20;
-                form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.github, .github);
-                y += 44;
                 label(ui, "papel na equipe", x, y);
                 y += 20;
                 form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.role, .role);
@@ -447,7 +442,13 @@ pub const Form = struct {
                 for (areas, 0..) |area, index| names[index] = area.label();
                 const picked = chips(ui, x, y, column_width, &names, &form.chosen_areas);
                 if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
-                y += picked.height;
+                y += picked.height + 12;
+                // sem GitHub, o código de entrada que a pessoa mandou preenche nome e GitHub e traz a chave do PC dela
+                const paste_rect: rl.Rectangle = .{ .x = x, .y = y, .width = 230, .height = 30 };
+                if (dialogs.button(ui, paste_rect, "Sem GitHub: colar código")) form.takeEntryCode(widgets.clipboardText());
+                const key_text = std.mem.sliceTo(&form.entry_key, 0);
+                var key_cell: [80:0]u8 = undefined;
+                if (key_text.len > 0) theme.text(ui.fonts.mono, widgets.format(&key_cell, "chave …{s}", .{key_text[key_text.len -| 12..]}), x + 244, y + 8, 13, theme.colors.ok);
             },
         }
 
@@ -503,7 +504,7 @@ pub const Form = struct {
         if (!confirmed) return null;
         const result = form.collect(memory, members) catch |err| {
             form.setProblem(switch (err) {
-                error.NoTitle => if (form.kind == .invite) "falta o nome" else "falta o título",
+                error.NoTitle => if (form.kind == .invite) "falta o usuário do GitHub ou o nome" else "falta o título",
                 error.BadDate => "a data não existe",
                 error.BadTime => "a hora não existe",
                 error.EndBeforeStart => "termina antes de começar",
@@ -572,7 +573,9 @@ pub const Form = struct {
 
     /// junta os campos no que vai para o arquivo (datas em AAAA-MM-DD, como sempre)
     fn collect(form: *Form, memory: std.mem.Allocator, members: []const team_plan.Member) !Result {
-        const title = try memory.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&form.title, 0), " "));
+        const typed = std.mem.trim(u8, std.mem.sliceTo(&form.title, 0), " ");
+        // no convite, o usuário do GitHub sozinho já serve de nome
+        const title = try memory.dupe(u8, if (typed.len == 0 and form.kind == .invite) std.mem.trim(u8, std.mem.sliceTo(&form.github, 0), " @") else typed);
         if (title.len == 0) return error.NoTitle;
         var chosen: std.ArrayList([]const u8) = .empty;
         for (areas, form.chosen_areas) |area, on| if (on) try chosen.append(memory, area.label());

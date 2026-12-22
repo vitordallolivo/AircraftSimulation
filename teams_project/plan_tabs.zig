@@ -45,6 +45,8 @@ pub const Request = union(enum) {
     open_sprint: usize,
     open_task: usize,
     /// clique no membro (só capitão): editar ou tirar da equipe
+    /// convida de novo o membro e mostra o link do convite
+    invite_link: usize,
     open_member: usize,
     open_meeting: usize,
     open_deadline: usize,
@@ -56,6 +58,9 @@ pub const State = struct {
     team: team_plan.Team = .{},
     /// as linhas de `.aircraftsim/assinantes` (quem já tem a chave aprovada)
     signers: []const u8 = "",
+    /// (só o capitão sabe) as contas do GitHub convidadas que ainda não aceitaram, e as que já têm acesso
+    invited: []const []const u8 = &.{},
+    accepted: []const []const u8 = &.{},
     runs: []const team_plan.Run = &.{},
     runs_loaded: bool = false,
     selected_run: usize = 0,
@@ -484,10 +489,24 @@ pub fn hasKey(signers: []const u8, member: team_plan.Member) bool {
         const principal = line[0..principal_end];
         if (principal.len == 0 or line[0] == '#') continue;
         for ([_][]const u8{ member.nome, member.github, member.email }) |name| {
-            if (name.len > 0 and std.ascii.eqlIgnoreCase(principal, name)) return true;
+            if (name.len == 0 or !std.ascii.startsWithIgnoreCase(principal, name)) continue;
+            // a chave de um navegador da pessoa entra como `<conta>-navegador...`
+            if (principal.len == name.len or std.mem.startsWith(u8, principal[name.len..], "-navegador")) return true;
         }
     }
     return false;
+}
+
+fn listed(logins: []const []const u8, login: []const u8) bool {
+    for (logins) |item| if (login.len > 0 and std.ascii.eqlIgnoreCase(item, login)) return true;
+    return false;
+}
+
+test "membro na equipe: pela chave do PC ou de um navegador, nunca pela de outra conta" {
+    const member: team_plan.Member = .{ .nome = "Ana Lima", .github = "ana" };
+    try std.testing.expect(hasKey("ana ssh-ed25519 AAAA\n", member));
+    try std.testing.expect(hasKey("ana-navegador-3f2a ssh-ed25519 AAAA\n", member));
+    try std.testing.expect(!hasKey("anabela ssh-ed25519 AAAA\n", member));
 }
 
 /// a equipe em cartões (nome, GitHub, papel, áreas e se a chave já foi aprovada) e, do lado, o calendário das
@@ -532,7 +551,7 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
         for (member.areas) |name| {
             const name_text = widgets.format(&cell, "{s}", .{name});
             const name_width = theme.textWidth(ui.fonts.regular, name_text, 12);
-            if (area_x + name_width + 14 > tile.x + tile.width - 100) break;
+            if (area_x + name_width + 14 > tile.x + tile.width - 130) break;
             rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 76 }, 4, areaColor(areaIndex(name)));
             theme.text(ui.fonts.regular, name_text, area_x + 11, tile.y + 69, 12, theme.colors.ink);
             area_x += name_width + 22;
@@ -545,11 +564,20 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
         if (ui.clickedIn(email_rect)) request = .{ .member_email = index } else if (owner and ui.clickedIn(tile)) request = .{ .open_member = index };
         if (owner and ui.hovering(tile) and !ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
         const approved = hasKey(state.signers, member);
-        const pill_caption: [:0]const u8 = if (approved) "chave aprovada" else "sem chave";
+        const pill_caption: [:0]const u8 = if (approved)
+            "na equipe"
+        else if (listed(state.invited, member.github))
+            "convidado"
+        else if (listed(state.accepted, member.github))
+            "aceitou o convite"
+        else
+            "sem acesso";
         const pill_width = theme.textWidth(ui.fonts.regular, pill_caption, 12) + 16;
         const pill: rl.Rectangle = .{ .x = tile.x + tile.width - pill_width - 8, .y = tile.y + 66, .width = pill_width, .height = 22 };
         widgets.roundedLines(pill, 11, if (approved) theme.colors.ok else theme.colors.warning);
         theme.text(ui.fonts.regular, pill_caption, pill.x + 8, pill.y + 4, 12, if (approved) theme.colors.ok else theme.colors.warning);
+        // quem ainda não entrou: o clique convida (de novo) e mostra o link
+        if (owner and !approved and member.github.len > 0 and ui.clickedIn(pill)) request = .{ .invite_link = index };
     }
     // o grupo de e-mail
     const group_y = inner.y + inner.height - 30;

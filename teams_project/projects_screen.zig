@@ -83,6 +83,9 @@ const remove_popup_tag: u32 = 0x60f;
 const locked_popup_tag: u32 = 0x612;
 /// o tag da pergunta de quem tem acesso no GitHub e ainda não é da equipe
 const admit_popup_tag: u32 = 0x613;
+/// o convite que chegou ("Entrar") e o link do convite que o capitão mandou
+const invitation_popup_tag: u32 = 0x614;
+const link_popup_tag: u32 = 0x615;
 /// de quanto em quanto tempo o projeto aberto procura quem entrou pelo GitHub (segundos)
 const admit_interval_seconds: f64 = 45;
 /// o tag da pergunta de apagar uma área
@@ -96,7 +99,7 @@ const max_watch_notices = 8;
 const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
-const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, accept_invitation, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
 const PromptKind = enum { new_area, rename_area, area_files, request_title, request_change, request_refuse, member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
@@ -453,6 +456,19 @@ pub const View = struct {
     admit_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     admit_root: []const u8 = "",
     admit_found: []const team_account.AccountKey = &.{},
+    admit_invited: []const []const u8 = &.{},
+    admit_accepted: []const []const u8 = &.{},
+    /// os convites que a conta recebeu, os que já apareceram e o que está na tela
+    invitations: []const team_account.Invitation = &.{},
+    invitations_seen: std.ArrayList(u64) = .empty,
+    invitation_id: u64 = 0,
+    invitation_name: [200]u8 = undefined,
+    invitation_name_len: usize = 0,
+    /// o link do convite que está na tela
+    invite_link: [200]u8 = undefined,
+    invite_link_len: usize = 0,
+    /// quando se olhou pela última vez se o capitão já deu a chave da equipe a este PC
+    locked_checked: f64 = 0,
     admit_started: ?f64 = null,
     /// as chaves de quem não é da equipe pelas quais já se perguntou, e a da pergunta aberta
     admit_seen: std.ArrayList([]const u8) = .empty,
@@ -1173,6 +1189,7 @@ pub const View = struct {
     pub fn watch(view: *View) void {
         if (in_browser or !view.started) return;
         view.watchEntries();
+        view.watchLocked();
         if (view.watch_job.finished()) view.noticeArrivals();
         if (view.watch_job.running() or view.job.running()) return;
         const now = rl.getTime();
@@ -1198,6 +1215,8 @@ pub const View = struct {
         if (view.admit_started) |last| if (now - last < admit_interval_seconds and std.mem.eql(u8, view.admit_root, view.root)) return;
         view.admit_started = now;
         view.admit_found = &.{};
+        view.admit_invited = &.{};
+        view.admit_accepted = &.{};
         _ = view.admit_arena.reset(.free_all);
         view.admit_root = view.admit_arena.allocator().dupe(u8, view.root) catch return;
         _ = view.admit_job.start(admitThread, .{view});
@@ -1211,14 +1230,112 @@ pub const View = struct {
         const token = team_account.loadToken(memory, view.io, where) orelse return;
         var client = view.httpClient(memory);
         defer client.deinit();
-        view.admit_found = team_account.accountKeys(memory, &client, token, full_name) catch return;
+        view.admit_accepted = team_account.writers(memory, &client, token, full_name) catch return;
+        view.admit_invited = team_account.invited(memory, &client, token, full_name) catch &.{};
+        view.admit_found = team_account.accountKeys(memory, &client, token, view.admit_accepted) catch return;
     }
 
     /// recolhe as chaves achadas: a nova de quem já é da equipe é aprovada na hora
     fn admitKeys(view: *View) void {
         if (!view.open or !std.mem.eql(u8, view.admit_root, view.root)) return;
+        view.showAccess();
         if (view.job.running() or view.plan_form.open or view.prompt.open or popup.active()) return;
         for (view.admit_found) |found| if (view.admitKey(found)) return; // uma por vez: aprovar relê o projeto
+    }
+
+    /// põe na aba Equipe quem foi convidado e quem já tem acesso, do que se leu do GitHub por último
+    fn showAccess(view: *View) void {
+        if (view.admit_job.running() or !std.mem.eql(u8, view.admit_root, view.root)) return;
+        view.plan.invited = copyList(view.arena.allocator(), view.admit_invited);
+        view.plan.accepted = copyList(view.arena.allocator(), view.admit_accepted);
+    }
+
+    fn copyList(memory: std.mem.Allocator, items: []const []const u8) []const []const u8 {
+        const out = memory.alloc([]const u8, items.len) catch return &.{};
+        for (out, items) |*slot, item| slot.* = memory.dupe(u8, item) catch "";
+        return out;
+    }
+
+    /// num projeto que este PC ainda não abre, olha de tempos em tempos se o capitão já deu a chave da equipe
+    fn watchLocked(view: *View) void {
+        if (in_browser or !view.open or !view.team_locked or view.login.len == 0 or view.job.running()) return;
+        const now = rl.getTime();
+        if (now - view.locked_checked < admit_interval_seconds) return;
+        view.locked_checked = now;
+        view.startJob(.update, "", "");
+    }
+
+    /// mostra o próximo convite recebido; com o link de um convite na página, o projeto dele abre assim que puder
+    fn askInvitations(view: *View) void {
+        var linked_buffer: [200]u8 = undefined;
+        const linked = if (in_browser) view.linkedProject(&linked_buffer) else "";
+        if (linked.len > 0) {
+            if (view.login.len == 0) return view.setMessage("entre no GitHub para aceitar o convite", .{});
+            for (view.github_repos, 0..) |item, index| if (std.ascii.eqlIgnoreCase(item.full_name, linked)) {
+                web_github.forget(view.io, "convite.txt");
+                return view.activateRow(view.entries.len + index);
+            };
+        }
+        for (view.invitations) |item| {
+            if (std.mem.indexOfScalar(u64, view.invitations_seen.items, item.id) != null) continue;
+            if (linked.len > 0 and !std.ascii.eqlIgnoreCase(item.full_name, linked)) continue;
+            view.invitations_seen.append(std.heap.page_allocator, item.id) catch return;
+            view.invitation_id = item.id;
+            copyInto(&view.invitation_name, &view.invitation_name_len, item.full_name);
+            var asked = popup.Popup.init(.question, "Convite", invitation_popup_tag);
+            var line: [240]u8 = undefined;
+            asked.addText(std.fmt.bufPrint(&line, "{s} convidou você para {s}", .{ item.inviter, std.fs.path.basenamePosix(item.full_name) }) catch item.full_name);
+            asked.addButton("Agora não");
+            asked.addButton("Entrar");
+            _ = popup.show(asked);
+            return;
+        }
+        if (linked.len > 0 and !popup.active()) view.setMessage("esta conta não tem convite para {s}: confira com o capitão", .{linked});
+    }
+
+    /// o projeto do link do convite com que a página abriu (vazio: nenhum)
+    fn linkedProject(view: *View, buffer: []u8) []const u8 {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const text = std.mem.trim(u8, web_github.readFile(arena.allocator(), view.io, "convite.txt"), " \r\n");
+        const length = @min(text.len, buffer.len);
+        @memcpy(buffer[0..length], text[0..length]);
+        return buffer[0..length];
+    }
+
+    /// "Entrar" num convite: aceita no GitHub; depois o projeto baixa (no navegador, abre)
+    fn acceptInvitation(view: *View) void {
+        const full_name = view.invitation_name[0..view.invitation_name_len];
+        var id: [24]u8 = undefined;
+        const id_text = std.fmt.bufPrint(&id, "{d}", .{view.invitation_id}) catch return;
+        if (in_browser) return web_github.request(.{ .op = "aceitar_convite", .id = id_text, .repositorio = full_name });
+        view.startJob(.accept_invitation, full_name, id_text);
+    }
+
+    /// convida a conta `github` para o projeto aberto (só o usuário, sem código)
+    fn inviteAccount(view: *View, github: []const u8, name: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse
+            return view.setMessage("o projeto não está no GitHub: publique, ou convide com o código de entrada", .{});
+        if (view.login.len == 0) return view.setMessage("entre no GitHub para convidar", .{});
+        view.invite_by_key = false;
+        view.startJob(.github_invite, full_name, std.fmt.allocPrint(memory, "{s}\n\n{s}", .{ github, name }) catch return);
+    }
+
+    /// o link do convite do projeto `full_name`, com o QR code
+    fn showInviteLink(view: *View, full_name: []const u8, github: []const u8) void {
+        const link = team_account.inviteLink(&view.invite_link, full_name);
+        view.invite_link_len = link.len;
+        var shown = popup.Popup.init(.info, "Convite enviado", link_popup_tag);
+        var line: [160]u8 = undefined;
+        shown.addText(std.fmt.bufPrint(&line, "Mande o link para {s}", .{github}) catch "Mande o link");
+        shown.setCode(link);
+        shown.addButton("Fechar");
+        shown.addButton("Copiar link");
+        _ = popup.show(shown);
     }
 
     /// cuida da chave `found`; falso se não há o que fazer com ela
@@ -1239,6 +1356,12 @@ pub const View = struct {
             view.startInviteNext();
             return true;
         }
+        // quem o capitão já convidou entra direto, com as áreas da ficha
+        for (view.plan.team.membros) |item| if (std.ascii.eqlIgnoreCase(item.github, found.login)) {
+            view.approveMember(.{ .nome = name, .github = found.login, .areas = item.areas, .papel = item.papel }, found.key_line);
+            view.startInviteNext();
+            return true;
+        };
         for (view.admit_seen.items) |seen| if (std.mem.eql(u8, seen, found.key_line)) return false;
         const gpa = std.heap.page_allocator;
         view.admit_seen.append(gpa, gpa.dupe(u8, found.key_line) catch return false) catch return false;
@@ -1446,6 +1569,10 @@ pub const View = struct {
         if (view.root.len > 0) gpa.free(view.root);
         view.root = kept;
         view.open = true;
+        if (!in_browser and view.waiting_key) {
+            popup.dismiss(locked_popup_tag); // o aviso era do projeto de antes
+            view.waiting_key = false;
+        }
         view.selected_node = null;
         view.menu_node = null;
         view.merge = null;
@@ -1503,6 +1630,26 @@ pub const View = struct {
         };
         view.loadPlan();
         view.loadRoles();
+        view.showAccess();
+        if (!in_browser) view.noticeLocked();
+    }
+
+    /// o aviso do projeto que este PC ainda não abre (sai sozinho quando o capitão der a chave da equipe)
+    fn noticeLocked(view: *View) void {
+        if (!view.team_locked) {
+            if (view.waiting_key) popup.dismiss(locked_popup_tag);
+            view.waiting_key = false;
+            return;
+        }
+        if (view.waiting_key) return;
+        view.waiting_key = true;
+        view.locked_checked = rl.getTime();
+        var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
+        notice.addText(std.fs.path.basename(view.root));
+        notice.addText(if (view.login.len > 0) "Aguardando permissão do capitão" else "Mande o código de entrada ao capitão");
+        notice.addButton("Fechar");
+        if (view.login.len == 0) notice.addButton("Copiar código");
+        _ = popup.show(notice);
     }
 
     /// lê os papéis (os da principal; sem o arquivo, os de começo com o dono da marca), os nomes dos assinantes e os
@@ -1740,7 +1887,7 @@ pub const View = struct {
             break :blk fresh;
         } else team_crypto.openAny(sealed.texts, own) orelse {
             view.team_locked = true;
-            return view.setMessage("este PC ainda não tem a chave da equipe: o capitão (ou quem já tem) entrega ao abrir o projeto", .{});
+            return view.setMessage("aguardando permissão do capitão", .{});
         };
         // a chave trocou desde a última vez: a de antes fica guardada, para o histórico continuar abrindo
         if (team_crypto.loadLocal(view.io, view.root)) |old_key| if (!std.mem.eql(u8, &old_key, &key)) team_crypto.keepOldKey(view.io, view.root, old_key) catch {};
@@ -1859,10 +2006,21 @@ pub const View = struct {
             repos.append(memory, .{ .full_name = full_name, .name = name, .owner = owner, .clone_url = full_name, .private = private, .pushed_at = pushed_at }) catch break;
         }
         view.github_repos = repos.items;
+        var waiting: std.ArrayList(team_account.Invitation) = .empty;
+        var rows = std.mem.tokenizeAny(u8, web_github.readFile(memory, view.io, "convites.txt"), "\r\n");
+        while (rows.next()) |line| {
+            var row = std.mem.splitScalar(u8, line, '\t');
+            const id = std.fmt.parseInt(u64, row.next() orelse continue, 10) catch continue;
+            waiting.append(memory, .{ .id = id, .full_name = row.next() orelse continue, .inviter = row.next() orelse "" }) catch break;
+        }
+        view.invitations = waiting.items;
         const said = std.mem.trim(u8, web_github.readFile(memory, view.io, "mensagem.txt"), " \r\n");
         if (said.len > 0) view.setMessage("{s}", .{said});
         if (view.selected >= view.rowCount()) view.selected = 0;
-        if (root.len == 0) return view.takeChosenAero();
+        if (root.len == 0) {
+            view.askInvitations();
+            return view.takeChosenAero();
+        }
         if (view.open and std.mem.eql(u8, root, view.root)) view.reloadProject() else view.openProject(root);
     }
 
@@ -2890,6 +3048,13 @@ pub const View = struct {
                 view.inviteJob(memory) catch |err| break :blk err;
                 git.sendPrincipal() catch |err| break :blk err;
             },
+            .accept_invitation => blk: {
+                const where = view.account orelse break :blk error.NotFound;
+                const token = team_account.loadToken(memory, view.io, where) orelse break :blk error.NoToken;
+                var client = view.httpClient(memory);
+                defer client.deinit();
+                break :blk team_account.acceptInvitation(memory, &client, token, extra);
+            },
             .github_remove => blk: {
                 view.uninviteJob(memory) catch |err| break :blk err;
                 git.sendPrincipal() catch |err| break :blk err;
@@ -2914,6 +3079,7 @@ pub const View = struct {
         if (view.job_error) |err| {
             const reason = switch (err) {
                 error.OwnerOnly => "só o capitão pode",
+                error.NotFound => if (kind == .github_invite) "esse usuário não existe no GitHub, ou a sua conta não pode convidar neste projeto" else if (kind == .accept_invitation) "o convite não vale mais: peça outro ao capitão" else view.job_failure[0..view.job_failure_len],
                 error.KeyInUse => "o GitHub só aceita a chave de um PC em um repositório, e a dele já está em outro: ele precisa de uma conta do GitHub (ou a chave sai do outro projeto)",
                 error.NeedsUpdate => "a principal andou: atualize a variante com ela e peça de novo",
                 error.NoGit => "não achei o git",
@@ -2947,7 +3113,17 @@ pub const View = struct {
                 view.dropClonedRepos();
                 view.markGone();
                 if (view.job_error == null) view.setMessage("{d} projeto{s} no GitHub", .{ view.github_repos.len, plural(view.github_repos.len) });
+                view.askInvitations();
                 return;
+            },
+            .accept_invitation => {
+                if (view.job_error != null) return;
+                const full_name = view.job_name[0..view.job_name_len];
+                var folder: [1024]u8 = undefined;
+                var address: [300]u8 = undefined;
+                const path = std.fmt.bufPrint(&folder, "{s}{c}{s}", .{ view.base, std.fs.path.sep, std.fs.path.basenamePosix(full_name) }) catch return;
+                std.Io.Dir.cwd().createDirPath(view.io, view.base) catch {};
+                return view.startJob(.clone, path, std.fmt.bufPrint(&address, "https://github.com/{s}.git", .{full_name}) catch return);
             },
             else => {},
         }
@@ -2964,6 +3140,13 @@ pub const View = struct {
         if (view.job_error) |err| {
             if (kind == .merge_into_principal and err == error.NeedsApproval) view.askToMerge(name, view.job_failure[0..view.job_failure_len]);
             return;
+        }
+        if (kind == .github_invite) {
+            view.admit_started = null; // a situação dos membros é relida já
+            var lines = std.mem.splitScalar(u8, view.job_extra[0..view.job_extra_len], '\n');
+            const github = lines.next() orelse "";
+            const key_line = lines.next() orelse "";
+            if (github.len > 0 and key_line.len == 0) view.showInviteLink(name, github);
         }
         if (kind == .github_invite and view.invite_by_key) view.setMessage("acesso dado; o endereço do projeto está copiado: mande para a pessoa (\"Abrir de um endereço…\")", .{});
         if (kind == .update and std.mem.startsWith(u8, view.job_notice[0..view.job_notice_len], "principal alterada")) {
@@ -3130,12 +3313,14 @@ pub const View = struct {
         switch (view.job_kind) {
             .list_github => {
                 const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
+                view.invitations = &.{};
                 _ = view.github_arena.reset(.free_all);
                 const kept = view.github_arena.allocator();
                 var all_names: std.ArrayList([]const u8) = .empty;
                 view.github_repos = try team_account.projects(kept, &client, token, &all_names);
                 view.github_all = all_names.items;
                 view.github_orgs = team_account.organizations(kept, &client, token) catch &.{};
+                view.invitations = team_account.invitations(kept, &client, token) catch &.{};
                 view.github_listed = true;
                 return;
             },
@@ -3690,6 +3875,14 @@ pub const View = struct {
                 if (answer.button == 1) view.startJob(.undo_server, "", "");
             } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else if (answer.tag == locked_popup_tag) {
                 if (answer.button == 1) view.copyEntryCode();
+            } else if (answer.tag == invitation_popup_tag) {
+                if (answer.button == 1) view.acceptInvitation() else view.askInvitations();
+            } else if (answer.tag == link_popup_tag) {
+                if (answer.button == 1) {
+                    var link: [200:0]u8 = undefined;
+                    rl.setClipboardText(widgets.format(&link, "{s}", .{view.invite_link[0..view.invite_link_len]}));
+                    view.setMessage("link do convite copiado", .{});
+                }
             } else if (answer.tag == admit_popup_tag) {
                 if (answer.button == 1 and view.open) {
                     view.plan_form.show(.invite, plan_tabs.today(view.io));
@@ -3784,6 +3977,7 @@ pub const View = struct {
             .meeting_on => |day| view.plan_form.show(.meeting, day),
             .new_deadline => view.plan_form.show(.deadline, plan_tabs.today(view.io)),
             .invite => view.plan_form.show(.invite, plan_tabs.today(view.io)),
+            .invite_link => |index| if (index < view.plan.team.membros.len) view.inviteAccount(view.plan.team.membros[index].github, view.plan.team.membros[index].nome),
             .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo (fica só neste PC)", if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email),
             .member_email => |index| if (index < view.plan.team.membros.len) {
                 view.email_member = index;
@@ -3967,6 +4161,8 @@ pub const View = struct {
             view.approveMember(result.invite, entry_key);
             view.startInviteNext();
             form.entry_key[0] = 0;
+        } else if (kind == .invite and result == .invite and edit == null and result.invite.github.len > 0 and !in_browser) {
+            view.inviteAccount(result.invite.github, result.invite.nome);
         } else if (kind == .invite and result == .invite and edit != null and !in_browser) {
             // mudou de área na ficha: os papéis acompanham
             var name_buffer: [100]u8 = undefined;
@@ -4549,6 +4745,7 @@ pub const View = struct {
             _ = view.admitKey(.{ .login = name["navegador:".len..cut], .key_line = name[cut + 1 ..], .browser = true });
             return;
         }
+        if (std.mem.startsWith(u8, name, "link:")) return view.showInviteLink(name["link:".len..], "ana"); // a janela do convite
         if (std.mem.startsWith(u8, name, "sai:")) {
             view.removeMember(.{ .nome = name["sai:".len..] });
             return view.startInviteNext();
@@ -4659,7 +4856,8 @@ fn jobLabel(kind: JobKind) []const u8 {
         .refresh_request, .update_variant => "Atualizar com a principal",
         .close_merge => "Juntar na principal",
         .undo_server => "Desfazer no servidor",
-        .github_invite => "Acesso no GitHub",
+        .github_invite => "Convite no GitHub",
+        .accept_invitation => "Entrar no projeto",
         .github_remove => "Tirar o acesso no GitHub",
         .google_update => "Mudar na agenda do Google",
         .google_delete => "Apagar da agenda do Google",

@@ -527,7 +527,7 @@ pub fn sshAddress(memory: std.mem.Allocator, full_name: []const u8) ![]const u8 
 pub fn createRepo(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: ?[]const u8, name: []const u8, private: bool) !Repo {
     const url = if (organization) |org| try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/repos", .{org}) else api ++ "/user/repos";
     var body: std.Io.Writer.Allocating = .init(memory);
-    try std.json.Stringify.value(.{ .name = name, .private = private, .description = "Projeto do AircraftSimulation" }, .{}, &body.writer);
+    try std.json.Stringify.value(.{ .name = name, .private = private, .description = repo_description }, .{}, &body.writer);
     const reply = try call(memory, client, .POST, url, token, body.written());
     if (reply.status != .created) return error.Refused;
     const object = try parseObject(memory, reply.body);
@@ -552,13 +552,90 @@ pub const browser_key_title = key_title ++ " (navegador)";
 /// uma chave deste programa na conta de quem tem acesso ao repositório; o GitHub garante que ela é da conta `login`
 pub const AccountKey = struct { login: []const u8, key_line: []const u8, browser: bool };
 
-/// as chaves do programa cadastradas nas contas que podem gravar no repositório `full_name`
-pub fn accountKeys(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8) ![]const AccountKey {
-    var out: std.ArrayList(AccountKey) = .empty;
+/// as contas que podem gravar no repositório `full_name`
+pub fn writers(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8) ![]const []const u8 {
     const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/collaborators?per_page=100", .{ api, full_name });
     const people = try call(memory, client, .GET, url, token, null);
     if (people.status != .ok) return error.Refused;
-    for (try writersOf(memory, people.body)) |login| {
+    return writersOf(memory, people.body);
+}
+
+/// as contas convidadas para o repositório `full_name` que ainda não aceitaram
+pub fn invited(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8) ![]const []const u8 {
+    const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/invitations?per_page=100", .{ api, full_name });
+    const reply = try call(memory, client, .GET, url, token, null);
+    if (reply.status != .ok) return error.Refused;
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, reply.body, .{}) catch return error.BadReply;
+    if (value != .array) return error.BadReply;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (value.array.items) |item| {
+        if (item != .object) continue;
+        const invitee = item.object.get("invitee") orelse continue;
+        if (invitee == .object) try out.append(memory, textOf(invitee.object, "login"));
+    }
+    return out.items;
+}
+
+/// a descrição que `createRepo` dá ao repositório; é por ela que se sabe que um convite é de um projeto daqui
+const repo_description = "Projeto do AircraftSimulation";
+
+/// um convite de projeto que a conta recebeu e ainda não respondeu
+pub const Invitation = struct { id: u64, full_name: []const u8, inviter: []const u8 };
+
+/// os convites de projetos do AircraftSimulation que esperam a conta de `token`
+pub fn invitations(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8) ![]const Invitation {
+    const reply = try call(memory, client, .GET, api ++ "/user/repository_invitations?per_page=100", token, null);
+    if (reply.status != .ok) return error.Refused;
+    return invitationsOf(memory, reply.body);
+}
+
+fn invitationsOf(memory: std.mem.Allocator, body: []const u8) ![]const Invitation {
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, body, .{}) catch return error.BadReply;
+    if (value != .array) return error.BadReply;
+    var out: std.ArrayList(Invitation) = .empty;
+    for (value.array.items) |item| {
+        if (item != .object) continue;
+        const id = item.object.get("id") orelse continue;
+        const repository = item.object.get("repository") orelse continue;
+        if (id != .integer or id.integer < 0 or repository != .object) continue;
+        if (!std.mem.eql(u8, textOf(repository.object, "description"), repo_description)) continue;
+        const inviter = if (item.object.get("inviter")) |who| (if (who == .object) textOf(who.object, "login") else "") else "";
+        try out.append(memory, .{ .id = @intCast(id.integer), .full_name = textOf(repository.object, "full_name"), .inviter = inviter });
+    }
+    return out.items;
+}
+
+test "convites: só os de projetos daqui, com quem convidou" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const found = try invitationsOf(arena.allocator(), "[{\"id\":7,\"repository\":{\"full_name\":\"ana/asa\",\"description\":\"Projeto do AircraftSimulation\"},\"inviter\":{\"login\":\"ana\"}},{\"id\":8,\"repository\":{\"full_name\":\"bia/site\",\"description\":null}}]");
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expectEqual(@as(u64, 7), found[0].id);
+    try std.testing.expectEqualStrings("ana/asa", found[0].full_name);
+    try std.testing.expectEqualStrings("ana", found[0].inviter);
+}
+
+/// aceita o convite `id` (de `invitations`)
+pub fn acceptInvitation(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, id: []const u8) !void {
+    const url = try std.fmt.allocPrint(memory, "{s}/user/repository_invitations/{s}", .{ api, id });
+    const reply = try call(memory, client, .PATCH, url, token, null);
+    switch (reply.status) {
+        .no_content, .not_modified => {},
+        .not_found => return error.NotFound,
+        else => return error.Refused,
+    }
+}
+
+/// o link do convite do projeto `full_name`: abre o site nele. Não leva senha nem chave; quem confere é o GitHub (a
+/// conta foi convidada) e o capitão
+pub fn inviteLink(buffer: []u8, full_name: []const u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "https://vitordallolivo.github.io/AircraftSimulation/#convite={s}", .{full_name}) catch "";
+}
+
+/// as chaves do programa cadastradas nas contas `people`
+pub fn accountKeys(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, people: []const []const u8) ![]const AccountKey {
+    var out: std.ArrayList(AccountKey) = .empty;
+    for (people) |login| {
         const keys_url = try std.fmt.allocPrint(memory, "{s}/users/{s}/ssh_signing_keys?per_page=100", .{ api, login });
         const reply = call(memory, client, .GET, keys_url, token, null) catch continue;
         if (reply.status == .ok) try keysOf(memory, login, reply.body, &out);
@@ -601,10 +678,10 @@ test "chaves da conta: só de quem grava no repositório, e só as deste program
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const memory = arena.allocator();
-    const writers = try writersOf(memory, "[{\"login\":\"ana\",\"permissions\":{\"push\":true}},{\"login\":\"leitor\",\"permissions\":{\"push\":false}}]");
-    try std.testing.expectEqual(@as(usize, 1), writers.len);
+    const people = try writersOf(memory, "[{\"login\":\"ana\",\"permissions\":{\"push\":true}},{\"login\":\"leitor\",\"permissions\":{\"push\":false}}]");
+    try std.testing.expectEqual(@as(usize, 1), people.len);
     var found: std.ArrayList(AccountKey) = .empty;
-    try keysOf(memory, writers[0], "[{\"key\":\"ssh-ed25519 AAAA\",\"title\":\"AircraftSimulation (navegador)\"},{\"key\":\"ssh-ed25519 BBBB\",\"title\":\"notebook\"},{\"key\":\"ssh-ed25519 CCCC\",\"title\":\"AircraftSimulation (ana)\"}]", &found);
+    try keysOf(memory, people[0], "[{\"key\":\"ssh-ed25519 AAAA\",\"title\":\"AircraftSimulation (navegador)\"},{\"key\":\"ssh-ed25519 BBBB\",\"title\":\"notebook\"},{\"key\":\"ssh-ed25519 CCCC\",\"title\":\"AircraftSimulation (ana)\"}]", &found);
     try std.testing.expectEqual(@as(usize, 2), found.items.len);
     try std.testing.expect(found.items[0].browser and !found.items[1].browser);
     try std.testing.expectEqualStrings("ssh-ed25519 AAAA", found.items[0].key_line);

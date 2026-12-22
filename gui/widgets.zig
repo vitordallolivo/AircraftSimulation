@@ -792,17 +792,28 @@ pub fn format(buffer: []u8, comptime fmt: []const u8, args: anytype) [:0]const u
 /// o último QR code desenhado (refeito só quando o texto muda)
 var qr_cache: struct { text: [256]u8 = undefined, length: usize = 0, code: ?qr.Qr = null } = .{};
 
-/// desenha o QR code de `text` com o canto de cima à esquerda em (`left`, `top`), `module` pixels por módulo e a
-/// margem clara de 4 módulos que a norma pede; devolve o lado em pixels (0 se o texto não cabe num QR)
-pub fn qrCode(text: []const u8, left: f32, top: f32, module: f32) f32 {
-    if (text.len > qr_cache.text.len) return 0;
+/// o QR code de `text` (o guardado, se é o mesmo texto); nulo se não cabe
+fn qrOf(text: []const u8) ?*const qr.Qr {
+    if (text.len > qr_cache.text.len) return null;
     if (qr_cache.length != text.len or !std.mem.eql(u8, qr_cache.text[0..qr_cache.length], text)) {
         @memcpy(qr_cache.text[0..text.len], text);
         qr_cache.length = text.len;
         qr_cache.code = qr.encode(text) catch null;
     }
-    const code = &(qr_cache.code orelse return 0);
-    const side = (@as(f32, @floatFromInt(code.size)) + 8) * module;
+    return if (qr_cache.code) |*code| code else null;
+}
+
+/// o lado, em pixels, do QR code de `text` com a margem clara (0 se não cabe)
+pub fn qrSide(text: []const u8, module: f32) f32 {
+    const code = qrOf(text) orelse return 0;
+    return (@as(f32, @floatFromInt(code.size)) + 8) * module;
+}
+
+/// desenha o QR code de `text` com o canto de cima à esquerda em (`left`, `top`), `module` pixels por módulo e a
+/// margem clara de 4 módulos que a norma pede; devolve o lado em pixels (0 se o texto não cabe num QR)
+pub fn qrCode(text: []const u8, left: f32, top: f32, module: f32) f32 {
+    const code = qrOf(text) orelse return 0;
+    const side = qrSide(text, module);
     rl.drawRectangleRec(.{ .x = left, .y = top, .width = side, .height = side }, rl.Color.white);
     for (0..code.size) |row| for (0..code.size) |column| if (code.dark(column, row)) {
         rl.drawRectangleRec(.{

@@ -104,7 +104,8 @@ pub const Screen = struct {
             screen.io = ui_kit.system.io();
             screen.projects.start(screen.io.?, null, ".", null);
             // `index.html#projetos` (o botão do aerosim) abre direto nos Projetos da equipe
-            if (ui_kit.system.pageMark("projetos")) screen.showing_projects = true;
+            // (e `#convite=dono/projeto`, o link do convite, também)
+            if (ui_kit.system.pageMark("projetos") or ui_kit.system.pageMarkStarts("convite=")) screen.showing_projects = true;
             return;
         }
         const gpa = std.heap.page_allocator;

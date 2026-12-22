@@ -153,8 +153,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
-  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`, `AccountKey:553`
-  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `removeCollaborator:472`, `removeDeployKey:483`, `sshCommand:512`, `sshAddress:522`, `createRepo:527`, `addSigningKey:541`, `accountKeys:556`, `isCollaborator:614`, `credentialReply:622`
+  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`, `AccountKey:553`, `Invitation:583`
+  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `removeCollaborator:472`, `removeDeployKey:483`, `sshCommand:512`, `sshAddress:522`, `createRepo:527`, `addSigningKey:541`, `writers:556`, `invited:564`, `invitations:586`, `acceptInvitation:619`, `inviteLink:631`, `accountKeys:636`, `isCollaborator:691`, `credentialReply:699`
 - `core/src/aircraft/team_crypto.zig` — Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
   fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:142`, `staysOpen:178`, `storeLocal:192`, `loadLocal:200`, `keepOldKey:216`, `revealWithHistory:230`, `encryptFixed:249`, `isEncrypted:256`, `reveal:261`, `runFilter:287`, `openAny:318`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
@@ -165,8 +165,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
   fn `importAero:1634`, `slugOf:1648`, `createProject:1667`, `commitChanges:1686`, `importAsVariant:1703`, `findGit:1729`, `keyOf:1736`, `ownerKeyMatches:1748`
 - `core/src/aircraft/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
-  tipos `WebRepo:217`
-  fn `request:32`, `copyEntryCode:79`, `askEntry:88`, `unlock:95`, `openProgram:154`, `save:160`, `account:181`, `takeMessage:186`, `openPage:194`, `readFile:199`, `blobSha:462`
+  tipos `WebRepo:223`
+  fn `request:32`, `forget:79`, `copyEntryCode:85`, `askEntry:94`, `unlock:101`, `openProgram:160`, `save:166`, `account:187`, `takeMessage:192`, `openPage:200`, `readFile:205`, `blobSha:468`
 
 **core/src/analysis/**
 
@@ -1001,13 +1001,13 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/plan_form.zig` — A janela de preencher o Time: tarefa, reunião, prazo, convite, história e sprint, nova ou aberta para editar (com
   tipos `Kind:18`, `Result:22`, `Form:40`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
-  tipos `Request:16`, `State:54`
-  fn `markedDays:78`, `today:113`, `drawSchedule:122`, `drawStories:286`, `nextStoryId:411`, `drawOptimization:430`, `hasKey:480`, `drawTeam:496`, `drawMeetings:571`, `calendarUrl:630`, `parts:660`, `drawLock:695`, `lockedButton:701`
+  tipos `Request:16`, `State:56`
+  fn `markedDays:83`, `today:118`, `drawSchedule:127`, `drawStories:291`, `nextStoryId:416`, `drawOptimization:435`, `hasKey:485`, `drawTeam:515`, `drawMeetings:599`, `calendarUrl:658`, `parts:688`, `drawLock:723`, `lockedButton:729`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:280`, `View:282`
+  tipos `ProgramRequest:283`, `View:285`
 - `teams_project/request_view.zig` — O que muda num pedido, desenhado: a planta e a vista de lado da principal e do pedido sobrepostas, e os gráficos
   tipos `Tab:18`, `Column:21`, `RequestView:34`
   fn `readCsv:263`, `overlay:296`
@@ -1073,8 +1073,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
 - `gui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
-  tipos `Severity:32`, `LineKind:35`, `Popup:54`, `Answer:125`
-  fn `show:136`, `current:145`, `count:150`, `active:155`, `choose:160`, `dismiss:169`, `clear:180`, `draw:186`
+  tipos `Severity:34`, `LineKind:37`, `Popup:56`, `Answer:134`
+  fn `show:145`, `current:154`, `count:159`, `active:164`, `choose:169`, `dismiss:178`, `clear:189`, `draw:195`
 - `gui/room_lobby.zig` — O que as janelas "Sala…" dos programas têm em comum (fix.md §9): quem você é (o nome e a senha), abrir uma sala com
   tipos `Field:18`, `Choice:21`, `Lobby:34`
   fn `sourcesFromHex:135`
@@ -1089,7 +1089,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/start_window.zig` — A janela de início dos programas: com um projeto para continuar, "Continuar <projeto> (data)", "Abrir…",
   tipos `Choice:14`, `Window:16`
 - `gui/system.zig` — O que muda entre o programa do PC e o do navegador, num lugar só: a `Io` dos arquivos (a do sistema ou a
-  fn `io:17`, `offerDownload:24`, `keepWork:35`, `goHome:44`, `goPage:49`, `pageMark:55`, `askText:62`, `pickFromDevice:94`, `loadSetting:102`, `saveSetting:119`
+  fn `io:17`, `offerDownload:24`, `keepWork:35`, `goHome:44`, `goPage:49`, `pageMark:55`, `pageMarkStarts:61`, `askText:68`, `pickFromDevice:100`, `loadSetting:108`, `saveSetting:125`
 - `gui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
   tipos `Kind:12`, `Column:17`, `Cell:25`, `Edit:38`, `EditTable:60`
   fn `height:55`
@@ -1109,7 +1109,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
   tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:772`
-  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:672`, `tabBar:684`, `primaryButton:726`, `progressBar:737`, `card:748`, `labeledCard:756`, `statusColor:762`, `tableRow:775`, `clipboardText:783`, `format:788`, `qrCode:797`
+  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:672`, `tabBar:684`, `primaryButton:726`, `progressBar:737`, `card:748`, `labeledCard:756`, `statusColor:762`, `tableRow:775`, `clipboardText:783`, `format:788`, `qrSide:807`, `qrCode:814`
 
 
 ## Ferramentas (`tools/`)

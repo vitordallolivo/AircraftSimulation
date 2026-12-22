@@ -27,6 +27,8 @@ pub const queue_capacity = 8;
 /// quantas linhas aparecem de uma vez antes de a lista rolar
 const visible_lines = 12;
 const line_height: f32 = 24;
+/// o lado de um módulo do QR code, em pixels
+const code_module: f32 = 4;
 
 /// o tipo do popup: muda a cor da faixa e do título
 pub const Severity = enum { info, warning, question };
@@ -65,6 +67,8 @@ pub const Popup = struct {
     scroll: usize = 0,
     /// a caixa de marcar (`addCheck`), se houver
     checked: bool = false,
+    /// o texto do QR code mostrado embaixo das linhas (`setCode`; vazio: sem QR code)
+    code: [200:0]u8 = [_:0]u8{0} ** 200,
 
     /// um popup vazio
     pub fn init(severity: Severity, title: []const u8, tag: u32) Popup {
@@ -96,6 +100,11 @@ pub const Popup = struct {
         line.* = .{ .kind = .check };
         copy(&line.label, label);
         popup.checked = checked;
+    }
+
+    /// um QR code de `text` (um endereço) embaixo das linhas, para a câmera do celular
+    pub fn setCode(popup: *Popup, text: []const u8) void {
+        copy(&popup.code, text);
     }
 
     /// um botão (o último que entra é o principal)
@@ -194,7 +203,9 @@ pub fn draw(ui: *widgets.Ui, screen: rl.Rectangle) ?Answer {
     const header: f32 = if (has_changes) 30 else 0; // a linha "Campo | Antes | Depois"
     const dropped_note: f32 = if (popup.dropped > 0) 22 else 0;
     const body = @as(f32, @floatFromInt(shown)) * line_height + header + dropped_note;
-    const height = 34 + 14 + body + 18 + 50;
+    const code_text = std.mem.sliceTo(&popup.code, 0);
+    const code_side = if (code_text.len > 0) widgets.qrSide(code_text, code_module) else 0;
+    const height = 34 + 14 + body + (if (code_side > 0) code_side + 12 else 0) + 18 + 50;
     const box: rl.Rectangle = .{
         .x = screen.x + (screen.width - width) / 2,
         .y = screen.y + @max(24, (screen.height - height) / 3),
@@ -231,6 +242,8 @@ pub fn draw(ui: *widgets.Ui, screen: rl.Rectangle) ?Answer {
         var note: [96]u8 = undefined;
         theme.text(ui.fonts.regular, widgets.format(&note, "… e mais {d} linhas que não couberam", .{popup.dropped}), inner.x + 10, y, 13, theme.colors.muted);
     }
+
+    if (code_side > 0) _ = widgets.qrCode(code_text, box.x + (box.width - code_side) / 2, box.y + box.height - 62 - code_side, code_module);
 
     var answer: ?Answer = null;
     const button_y = box.y + box.height - 46;

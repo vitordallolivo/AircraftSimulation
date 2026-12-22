@@ -57,6 +57,12 @@ pub fn pageMark(comptime mark: []const u8) bool {
     return std.os.emscripten.emscripten_run_script_int("location.hash==='#" ++ mark ++ "'?1:0") == 1;
 }
 
+/// no navegador, verdadeiro se o endereço da página tem `#<start>...` (ex.: `#convite=dono/projeto`)
+pub fn pageMarkStarts(comptime start: []const u8) bool {
+    if (!in_browser) return false;
+    return std.os.emscripten.emscripten_run_script_int("location.hash.startsWith('#" ++ start ++ "')?1:0") == 1;
+}
+
 /// pergunta um texto pela janela do navegador (`prompt`, que abre o teclado do celular), começando com `current`;
 /// devolve o que se digitou em `answer`, ou nulo se cancelou ou fora do navegador
 pub fn askText(question: []const u8, current: []const u8, answer: []u8) ?[]const u8 {

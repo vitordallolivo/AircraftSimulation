@@ -75,6 +75,12 @@ fn browserKey(memory: std.mem.Allocator, io: std.Io) !ssh_signature.Key {
 /// o fim do nome de quem entra pelo navegador: a chave do navegador é outra, e não toma o lugar da chave do PC da pessoa
 pub const browser_suffix = " (navegador)";
 
+/// apaga o recado `name` que a página deixou (ele já foi atendido)
+pub fn forget(io: std.Io, name: []const u8) void {
+    var path: [128]u8 = undefined;
+    std.Io.Dir.cwd().deleteFile(io, std.fmt.bufPrint(&path, folder ++ "/{s}", .{name}) catch return) catch {};
+}
+
 /// copia o código de entrada deste navegador, para a pessoa mandar ao capitão
 pub fn copyEntryCode(memory: std.mem.Allocator, io: std.Io) !void {
     const login = account(memory, io);

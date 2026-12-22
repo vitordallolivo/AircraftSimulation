@@ -143,6 +143,10 @@ const github = (() => {
     });
     projects.sort((a, b) => (b.pushed_at || '').localeCompare(a.pushed_at || ''));
     writeWeb('repos.txt', projects.map((repo) => [repo.full_name, repo.name, repo.owner.login, repo.private ? '1' : '0', repo.pushed_at || ''].map(clean).join('\t')).join('\n'));
+    // os convites de projetos que a conta ainda não respondeu (na rede local não há)
+    const waitingInvites = server ? [] : await json('/user/repository_invitations?per_page=100').catch(() => []);
+    writeWeb('convites.txt', waitingInvites.filter((invite) => invite.repository && invite.repository.description === 'Projeto do AircraftSimulation')
+      .map((invite) => [invite.id, invite.repository.full_name, invite.inviter ? invite.inviter.login : ''].map(clean).join('\t')).join('\n'));
     done('', message || (projects.length + ' projeto(s) ' + where()));
   }
 
@@ -313,6 +317,9 @@ const github = (() => {
         case 'iniciar': {
           readKey();
           await findServer();
+          // o link do convite: o programa abre este projeto assim que a conta puder
+          const link = new URLSearchParams(location.hash.slice(1)).get('convite');
+          if (link && /^[\w.-]+\/[\w.-]+$/.test(link)) writeWeb('convite.txt', link);
           const kept = localStorage.getItem(tokenKey);
           if (kept) await enter(kept, true); else done('', '');
           return;
@@ -321,6 +328,13 @@ const github = (() => {
         case 'entrar': await enter(request.token, false); return;
         case 'entrar_rede': await enter(encodeURIComponent(request.nome) + ':' + request.senha, false); return;
         case 'projetos': await listProjects(); return;
+        case 'aceitar_convite': {
+          const reply = await call('/user/repository_invitations/' + request.id, { method: 'PATCH' });
+          if (!reply.ok) throw new Error('o convite não vale mais: peça outro ao capitão');
+          writeWeb('convite.txt', request.repositorio);
+          await listProjects();
+          return;
+        }
         case 'criar': {
           // o repositório privado (com um primeiro commit do GitHub) e tudo o que o programa preparou na pasta
           const repo = await json('/user/repos', { method: 'POST', body: { name: request.nome, private: true, auto_init: true, description: 'Projeto do AircraftSimulation' } });
@@ -360,7 +374,7 @@ const github = (() => {
           clearInterval(waiting);
           localStorage.removeItem(tokenKey);
           token = ''; login = '';
-          writeWeb('conta.txt', ''); writeWeb('repos.txt', '');
+          writeWeb('conta.txt', ''); writeWeb('repos.txt', ''); writeWeb('convites.txt', '');
           done('', server ? 'saiu' : 'saiu do GitHub');
           return;
         case 'pedir_entrada': await askEntry(root, request.chave, request.titulo); return;
