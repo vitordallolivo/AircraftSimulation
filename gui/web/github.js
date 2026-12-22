@@ -90,6 +90,13 @@ const github = (() => {
     } catch (error) { }
   }
 
+  // ---- a chave deste navegador (quem a cria e a usa é o programa; aqui ela só fica guardada)
+  const browserKey = 'aircraftsim_chave_navegador';
+  function readKey() {
+    const kept = localStorage.getItem(browserKey);
+    if (kept) writeWeb('chave.txt', kept);
+  }
+
   // ---- a conta e a lista
   async function enter(newToken, quiet) {
     token = newToken;
@@ -134,6 +141,16 @@ const github = (() => {
       FS.writeFile(path, fromBase64(blob.content));
     });
     writeWeb('arvore.txt', blobs.map((item) => item.path + '\t' + item.sha).join('\n'));
+    // as chaves da equipe lacradas que valem são as da principal (uma variante antiga tem as de antes)
+    const folder = '.aircraftsim/chaves/';
+    const main = branch === repo.default_branch ? tree : await json('/repos/' + fullName + '/git/trees/' + encodeURIComponent(repo.default_branch) + '?recursive=1');
+    const locks = main.tree.filter((item) => item.type === 'blob' && item.path.startsWith(folder));
+    removeTree('/web/chaves');
+    mkdirs('/web/chaves');
+    await inBatches(locks, 8, async (item) => {
+      const blob = await json('/repos/' + fullName + '/git/blobs/' + item.sha);
+      FS.writeFile('/web/chaves/' + item.path.slice(folder.length).replace(/\//g, '_'), fromBase64(blob.content));
+    });
     const branches = await json('/repos/' + fullName + '/branches?per_page=100');
     const commits = {};
     const heads = [];
@@ -154,7 +171,7 @@ const github = (() => {
     ].map(clean).join('\t')).join('\n'));
     const admin = repo.permissions && repo.permissions.admin;
     writeWeb('estado.txt', [branch === repo.default_branch ? 'main' : branch, repo.default_branch, login, admin ? '1' : '0'].map(clean).join('\t'));
-    opened[root] = { fullName, branch, defaultBranch: repo.default_branch, head };
+    opened[root] = { fullName, branch, defaultBranch: repo.default_branch, head, sealed: locks.length > 0 };
     writeHead(root);
   }
   // a variante aberta, onde o programa a procura (como num repositório do PC)
@@ -170,42 +187,64 @@ const github = (() => {
 
   // os arquivos mudados viram blobs, uma árvore nova sobre a do commit `base` e um commit em cima dele; a variante
   // aberta avança até ele. Devolve o commit
-  async function commitOn(root, base, message, paths) {
-    const { fullName } = opened[root];
+  async function commitOn(root, base, message, paths, folder) {
+    const { fullName, sealed } = opened[root];
+    if (sealed && !folder) throw new Error('projeto cifrado: este navegador não tem a chave da equipe'); // nada sai aberto
     const parent = await json('/repos/' + fullName + '/git/commits/' + base);
     const entries = [];
     await inBatches(paths, 6, async (path) => {
       let bytes = null;
-      try { bytes = FS.readFile(root + '/' + path); } catch (error) { }
+      try { bytes = FS.readFile((folder || root) + '/' + path); } catch (error) { }
+      if (!bytes && folder && exists(root + '/' + path)) throw new Error(path + ' não foi cifrado');
       if (!bytes) return entries.push({ path, mode: '100644', type: 'blob', sha: null });
       const blob = await json('/repos/' + fullName + '/git/blobs', { method: 'POST', body: { content: toBase64(bytes), encoding: 'base64' } });
       entries.push({ path, mode: '100644', type: 'blob', sha: blob.sha });
     });
     const tree = await json('/repos/' + fullName + '/git/trees', { method: 'POST', body: { base_tree: parent.tree.sha, tree: entries } });
     // sem isto o GitHub põe o e-mail da conta no commit, aberto para quem lê o repositório
-    const author = { name: login, email: login + '@aircraftsim.local', date: new Date().toISOString() };
-    const commit = await json('/repos/' + fullName + '/git/commits', { method: 'POST', body: { message, tree: tree.sha, parents: [base], author, committer: author } });
-    return commit.sha;
+    const seconds = Math.floor(Date.now() / 1000);
+    const author = { name: login, email: login + '@aircraftsim.local', date: new Date(seconds * 1000).toISOString().replace('.000Z', 'Z') };
+    const body = { message, tree: tree.sha, parents: [base], author, committer: author };
+    // assinado com a chave deste navegador, que a equipe aceitou (o texto é o do commit, como o git o assina)
+    if (sealed && !server) {
+      const person = author.name + ' <' + author.email + '> ' + seconds + ' +0000';
+      const signature = sign('tree ' + tree.sha + '\nparent ' + base + '\nauthor ' + person + '\ncommitter ' + person + '\n\n' + message);
+      if (signature) body.signature = signature;
+    }
+    return (await json('/repos/' + fullName + '/git/commits', { method: 'POST', body })).sha;
+  }
+  function exists(path) {
+    try { FS.stat(path); return true; } catch (error) { return false; }
+  }
+  // a assinatura do programa (core/src/aircraft/web_github.zig) para o texto de um commit; vazio sem a chave
+  function sign(text) {
+    if (!Module._aircraftsim_sign) return '';
+    const bytes = new TextEncoder().encode(text);
+    const pointer = Module._malloc(bytes.length);
+    Module.HEAPU8.set(bytes, pointer);
+    const answer = Module._aircraftsim_sign(pointer, bytes.length);
+    Module._free(pointer);
+    if (!answer) return '';
+    return new TextDecoder().decode(Module.HEAPU8.slice(answer, Module.HEAPU8.indexOf(0, answer)));
   }
   async function headOf(fullName, branch) {
     return (await json('/repos/' + fullName + '/git/ref/heads/' + encodeURIComponent(branch))).object.sha;
   }
-  async function deliver(root, message, paths) {
+  async function deliver(root, message, paths, folder) {
     const { fullName, branch } = opened[root];
-    const commit = await commitOn(root, await headOf(fullName, branch), message, paths);
+    const commit = await commitOn(root, await headOf(fullName, branch), message, paths, folder);
     await json('/repos/' + fullName + '/git/refs/heads/' + encodeURIComponent(branch), { method: 'PATCH', body: { sha: commit } });
   }
 
   // "Salvar" no aerosim: o commit sai de onde o projeto foi aberto. Se a variante andou enquanto isso (outra pessoa
   // salvou), ou se ela é a principal de um projeto com papéis (que só muda por pedido), o commit vai para uma variante
   // nova: nada do que os outros fizeram se perde
-  async function save(root, message, paths) {
+  async function save(root, message, paths, folder) {
     const project = opened[root];
     const { fullName } = project;
     const now = await headOf(fullName, project.branch);
-    const commit = await commitOn(root, project.head, message, paths);
-    let roles = false;
-    try { FS.stat(root + '/.aircraftsim/papeis.zon'); roles = true; } catch (error) { }
+    const commit = await commitOn(root, project.head, message, paths, folder);
+    const roles = exists(root + '/.aircraftsim/papeis.zon');
     const reason = now !== project.head ? 'outra pessoa mudou a variante' : roles && project.branch === project.defaultBranch ? 'a principal pede aprovação' : '';
     if (!reason) {
       await json('/repos/' + fullName + '/git/refs/heads/' + encodeURIComponent(project.branch), { method: 'PATCH', body: { sha: commit, force: false } });
@@ -239,11 +278,9 @@ const github = (() => {
     if (!token) throw new Error('entre no GitHub nos Projetos da equipe');
     login = (await json('/user')).login;
     writeWeb('conta.txt', login);
+    readKey();
     const root = '/projetos/' + fullName.split('/')[1];
     await open(root, fullName, fields.get('variante') || '');
-    let sealed = false;
-    try { FS.stat(root + '/.aircraftsim/chaves'); sealed = true; } catch (error) { }
-    if (sealed) { removeTree(root); throw new Error('projeto cifrado: abre só no programa instalado'); }
     return root;
   }
 
@@ -252,6 +289,7 @@ const github = (() => {
     try {
       switch (request.op) {
         case 'iniciar': {
+          readKey();
           await findServer();
           const kept = localStorage.getItem(tokenKey);
           if (kept) await enter(kept, true); else done('', '');
@@ -309,12 +347,19 @@ const github = (() => {
           return;
         }
         case 'entregar':
-          await deliver(root, request.mensagem, request.caminhos);
+          await deliver(root, request.mensagem, request.caminhos, request.pasta);
           await open(root, opened[root].fullName, opened[root].branch);
           done(root, 'entregue ' + where() + ': ' + request.mensagem);
           return;
         case 'salvar':
-          done(root, await save(root, request.mensagem, request.caminhos));
+          done(root, await save(root, request.mensagem, request.caminhos, request.pasta));
+          return;
+        case 'guardar_chave': localStorage.setItem(browserKey, request.chave); return;
+        case 'copiar':
+          try {
+            await navigator.clipboard.writeText(request.texto);
+            done('', 'código de entrada copiado: mande ao capitão da equipe');
+          } catch (error) { prompt('Copie o código de entrada e mande ao capitão da equipe:', request.texto); }
           return;
         case 'programa': location.href = request.programa + '.html' + address(root); return;
         case 'nova_variante': {
@@ -326,7 +371,9 @@ const github = (() => {
           return;
         }
         case 'juntar': {
-          const { fullName } = opened[root];
+          const { fullName, sealed } = opened[root];
+          // o GitHub juntaria os cifrados linha a linha, e nada abriria depois
+          if (sealed) { done(root, 'projeto cifrado: junte no programa instalado'); return; }
           const reply = await call('/repos/' + fullName + '/merges', { method: 'POST', body: { base: realBranch(root, request.base), head: realBranch(root, request.de), commit_message: 'Juntar ' + request.de } });
           await open(root, fullName, opened[root].branch);
           done(root, reply.status === 409 ? 'conflito: junte no PC (campo a campo)' : reply.ok ? 'juntou ' + request.de : reply.status === 403 ? 'só o dono pode' : 'não juntou: ' + reply.status);

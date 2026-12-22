@@ -181,7 +181,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
     const flags = emsdk.emccDefaultFlags(b.allocator, .{ .optimize = .ReleaseFast, .asyncify = false });
     var settings = emsdk.emccDefaultSettings(b.allocator, .{ .optimize = .ReleaseFast, .es3 = true, .memory_growth = true });
     settings.put("EXPORTED_RUNTIME_METHODS", "['FS','HEAPU8','stringToNewUTF8','UTF8ToString']") catch @panic("sem memória");
-    settings.put("EXPORTED_FUNCTIONS", "['_main','_malloc','_free','_app_open_file','_projetos_pronto']") catch @panic("sem memória");
+    settings.put("EXPORTED_FUNCTIONS", "['_main','_malloc','_free','_app_open_file','_aircraftsim_sign','_projetos_pronto']") catch @panic("sem memória");
     settings.put("ENVIRONMENT", "web") catch @panic("sem memória");
     settings.put("STACK_SIZE", "8388608") catch @panic("sem memória");
     const FilePath = EmccFilePath(emsdk);

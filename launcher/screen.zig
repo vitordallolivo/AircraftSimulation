@@ -73,7 +73,7 @@ const browser_limits = [tiles.len][]const [:0]const u8{
         "Precisa de uma conta do GitHub; o acesso fica guardado só neste navegador.",
         "Só os projetos do GitHub: os guardados no computador ficam no programa instalado.",
         "Procurar ou hospedar na rede local só no programa instalado.",
-        "Projetos cifrados, pedidos, papéis e o Time só no programa instalado.",
+        "Pedidos, papéis e o Time só no programa instalado.",
     },
 };
 

@@ -98,7 +98,7 @@ const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, a
 const PromptKind = enum { new_area, rename_area, area_files, request_title, request_change, request_refuse, member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
 
 /// as linhas de ação da lista
-const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
+const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host, copy_entry };
 
 /// um projeto de um servidor da rede local (achado pelo anúncio)
 const LanProject = struct { server: []const u8, address: []const u8, name: []const u8, path: []const u8 };
@@ -118,6 +118,7 @@ fn actionCaption(action: ListAction) [:0]const u8 {
         .search_lan => "Procurar na rede local",
         .host => "Hospedar na rede",
         .stop_host => "Parar de hospedar",
+        .copy_entry => "Copiar código de entrada",
     };
 }
 
@@ -707,8 +708,8 @@ pub const View = struct {
         const out_alone = [_]ListAction{ .new_project, .clone_url, .import_aero, .open_folder, .search_lan, .host, .login };
         if (in_browser) {
             // no GitHub a página também cria projetos (repositório privado); no anfitrião da rede, só abre
-            const logged_github = [_]ListAction{ .new_project, .import_aero, .refresh_github, .logout };
-            const logged = [_]ListAction{ .refresh_github, .logout };
+            const logged_github = [_]ListAction{ .new_project, .import_aero, .refresh_github, .copy_entry, .logout };
+            const logged = [_]ListAction{ .refresh_github, .copy_entry, .logout };
             if (view.login.len > 0 and view.web_server.len == 0) return &logged_github;
             const not_logged = [_]ListAction{.login};
             return if (view.login.len > 0) &logged else &not_logged;
@@ -864,6 +865,7 @@ pub const View = struct {
             .search_lan => view.startJob(.lan_search, "", ""),
             .host => view.startJob(.host_start, "", ""),
             .stop_host => view.stopHosting(),
+            .copy_entry => view.copyEntryCode(),
             .logout => {
                 if (in_browser) web_github.request(.{ .op = "sair" });
                 if (view.account) |where| team_account.forgetToken(view.account_arena.allocator(), view.io, where);
@@ -889,7 +891,7 @@ pub const View = struct {
     const action_groups = [_]struct { caption: [:0]const u8, actions: []const ListAction }{
         .{ .caption = "A · PROJETO", .actions = &.{ .new_project, .import_aero, .open_folder, .clone_url } },
         .{ .caption = "B · REDE", .actions = &.{ .search_lan, .host, .stop_host, .refresh_github } },
-        .{ .caption = "C · CONTA", .actions = &.{ .login, .logout } },
+        .{ .caption = "C · CONTA", .actions = &.{ .login, .copy_entry, .logout } },
     };
 
     /// a barra lateral da lista: as ações em grupos (só as que valem agora)
@@ -1371,14 +1373,19 @@ pub const View = struct {
         view.git = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
         if (in_browser) {
             view.web = .{ .io = view.io, .memory = memory, .root = view.root };
-            // a chave da equipe fica só nos PCs: aqui o projeto é texto embaralhado
-            if (view.hasFile(aircraft_model.team_crypto.sealed_folder)) {
+            // o projeto cifrado abre na memória da página com a chave deste navegador, se a equipe já a aceitou
+            const unlocked = web_github.unlock(memory, view.io, view.root) catch |err| blk: {
+                view.setMessage("a chave da equipe não abriu: {s}", .{@errorName(err)});
+                break :blk false;
+            };
+            if (!unlocked) {
                 view.overview = null;
                 view.open = false;
                 var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
                 notice.addText(std.fs.path.basename(view.root));
-                notice.addText("abre só no programa instalado, com a chave da equipe");
-                notice.addButton("OK");
+                notice.addText("este navegador ainda não tem a chave da equipe: mande o código de entrada ao capitão");
+                notice.addButton("Fechar");
+                notice.addButton("Copiar código de entrada");
                 _ = popup.show(notice);
                 return;
             }
@@ -1529,7 +1536,17 @@ pub const View = struct {
 
     /// o nome com que a pessoa assina (a lista de assinantes e os papéis usam este)
     fn principalOf(buffer: []u8, member: team_plan.Member) []const u8 {
+        // quem entra pelo navegador assina com outra chave: outro nome, para não tomar o lugar da chave do PC dela
+        if (fromBrowser(member) and member.github.len > 0) return std.fmt.bufPrint(buffer, "{s}{s}", .{ member.github, browser_principal }) catch member.github;
         return if (member.github.len > 0) member.github else versioning.slugOf(buffer, member.nome);
+    }
+
+    /// o fim do nome com que a chave do navegador de alguém assina
+    const browser_principal = "-navegador";
+
+    /// a ficha veio do código de entrada de um navegador?
+    fn fromBrowser(member: team_plan.Member) bool {
+        return std.mem.endsWith(u8, member.nome, web_github.browser_suffix);
     }
 
     /// as regras com `person` como membro das áreas da ficha dele (as que não são das cinco da ficha ficam como estão);
@@ -2910,6 +2927,11 @@ pub const View = struct {
 
     /// copia o código de entrada deste PC (nome, GitHub e a chave pública) para mandar ao dono da equipe
     fn copyEntryCode(view: *View) void {
+        if (in_browser) {
+            var page_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+            defer page_arena.deinit();
+            return web_github.copyEntryCode(page_arena.allocator(), view.io) catch |err| view.setMessage("a chave deste navegador não abriu: {s}", .{@errorName(err)});
+        }
         const where = view.account orelse return view.setMessage("sem a pasta de configuração deste PC", .{});
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
@@ -3180,6 +3202,12 @@ pub const View = struct {
             const line = std.mem.trimEnd(u8, raw, "\r");
             if (line.len == 0) continue;
             const first = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
+            // quem sai leva junto a chave do navegador
+            const with_browser = std.fmt.allocPrint(memory, "{s}{s}", .{ principal, browser_principal }) catch return;
+            if (line[0] != '#' and principal.len > 0 and std.ascii.eqlIgnoreCase(first, with_browser)) {
+                if (removed_key.len == 0) removed_key = versioning.keyOf(line[first.len..]) orelse "";
+                continue;
+            }
             if (line[0] != '#' and principal.len > 0 and std.ascii.eqlIgnoreCase(first, principal)) {
                 removed_key = versioning.keyOf(line[first.len..]) orelse "";
                 continue;
@@ -3236,7 +3264,7 @@ pub const View = struct {
             view.invite_next = if (address.len > 0) .send else .none;
             return;
         };
-        const extra = std.fmt.allocPrint(memory, "{s}\n{s}", .{ member.github, removed_key }) catch return;
+        const extra = std.fmt.allocPrint(memory, "{s}\n{s}", .{ if (fromBrowser(member)) "" else member.github, removed_key }) catch return;
         view.setJobName(full_name);
         copyInto(&view.job_extra, &view.job_extra_len, extra);
         view.invite_next = .remove;
@@ -3560,7 +3588,9 @@ pub const View = struct {
                 };
             } else if (answer.tag == undo_popup_tag) {
                 if (answer.button == 1) view.startJob(.undo_server, "", "");
-            } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else if (answer.tag != locked_popup_tag) _ = view.answerWatch(answer);
+            } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else if (answer.tag == locked_popup_tag) {
+                if (answer.button == 1) view.copyEntryCode();
+            } else _ = view.answerWatch(answer);
         }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
     }

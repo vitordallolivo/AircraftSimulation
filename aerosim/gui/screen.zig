@@ -1528,6 +1528,10 @@ pub const Screen = struct {
         const root = project_folder.projectRoot(memory, io(), path) orelse return false;
         const now = aircraft_model.aero_file.isoNow(memory, io()) catch "";
         var text: [200]u8 = undefined;
+        if (ui_kit.system.in_browser and !(aircraft_model.web_github.unlock(memory, io(), root) catch false)) {
+            ui_kit.toast.show("projeto cifrado: copie o código de entrada nos Projetos da equipe e mande ao capitão");
+            return true;
+        }
         // um projeto que ainda não tem avião (criado nos Projetos) ganha o de começo, com o nome dele, e o commit
         if (!project_folder.hasAircraft(io(), root)) {
             const marker = project_folder.openMarker(memory, io(), root) catch |err| {

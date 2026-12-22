@@ -174,6 +174,14 @@ pub const attributes =
     \\
 ;
 
+/// o arquivo `path` (da raiz do projeto) vai aberto para o git? (as exceções de `attributes`)
+pub fn staysOpen(path: []const u8) bool {
+    if (std.mem.startsWith(u8, path, ".aircraftsim/") or std.mem.eql(u8, path, "aircraftsim.zon") or std.mem.eql(u8, path, ".gitattributes")) return true;
+    if (std.mem.endsWith(u8, path, encrypted_suffix)) return true;
+    const name = std.fs.path.basename(path);
+    return std.mem.eql(u8, name, ".gitignore") or std.mem.eql(u8, name, ".gitkeep");
+}
+
 /// a marca de que o projeto já está cifrado inteiro (a linha do filtro nas regras)
 pub const attributes_mark = "filter=aircraftsim";
 

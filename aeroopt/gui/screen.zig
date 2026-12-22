@@ -153,6 +153,10 @@ pub const Screen = struct {
         const memory = arena.allocator();
         const project_folder = @import("aircraft_model").project_folder;
         const root = project_folder.projectRoot(memory, ui_kit.system.io(), path) orelse return false;
+        if (ui_kit.system.in_browser and !(@import("aircraft_model").web_github.unlock(memory, ui_kit.system.io(), root) catch false)) {
+            _ = widgets.format(&screen.panel.message, "projeto cifrado: copie o código de entrada nos Projetos da equipe e mande ao capitão", .{});
+            return true;
+        }
         const now = @import("aircraft_model").aero_file.isoNow(memory, ui_kit.system.io()) catch "";
         const working = project_folder.openWorking(memory, ui_kit.system.io(), root, now) catch |err| {
             _ = widgets.format(&screen.panel.message, "não abriu o projeto {s}: {s}", .{ std.fs.path.basename(root), @errorName(err) });

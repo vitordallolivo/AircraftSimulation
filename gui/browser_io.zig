@@ -7,6 +7,8 @@
 //!   pastas      abrir, listar, criar e fechar (o seletor de arquivos, a biblioteca de perfis, o projeto)
 //!   arquivos    abrir, criar, ler, escrever, tamanho e fechar (abrir e salvar avião, exportar gráfico)
 //!   caminhos    existe? (`access`), o caminho absoluto (`realPathFile`) e renomear (o projeto grava pelo `.tmp`)
+//!   apagar      um arquivo
+//!   aleatórios  o gerador criptográfico do navegador
 //!   saída       stdout e stderr vão para o console do navegador
 //!   relógio     `Clock.real` pela data do navegador; os outros pelo `performance.now`
 //!
@@ -38,6 +40,9 @@ const vtable: Io.VTable = blk: {
     table.dirCreateDir = dirCreateDir;
     table.dirCreateDirPath = dirCreateDirPath;
     table.dirRename = dirRename;
+    table.dirDeleteFile = dirDeleteFile;
+    table.random = random;
+    table.randomSecure = randomSecure;
     table.dirRealPathFile = dirRealPathFile;
     table.fileClose = fileClose;
     table.fileLength = fileLength;
@@ -60,6 +65,7 @@ extern "c" fn realpath(path: [*:0]const u8, resolved: [*]u8) ?[*:0]u8;
 extern "c" fn lseek(handle: c_int, offset: i64, whence: c_int) i64;
 extern "c" fn emscripten_date_now() f64;
 extern "c" fn mkdirat(dir: c_int, path: [*:0]const u8, mode: c_uint) c_int;
+extern "c" fn unlinkat(dir: c_int, path: [*:0]const u8, flags: c_int) c_int;
 extern "c" fn renameat(old_dir: c_int, old_path: [*:0]const u8, new_dir: c_int, new_path: [*:0]const u8) c_int;
 
 const seek_set = 0;
@@ -233,6 +239,27 @@ fn dirRename(_: ?*anyopaque, old_dir: Dir, old_sub_path: []const u8, new_dir: Di
     const old_path = terminated(&old_buffer, old_sub_path) orelse return error.NameTooLong;
     const new_path = terminated(&new_buffer, new_sub_path) orelse return error.NameTooLong;
     if (renameat(old_dir.handle, old_path, new_dir.handle, new_path) != 0) return error.FileNotFound;
+}
+
+fn dirDeleteFile(_: ?*anyopaque, dir: Dir, sub_path: []const u8) Dir.DeleteFileError!void {
+    var buffer: [std.fs.max_path_bytes:0]u8 = undefined;
+    const path = terminated(&buffer, sub_path) orelse return error.NameTooLong;
+    if (unlinkat(dir.handle, path, 0) != 0) return error.FileNotFound;
+}
+
+// ---- os números aleatórios (as chaves e os identificadores): o gerador criptográfico do navegador, pela libc
+
+fn random(_: ?*anyopaque, buffer: []u8) void {
+    randomSecure(null, buffer) catch @panic("o navegador não deu números aleatórios"); // zeros virariam uma chave fraca
+}
+
+fn randomSecure(_: ?*anyopaque, buffer: []u8) Io.RandomSecureError!void {
+    var start: usize = 0;
+    while (start < buffer.len) {
+        const size = @min(buffer.len - start, 256); // o máximo por chamada
+        if (std.c.getentropy(buffer[start..].ptr, size) != 0) return error.EntropyUnavailable;
+        start += size;
+    }
 }
 
 // ---- arquivos
