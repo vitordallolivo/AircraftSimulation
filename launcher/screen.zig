@@ -73,6 +73,7 @@ const browser_limits = [tiles.len][]const [:0]const u8{
         "Precisa de uma conta do GitHub; o acesso fica guardado só neste navegador.",
         "Só os projetos do GitHub: os guardados no computador ficam no programa instalado.",
         "Procurar ou hospedar na rede local só no programa instalado.",
+        "Projetos cifrados, pedidos, papéis e o Time só no programa instalado.",
     },
 };
 
@@ -212,14 +213,14 @@ pub const Screen = struct {
         if (screen.showing_projects) {
             if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
             // "Abrir no aerosim/aeroopt": o programa abre com a pasta do projeto
-            if (screen.projects.program_request) |request| {
+            if (!in_browser) if (screen.projects.program_request) |request| {
                 screen.projects.program_request = null;
                 screen.launch(switch (request.program) {
                     .aerosim => .aerosim,
                     .aeroopt => .aeroopt,
                 }, request.root);
                 screen.projects.setMessage("{s}", .{std.mem.sliceTo(&screen.message, 0)});
-            }
+            };
             return;
         }
         if (!in_browser and screen.showing_settings) {
@@ -331,9 +332,9 @@ pub const Screen = struct {
         if (!in_browser) {
             if (screen.files.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |path| screen.launch(.aerodrive, path);
         }
-        if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |answer| {
+        if (popup.draw(ui, .{ .x = 0, .y = 0, .width = width, .height = height })) |answer| if (!in_browser) {
             if (answer.tag == version_popup_tag) screen.answerUpdate(answer) else if (screen.projects.answerWatch(answer)) screen.showing_projects = true;
-        }
+        };
     }
 
     /// verdadeiro com uma janela por cima (o seletor de arquivos ou um aviso): a tela inicial não reage ao mouse

@@ -975,7 +975,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
-  tipos `Screen:80`
+  tipos `Screen:81`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
   tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:270`, `Store:308`
@@ -996,12 +996,12 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:18`, `Result:22`, `Form:40`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
   tipos `Request:16`, `State:54`
-  fn `markedDays:78`, `today:113`, `drawSchedule:122`, `drawStories:286`, `nextStoryId:411`, `drawOptimization:430`, `hasKey:479`, `drawTeam:495`, `drawMeetings:570`, `calendarUrl:629`, `parts:659`, `drawLock:694`, `lockedButton:700`
+  fn `markedDays:78`, `today:113`, `drawSchedule:122`, `drawStories:286`, `nextStoryId:411`, `drawOptimization:430`, `hasKey:480`, `drawTeam:496`, `drawMeetings:571`, `calendarUrl:630`, `parts:660`, `drawLock:695`, `lockedButton:701`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:261`, `View:263`
+  tipos `ProgramRequest:276`, `View:278`
 - `teams_project/request_view.zig` — O que muda num pedido, desenhado: a planta e a vista de lado da principal e do pedido sobrepostas, e os gráficos
   tipos `Tab:18`, `Column:21`, `RequestView:34`
   fn `readCsv:263`, `overlay:296`

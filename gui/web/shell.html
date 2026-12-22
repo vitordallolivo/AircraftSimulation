@@ -67,6 +67,8 @@
   // o aerosim tem "Abrir…" (o seletor do computador) e "Início" no próprio cabeçalho: a barra da página cobriria os
   // botões da direita dele
   if (program === 'aerosim') document.getElementById('bar').style.display = 'none';
+  // no aeroopt a barra fica embaixo, para não cobrir o "Modo escuro"
+  if (program === 'aeroopt') Object.assign(document.getElementById('bar').style, { top: 'auto', bottom: '4px' });
 
   // o arquivo vai para /entrada (na memória do programa) e a tela abre no próximo quadro
   async function sendFile(file) {

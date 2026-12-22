@@ -227,7 +227,7 @@ pub const WebRepo = struct {
 
     fn merge(context: *anyopaque, from: []const u8) versioning.Error!versioning.MergeResult {
         const repo = self(context);
-        request(.{ .op = "juntar", .raiz = repo.root, .base = at(repo.state(), 0), .de = repo.branchName(from) });
+        request(.{ .op = "juntar", .raiz = repo.root, .base = versioning.principal, .de = repo.branchName(from) });
         return .{};
     }
 

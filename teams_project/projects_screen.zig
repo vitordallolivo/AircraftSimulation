@@ -47,6 +47,15 @@ const Tab = enum { visao, areas, massas, variantes, pedidos, evolucao, otimizaca
 const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Pedidos", "Evolução", "Otimização" };
 /// a parte "Time" da barra lateral (as abas depois das do Projeto)
 const time_labels = [_][:0]const u8{ "Histórias", "Cronograma", "Equipe", "Reuniões" };
+/// a aba funciona aqui? No navegador não há git nem a chave da equipe: ficam de fora os Pedidos e a Evolução (leem
+/// versões antigas do projeto) e o Time (gravado só cifrado)
+fn tabWorks(tab: Tab) bool {
+    if (!in_browser) return true;
+    return switch (tab) {
+        .visao, .areas, .massas, .variantes, .otimizacao => true,
+        .pedidos, .evolucao, .historias, .cronograma, .equipe, .reunioes => false,
+    };
+}
 /// a largura da barra lateral do projeto aberto
 const sidebar_width: f32 = 220;
 
@@ -70,6 +79,8 @@ const Entry = struct {
 const gone_popup_tag: u32 = 0x60e;
 /// o tag da pergunta de excluir um projeto deste PC
 const remove_popup_tag: u32 = 0x60f;
+/// o tag do aviso de projeto cifrado aberto no navegador
+const locked_popup_tag: u32 = 0x610;
 /// o tag da pergunta de apagar uma área
 const area_popup_tag: u32 = 0x610;
 /// o tag do aviso da principal mudada sem permissão no servidor
@@ -242,6 +253,10 @@ const FileKind = enum { none, import_new, import_variant, open_folder, export_ae
 
 /// o menu do botão direito numa variante
 const menu_items = [_][:0]const u8{ "Trocar para esta", "Comparar com a principal", "Nova variante a partir desta…", "Juntar na principal…", "Tornar principal", "Renomear", "Arquivar", "Remover" };
+/// os itens do menu da bolinha, na ordem de `menu_items`
+const MenuItem = enum { switch_to, compare, new_variant, merge, make_principal, rename, archive, remove };
+/// os botões do cabeçalho do projeto aberto
+const HeaderAction = enum { list, aerosim, aeroopt, update, send, export_aero };
 const menu_owner_only = [_]bool{ false, false, false, false, true, false, false, true };
 
 /// a janela Juntar: os arquivos em conflito e a escolha de cada campo (falso: o nosso; verdadeiro: o deles)
@@ -286,6 +301,8 @@ pub const View = struct {
     graph: ?team.Graph = null,
     /// o avião em 3D da Visão e a peça escolhida
     plane_view: plane_view_mod.PlaneView = .{},
+    /// a dica da bolinha: a tela só a desenha no fim do quadro, então o texto tem que durar
+    node_tip: [200:0]u8 = undefined,
     /// o que muda no pedido escolhido, desenhado
     comparison: request_view.RequestView = .{},
     plane_components: []const plane_view_mod.Component = &.{},
@@ -1016,7 +1033,7 @@ pub const View = struct {
         }
         view.readHostInfo();
         theme.text(font, std.mem.sliceTo(&view.message, 0), left, height - 56, 14, muted);
-        theme.text(font, "setas: escolher    Enter: abrir    Delete: excluir    F5: reler    Esc: voltar", left, height - 30, 14, muted);
+        theme.text(font, if (in_browser) "setas: escolher    Enter: abrir    F5: reler    Esc: voltar" else "setas: escolher    Enter: abrir    Delete: excluir    F5: reler    Esc: voltar", left, height - 30, 14, muted);
         return false;
     }
 
@@ -1240,6 +1257,7 @@ pub const View = struct {
         blueprint.dashed(left, right, y, blueprint.faint);
         y += 8;
         for (tab_labels, 0..) |caption, index| {
+            if (!tabWorks(@enumFromInt(index))) continue;
             const rect: rl.Rectangle = .{ .x = left, .y = y, .width = right - left, .height = row_height };
             const chosen = view.tab == index;
             if (chosen) {
@@ -1259,6 +1277,7 @@ pub const View = struct {
             if (!modal and ui.clickedIn(rect)) view.tab = index;
             y += row_height + 4;
         }
+        if (in_browser) return;
         y += 18;
         theme.text(mono, "B · TIME", left + 8, y, 12, blueprint.muted);
         y += 22;
@@ -1350,7 +1369,20 @@ pub const View = struct {
         _ = view.arena.reset(.free_all);
         const memory = view.arena.allocator();
         view.git = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        if (in_browser) view.web = .{ .io = view.io, .memory = memory, .root = view.root };
+        if (in_browser) {
+            view.web = .{ .io = view.io, .memory = memory, .root = view.root };
+            // a chave da equipe fica só nos PCs: aqui o projeto é texto embaralhado
+            if (view.hasFile(aircraft_model.team_crypto.sealed_folder)) {
+                view.overview = null;
+                view.open = false;
+                var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
+                notice.addText(std.fs.path.basename(view.root));
+                notice.addText("abre só no programa instalado, com a chave da equipe");
+                notice.addButton("OK");
+                _ = popup.show(notice);
+                return;
+            }
+        }
         view.overview = team.load(memory, view.io, view.repo(), view.root) catch |err| blk: {
             view.setMessage("não abriu o projeto: {s}", .{@errorName(err)});
             break :blk null;
@@ -1762,26 +1794,34 @@ pub const View = struct {
         rl.endScissorMode();
         theme.colors = blueprint.palette;
         theme.colors.panel = blueprint.rgba(0x1a5596, 0);
-        const pressed = widgets.header(ui, width, "Projetos", &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Enviar", "Exportar .aero" }, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
-        if (!modal) if (pressed) |button| switch (button) {
-            0 => {
+        // no navegador, cada mudança já vai para o GitHub, e os outros programas são outras páginas
+        const buttons: []const [:0]const u8 = if (in_browser) &.{ "← Lista", "Atualizar", "Exportar .aero" } else &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Enviar", "Exportar .aero" };
+        const actions: []const HeaderAction = if (in_browser) &.{ .list, .update, .export_aero } else &.{ .list, .aerosim, .aeroopt, .update, .send, .export_aero };
+        const pressed = widgets.header(ui, width, "Projetos", buttons, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
+        if (!modal) if (pressed) |button| switch (actions[button]) {
+            .list => {
                 theme.colors = normal_colors;
                 view.open = false;
                 view.reloadList();
                 return false;
             },
-            1, 2 => view.program_request = .{ .program = if (button == 1) .aerosim else .aeroopt, .root = view.root },
-            3 => view.startJob(.update, "", ""),
-            4 => if (overview.status.has_remote) view.startJob(.send, "", "") else if (view.login.len > 0) {
+            .aerosim => view.program_request = .{ .program = .aerosim, .root = view.root },
+            .aeroopt => view.program_request = .{ .program = .aeroopt, .root = view.root },
+            .update => view.startJob(.update, "", ""),
+            .send => if (overview.status.has_remote) view.startJob(.send, "", "") else if (view.login.len > 0) {
                 var slug_buffer: [120]u8 = undefined;
                 _ = widgets.format(&view.publish_name, "{s}", .{slugOf(&slug_buffer, overview.marker.nome)});
                 view.publish_owner = 0;
                 view.publish_private = true;
                 view.publish_open = true;
             } else view.setMessage("sem servidor: entre no GitHub na lista ou hospede na rede local", .{}),
-            else => {
-                view.file_kind = .export_aero;
+            .export_aero => {
                 var file_name: [140]u8 = undefined;
+                if (in_browser) { // a página pergunta onde gravar
+                    view.exportAero(std.fmt.bufPrint(&file_name, web_github.folder ++ "/{s}.aero", .{overview.marker.nome}) catch return false);
+                    return false;
+                }
+                view.file_kind = .export_aero;
                 view.files.showSave("Exportar .aero", homeOr(view), &.{".aero"}, std.fmt.bufPrint(&file_name, "{s}.aero", .{overview.marker.nome}) catch "projeto.aero");
             },
         };
@@ -2096,6 +2136,7 @@ pub const View = struct {
         const table_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = table_width, .height = area.height };
         const inner = widgets.card(ui, table_card, "Massas");
         if (dialogs.button(ui, .{ .x = table_card.x + table_card.width - 130, .y = table_card.y + 6, .width = 118, .height = 26 }, "Exportar CSV")) {
+            if (in_browser) return view.exportMasses(web_github.folder ++ "/massas.csv");
             view.file_kind = .export_masses;
             view.files.showSave("Exportar massas", homeOr(view), &.{".csv"}, "massas.csv");
         }
@@ -2171,6 +2212,7 @@ pub const View = struct {
         var button_x = graph_card.x + graph_card.width - 12;
         const captions = [_][:0]const u8{ if (view.show_archived) "Esconder arquivadas" else "Mostrar arquivadas", "Importar .aero", "Nova variante" };
         for (captions, 0..) |caption, index| {
+            if (in_browser and index == 1) continue; // o .aero entra pela lista, como projeto novo
             const button_width = theme.textWidth(ui.fonts.regular, caption, 14) + 30;
             button_x -= button_width;
             if (dialogs.button(ui, .{ .x = button_x, .y = graph_card.y + 6, .width = button_width, .height = 26 }, caption) and !modal) switch (index) {
@@ -2268,8 +2310,7 @@ pub const View = struct {
             };
             const hit: rl.Rectangle = .{ .x = at.x - 14, .y = at.y - 14, .width = 28, .height = 28 };
             if (!modal and ui.hovering(hit)) {
-                var tip: [200:0]u8 = undefined;
-                ui.tooltip(hit, widgets.format(&tip, "{s} · {s} · {s}", .{ node.commit.author, shortDateStatic(node.commit.date), node.commit.subject }));
+                if (view.menu_node == null) ui.tooltip(hit, widgets.format(&view.node_tip, "{s} · {s} · {s}", .{ node.commit.author, shortDateStatic(node.commit.date), node.commit.subject }));
                 if (ui.right_clicked) {
                     view.menu_node = index;
                     view.menu_at = rl.getMousePosition();
@@ -2294,6 +2335,7 @@ pub const View = struct {
         const graph = view.graph orelse return;
         const node = graph.nodes[index];
         const memory = view.arena.allocator();
+        if (in_browser) return; // a outra versão do avião só o git tem
         view.side_changes = team.aircraftChanges(memory, view.repo(), versioning.principal, node.commit.hash) catch &.{};
         view.side_numbers = team.compareNumbers(memory, view.io, view.repo(), versioning.principal, node.commit.hash) catch &.{};
     }
@@ -2369,12 +2411,16 @@ pub const View = struct {
         if (widgets.primaryButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, if (can_update) "Atualizar com a principal" else "Trocar para esta", !view.job.running()) and !modal)
             view.startJob(if (can_update) .update_variant else .switch_to, branch, "");
         bottom += button_height + 10;
-        if (dialogs.button(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Juntar na principal…") and !modal)
-            view.startJob(.merge_into_principal, branch, "");
-        bottom += button_height + 10;
-        if (plan_tabs.lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Tornar principal", overview.owner, theme.colors.accent) and !modal)
-            view.startJob(.make_principal, branch, "");
-        bottom += button_height + 10;
+        if (view.menuWorks(.merge)) {
+            if (dialogs.button(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Juntar na principal…") and !modal)
+                view.startJob(.merge_into_principal, branch, "");
+            bottom += button_height + 10;
+        }
+        if (view.menuWorks(.make_principal)) {
+            if (plan_tabs.lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Tornar principal", overview.owner, theme.colors.accent) and !modal)
+                view.startJob(.make_principal, branch, "");
+            bottom += button_height + 10;
+        }
         if (plan_tabs.lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Remover", overview.owner, theme.colors.failure) and !modal)
             view.startJob(.remove, branch, "");
         bottom += button_height + 8;
@@ -2382,43 +2428,65 @@ pub const View = struct {
         theme.text(ui.fonts.regular, "só o capitão", inner.x + 20, bottom, 13, theme.colors.muted);
     }
 
+    /// a ação de uma variante funciona aqui? No navegador, comparar e trocar a principal precisam do git, e a principal
+    /// de um projeto com papéis só recebe pelo pedido assinado
+    fn menuWorks(view: *const View, item: MenuItem) bool {
+        if (!in_browser) return true;
+        return switch (item) {
+            .compare, .make_principal => false,
+            .merge => !view.hasFile(aircraft_model.roles.path),
+            .switch_to, .new_variant, .rename, .archive, .remove => true,
+        };
+    }
+
+    /// o projeto aberto tem o arquivo (ou a pasta) `relative`?
+    fn hasFile(view: *const View, relative: []const u8) bool {
+        var buffer: [1200]u8 = undefined;
+        const full = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ view.root, relative }) catch return false;
+        std.Io.Dir.cwd().access(view.io, full, .{}) catch return false;
+        return true;
+    }
+
     fn drawContextMenu(view: *View, ui: *widgets.Ui, graph: team.Graph, index: usize, owner: bool) void {
         const row_height: f32 = 32;
-        const box: rl.Rectangle = .{ .x = view.menu_at.x, .y = view.menu_at.y, .width = 280, .height = row_height * menu_items.len + 8 };
+        var shown: f32 = 0;
+        for (std.enums.values(MenuItem)) |item| shown += @floatFromInt(@intFromBool(view.menuWorks(item)));
+        const box: rl.Rectangle = .{ .x = view.menu_at.x, .y = view.menu_at.y, .width = 280, .height = row_height * shown + 8 };
         widgets.glow(box, 8);
         widgets.rounded(box, 8, theme.colors.field);
         widgets.roundedLines(box, 8, theme.colors.line);
         var y = box.y + 4;
         const node = graph.nodes[index];
         const branch = branchOf(graph, node);
-        for (menu_items, menu_owner_only, 0..) |caption, owner_only, item| {
+        for (menu_items, menu_owner_only, std.enums.values(MenuItem)) |caption, owner_only, item| {
+            if (!view.menuWorks(item)) continue;
             const row: rl.Rectangle = .{ .x = box.x + 4, .y = y, .width = box.width - 8, .height = row_height };
             const enabled = !owner_only or owner;
             if (enabled and ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
-            const color = if (!enabled) theme.colors.line else if (item == menu_items.len - 1) theme.colors.failure else theme.colors.ink;
+            const color = if (!enabled) theme.colors.line else if (item == .remove) theme.colors.failure else theme.colors.ink;
             const text_width = drawText(ui.fonts.regular, caption, row.x + 12, row.y + 8, 15, color);
             if (owner_only) plan_tabs.drawLock(row.x + 20 + text_width, row.y + 9, color);
             if (enabled and ui.clickedIn(row)) {
                 view.menu_node = null;
                 switch (item) {
-                    0 => view.startJob(.switch_to, branch, ""),
-                    1 => {
+                    .switch_to => view.startJob(.switch_to, branch, ""),
+                    .compare => {
                         view.tab = @intFromEnum(Tab.variantes);
                         view.selectNode(index);
                     },
-                    2 => if (in_browser) {
+                    .new_variant => if (in_browser) {
                         view.prompt_kind = .new_variant;
                         view.prompt.show("Nova variante", "nome (a partir da variante aberta)", "");
                     } else view.variant_form.show(&view.team_roles, branch),
-                    3 => view.startJob(.merge_into_principal, branch, ""),
-                    4 => view.startJob(.make_principal, branch, ""),
-                    5 => {
+                    .merge => view.startJob(.merge_into_principal, branch, ""),
+                    .make_principal => view.startJob(.make_principal, branch, ""),
+                    .rename => {
                         view.prompt_kind = .rename;
                         view.setJobName(branch);
                         view.prompt.show("Renomear variante", "nome novo", shortBranch(branch));
                     },
-                    6 => view.startJob(.archive, branch, ""),
-                    else => view.startJob(.remove, branch, ""),
+                    .archive => view.startJob(.archive, branch, ""),
+                    .remove => view.startJob(.remove, branch, ""),
                 }
                 ui.click_taken = true;
                 return;
@@ -2693,7 +2761,6 @@ pub const View = struct {
                         break :blk err;
                     }
                 }
-                repository.switchTo(versioning.principal) catch |err| break :blk err;
                 if (repository.merge(name)) |result| {
                     view.job_conflicts = result.conflicts.len > 0;
                 } else |err| break :blk err;
@@ -3493,7 +3560,7 @@ pub const View = struct {
                 };
             } else if (answer.tag == undo_popup_tag) {
                 if (answer.button == 1) view.startJob(.undo_server, "", "");
-            } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else _ = view.answerWatch(answer);
+            } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else if (answer.tag != locked_popup_tag) _ = view.answerWatch(answer);
         }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
     }

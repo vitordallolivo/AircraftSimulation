@@ -22,7 +22,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - A Visão do projeto mostra o avião em 3D com a lista das peças; clicar numa peça mostra os números dela e as entregas das áreas que trabalham com ela. Os quatro aviões de exemplo vêm com as análises rodadas e duas variantes cada.
 - A tela inicial ganhou o desenho de planta, com os projetos do PC à vista, e "Configurações" para entrar e sair do GitHub e do Google. Entrar no GitHub mostra um código e abre o navegador, sem criar token à mão, e enviar um projeto pergunta onde criar e se é privado.
 - Avisos de atualização: a tela inicial avisa quando sai uma versão nova e quando um projeto da equipe tem mudanças no servidor, com o botão para trazê-las.
-- No navegador, os Projetos da equipe abrem, criam projetos e importam `.aero` com a conta do GitHub, ou pelo endereço de quem hospeda na rede local. O aerosim guarda o trabalho na página e oferece continuar de onde parou.
+- No navegador, os Projetos da equipe abrem, criam projetos e importam `.aero` com a conta do GitHub, ou pelo endereço de quem hospeda na rede local. Projetos cifrados, pedidos, papéis e o Time ficam só no programa instalado, e a página avisa quando o projeto é cifrado. O aerosim guarda o trabalho na página e oferece continuar de onde parou.
 - Correções: colar um código de entrada vazio fechava o programa; a lista de versões dava "SyntaxError"; as janelas de nome fechavam no mesmo clique que as abria; quem criava o projeto não conseguia convidar; no modo escuro, o texto dos avisos não aparecia.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)

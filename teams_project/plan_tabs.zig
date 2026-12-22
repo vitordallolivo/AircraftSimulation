@@ -468,7 +468,8 @@ pub fn drawOptimization(ui: *widgets.Ui, area: rl.Rectangle, state: *State, memo
         var cell: [120:0]u8 = undefined;
         const caption = widgets.format(&cell, "Levar o nº {d} como variante", .{run.numbers[best]});
         const button_width = theme.textWidth(ui.fonts.regular, caption, 14) + 26;
-        if (dialogs.button(ui, .{ .x = cloud_rect.x + cloud_rect.width - button_width - 70, .y = cloud_rect.y + 6, .width = button_width, .height = 26 }, caption)) request = .{ .take_run = state.selected_run };
+        // no navegador, criar a variante e gravar nela são dois pedidos soltos à página: só no programa instalado
+        if (@import("builtin").os.tag != .emscripten and dialogs.button(ui, .{ .x = cloud_rect.x + cloud_rect.width - button_width - 70, .y = cloud_rect.y + 6, .width = button_width, .height = 26 }, caption)) request = .{ .take_run = state.selected_run };
     }
     return request;
 }
