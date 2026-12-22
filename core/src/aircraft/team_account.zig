@@ -380,6 +380,88 @@ pub fn organizations(memory: std.mem.Allocator, client: *std.http.Client, token:
     return organizationNames(memory, reply.body);
 }
 
+/// um time de uma organização
+pub const OrgTeam = struct { name: []const u8, slug: []const u8, members: []const []const u8 = &.{} };
+
+/// as pessoas da organização `organization` (só as públicas, se a conta não é dela)
+pub fn organizationMembers(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: []const u8) ![]const []const u8 {
+    return logins(memory, client, token, try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/members", .{organization}));
+}
+
+/// os times de `organization` que a conta enxerga (`error.Refused`: não é uma organização, ou ela não liberou)
+pub fn organizationTeams(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: []const u8) ![]const OrgTeam {
+    const url = try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/teams?per_page=100", .{organization});
+    const reply = try call(memory, client, .GET, url, token, null);
+    if (reply.status != .ok) return error.Refused;
+    return teamsOf(memory, reply.body);
+}
+
+fn teamsOf(memory: std.mem.Allocator, body: []const u8) ![]const OrgTeam {
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, body, .{}) catch return error.BadReply;
+    if (value != .array) return error.BadReply;
+    var out: std.ArrayList(OrgTeam) = .empty;
+    for (value.array.items) |item| if (item == .object) {
+        const slug = textOf(item.object, "slug");
+        if (slug.len > 0) try out.append(memory, .{ .name = textOf(item.object, "name"), .slug = slug });
+    };
+    return out.items;
+}
+
+/// quem está no time `slug` de `organization`
+pub fn teamMembers(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, organization: []const u8, slug: []const u8) ![]const []const u8 {
+    return logins(memory, client, token, try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/teams/{s}/members", .{ organization, slug }));
+}
+
+/// dá ao time `slug` da organização dona o acesso de gravar no repositório `full_name`; o time que já tem acesso fica
+/// com o que tem
+pub fn addTeam(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8, slug: []const u8) !void {
+    const owner = full_name[0 .. std.mem.indexOfScalar(u8, full_name, '/') orelse return error.NotFound];
+    const url = try std.fmt.allocPrint(memory, api ++ "/orgs/{s}/teams/{s}/repos/{s}", .{ owner, slug, full_name });
+    const now = try call(memory, client, .GET, url, token, null);
+    if (now.status == .no_content) return;
+    const reply = try call(memory, client, .PUT, url, token, "{\"permission\":\"push\"}");
+    switch (reply.status) {
+        .no_content => {},
+        .not_found => return error.NotFound,
+        else => return error.Refused,
+    }
+}
+
+/// as contas do GitHub cujo nome de usuário parece `typed` (as cinco primeiras)
+pub fn searchAccounts(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, typed: []const u8) ![]const []const u8 {
+    for (typed) |char| if (!std.ascii.isAlphanumeric(char) and char != '-') return &.{};
+    const url = try std.fmt.allocPrint(memory, api ++ "/search/users?q={s}+in:login+type:user&per_page=5", .{typed});
+    const reply = try call(memory, client, .GET, url, token, null);
+    if (reply.status != .ok) return error.Refused;
+    const object = try parseObject(memory, reply.body);
+    const items = object.get("items") orelse return error.BadReply;
+    if (items != .array) return error.BadReply;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (items.array.items) |item| if (item == .object) try out.append(memory, textOf(item.object, "login"));
+    return out.items;
+}
+
+/// os logins de uma lista de contas do GitHub, de todas as páginas (até mil)
+fn logins(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, url: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (1..11) |page| {
+        const reply = try call(memory, client, .GET, try std.fmt.allocPrint(memory, "{s}?per_page=100&page={d}", .{ url, page }), token, null);
+        if (reply.status != .ok) return error.Refused;
+        const found = try organizationNames(memory, reply.body);
+        try out.appendSlice(memory, found);
+        if (found.len < 100) break;
+    }
+    return out.items;
+}
+
+test "times da organização: nome e endereço de cada um" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const teams = try teamsOf(arena.allocator(), "[{\"name\":\"Aerodinâmica\",\"slug\":\"aerodinamica\"},{\"name\":\"sem endereço\"}]");
+    try std.testing.expectEqual(@as(usize, 1), teams.len);
+    try std.testing.expectEqualStrings("aerodinamica", teams[0].slug);
+}
+
 /// os logins da resposta de `/user/orgs` (separado para o teste)
 fn organizationNames(memory: std.mem.Allocator, body: []const u8) ![]const []const u8 {
     const value = std.json.parseFromSliceLeaky(std.json.Value, memory, body, .{}) catch return error.BadReply;

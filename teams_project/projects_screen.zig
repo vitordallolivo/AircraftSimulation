@@ -37,7 +37,6 @@ const team_crypto = aircraft_model.team_crypto;
 const roles = aircraft_model.roles;
 const places = @import("platform").places;
 
-
 // as cores das situações (a faixa das áreas, o grafo)
 
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
@@ -99,7 +98,7 @@ const max_watch_notices = 8;
 const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
-const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, accept_invitation, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, github_team, accept_invitation, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
 const PromptKind = enum { new_area, rename_area, area_files, request_title, request_change, request_refuse, member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
@@ -458,6 +457,24 @@ pub const View = struct {
     admit_found: []const team_account.AccountKey = &.{},
     admit_invited: []const []const u8 = &.{},
     admit_accepted: []const []const u8 = &.{},
+    /// os times do GitHub ligados ao projeto, e quem está em cada um agora
+    admit_teams: []const team_account.OrgTeam = &.{},
+    /// as pessoas e os times que a janela do convite oferece
+    people_job: jobs.Job = .{},
+    people_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    people_root: []const u8 = "",
+    people: []const []const u8 = &.{},
+    people_teams: []const team_account.OrgTeam = &.{},
+    people_note: []const u8 = "",
+    /// a busca de contas do GitHub pelo que se digita no convite
+    search_job: jobs.Job = .{},
+    search_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    search_text: []const u8 = "",
+    search_found: []const []const u8 = &.{},
+    search_typed: [40]u8 = undefined,
+    search_typed_len: usize = 0,
+    search_since: f64 = 0,
+    search_pending: bool = false,
     /// os convites que a conta recebeu, os que já apareceram e o que está na tela
     invitations: []const team_account.Invitation = &.{},
     invitations_seen: std.ArrayList(u64) = .empty,
@@ -1217,8 +1234,13 @@ pub const View = struct {
         view.admit_found = &.{};
         view.admit_invited = &.{};
         view.admit_accepted = &.{};
+        view.admit_teams = &.{};
         _ = view.admit_arena.reset(.free_all);
-        view.admit_root = view.admit_arena.allocator().dupe(u8, view.root) catch return;
+        const memory = view.admit_arena.allocator();
+        view.admit_root = memory.dupe(u8, view.root) catch return;
+        const teams = memory.alloc(team_account.OrgTeam, view.plan.team.times.len) catch return;
+        for (teams, view.plan.team.times) |*slot, item| slot.* = .{ .name = "", .slug = memory.dupe(u8, item.time) catch return };
+        view.admit_teams = teams;
         _ = view.admit_job.start(admitThread, .{view});
     }
 
@@ -1232,6 +1254,10 @@ pub const View = struct {
         defer client.deinit();
         view.admit_accepted = team_account.writers(memory, &client, token, full_name) catch return;
         view.admit_invited = team_account.invited(memory, &client, token, full_name) catch &.{};
+        const owner = full_name[0 .. std.mem.indexOfScalar(u8, full_name, '/') orelse 0];
+        const teams = memory.dupe(team_account.OrgTeam, view.admit_teams) catch return;
+        for (teams) |*item| item.members = team_account.teamMembers(memory, &client, token, owner, item.slug) catch &.{};
+        view.admit_teams = teams;
         view.admit_found = team_account.accountKeys(memory, &client, token, view.admit_accepted) catch return;
     }
 
@@ -1240,7 +1266,165 @@ pub const View = struct {
         if (!view.open or !std.mem.eql(u8, view.admit_root, view.root)) return;
         view.showAccess();
         if (view.job.running() or view.plan_form.open or view.prompt.open or popup.active()) return;
+        if (view.takeTeamMembers()) return;
         for (view.admit_found) |found| if (view.admitKey(found)) return; // uma por vez: aprovar relê o projeto
+    }
+
+    /// quem está num time ligado ao projeto e ainda não é da equipe ganha a ficha, com as áreas do time; falso se
+    /// não havia ninguém novo
+    fn takeTeamMembers(view: *View) bool {
+        const memory = view.arena.allocator();
+        var team_file = view.plan.team;
+        var list: std.ArrayList(team_plan.Member) = .empty;
+        list.appendSlice(memory, team_file.membros) catch return false;
+        for (team_file.times) |linked| for (view.admit_teams) |current| {
+            if (std.mem.eql(u8, linked.time, current.slug)) addPeople(memory, &list, current.members, linked, view.login) catch return false;
+        };
+        const count = list.items.len - team_file.membros.len;
+        if (count == 0) return false;
+        team_file.membros = list.items;
+        var message: [80]u8 = undefined;
+        view.writePlan(.{ .team = team_file }, std.fmt.bufPrint(&message, "Equipe: {d} do GitHub", .{count}) catch "Equipe");
+        return true;
+    }
+
+    /// junta em `list` as contas `people` do time `linked` que ainda não têm ficha (nem foram tiradas, nem são `own`)
+    fn addPeople(memory: std.mem.Allocator, list: *std.ArrayList(team_plan.Member), people: []const []const u8, linked: team_plan.GithubTeam, own: []const u8) !void {
+        for (people) |login| {
+            if (std.ascii.eqlIgnoreCase(login, own)) continue;
+            const known = for (list.items) |item| {
+                if (std.ascii.eqlIgnoreCase(item.github, login)) break true;
+            } else for (linked.fora) |out| {
+                if (std.ascii.eqlIgnoreCase(out, login)) break true;
+            } else false;
+            if (known) continue;
+            const name = try memory.dupe(u8, login);
+            try list.append(memory, .{ .nome = name, .github = name, .areas = linked.areas });
+        }
+    }
+
+    /// liga ao projeto o time `chosen` da organização: ele ganha acesso no GitHub e quem está nele entra na equipe
+    fn linkTeam(view: *View, chosen: team_plan.GithubTeam) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        const linked = copyOf(team_plan.GithubTeam, memory, chosen) catch return;
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse return;
+        var team_file = view.plan.team;
+        var teams: std.ArrayList(team_plan.GithubTeam) = .empty;
+        for (team_file.times) |item| if (!std.mem.eql(u8, item.time, linked.time)) teams.append(memory, item) catch return;
+        teams.append(memory, linked) catch return;
+        var list: std.ArrayList(team_plan.Member) = .empty;
+        list.appendSlice(memory, team_file.membros) catch return;
+        for (view.people_teams) |item| if (std.mem.eql(u8, item.slug, linked.time)) addPeople(memory, &list, item.members, linked, view.login) catch return;
+        team_file.times = teams.items;
+        team_file.membros = list.items;
+        view.writePlan(.{ .team = team_file }, std.fmt.allocPrint(memory, "Equipe: time {s} entrou", .{linked.time}) catch "Equipe");
+        view.startJob(.github_team, full_name, linked.time);
+    }
+
+    /// abre a janela do convite e busca, por trás, as pessoas e os times da organização dona do projeto
+    fn openInvite(view: *View) void {
+        view.plan_form.show(.invite, plan_tabs.today(view.io));
+        if (in_browser or view.people_job.active) return;
+        if (view.login.len == 0) {
+            view.people_note = "entre no GitHub para ver a lista";
+            return;
+        }
+        _ = view.people_arena.reset(.free_all);
+        view.people = &.{};
+        view.people_teams = &.{};
+        view.people_root = view.people_arena.allocator().dupe(u8, view.root) catch "";
+        view.people_note = "procurando…";
+        _ = view.people_job.start(peopleThread, .{view});
+    }
+
+    fn peopleThread(view: *View) void {
+        const memory = view.people_arena.allocator();
+        const where = view.account orelse return;
+        const token = team_account.loadToken(memory, view.io, where) orelse return;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.people_root, .program = view.git_program, .timeout_seconds = 20 };
+        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse "";
+        const owner = full_name[0 .. std.mem.indexOfScalar(u8, full_name, '/') orelse 0];
+        var people: std.ArrayList([]const u8) = .empty;
+        // num projeto da organização, os times e as pessoas dela; num projeto da conta, as pessoas das organizações
+        // de que a conta participa
+        if (owner.len > 0 and !std.ascii.eqlIgnoreCase(owner, view.login)) {
+            if (team_account.organizationTeams(memory, &client, token, owner)) |found| {
+                const teams = memory.dupe(team_account.OrgTeam, found) catch return;
+                for (teams) |*item| item.members = team_account.teamMembers(memory, &client, token, owner, item.slug) catch &.{};
+                view.people_teams = teams;
+            } else |_| {}
+            people.appendSlice(memory, team_account.organizationMembers(memory, &client, token, owner) catch &.{}) catch return;
+        } else for (team_account.organizations(memory, &client, token) catch &.{}) |organization| {
+            for (team_account.organizationMembers(memory, &client, token, organization) catch &.{}) |login| {
+                const known = for (people.items) |item| {
+                    if (std.mem.eql(u8, item, login)) break true;
+                } else std.ascii.eqlIgnoreCase(login, view.login);
+                if (!known) people.append(memory, login) catch return;
+            }
+        }
+        view.people = people.items;
+    }
+
+    /// (a cada quadro, com o convite aberto) entrega à janela as listas prontas e, quando a pessoa para de digitar,
+    /// busca no GitHub as contas parecidas
+    fn feedInvite(view: *View) void {
+        const form = &view.plan_form;
+        if (form.kind != .invite) return;
+        if (view.people_job.finished()) view.people_note = "";
+        if (!view.people_job.active) {
+            form.people = view.people;
+            form.teams = view.people_teams;
+        }
+        form.people_note = view.people_note;
+        _ = view.search_job.finished();
+        if (view.search_job.active) return;
+        form.found = view.search_found;
+        const typed = std.mem.trim(u8, std.mem.sliceTo(&form.github, 0), " @");
+        const now = rl.getTime();
+        if (typed.len < 3 or typed.len > view.search_typed.len or view.login.len == 0 or in_browser) return;
+        if (!std.mem.eql(u8, typed, view.search_typed[0..view.search_typed_len])) {
+            @memcpy(view.search_typed[0..typed.len], typed);
+            view.search_typed_len = typed.len;
+            view.search_since = now;
+            view.search_pending = true;
+            return;
+        }
+        if (!view.search_pending or now - view.search_since < 0.7) return;
+        view.search_pending = false;
+        form.found = &.{};
+        view.search_found = &.{};
+        _ = view.search_arena.reset(.free_all);
+        view.search_text = view.search_arena.allocator().dupe(u8, typed) catch return;
+        _ = view.search_job.start(searchThread, .{view});
+    }
+
+    fn searchThread(view: *View) void {
+        const memory = view.search_arena.allocator();
+        const where = view.account orelse return;
+        const token = team_account.loadToken(memory, view.io, where) orelse return;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        view.search_found = team_account.searchAccounts(memory, &client, token, view.search_text) catch &.{};
+    }
+
+    /// uma cópia de `value` (com os textos) em `memory`
+    fn copyOf(comptime T: type, memory: std.mem.Allocator, value: T) !T {
+        var out = value;
+        inline for (std.meta.fields(T)) |field| switch (field.type) {
+            []const u8 => @field(out, field.name) = try memory.dupe(u8, @field(value, field.name)),
+            []const []const u8 => {
+                const list = try memory.alloc([]const u8, @field(value, field.name).len);
+                for (list, @field(value, field.name)) |*slot, text| slot.* = try memory.dupe(u8, text);
+                @field(out, field.name) = list;
+            },
+            else => {},
+        };
+        return out;
     }
 
     /// põe na aba Equipe quem foi convidado e quem já tem acesso, do que se leu do GitHub por último
@@ -2006,6 +2190,7 @@ pub const View = struct {
             repos.append(memory, .{ .full_name = full_name, .name = name, .owner = owner, .clone_url = full_name, .private = private, .pushed_at = pushed_at }) catch break;
         }
         view.github_repos = repos.items;
+        view.groupByOwner(memory);
         var waiting: std.ArrayList(team_account.Invitation) = .empty;
         var rows = std.mem.tokenizeAny(u8, web_github.readFile(memory, view.io, "convites.txt"), "\r\n");
         while (rows.next()) |line| {
@@ -3048,6 +3233,14 @@ pub const View = struct {
                 view.inviteJob(memory) catch |err| break :blk err;
                 git.sendPrincipal() catch |err| break :blk err;
             },
+            .github_team => blk: {
+                const where = view.account orelse break :blk error.NotFound;
+                const token = team_account.loadToken(memory, view.io, where) orelse break :blk error.NoToken;
+                var client = view.httpClient(memory);
+                defer client.deinit();
+                team_account.addTeam(memory, &client, token, name, extra) catch |err| break :blk err;
+                git.sendPrincipal() catch |err| break :blk err;
+            },
             .accept_invitation => blk: {
                 const where = view.account orelse break :blk error.NotFound;
                 const token = team_account.loadToken(memory, view.io, where) orelse break :blk error.NoToken;
@@ -3079,7 +3272,8 @@ pub const View = struct {
         if (view.job_error) |err| {
             const reason = switch (err) {
                 error.OwnerOnly => "só o capitão pode",
-                error.NotFound => if (kind == .github_invite) "esse usuário não existe no GitHub, ou a sua conta não pode convidar neste projeto" else if (kind == .accept_invitation) "o convite não vale mais: peça outro ao capitão" else view.job_failure[0..view.job_failure_len],
+                error.NoToken => "entre no GitHub",
+                error.NotFound => if (kind == .github_invite) "esse usuário não existe no GitHub, ou a sua conta não pode convidar neste projeto" else if (kind == .github_team) "só quem administra o projeto na organização pode dar acesso ao time" else if (kind == .accept_invitation) "o convite não vale mais: peça outro ao capitão" else view.job_failure[0..view.job_failure_len],
                 error.KeyInUse => "o GitHub só aceita a chave de um PC em um repositório, e a dele já está em outro: ele precisa de uma conta do GitHub (ou a chave sai do outro projeto)",
                 error.NeedsUpdate => "a principal andou: atualize a variante com ela e peça de novo",
                 error.NoGit => "não achei o git",
@@ -3140,6 +3334,10 @@ pub const View = struct {
         if (view.job_error) |err| {
             if (kind == .merge_into_principal and err == error.NeedsApproval) view.askToMerge(name, view.job_failure[0..view.job_failure_len]);
             return;
+        }
+        if (kind == .github_team) {
+            view.admit_started = null;
+            view.showInviteLink(name, "o time");
         }
         if (kind == .github_invite) {
             view.admit_started = null; // a situação dos membros é relida já
@@ -3272,6 +3470,20 @@ pub const View = struct {
         view.setMessage("a conta do Google saiu deste PC", .{});
     }
 
+    /// os projetos do GitHub juntos por dono: primeiro os da conta, depois os de cada organização ou pessoa, em ordem
+    fn groupByOwner(view: *View, memory: std.mem.Allocator) void {
+        const list = memory.dupe(team_account.Repo, view.github_repos) catch return;
+        std.mem.sort(team_account.Repo, list, view.login, struct {
+            fn before(login: []const u8, first: team_account.Repo, second: team_account.Repo) bool {
+                const first_own = std.ascii.eqlIgnoreCase(first.owner, login);
+                const second_own = std.ascii.eqlIgnoreCase(second.owner, login);
+                if (first_own != second_own) return first_own;
+                return std.ascii.lessThanIgnoreCase(first.owner, second.owner);
+            }
+        }.before);
+        view.github_repos = list;
+    }
+
     /// tira da lista do GitHub e da rede os que já estão neste PC
     fn dropClonedRepos(view: *View) void {
         view.dropClonedLan();
@@ -3318,6 +3530,7 @@ pub const View = struct {
                 const kept = view.github_arena.allocator();
                 var all_names: std.ArrayList([]const u8) = .empty;
                 view.github_repos = try team_account.projects(kept, &client, token, &all_names);
+                view.groupByOwner(kept);
                 view.github_all = all_names.items;
                 view.github_orgs = team_account.organizations(kept, &client, token) catch &.{};
                 view.invitations = team_account.invitations(kept, &client, token) catch &.{};
@@ -3857,6 +4070,7 @@ pub const View = struct {
             var marked: [64]i64 = undefined;
             const marked_count = plan_tabs.markedDays(&view.plan.schedule, &marked);
             view.plan_form.sprints = view.plan.stories.sprints;
+            view.feedInvite();
             if (view.plan_form.draw(ui, screen, view.plan.team.membros, plan_tabs.today(view.io), marked[0..marked_count], view.arena.allocator())) |result| view.savePlanResult(result);
         }
         if (view.team_roles.people) |people| if (roles_tabs.drawPeople(ui, screen, &view.team_roles, view.arena.allocator())) |rules| {
@@ -3976,7 +4190,7 @@ pub const View = struct {
             .new_meeting => view.plan_form.show(.meeting, plan_tabs.today(view.io)),
             .meeting_on => |day| view.plan_form.show(.meeting, day),
             .new_deadline => view.plan_form.show(.deadline, plan_tabs.today(view.io)),
-            .invite => view.plan_form.show(.invite, plan_tabs.today(view.io)),
+            .invite => view.openInvite(),
             .invite_link => |index| if (index < view.plan.team.membros.len) view.inviteAccount(view.plan.team.membros[index].github, view.plan.team.membros[index].nome),
             .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo (fica só neste PC)", if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email),
             .member_email => |index| if (index < view.plan.team.membros.len) {
@@ -4059,8 +4273,17 @@ pub const View = struct {
     }
 
     /// grava o que a janela do Time preencheu (um item novo, o item aberto editado ou excluído) e versiona o arquivo
-    fn savePlanResult(view: *View, result: plan_form.Result) void {
+    fn savePlanResult(view: *View, given: plan_form.Result) void {
         const memory = view.arena.allocator();
+        // gravar relê o projeto e esvazia a memória dele: o que ainda se usa depois fica numa cópia
+        var kept_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer kept_arena.deinit();
+        const kept = kept_arena.allocator();
+        const result: plan_form.Result = switch (given) {
+            .invite => |member| .{ .invite = copyOf(team_plan.Member, kept, member) catch return },
+            .invite_team => |chosen| return view.linkTeam(chosen),
+            else => given,
+        };
         const form = &view.plan_form;
         const edit = form.edit_index;
         var schedule = view.plan.schedule;
@@ -4095,7 +4318,7 @@ pub const View = struct {
             if (std.ascii.eqlIgnoreCase(person, view.team_roles.own)) return view.setMessage("outro capitão precisa tirar você", .{});
         };
         // a reunião ligada a um evento do Google: o evento muda ou sai junto
-        const old_meeting: ?team_plan.Meeting = if (kind == .meeting) (if (edit) |at| (if (at < schedule.reunioes.len) schedule.reunioes[at] else null) else null) else null;
+        const old_meeting: ?team_plan.Meeting = if (kind == .meeting) (if (edit) |at| (if (at < schedule.reunioes.len) copyOf(team_plan.Meeting, kept, schedule.reunioes[at]) catch return else null) else null) else null;
         const file: PlanFile, const message: []const u8 = switch (kind) {
             .task => blk: {
                 const item: ?team_plan.Task = if (result == .task) result.task else null;
@@ -4116,9 +4339,15 @@ pub const View = struct {
             .invite => blk: {
                 const item: ?team_plan.Member = if (result == .invite) result.invite else null;
                 if (edit) |at| if (at < team_file.membros.len) {
-                    removed_member = team_file.membros[at];
+                    removed_member = copyOf(team_plan.Member, kept, team_file.membros[at]) catch return;
                 };
                 team_file.membros = Edit.apply(team_plan.Member, memory, team_file.membros, edit, item) catch return;
+                // quem saiu não volta sozinho pelo time do GitHub
+                if (item == null) if (removed_member) |member| if (member.github.len > 0) {
+                    const teams = memory.dupe(team_plan.GithubTeam, team_file.times) catch return;
+                    for (teams) |*linked| linked.fora = std.mem.concat(memory, []const u8, &.{ linked.fora, &.{member.github} }) catch return;
+                    team_file.times = teams;
+                };
                 const text = if (item == null and removed_member != null)
                     std.fmt.bufPrint(&message_buffer, "Equipe: {s} saiu", .{removed_member.?.nome}) catch "Equipe"
                 else if (edit != null)
@@ -4709,6 +4938,24 @@ pub const View = struct {
             return;
         }
         if (std.meta.stringToEnum(plan_form.Kind, name)) |kind| return view.plan_form.show(kind, plan_tabs.today(view.io));
+        if (std.mem.eql(u8, name, "organizacao")) { // o convite com uma organização de mentira
+            view.plan_form.show(.invite, plan_tabs.today(view.io));
+            view.people = &.{ "ana", "bruno", "carla-lima", "diego", "elisa-m" };
+            view.people_teams = &.{ .{ .name = "Aerodinâmica", .slug = "aerodinamica", .members = &.{ "ana", "diego" } }, .{ .name = "Cargas", .slug = "cargas", .members = &.{"elisa-m"} } };
+            return;
+        }
+        if (std.mem.startsWith(u8, name, "convidar:")) { // o "OK" do convite só com o usuário do GitHub
+            view.plan_form.show(.invite, plan_tabs.today(view.io));
+            view.plan_form.open = false;
+            const login = view.arena.allocator().dupe(u8, name["convidar:".len..]) catch return;
+            return view.savePlanResult(.{ .invite = .{ .nome = login, .github = login } });
+        }
+        if (std.mem.startsWith(u8, name, "time_github:")) { // liga o time N da organização de mentira, com a área dele
+            const index = std.fmt.parseInt(usize, name["time_github:".len..], 10) catch 0;
+            if (index < view.people_teams.len) view.linkTeam(.{ .time = view.people_teams[index].slug, .areas = &.{view.people_teams[index].name} });
+            view.plan_form.open = false;
+            return;
+        }
         if (std.mem.eql(u8, name, "google")) { // finge a conta do Google deste PC e horários livres que voltaram
             view.google_email = "vitor.exemplo@gmail.com";
             view.plan.google_email = view.google_email;
@@ -4857,6 +5104,7 @@ fn jobLabel(kind: JobKind) []const u8 {
         .close_merge => "Juntar na principal",
         .undo_server => "Desfazer no servidor",
         .github_invite => "Convite no GitHub",
+        .github_team => "Time do GitHub",
         .accept_invitation => "Entrar no projeto",
         .github_remove => "Tirar o acesso no GitHub",
         .google_update => "Mudar na agenda do Google",

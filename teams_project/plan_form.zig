@@ -24,6 +24,8 @@ pub const Result = union(enum) {
     meeting: team_plan.Meeting,
     deadline: team_plan.Deadline,
     invite: team_plan.Member,
+    /// um time inteiro da organização do GitHub, com as áreas dele
+    invite_team: team_plan.GithubTeam,
     story: team_plan.Story,
     sprint: team_plan.Sprint,
     remove,
@@ -72,6 +74,14 @@ pub const Form = struct {
     points: usize = 0,
     sprint: ?usize = null,
     sprints: []const team_plan.Sprint = &.{},
+    /// o convite: as pessoas e os times da organização, e as contas achadas na busca (a tela põe antes de desenhar)
+    people: []const []const u8 = &.{},
+    teams: []const aircraft_model.team_account.OrgTeam = &.{},
+    found: []const []const u8 = &.{},
+    people_note: []const u8 = "",
+    people_scroll: usize = 0,
+    /// o time escolhido (índice em `teams`); nulo: uma pessoa só
+    chosen_team: ?usize = null,
     /// "Excluir" pediu a confirmação
     confirm_remove: bool = false,
     /// os horários livres sugeridos pela agenda do Google (minutos do dia) e o pedido deles para a tela
@@ -234,6 +244,77 @@ pub const Form = struct {
         _ = widgets.format(&form.suggest_note, "{s}", .{text});
     }
 
+    /// o que a janela do convite tem do lado: os times da organização (um clique escolhe o time inteiro, com a área de
+    /// mesmo nome) e as pessoas que ainda não são da equipe, filtradas pelo que se digita no usuário
+    fn drawPeople(form: *Form, ui: *widgets.Ui, area: rl.Rectangle, members: []const team_plan.Member) void {
+        var y = area.y;
+        const bottom = area.y + area.height;
+        if (form.teams.len > 0) {
+            label(ui, "times", area.x, y);
+            y += 20;
+            var names: [12][]const u8 = undefined;
+            var chosen = [_]bool{false} ** names.len;
+            const shown = @min(form.teams.len, names.len);
+            for (form.teams[0..shown], 0..) |team, index| {
+                names[index] = team.name;
+                chosen[index] = form.chosen_team == index;
+            }
+            const picked = chips(ui, area.x, y, area.width, names[0..shown], &chosen);
+            if (picked.clicked) |index| {
+                form.chosen_team = if (form.chosen_team == index) null else index;
+                form.chosen_areas = [_]bool{false} ** areas.len;
+                if (form.chosen_team != null) form.chooseAreas(&.{ form.teams[index].slug, form.teams[index].name });
+                form.editing = .none;
+            }
+            y += picked.height + 8;
+        }
+        label(ui, "pessoas", area.x, y);
+        y += 22;
+        const typed = std.mem.trim(u8, std.mem.sliceTo(&form.github, 0), " @");
+        var rows: usize = 0;
+        var skipped: usize = 0;
+        for ([_][]const []const u8{ form.people, form.found }, 0..) |list, source| for (list) |login| {
+            if (typed.len > 0 and std.ascii.indexOfIgnoreCase(login, typed) == null) continue;
+            if (source == 1 and has(form.people, login)) continue;
+            const already = for (members) |member| {
+                if (std.ascii.eqlIgnoreCase(member.github, login)) break true;
+            } else false;
+            if (already) continue;
+            if (skipped < form.people_scroll) {
+                skipped += 1;
+                continue;
+            }
+            if (y + 28 > bottom) break;
+            const row: rl.Rectangle = .{ .x = area.x, .y = y, .width = area.width, .height = 26 };
+            const on = std.ascii.eqlIgnoreCase(login, typed);
+            if (on or ui.hovering(row)) widgets.rounded(row, 6, theme.colors.selected);
+            var cell: [80:0]u8 = undefined;
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{login}), row.x + 8, row.y + 5, 14, theme.colors.ink);
+            if (ui.clickedIn(row)) {
+                form.chosen_team = null;
+                form.editing = .none;
+                _ = widgets.format(&form.github, "{s}", .{login});
+            }
+            y += 28;
+            rows += 1;
+        };
+        if (ui.hovering(area)) {
+            if (ui.wheel < 0 and rows > 1) form.people_scroll += 1;
+            if (ui.wheel > 0) form.people_scroll -|= 1;
+        }
+        if (rows == 0) {
+            var cell: [160:0]u8 = undefined;
+            const text: []const u8 = if (form.people_note.len > 0) form.people_note else "digite o usuário";
+            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{text}), area.x, y + 2, 14, theme.colors.muted);
+            form.people_scroll = 0;
+        }
+    }
+
+    fn has(list: []const []const u8, login: []const u8) bool {
+        for (list) |item| if (std.ascii.eqlIgnoreCase(item, login)) return true;
+        return false;
+    }
+
     fn setProblem(form: *Form, text: []const u8) void {
         _ = widgets.format(&form.problem, "{s}", .{text});
     }
@@ -248,7 +329,8 @@ pub const Form = struct {
         }
         rl.drawRectangleRec(screen, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const with_calendar = form.kind != .invite;
-        const width: f32 = if (with_calendar) 760 else 520;
+        const with_people = form.kind == .invite and form.edit_index == null;
+        const width: f32 = if (with_calendar or with_people) 760 else 520;
         const box_height: f32 = switch (form.kind) {
             .meeting => 560,
             .story => 600,
@@ -257,18 +339,22 @@ pub const Form = struct {
         };
         const box: rl.Rectangle = .{ .x = screen.x + (screen.width - width) / 2, .y = screen.y + @max(20, (screen.height - box_height) / 2), .width = width, .height = box_height };
         const inner = widgets.card(ui, box, if (form.edit_index != null) "Editar" else titleOf(form.kind));
-        const column_width: f32 = if (with_calendar) 420 else inner.width - 20;
+        const column_width: f32 = if (with_calendar or with_people) 420 else inner.width - 20;
         const x = inner.x + 10;
         var y = inner.y + 6;
 
+        const team: ?aircraft_model.team_account.OrgTeam = if (form.chosen_team) |index| (if (index < form.teams.len) form.teams[index] else null) else null;
         if (form.kind == .invite) {
-            label(ui, "usuário do GitHub", x, y);
+            label(ui, if (team != null) "time do GitHub" else "usuário do GitHub", x, y);
             y += 20;
-            form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.github, .github);
+            if (team) |chosen| {
+                var cell: [160:0]u8 = undefined;
+                theme.text(ui.fonts.bold, widgets.format(&cell, "{s} · {d} pessoa{s}", .{ chosen.name, chosen.members.len, if (chosen.members.len == 1) "" else "s" }), x, y + 6, 16, theme.colors.ink);
+            } else form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.github, .github);
             y += 44;
         }
         // o título (ou o nome, no convite)
-        label(ui, switch (form.kind) {
+        if (team == null) label(ui, switch (form.kind) {
             .task => "tarefa",
             .meeting => "assunto",
             .deadline => "o que vence",
@@ -276,9 +362,11 @@ pub const Form = struct {
             .story => "história",
             .sprint => "nome da sprint",
         }, x, y);
-        y += 20;
-        form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.title, .title);
-        y += 44;
+        if (team == null) {
+            y += 20;
+            form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.title, .title);
+            y += 44;
+        }
 
         switch (form.kind) {
             .task => {
@@ -432,10 +520,12 @@ pub const Form = struct {
                 y += 44;
             },
             .invite => {
-                label(ui, "papel na equipe", x, y);
-                y += 20;
-                form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.role, .role);
-                y += 44;
+                if (team == null) {
+                    label(ui, "papel na equipe", x, y);
+                    y += 20;
+                    form.textBox(.{ .x = x, .y = y, .width = column_width, .height = 30 }, &form.role, .role);
+                    y += 44;
+                }
                 label(ui, "áreas", x, y);
                 y += 20;
                 var names: [areas.len][]const u8 = undefined;
@@ -444,13 +534,17 @@ pub const Form = struct {
                 if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
                 y += picked.height + 12;
                 // sem GitHub, o código de entrada que a pessoa mandou preenche nome e GitHub e traz a chave do PC dela
-                const paste_rect: rl.Rectangle = .{ .x = x, .y = y, .width = 230, .height = 30 };
-                if (dialogs.button(ui, paste_rect, "Sem GitHub: colar código")) form.takeEntryCode(widgets.clipboardText());
-                const key_text = std.mem.sliceTo(&form.entry_key, 0);
-                var key_cell: [80:0]u8 = undefined;
-                if (key_text.len > 0) theme.text(ui.fonts.mono, widgets.format(&key_cell, "chave …{s}", .{key_text[key_text.len -| 12..]}), x + 244, y + 8, 13, theme.colors.ok);
+                if (team == null) {
+                    const paste_rect: rl.Rectangle = .{ .x = x, .y = y, .width = 230, .height = 30 };
+                    if (dialogs.button(ui, paste_rect, "Sem GitHub: colar código")) form.takeEntryCode(widgets.clipboardText());
+                    const key_text = std.mem.sliceTo(&form.entry_key, 0);
+                    var key_cell: [80:0]u8 = undefined;
+                    if (key_text.len > 0) theme.text(ui.fonts.mono, widgets.format(&key_cell, "chave …{s}", .{key_text[key_text.len -| 12..]}), x + 244, y + 8, 13, theme.colors.ok);
+                }
             },
         }
+
+        if (with_people) form.drawPeople(ui, .{ .x = inner.x + column_width + 34, .y = inner.y + 6, .width = inner.width - column_width - 44, .height = box_height - 110 }, members);
 
         // o calendário do lado: a tarefa marca o início e depois o fim; o resto, o dia
         if (with_calendar) {
@@ -576,7 +670,8 @@ pub const Form = struct {
         const typed = std.mem.trim(u8, std.mem.sliceTo(&form.title, 0), " ");
         // no convite, o usuário do GitHub sozinho já serve de nome
         const title = try memory.dupe(u8, if (typed.len == 0 and form.kind == .invite) std.mem.trim(u8, std.mem.sliceTo(&form.github, 0), " @") else typed);
-        if (title.len == 0) return error.NoTitle;
+        const team = if (form.kind == .invite) form.chosen_team else null;
+        if (title.len == 0 and team == null) return error.NoTitle;
         var chosen: std.ArrayList([]const u8) = .empty;
         for (areas, form.chosen_areas) |area, on| if (on) try chosen.append(memory, area.label());
         switch (form.kind) {
@@ -616,7 +711,10 @@ pub const Form = struct {
                 if (to < from) return error.EndBeforeStart;
                 return .{ .sprint = .{ .nome = title, .inicio = try isoDate(memory, from), .fim = try isoDate(memory, to) } };
             },
-            .invite => return .{ .invite = .{
+            .invite => if (team) |index| return .{ .invite_team = .{
+                .time = try memory.dupe(u8, form.teams[@min(index, form.teams.len - 1)].slug),
+                .areas = chosen.items,
+            } } else return .{ .invite = .{
                 .nome = title,
                 .github = try memory.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&form.github, 0), " @")),
                 .areas = chosen.items,
@@ -650,4 +748,17 @@ test "a tarefa sai com as datas em AAAA-MM-DD e a área escolhida" {
 
 test {
     _ = date_picker; // os testes das contas de datas vêm junto
+}
+
+test "convite de um time: sai com o endereço dele e as áreas, sem pedir nome" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var form: Form = .{};
+    form.show(.invite, 0);
+    form.teams = &.{.{ .name = "Cargas", .slug = "cargas" }};
+    form.chosen_team = 0;
+    form.chooseAreas(&.{"cargas"});
+    const result = try form.collect(arena.allocator(), &.{});
+    try std.testing.expectEqualStrings("cargas", result.invite_team.time);
+    try std.testing.expectEqual(@as(usize, 1), result.invite_team.areas.len);
 }

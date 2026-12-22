@@ -153,8 +153,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
-  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`, `AccountKey:553`, `Invitation:583`
-  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `removeCollaborator:472`, `removeDeployKey:483`, `sshCommand:512`, `sshAddress:522`, `createRepo:527`, `addSigningKey:541`, `writers:556`, `invited:564`, `invitations:586`, `acceptInvitation:619`, `inviteLink:631`, `accountKeys:636`, `isCollaborator:691`, `credentialReply:699`
+  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `OrgTeam:384`, `Entry:491`, `AccountKey:635`, `Invitation:665`
+  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `organizationMembers:387`, `organizationTeams:392`, `teamMembers:411`, `addTeam:417`, `searchAccounts:431`, `entryCode:494`, `parseEntry:502`, `addCollaborator:526`, `addDeployKey:539`, `removeCollaborator:554`, `removeDeployKey:565`, `sshCommand:594`, `sshAddress:604`, `createRepo:609`, `addSigningKey:623`, `writers:638`, `invited:646`, `invitations:668`, `acceptInvitation:701`, `inviteLink:713`, `accountKeys:718`, `isCollaborator:773`, `credentialReply:781`
 - `core/src/aircraft/team_crypto.zig` — Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
   fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:142`, `staysOpen:178`, `storeLocal:192`, `loadLocal:200`, `keepOldKey:216`, `revealWithHistory:230`, `encryptFixed:249`, `isEncrypted:256`, `reveal:261`, `runFilter:287`, `openAny:318`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
@@ -999,15 +999,15 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **teams_project/**
 
 - `teams_project/plan_form.zig` — A janela de preencher o Time: tarefa, reunião, prazo, convite, história e sprint, nova ou aberta para editar (com
-  tipos `Kind:18`, `Result:22`, `Form:40`
+  tipos `Kind:18`, `Result:22`, `Form:42`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
   tipos `Request:16`, `State:56`
-  fn `markedDays:83`, `today:118`, `drawSchedule:127`, `drawStories:291`, `nextStoryId:416`, `drawOptimization:435`, `hasKey:485`, `drawTeam:515`, `drawMeetings:599`, `calendarUrl:658`, `parts:688`, `drawLock:723`, `lockedButton:729`
+  fn `markedDays:83`, `today:118`, `drawSchedule:127`, `drawStories:291`, `nextStoryId:416`, `drawOptimization:435`, `hasKey:485`, `drawTeam:515`, `drawMeetings:603`, `calendarUrl:662`, `parts:692`, `drawLock:727`, `lockedButton:733`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:283`, `View:285`
+  tipos `ProgramRequest:282`, `View:284`
 - `teams_project/request_view.zig` — O que muda num pedido, desenhado: a planta e a vista de lado da principal e do pedido sobrepostas, e os gráficos
   tipos `Tab:18`, `Column:21`, `RequestView:34`
   fn `readCsv:263`, `overlay:296`
@@ -1018,8 +1018,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
-  tipos `Task:19`, `Meeting:29`, `Deadline:43`, `Schedule:49`, `Member:56`, `Team:65`, `StoryState:73`, `Story:76`, `Sprint:93`, `Stories:100`, `Contact:158`, `Contacts:165`, `TaskState:255`, `Run:267`
-  fn `readStories:106`, `writeStories:111`, `readSchedule:138`, `writeSchedule:143`, `readTeam:148`, `writeTeam:153`, `contactsPath:171`, `readContacts:179`, `writeContacts:184`, `emailOf:189`, `withEmail:196`, `dayOf:225`, `dateOf:241`, `taskState:258`, `parseRun:306`, `readRuns:369`, `convergence:400`
+  tipos `Task:19`, `Meeting:29`, `Deadline:43`, `Schedule:49`, `Member:56`, `Team:65`, `GithubTeam:75`, `StoryState:84`, `Story:87`, `Sprint:104`, `Stories:111`, `Contact:169`, `Contacts:176`, `TaskState:266`, `Run:278`
+  fn `readStories:117`, `writeStories:122`, `readSchedule:149`, `writeSchedule:154`, `readTeam:159`, `writeTeam:164`, `contactsPath:182`, `readContacts:190`, `writeContacts:195`, `emailOf:200`, `withEmail:207`, `dayOf:236`, `dateOf:252`, `taskState:269`, `parseRun:317`, `readRuns:380`, `convergence:411`
 
 
 ## Zig · capacidade gui (`gui`)

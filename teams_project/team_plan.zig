@@ -67,6 +67,17 @@ pub const Team = struct {
     /// a agenda da equipe no Google (o id dela), compartilhada com os membros
     agenda_google: []const u8 = "",
     membros: []const Member = &.{},
+    /// os times da organização do GitHub que participam do projeto
+    times: []const GithubTeam = &.{},
+};
+
+/// um time da organização do GitHub ligado ao projeto: quem está nele entra na equipe com estas áreas
+pub const GithubTeam = struct {
+    /// o nome curto do time no GitHub (o do endereço)
+    time: []const u8 = "",
+    areas: []const []const u8 = &.{},
+    /// quem o capitão tirou da equipe, e por isso não volta sozinho
+    fora: []const []const u8 = &.{},
 };
 
 /// em que coluna do quadro a história está

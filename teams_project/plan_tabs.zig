@@ -564,18 +564,22 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
         if (ui.clickedIn(email_rect)) request = .{ .member_email = index } else if (owner and ui.clickedIn(tile)) request = .{ .open_member = index };
         if (owner and ui.hovering(tile) and !ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
         const approved = hasKey(state.signers, member);
-        const pill_caption: [:0]const u8 = if (approved)
+        // tinha entrado, mas já não alcança o projeto no GitHub (saiu do time ou da organização)
+        const left = approved and state.accepted.len > 0 and member.github.len > 0 and !listed(state.accepted, member.github);
+        const pill_caption: [:0]const u8 = if (left)
+            "saiu do GitHub"
+        else if (approved)
             "na equipe"
         else if (listed(state.invited, member.github))
             "convidado"
         else if (listed(state.accepted, member.github))
-            "aceitou o convite"
+            "falta entrar"
         else
             "sem acesso";
         const pill_width = theme.textWidth(ui.fonts.regular, pill_caption, 12) + 16;
         const pill: rl.Rectangle = .{ .x = tile.x + tile.width - pill_width - 8, .y = tile.y + 66, .width = pill_width, .height = 22 };
-        widgets.roundedLines(pill, 11, if (approved) theme.colors.ok else theme.colors.warning);
-        theme.text(ui.fonts.regular, pill_caption, pill.x + 8, pill.y + 4, 12, if (approved) theme.colors.ok else theme.colors.warning);
+        widgets.roundedLines(pill, 11, if (approved and !left) theme.colors.ok else theme.colors.warning);
+        theme.text(ui.fonts.regular, pill_caption, pill.x + 8, pill.y + 4, 12, if (approved and !left) theme.colors.ok else theme.colors.warning);
         // quem ainda não entrou: o clique convida (de novo) e mostra o link
         if (owner and !approved and member.github.len > 0 and ui.clickedIn(pill)) request = .{ .invite_link = index };
     }
