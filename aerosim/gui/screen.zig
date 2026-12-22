@@ -1267,9 +1267,12 @@ pub const Screen = struct {
         screen.commitDocument(imported);
     }
 
-    /// grava o avião aberto em `path`; enquanto não há edição, é o texto do arquivo como foi lido
+    /// grava o avião aberto em `path` e, junto, o resultado de cada área que rodou desde o último "Salvar" (é a
+    /// entrega dela); enquanto não há edição, o avião é o texto do arquivo como foi lido
     fn save(screen: *Screen, path: []const u8) void {
         const opened = &(screen.assembly orelse return);
+        const what = if (screen.save_message_len > 0) screen.save_message[0..screen.save_message_len] else "Salvo no aerosim";
+        for (screen.areas) |area| for (area.pages) |maybe| if (maybe) |page| page.deliver(what);
         // o "Refino dos Solvers" das análises vai junto no arquivo do avião
         if (opened.document == .object) {
             const node = if (opened.document.object.getPtr("aeronave")) |inner| (if (inner.* == .object) &inner.object else &opened.document.object) else &opened.document.object;

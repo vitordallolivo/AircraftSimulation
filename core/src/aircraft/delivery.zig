@@ -1,13 +1,13 @@
 //! Entregas entre as áreas: o resultado que uma área passa adiante, com a impressão SHA-256 do que ela leu.
 //!
 //! As áreas (Aerodinâmica, Estabilidade, Desempenho, Cargas, Estruturas) são pessoas diferentes em PCs diferentes.
-//! Quem roda uma análise e aperta "Entregar…" grava no `.aero` (e na pasta do projeto) a parte
+//! Quem roda uma análise e salva o avião grava no `.aero` (e na pasta do projeto) a parte
 //! `entregas/<área>.zon`: o método, quem, quando, a mensagem, os números principais, as curvas em CSV e a impressão
 //! do pedaço do avião que a análise leu. Quem vem depois usa a entrega sem rodar de novo; se o avião mudou naquele
 //! pedaço, a impressão não bate e a entrega aparece desatualizada.
 //!
 //! Cada análise declara o que lê do avião e de quais entregas depende (`requirements`, como `deps`/`outs` do DVC).
-//! Rodar nunca entrega sozinho: a entrega é sempre explícita.
+//! Rodar não entrega sozinho: a entrega sai no "Salvar", com a impressão do avião na hora da rodada.
 //!
 //!     const print = try delivery.fingerprint(memory, json_do_aviao, delivery.requirementOf("wings").?.reads, "faixas");
 //!     const estado = delivery.stateOf(memory, "envelope", entregas, json_do_aviao);  // .ready, .missing, .uses
@@ -213,8 +213,8 @@ pub fn outdated(memory: std.mem.Allocator, deliveries: []const Delivery, aircraf
     return out.items;
 }
 
-/// as partes de entrega do documento aberto (`entregas/...`), guardadas no `manager.Workspace` da tela: o "Entregar…"
-/// põe aqui, o "Salvar" leva para o `.aero` e abrir o arquivo traz de volta
+/// as partes de entrega do documento aberto (`entregas/...`), guardadas no `manager.Workspace` da tela: o "Salvar"
+/// põe aqui o que rodou, leva para o `.aero` e abrir o arquivo traz de volta
 pub const Store = struct {
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     names: std.ArrayList([]const u8) = .empty,

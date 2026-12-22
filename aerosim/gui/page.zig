@@ -466,9 +466,11 @@ pub const Page = struct {
     user_stopped: bool = false, // apertou "Parar" numa conta do Python (a falha que volta é o próprio parar)
     prompt: dialogs.TextPrompt = .{},
     picker: dialogs.FilePicker = .{},
-    // as entregas entre as áreas: a mensagem do "Entregar…", o pedido da última rodada (entra na impressão) e a linha
+    // as entregas entre as áreas: há resultado novo desde o último "Salvar"?, a impressão do avião na hora da rodada,
+    // o pedido dela (entra na impressão) e a linha
     // que diz de quem é a entrega usada (refeita quando o avião ou as entregas mudam)
-    delivery_prompt: dialogs.TextPrompt = .{},
+    result_to_deliver: bool = false,
+    run_print: ?[64]u8 = null,
     last_run_request: ?[]u8 = null,
     delivery_line: [240:0]u8 = [_:0]u8{0} ** 240,
     delivery_key: u64 = 0,
@@ -556,6 +558,7 @@ pub const Page = struct {
     /// andando fica como está
     pub fn clearResult(page: *Page) void {
         if (page.kind != .simulation or page.working()) return;
+        page.result_to_deliver = false;
         page.summary = &.{};
         page.checks = &.{};
         page.tables = &.{};
@@ -790,7 +793,6 @@ pub const Page = struct {
     pub fn drawModal(page: *Page, ui: *widgets.Ui, whole: rl.Rectangle) void {
         if (page.refine_open) page.drawRefine(ui, whole);
         if (page.prompt.draw(ui, whole)) |answer| page.act(page.actions[page.pending_action].key, answer);
-        if (page.delivery_prompt.draw(ui, whole)) |message| page.deliver(message);
         if (page.picker.draw(ui, whole)) |path| {
             if (page.pending_file) |index| {
                 page.pending_file = null;
@@ -875,6 +877,7 @@ pub const Page = struct {
         page.writeRequest(&text.writer, "run") catch return;
         if (page.last_run_request) |old| std.heap.page_allocator.free(old);
         page.last_run_request = std.heap.page_allocator.dupe(u8, text.written()) catch null;
+        page.takeRunPrint();
         setText(&page.message, "rodando...", .{});
         if (page.analysis != null) return page.analysisStart(text.written());
         page.begin(.run, text.written());
@@ -922,9 +925,22 @@ pub const Page = struct {
         return stamp[0..@min(stamp.len, 10)];
     }
 
-    /// "Entregar…": grava a entrega desta área (o resultado de agora, com a impressão do avião e do pedido da rodada)
-    /// junto do avião; o "Salvar" leva para o arquivo
+    /// guarda a impressão do avião no começo da rodada: se ele muda antes do "Salvar", a entrega sai desatualizada
+    fn takeRunPrint(page: *Page) void {
+        page.run_print = null;
+        page.result_to_deliver = false;
+        const requirement = aircraft_model.delivery.requirementOf(page.name) orelse return;
+        if (requirement.delivers == null) return;
+        var arena = Arena.init(std.heap.page_allocator);
+        defer arena.deinit();
+        var loaded = page.loadNativeAircraft() orelse return;
+        defer loaded.deinit();
+        page.run_print = aircraft_model.delivery.fingerprintAircraft(arena.allocator(), &loaded.ac, requirement.reads, page.last_run_request orelse "") catch null;
+    }
+
+    /// o "Salvar": se esta área rodou desde o último, o resultado vira a entrega dela, junto do avião
     pub fn deliver(page: *Page, message: []const u8) void {
+        if (!page.result_to_deliver or (page.summary.len == 0 and page.charts.len == 0)) return;
         const delivery = aircraft_model.delivery;
         const requirement = delivery.requirementOf(page.name) orelse return;
         const area = requirement.delivers orelse return;
@@ -932,21 +948,18 @@ pub const Page = struct {
         var arena = Arena.init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        var loaded = page.loadNativeAircraft() orelse return ui_kit.toast.show("não entregou: o avião não abriu");
-        defer loaded.deinit();
-        page.writeDelivery(memory, store, requirement, area, &loaded.ac, message) catch |err| {
+        const print = page.run_print orelse return;
+        page.writeDelivery(memory, store, requirement, area, print, message) catch |err| {
             var text: [120]u8 = undefined;
             return ui_kit.toast.show(std.fmt.bufPrint(&text, "não entregou: {s}", .{@errorName(err)}) catch "não entregou");
         };
+        page.result_to_deliver = false;
         page.delivery_key = 0;
-        var text: [160]u8 = undefined;
-        ui_kit.toast.show(std.fmt.bufPrint(&text, "Entrega de {s} pronta: salve o avião para levar junto", .{area.label()}) catch "entregue");
     }
 
-    fn writeDelivery(page: *Page, memory: std.mem.Allocator, store: *aircraft_model.delivery.Store, requirement: *const aircraft_model.delivery.Requirement, area: aircraft_model.delivery.Area, plane: *const aircraft_model.aircraft.Aircraft, message: []const u8) !void {
+    fn writeDelivery(page: *Page, memory: std.mem.Allocator, store: *aircraft_model.delivery.Store, requirement: *const aircraft_model.delivery.Requirement, area: aircraft_model.delivery.Area, print: [64]u8, message: []const u8) !void {
         const delivery = aircraft_model.delivery;
         const method = page.last_run_request orelse "";
-        const print = try delivery.fingerprintAircraft(memory, plane, requirement.reads, method);
         // os números do resumo
         var values: std.ArrayList(delivery.Value) = .empty;
         for (page.summary) |row| {
@@ -1679,6 +1692,7 @@ pub const Page = struct {
         };
         page.loads = loads.items;
         page.tracks = tracks.items;
+        page.result_to_deliver = page.kind == .simulation and page.run_print != null;
     }
 
     // ------------------------------------------------------------------ desenho
@@ -1771,15 +1785,8 @@ pub const Page = struct {
         rl.drawRectangleRec(.{ .x = footer.x, .y = footer.y, .width = footer.width, .height = 1 }, theme.colors.line);
         if (page.kind == .simulation) {
             const requirement = aircraft_model.delivery.requirementOf(page.name);
-            const delivers = if (requirement) |found| found.delivers != null else false;
-            const deliver_width: f32 = if (delivers) 118 else 0;
-            const button: rl.Rectangle = .{ .x = footer.x + 12, .y = footer.y + 14, .width = footer.width - 24 - deliver_width, .height = 34 };
+            const button: rl.Rectangle = .{ .x = footer.x + 12, .y = footer.y + 14, .width = footer.width - 24, .height = 34 };
             const running = busy and page.operation == .run;
-            if (delivers) {
-                const deliver_box: rl.Rectangle = .{ .x = button.x + button.width + 8, .y = button.y, .width = deliver_width - 8, .height = 34 };
-                const ready = !busy and (page.summary.len > 0 or page.charts.len > 0);
-                if (widgets.primaryButton(ui, deliver_box, "Entregar…", ready)) page.delivery_prompt.show("Entregar", "O que esta entrega traz de novo?", "");
-            }
             if (requirement != null) {
                 page.refreshDeliveryLine();
                 _ = widgets.paragraph(ui.fonts.regular, std.mem.sliceTo(&page.delivery_line, 0), footer.x + 12, footer.y + 108, footer.width - 24, 13, theme.colors.accent);
