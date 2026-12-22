@@ -106,8 +106,8 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
     const flags = emsdk.emccDefaultFlags(b.allocator, .{ .optimize = .ReleaseFast, .asyncify = false });
     var settings = emsdk.emccDefaultSettings(b.allocator, .{ .optimize = .ReleaseFast, .es3 = true, .memory_growth = true });
     settings.put("EXPORTED_RUNTIME_METHODS", "['FS','HEAPU8','stringToNewUTF8','addRunDependency','removeRunDependency']") catch @panic("sem memória");
-    settings.put("EXPORTED_FUNCTIONS", "['_main','_malloc','_free','_app_open_file','_aircraftsim_sign']") catch @panic("sem memória");
-    settings.put("ENVIRONMENT", "web") catch @panic("sem memória");
+    settings.put("EXPORTED_FUNCTIONS", "['_main','_malloc','_free','_app_open_file','_aircraftsim_sign','_aeroopt_worker_prepare','_aeroopt_worker_evaluate','_aeroopt_worker_sensitivity','_aeroopt_worker_out']") catch @panic("sem memória");
+    settings.put("ENVIRONMENT", "web,worker") catch @panic("sem memória"); // worker: cada avião da rodada num Web Worker
     // a pilha do emscripten é de 64 KB; o programa nativo conta com os 8 MB do sistema (o núcleo guarda estruturas
     // grandes na pilha)
     settings.put("STACK_SIZE", "8388608") catch @panic("sem memória");

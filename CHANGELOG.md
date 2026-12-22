@@ -6,6 +6,7 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 - No navegador, um projeto da equipe no GitHub abre direto no aerosim e no aeroopt, com a conta em que a pessoa já entrou nos Projetos. Antes, era preciso exportar o `.aero` e abrir o arquivo; agora, "Salvar" no aerosim pergunta o que mudou e guarda na variante aberta. Se outra pessoa salvou no meio tempo, ou se a principal só muda por pedido, a mudança vai para uma variante nova, e nada se perde.
 - Projetos cifrados abrem no navegador. A pessoa copia o "código de entrada" na página, o capitão cola no "Convidar…", e daí em diante aquele navegador abre o projeto e salva cifrado e assinado. A chave fica só nele, separada da chave do PC. Antes, a página só avisava que o projeto era cifrado. Juntar variantes de um projeto cifrado continua no programa instalado.
+- No navegador, a rodada do aeroopt não trava mais a página: os aviões são avaliados em segundo plano, um por núcleo do aparelho, e "Parar" responde na hora. Antes, a tela ficava parada até a rodada acabar. A sensibilidade também saiu da tela.
 - No navegador, as chaves e os identificadores passam a sair do gerador de números aleatórios do próprio navegador; antes saíam sempre zerados. Apagar arquivos do projeto na página também passa a funcionar.
 - No navegador, "Novo projeto" no aerosim volta a criar o projeto; antes dava erro.
 

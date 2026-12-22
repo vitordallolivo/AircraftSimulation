@@ -904,7 +904,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Host:51`, `HelperStatus:277`, `Helper:281`, `PageHelper:484`, `Rooms:592`
   fn `identity:33`
 - `aeroopt/gui/screen.zig` — A tela do aeroopt: à esquerda o problema (`problem_panel.zig`: o projeto, abrir e gravar o `.opt.json`, um botão
-  tipos `Screen:54`
+  tipos `Screen:55`
 - `aeroopt/gui/editors/flow_editor.zig` — "Fluxo da otimização…": abre o editor de blocos da interface comum com a biblioteca do fluxo (`flow_blocks.zig`)
   tipos `FlowEditor:14`
 - `aeroopt/gui/editors/score_editor.zig` — "Criar ou editar em blocos" da Pontuação: abre o editor de blocos da interface comum com a biblioteca da nota
@@ -919,7 +919,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/gui/optimize/quantity_picker.zig` — A janela que escolhe uma grandeza do catálogo único (`evaluate/catalog.zig`): a lista por componente, com o nome
   tipos `QuantityPicker:17`
 - `aeroopt/gui/sensitivity/sensitivity_tab.zig` — A aba Sensibilidade: roda a sensibilidade (`sensitivity.zig`) do avião selecionado fora do laço da tela e mostra
-  tipos `Tab:19`
+  tipos `Tab:20`
 - `aeroopt/gui/viewer/best_plots.zig` — Os gráficos de um avião da rodada (o melhor, ou o selecionado): o candidato é montado de novo e passa pelas
   tipos `BestPlots:53`
 - `aeroopt/gui/viewer/plane_view.zig` — O avião selecionado em 3D: o candidato é montado de novo (`evaluate.assemble`) fora do laço da tela, as peças saem
@@ -952,9 +952,12 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aeroopt/run/outputs.zig` — O que sai de uma rodada, gravado sozinho na pasta dela (`<pasta das rodadas>/<problema>_<data>/`; a pasta das
   tipos `RunFolder:64`, `TrialsLog:104`
   fn `writeCsv:19`, `defaultRoot:52`, `saveRunCsv:208`, `writeSensitivityCsv:218`, `saveSensitivityCsv:241`, `saveProject:271`
+- `aeroopt/run/page_workers.zig` — Os trabalhadores da página: no navegador não há threads e uma conta longa prende a tela, então os aviões são
+  tipos `Workers:20`
+  fn `encodeSensitivity:92`
 - `aeroopt/run/run.zig` — A rodada do aeroopt: a busca do núcleo (`core.optim.ga`, o algoritmo genético) escolhe os valores das variáveis
-  tipos `Phase:41`, `GeneticSettings:63`, `Loop:73`, `Outcome:87`, `Condition:100`, `Part:164`, `Stage:181`, `Gene:198`, `Method:209`, `Run:225`, `TrialStage:346`, `Trial:363`, `TrialSink:386`, `Remote:1209`, `Graded:1441`, `Reasons:1788`
-  fn `prepare:399`, `additionsOf:768`, `usePhase:892`, `execute:913`, `phaseMeasures:979`, `encodeJob:1311`, `evaluateJob:1321`, `phaseOfJob:1333`, `quantitiesOf:1451`, `grade:1472`, `gradeWith:1477`, `evaluateFresh:1545`, `sameValues:1756`, `assignments:1765`, `assignmentsOf:1770`, `reasonName:1803`, `reasons:1834`
+  tipos `Phase:41`, `GeneticSettings:63`, `Loop:73`, `Outcome:87`, `Condition:100`, `Part:164`, `Stage:181`, `Gene:198`, `Method:209`, `Run:225`, `TrialStage:346`, `Trial:363`, `TrialSink:386`, `Batch:923`, `Execution:928`, `Paced:1166`, `Remote:1341`, `Graded:1573`, `Reasons:1920`
+  fn `prepare:399`, `additionsOf:768`, `usePhase:892`, `execute:913`, `phaseMeasures:1227`, `encodeJob:1443`, `evaluateJob:1453`, `phaseOfJob:1465`, `quantitiesOf:1583`, `grade:1604`, `gradeWith:1609`, `evaluateFresh:1677`, `sameValues:1888`, `assignments:1897`, `assignmentsOf:1902`, `reasonName:1935`, `reasons:1966`
 - `aeroopt/run/sensitivity.zig` — A sensibilidade de um avião da rodada: o quanto a nota muda quando uma variável contínua livre sai do lugar.
   tipos `Method:42`, `Settings:58`, `Row:98`, `Result:135`
   fn `compute:281`

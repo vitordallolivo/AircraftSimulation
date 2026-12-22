@@ -911,31 +911,103 @@ pub fn usePhase(run: *Run, k: usize) void {
 
 /// a rodada inteira (chamar fora do laço da tela, por `ui.jobs`), com o método escolhido
 pub fn execute(run: *Run, io: std.Io) void {
-    // a primeira busca é a dos campos (a tela pode ter mudado as gerações antes de começar)
-    run.phases[0].method = run.method;
-    run.phases[0].population = run.population;
-    run.phases[0].generations = run.generations;
-    run.phases[0].seed = run.seed;
-    run.phases[0].scoring = run.scoring;
-    run.phases[0].penalty = run.penalty;
-    run.phases[0].genetic = geneticOf(run);
-    run.generation_offset = 0;
-    run.fixed = @splat(std.math.nan(f64)); // a primeira busca: os genes que ela não muda ficam no valor do avião
-    run.phase_trace_count = 0;
-    for (run.loops[0..run.loop_count]) |*loop| loop.used = 0;
-    var next_phase: ?usize = 0;
-    while (next_phase) |k| {
-        next_phase = null;
+    var execution = Execution.start(run);
+    defer execution.deinit();
+    while (execution.nextBatch()) |batch| {
+        evaluateBatch(run, io, batch.first, batch.count);
+        execution.batchDone();
+    }
+}
+
+/// os aviões de uma geração: as avaliações `first .. first + count`
+pub const Batch = struct { first: usize, count: usize };
+
+/// a rodada em passos: `nextBatch` prepara os aviões de uma geração (os valores vão para `run.values`), quem chama os
+/// avalia, e `batchDone` leva as notas para a busca. `execute` faz isso até o fim; na página do navegador, `Paced` faz
+/// um pedaço por quadro
+pub const Execution = struct {
+    run: *Run,
+    next_phase: ?usize = 0,
+    search: ?*Search = null,
+    batch: Batch = .{ .first = 0, .count = 0 },
+
+    /// a memória da busca que está rodando (fora da pilha: com as ilhas na rede, uma geração pode ter mil aviões)
+    const Search = struct {
+        points: [genetic.max_pop * max_genes]f64, // a geração (os genes, ou os pontos normalizados)
+        trials: [genetic.max_pop * max_genes]f64, // os filhos, ou os testes da evolução diferencial
+        fitness: [genetic.max_pop]f64,
+        trial_fitness: [genetic.max_pop]f64,
+        cma: cmaes.CmaState,
+        config: genetic.GaCfg,
+        options: genetic.Options,
+        failed: []f64, // os que não fecharam (os genes que a busca propôs): o tabu da geração seguinte
+        failed_rows: usize,
+        best_so_far: f64,
+        stalled: usize, // gerações sem a melhor nota subir (para o recomeço)
+        generation: usize,
+        own_population: usize,
+        over: bool,
+
+        comptime {
+            std.debug.assert(genetic.max_pop >= differential.max_np and genetic.max_pop >= cmaes.max_lambda);
+        }
+    };
+
+    /// prepara a rodada (sem avaliar nada); `run` já passou por `prepare`
+    pub fn start(run: *Run) Execution {
+        // a primeira busca é a dos campos (a tela pode ter mudado as gerações antes de começar)
+        run.phases[0].method = run.method;
+        run.phases[0].population = run.population;
+        run.phases[0].generations = run.generations;
+        run.phases[0].seed = run.seed;
+        run.phases[0].scoring = run.scoring;
+        run.phases[0].penalty = run.penalty;
+        run.phases[0].genetic = geneticOf(run);
+        run.generation_offset = 0;
+        run.fixed = @splat(std.math.nan(f64)); // a primeira busca: os genes que ela não muda ficam no valor do avião
+        run.phase_trace_count = 0;
+        for (run.loops[0..run.loop_count]) |*loop| loop.used = 0;
+        return .{ .run = run };
+    }
+
+    /// libera a memória da busca (no fim ou numa rodada largada no meio)
+    pub fn deinit(execution: *Execution) void {
+        const search = execution.search orelse return;
+        execution.run.population = search.own_population;
+        if (search.failed.len > 0) std.heap.page_allocator.free(search.failed);
+        std.heap.page_allocator.destroy(search);
+        execution.search = null;
+    }
+
+    /// os próximos aviões a avaliar; nulo: a rodada acabou
+    pub fn nextBatch(execution: *Execution) ?Batch {
+        while (true) {
+            if (execution.search) |search| {
+                if (execution.propose(search)) |batch| {
+                    execution.batch = batch;
+                    return batch;
+                }
+                execution.deinit();
+                execution.chooseNext();
+            } else if (!execution.beginPhase()) return null;
+        }
+    }
+
+    /// começa a busca `next_phase`; falso: não há outra, ou a rodada parou
+    fn beginPhase(execution: *Execution) bool {
+        const run = execution.run;
+        const k = execution.next_phase orelse return false;
+        execution.next_phase = null;
         const phase = run.phases[k];
-        if (run.stop.load(.acquire) or run.phase_trace_count == max_trace) break;
+        if (run.stop.load(.acquire) or run.phase_trace_count == max_trace) return false;
         if (run.phase_trace_count > 0) {
             // as outras buscas partem do melhor avião da busca de antes
             const done = run.evaluated.load(.acquire);
-            const best_before = run.best(done) orelse break;
+            const best_before = run.best(done) orelse return false;
             @memcpy(run.fixed[0..run.gene_count], run.values[best_before][0..run.gene_count]);
             run.generation_offset = run.generations_done.load(.acquire);
         }
-        if (run.generation_offset + phase.generations > max_generations) break;
+        if (run.generation_offset + phase.generations > max_generations) return false;
         run.current_phase = @intCast(k);
         run.revisit = std.mem.indexOfScalar(u8, run.phase_trace[0..run.phase_trace_count], @intCast(k)) != null;
         run.phase_trace[run.phase_trace_count] = @intCast(k);
@@ -949,31 +1021,207 @@ pub fn execute(run: *Run, io: std.Io) void {
         run.seed = phase.seed +% @as(i32, @intCast(run.phase_trace_count));
         if (!run.revisit) run.seed = phase.seed;
         usePhase(run, k);
-        if (run.active_count > 0) switch (run.method) {
-            .genetic => executeGenetic(run, io),
-            .cma_es => executeCmaEs(run, io),
-            .differential => executeDifferential(run, io),
+        if (run.active_count == 0 or !execution.beginSearch()) execution.chooseNext();
+        return true;
+    }
+
+    /// a primeira geração do método da busca; falso se ele não começa
+    fn beginSearch(execution: *Execution) bool {
+        const run = execution.run;
+        const search = std.heap.page_allocator.create(Search) catch return false;
+        search.failed = &.{};
+        search.failed_rows = 0;
+        search.best_so_far = std.math.nan(f64);
+        search.stalled = 0;
+        search.generation = 0;
+        search.own_population = run.population;
+        search.over = false;
+        execution.search = search;
+        const middle: [max_genes]f64 = @splat(0.5);
+        switch (run.method) {
+            .genetic => beginGenetic(run, search),
+            // a geração sai de uma elipse que aprende a forma da região boa (começa no meio das faixas)
+            .cma_es => cmaes.init(&search.cma, run.active_count, middle[0..run.active_count], 0.3, @intCast(run.population), run.seed),
+            // a primeira geração é sorteada
+            .differential => if (!differential.initPop(run.active_count, run.population, middle[0..run.active_count], @intCast(run.seed), search.points[0 .. run.population * run.active_count])) {
+                execution.deinit();
+                return false;
+            },
+        }
+        return true;
+    }
+
+    /// o algoritmo genético do núcleo, gene a gene (as listas como índices)
+    fn beginGenetic(run: *Run, search: *Search) void {
+        // ilhas na rede: cada computador da sala (este e os que ajudam) ganha uma ilha com a população da Busca
+        const islands = networkIslands(run);
+        run.population = @min(run.population * islands, genetic.max_pop);
+        search.options = run.ga_options;
+        if (islands > 1) search.options.islands = islands;
+        search.config = geneticConfig(run, 0);
+        genetic.initWith(&search.config, search.options, search.points[0 .. run.population * run.active_count]);
+        // numa volta, o melhor avião de antes entra na primeira geração (a busca não perde o que já achou)
+        if (run.revisit) for (run.active[0..run.active_count], 0..) |gene_index, j| {
+            const value = run.fixed[gene_index];
+            if (!std.math.isNan(value)) search.points[j] = std.math.clamp(value, run.genes[gene_index].lower, run.genes[gene_index].upper);
         };
-        // a próxima: a primeira busca ligada nesta pela saída em que ela terminou (ou ligada direto)
+        search.failed = std.heap.page_allocator.alloc(f64, max_evaluations * @max(run.active_count, 1)) catch &.{};
+    }
+
+    /// põe a geração da vez em `run.values`; nulo: a busca acabou
+    fn propose(execution: *Execution, search: *Search) ?Batch {
+        const run = execution.run;
+        const dims = run.active_count;
+        // a evolução diferencial avalia sempre a geração sorteada
+        if (search.over or (search.generation >= run.generations and !(run.method == .differential and search.generation == 0))) return null;
+        const count: usize = if (run.method == .cma_es) @intCast(search.cma.lambda) else run.population;
+        const first = run.evaluated.load(.acquire);
+        var points: []const f64 = search.points[0 .. count * dims];
+        switch (run.method) {
+            .genetic => {},
+            .cma_es => cmaes.ask(&search.cma, search.points[0 .. count * dims]),
+            // cada avião ganha um teste feito com a diferença entre outros dois
+            .differential => if (search.generation > 0) {
+                if (!differential.trialsWith(dims, count, search.points[0 .. count * dims], search.fitness[0..count], .{}, @intCast(run.seed), search.generation, search.trials[0 .. count * dims])) return null;
+                points = search.trials[0 .. count * dims];
+            },
+        }
+        if (first + count > max_evaluations or run.stop.load(.acquire)) return null;
+        for (0..count) |k| {
+            var row: [max_genes]f64 = undefined;
+            for (run.active[0..dims], 0..) |gene_index, j| row[j] = if (run.method == .genetic) points[k * dims + j] else denormalize(run, gene_index, points[k * dims + j]);
+            writeRow(run, first + k, row[0..dims], search.generation);
+        }
+        return .{ .first = first, .count = count };
+    }
+
+    /// a geração de `nextBatch` foi avaliada (`run.evaluated` passou dela; senão, a rodada parou no meio): a busca
+    /// aprende com as notas
+    pub fn batchDone(execution: *Execution) void {
+        const run = execution.run;
+        const search = execution.search orelse return;
+        const first = execution.batch.first;
+        const count = execution.batch.count;
+        const dims = run.active_count;
+        search.over = true;
+        if (run.evaluated.load(.acquire) < first + count) return;
+        const generation = search.generation;
+        const before = search.best_so_far;
+        const testing = run.method == .differential and generation > 0;
+        const fitness = if (testing) search.trial_fitness[0..count] else search.fitness[0..count];
+        recordGeneration(run, generation, first, count, fitness, &search.best_so_far);
+        if (run.method == .genetic) run.generation_diversity[run.generation_offset + generation] = genetic.diversity(&search.config, search.points[0 .. count * dims]);
+        if (phaseShouldEnd(run)) return;
+        switch (run.method) {
+            .genetic => {
+                for (0..count) |k| if (!run.ok[first + k] and (search.failed_rows + 1) * dims <= search.failed.len) {
+                    @memcpy(search.failed[search.failed_rows * dims .. (search.failed_rows + 1) * dims], search.points[k * dims .. (k + 1) * dims]);
+                    search.failed_rows += 1;
+                };
+                search.config = geneticConfig(run, generation + 1);
+                var options = search.options;
+                options.total_generations = run.generations;
+                if (options.tabu_on) options.tabu = search.failed[0 .. search.failed_rows * dims];
+                search.stalled = if (search.best_so_far > before or (std.math.isNan(before) and !std.math.isNan(search.best_so_far))) 0 else search.stalled + 1;
+                options.stalled = search.stalled;
+                if (options.restart_after > 0 and search.stalled >= options.restart_after) search.stalled = 0;
+                genetic.nextWith(&search.config, options, search.points[0 .. count * dims], search.fitness[0..count], search.trials[0 .. count * dims]);
+                @memcpy(search.points[0 .. count * dims], search.trials[0 .. count * dims]);
+            },
+            .cma_es => cmaes.tell(&search.cma, search.points[0 .. count * dims], fitness),
+            // o teste só fica se for pelo menos tão bom
+            .differential => if (testing) {
+                _ = differential.select(dims, count, search.points[0 .. count * dims], search.fitness[0..count], search.trials[0 .. count * dims], fitness);
+            },
+        }
+        search.over = false;
+        search.generation += 1;
+    }
+
+    /// a próxima: a primeira busca ligada na que acabou pela saída em que ela terminou (ou ligada direto)
+    fn chooseNext(execution: *Execution) void {
+        const run = execution.run;
+        const k: usize = run.current_phase;
         const outcome: Outcome = if (run.phase_fired) .yes else .no;
         // primeiro as voltas que ainda têm vez (o "for"); esgotadas, segue pela Busca ligada
         for (run.loops[0..run.loop_count]) |*loop| {
             if (loop.from != k or !(loop.branch == .always or loop.branch == outcome) or loop.used >= loop.times) continue;
             if (loop.to >= run.phase_count) continue;
             loop.used += 1;
-            next_phase = loop.to;
-            break;
+            execution.next_phase = loop.to;
+            return;
         }
-        if (next_phase != null) continue;
         for (run.phases[0..run.phase_count], 0..) |candidate, j| {
             if (j == 0 or candidate.parent == null or candidate.parent.? != k) continue;
             if (candidate.branch == .always or candidate.branch == outcome) {
-                next_phase = j;
-                break;
+                execution.next_phase = j;
+                return;
             }
         }
     }
-}
+};
+
+/// a rodada um pedaço por vez, para a página do navegador, onde nada pode prender a tela: as contas vão para `remote`
+/// (os Web Workers) e cada `step` manda o que cabe e recebe o que voltou. Dá o mesmo resultado que `execute`
+pub const Paced = struct {
+    execution: Execution,
+    batch: ?Batch = null,
+    next: usize = 0, // a próxima avaliação da geração a mandar
+
+    /// começa a rodada (`run` já passou por `prepare`)
+    pub fn start(run: *Run) Paced {
+        return .{ .execution = Execution.start(run) };
+    }
+
+    /// larga a rodada (o que já foi avaliado fica) e libera a memória da busca
+    pub fn deinit(paced: *Paced) void {
+        paced.execution.deinit();
+    }
+
+    /// um passo; falso quando a rodada acabou ou parou
+    pub fn step(paced: *Paced, io: std.Io, remote: Remote) bool {
+        const run = paced.execution.run;
+        if (run.stop.load(.acquire)) return false;
+        const batch = paced.batch orelse blk: {
+            const fresh = paced.execution.nextBatch() orelse return false;
+            for (run.finished[fresh.first .. fresh.first + fresh.count]) |*flag| flag.store(false, .release);
+            paced.batch = fresh;
+            paced.next = fresh.first;
+            break :blk fresh;
+        };
+        const end = batch.first + batch.count;
+        var bytes: [max_message]u8 = undefined;
+        while (paced.next < end) : (paced.next += 1) {
+            if (fromCache(run, paced.next, batch.first)) {
+                finish(run, paced.next, end);
+            } else if (!remote.vtable.send(remote.context, @intCast(paced.next), encodeJob(run, paced.next, &bytes))) break;
+        }
+        var job: u32 = 0;
+        var length: usize = 0;
+        while (remote.vtable.receive(remote.context, &job, &bytes, &length)) {
+            if (job < batch.first or job >= end or run.finished[job].load(.acquire)) continue;
+            if (!applyResult(run, job, bytes[0..length])) evaluateFresh(run, io, job);
+            finish(run, job, end);
+        }
+        // sem ninguém para mandar (o navegador não deixou criar os trabalhadores): uma por passo, aqui mesmo
+        if (paced.next < end and !remote.helping()) {
+            evaluateFresh(run, io, paced.next);
+            finish(run, paced.next, end);
+            paced.next += 1;
+        }
+        // quem parou no meio de uma conta: ela volta para cá
+        if (remote.vtable.lost(remote.context, &job)) if (job >= batch.first and job < end and !run.finished[job].load(.acquire)) {
+            evaluateFresh(run, io, job);
+            finish(run, job, end);
+        };
+        if (paced.next == end and allFinished(run, batch.first, end)) {
+            run.evaluated.store(end, .release);
+            paced.execution.batchDone();
+            paced.batch = null;
+        }
+        return true;
+    }
+};
 
 /// os números da busca que está rodando, na ordem de `Condition.Measure`
 pub fn phaseMeasures(run: *const Run) [@typeInfo(Condition.Measure).@"enum".fields.len]f64 {
@@ -1054,122 +1302,6 @@ fn denormalize(run: *const Run, j: usize, unit: f64) f64 {
         .integer => @round(gene.lower + clamped * (gene.upper - gene.lower)),
         .continuous => gene.lower + clamped * (gene.upper - gene.lower),
     };
-}
-
-/// avalia uma geração de pontos normalizados (`points`: `count` × genes) e devolve as notas em `fitness`; falso
-/// quando a rodada parou ou não cabe mais
-fn evaluateNormalized(run: *Run, io: std.Io, generation: usize, points: []const f64, count: usize, fitness: []f64, best_so_far: *f64) bool {
-    const dims = run.active_count;
-    const first = run.evaluated.load(.acquire);
-    if (first + count > max_evaluations or run.stop.load(.acquire)) return false;
-    for (0..count) |k| {
-        var row: [max_genes]f64 = undefined;
-        for (run.active[0..dims], 0..) |gene_index, j| row[j] = denormalize(run, gene_index, points[k * dims + j]);
-        writeRow(run, first + k, row[0..dims], generation);
-    }
-    evaluateBatch(run, io, first, count);
-    if (run.evaluated.load(.acquire) < first + count) return false;
-    recordGeneration(run, generation, first, count, fitness, best_so_far);
-    return true;
-}
-
-/// o CMA-ES do núcleo: a geração sai de uma elipse que aprende a forma da região boa (começa no meio das faixas)
-fn executeCmaEs(run: *Run, io: std.Io) void {
-    const state = std.heap.page_allocator.create(cmaes.CmaState) catch return;
-    defer std.heap.page_allocator.destroy(state);
-    const middle: [max_genes]f64 = @splat(0.5);
-    cmaes.init(state, run.active_count, middle[0..run.active_count], 0.3, @intCast(run.population), run.seed);
-    const count: usize = @intCast(state.lambda);
-    var points: [cmaes.max_lambda * max_genes]f64 = undefined;
-    var fitness: [cmaes.max_lambda]f64 = undefined;
-    var best_so_far = std.math.nan(f64);
-    for (0..run.generations) |generation| {
-        cmaes.ask(state, points[0 .. count * run.active_count]);
-        if (!evaluateNormalized(run, io, generation, points[0 .. count * run.active_count], count, fitness[0..count], &best_so_far)) break;
-        if (phaseShouldEnd(run)) break;
-        cmaes.tell(state, points[0 .. count * run.active_count], fitness[0..count]);
-    }
-}
-
-/// a evolução diferencial do núcleo: a primeira geração é sorteada; depois, cada avião ganha um teste feito com a
-/// diferença entre outros dois, e o teste só fica se for pelo menos tão bom
-fn executeDifferential(run: *Run, io: std.Io) void {
-    const gene_count = run.active_count;
-    const count = run.population;
-    const seed: u64 = @intCast(run.seed);
-    var population: [differential.max_np * max_genes]f64 = undefined;
-    var trials: [differential.max_np * max_genes]f64 = undefined;
-    var fitness: [differential.max_np]f64 = undefined;
-    var trial_fitness: [differential.max_np]f64 = undefined;
-    const middle: [max_genes]f64 = @splat(0.5);
-    if (!differential.initPop(gene_count, count, middle[0..gene_count], seed, population[0 .. count * gene_count])) return;
-    var best_so_far = std.math.nan(f64);
-    if (!evaluateNormalized(run, io, 0, population[0 .. count * gene_count], count, fitness[0..count], &best_so_far)) return;
-    if (phaseShouldEnd(run)) return;
-    for (1..run.generations) |generation| {
-        if (!differential.trialsWith(gene_count, count, population[0 .. count * gene_count], fitness[0..count], .{}, seed, generation, trials[0 .. count * gene_count])) return;
-        if (!evaluateNormalized(run, io, generation, trials[0 .. count * gene_count], count, trial_fitness[0..count], &best_so_far)) return;
-        if (phaseShouldEnd(run)) return;
-        _ = differential.select(gene_count, count, population[0 .. count * gene_count], fitness[0..count], trials[0 .. count * gene_count], trial_fitness[0..count]);
-    }
-}
-
-/// o algoritmo genético do núcleo, gene a gene (as listas como índices)
-fn executeGenetic(run: *Run, io: std.Io) void {
-    // na memória de fora da pilha: com as ilhas na rede, uma geração pode ter mil aviões
-    const Buffers = struct { genes: [genetic.max_pop * max_genes]f64, children: [genetic.max_pop * max_genes]f64, fitness: [genetic.max_pop]f64 };
-    const buffers = std.heap.page_allocator.create(Buffers) catch return;
-    defer std.heap.page_allocator.destroy(buffers);
-    const genes = &buffers.genes;
-    const children = &buffers.children;
-    const fitness = &buffers.fitness;
-    const gene_count = run.active_count;
-    // ilhas na rede: cada computador da sala (este e os que ajudam) ganha uma ilha com a população da Busca
-    const own_population = run.population;
-    defer run.population = own_population;
-    const islands = networkIslands(run);
-    run.population = @min(own_population * islands, genetic.max_pop);
-    const population = run.population;
-    var base_options = run.ga_options;
-    if (islands > 1) base_options.islands = islands;
-    var config = geneticConfig(run, 0);
-    genetic.initWith(&config, base_options, genes[0 .. population * gene_count]);
-    // numa volta, o melhor avião de antes entra na primeira geração (a busca não perde o que já achou)
-    if (run.revisit) for (run.active[0..run.active_count], 0..) |gene_index, j| {
-        const value = run.fixed[gene_index];
-        if (!std.math.isNan(value)) genes[j] = std.math.clamp(value, run.genes[gene_index].lower, run.genes[gene_index].upper);
-    };
-    // os que não fecharam (os genes que a busca propôs): o tabu da geração seguinte
-    const failed: []f64 = std.heap.page_allocator.alloc(f64, max_evaluations * @max(gene_count, 1)) catch &.{};
-    defer if (failed.len > 0) std.heap.page_allocator.free(failed);
-    var failed_rows: usize = 0;
-    var best_so_far = std.math.nan(f64);
-    var stalled: usize = 0; // gerações sem a melhor nota subir (para o recomeço)
-    for (0..run.generations) |generation| {
-        const first = run.evaluated.load(.acquire);
-        if (first + population > max_evaluations or run.stop.load(.acquire)) break;
-        const before = best_so_far;
-        for (0..population) |k| writeRow(run, first + k, genes[k * gene_count .. (k + 1) * gene_count], generation);
-        evaluateBatch(run, io, first, population);
-        const done = run.evaluated.load(.acquire);
-        if (done < first + population) break; // parou no meio da geração
-        recordGeneration(run, generation, first, population, fitness, &best_so_far);
-        run.generation_diversity[run.generation_offset + generation] = genetic.diversity(&config, genes[0 .. population * gene_count]);
-        if (phaseShouldEnd(run)) break;
-        for (0..population) |k| if (!run.ok[first + k] and (failed_rows + 1) * gene_count <= failed.len) {
-            @memcpy(failed[failed_rows * gene_count .. (failed_rows + 1) * gene_count], genes[k * gene_count .. (k + 1) * gene_count]);
-            failed_rows += 1;
-        };
-        config = geneticConfig(run, generation + 1);
-        var options = base_options;
-        options.total_generations = run.generations;
-        if (options.tabu_on) options.tabu = failed[0 .. failed_rows * gene_count];
-        stalled = if (best_so_far > before or (std.math.isNan(before) and !std.math.isNan(best_so_far))) 0 else stalled + 1;
-        options.stalled = stalled;
-        if (options.restart_after > 0 and stalled >= options.restart_after) stalled = 0;
-        genetic.nextWith(&config, options, genes[0 .. population * gene_count], fitness[0..population], children[0 .. population * gene_count]);
-        @memcpy(genes[0 .. population * gene_count], children[0 .. population * gene_count]);
-    }
 }
 
 /// quantas ilhas a busca genética roda com as ilhas na rede ligadas: um por computador da sala (1 sem sala)
@@ -1931,6 +2063,102 @@ test "uma rodada curta sobre o projeto de exemplo" {
     for (0..8) |i| {
         try std.testing.expect(run.values[i][0] >= 1.8 and run.values[i][0] <= 2.4);
         try std.testing.expect(run.values[i][1] >= 0.5 and run.values[i][1] <= 0.9);
+    }
+}
+
+test "a rodada em passos, com as contas em outro lugar, dá o mesmo que a rodada inteira" {
+    const io = std.testing.io;
+    var project = design.store.open(std.heap.page_allocator, io, "../data/sprint/projeto_s1223.json") catch return error.SkipZigTest;
+    defer project.deinit();
+    var variables = [_]problem_mod.Variable{
+        .{ .key = "wing.span", .lower = 1.8, .upper = 2.4, .free = true },
+        .{ .key = "wing.area", .lower = 0.5, .upper = 0.9, .free = true },
+    };
+    var quick = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer quick.deinit();
+    const quick_params = try std.json.parseFromSliceLeaky(std.json.Value, quick.allocator(),
+        \\{"etapas":{"voa":"desligada","superfícies":"desligada","decolagem":"pista"}}
+    , .{});
+    const problem: problem_mod.Problem = .{ .variables = &variables, .params = quick_params };
+    const NoLists = struct {
+        pub fn optionsOf(_: @This(), _: std.mem.Allocator, _: []const u8) ![]const []const u8 {
+            return &.{};
+        }
+    };
+    // o "outro lugar": outra `Run` com o mesmo problema, que responde na ordem inversa e com duas vagas
+    const Elsewhere = struct {
+        run: *Run,
+        jobs: [2]u32 = undefined,
+        results: [2][max_message]u8 = undefined,
+        lengths: [2]usize = undefined,
+        count: usize = 0,
+
+        fn from(context: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(context));
+        }
+        fn helping(_: *anyopaque) bool {
+            return true;
+        }
+        fn send(context: *anyopaque, job: u32, bytes: []const u8) bool {
+            const place = from(context);
+            if (place.count == 2) return false;
+            const result = evaluateJob(place.run, std.testing.io, 0, bytes, &place.results[place.count]) orelse return false;
+            place.jobs[place.count] = job;
+            place.lengths[place.count] = result.len;
+            place.count += 1;
+            return true;
+        }
+        fn receive(context: *anyopaque, job: *u32, bytes: []u8, length: *usize) bool {
+            const place = from(context);
+            if (place.count == 0) return false;
+            place.count -= 1;
+            job.* = place.jobs[place.count];
+            length.* = place.lengths[place.count];
+            @memcpy(bytes[0..length.*], place.results[place.count][0..length.*]);
+            return true;
+        }
+        fn lost(_: *anyopaque, _: *u32) bool {
+            return false;
+        }
+        fn machines(_: *anyopaque) usize {
+            return 1;
+        }
+    };
+    var runs: [3]*Run = undefined;
+    for (&runs) |*run| {
+        run.* = try std.testing.allocator.create(Run);
+        run.*.* = .{};
+        try prepare(run.*, io, &problem, project.root, NoLists{});
+        run.*.population = 5;
+        run.*.generations = 3;
+    }
+    defer for (runs) |run| {
+        run.arena.deinit();
+        std.testing.allocator.destroy(run);
+    };
+    const whole = runs[0];
+    const stepped = runs[1];
+    runs[2].phases[0].scoring = runs[2].scoring; // como quem ajuda começa (`context.prepareHelper`)
+    runs[2].phases[0].penalty = runs[2].penalty;
+    usePhase(runs[2], 0);
+    for ([_]Method{ .genetic, .cma_es, .differential }) |method| {
+        for (runs[0..2]) |run| {
+            run.method = method;
+            run.evaluated.store(0, .release);
+            run.generations_done.store(0, .release);
+        }
+        execute(whole, io);
+        var place: Elsewhere = .{ .run = runs[2] };
+        var paced = Paced.start(stepped);
+        defer paced.deinit();
+        while (paced.step(io, .{ .context = &place, .vtable = &.{ .helping = Elsewhere.helping, .send = Elsewhere.send, .receive = Elsewhere.receive, .lost = Elsewhere.lost, .machines = Elsewhere.machines } })) {}
+        const count = whole.evaluated.load(.acquire);
+        try std.testing.expect(count >= 15);
+        try std.testing.expectEqual(count, stepped.evaluated.load(.acquire));
+        for (0..count) |i| {
+            try std.testing.expect(sameValues(whole.values[i][0..2], stepped.values[i][0..2]));
+            try std.testing.expectEqual(whole.mtow[i], stepped.mtow[i]);
+        }
     }
 }
 

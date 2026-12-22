@@ -289,7 +289,7 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T122 | Papéis no projeto da equipe: capitães, áreas e subáreas, revisores, pedidos para juntar na principal com aprovação assinada, e a conferência da principal em cada PC | Interface | T121 | alta | Terminado |
 | T123 | Editar e excluir membro (com troca da chave da equipe) e commits sem o e-mail de ninguém | Fundação | T121 | alta | Terminado |
 | T124 | Baixar e enviar por SSH com a chave do PC, para quem não tem conta no GitHub | Fundação | T121 | alta | Em andamento (feito no programa; falta conferir contra o GitHub num PC de verdade) |
-| T125 | No site, o aeroopt trava a página durante a rodada (o Parar não responde): rodar a busca fora da tela, com os aviões aparecendo e o Parar funcionando | Interface | — | alta | A fazer |
+| T125 | No site, o aeroopt trava a página durante a rodada (o Parar não responde): rodar a busca fora da tela, com os aviões aparecendo e o Parar funcionando | Interface | — | alta | Em andamento (a página não trava e o Parar responde; no problema novo, o primeiro avião ainda leva mais de 45 s: falta medir onde) |
 
 ---
 

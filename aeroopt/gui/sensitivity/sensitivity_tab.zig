@@ -7,6 +7,7 @@ const ui_kit = @import("ui");
 const run_mod = @import("../../run/run.zig");
 const sensitivity = @import("../../run/sensitivity.zig");
 const charts = @import("../optimize/charts.zig");
+const page_workers = @import("../../run/page_workers.zig");
 
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
@@ -18,6 +19,9 @@ const plot_height: f32 = 320;
 
 pub const Tab = struct {
     job: jobs.Job = .{},
+    page_context: ?[]const u8 = null, // no navegador: o contexto da rodada, para a conta ir para um Web Worker
+    page_running: bool = false,
+    workers: page_workers.Workers = .{},
     stop: std.atomic.Value(bool) = .init(false),
     result: ?*sensitivity.Result = null, // o que a tela mostra
     pending: ?*sensitivity.Result = null, // o que a conta está fazendo
@@ -28,13 +32,21 @@ pub const Tab = struct {
 
     /// roda a sensibilidade da avaliação `index` (o resultado anterior fica até o novo chegar)
     pub fn request(tab: *Tab, run: *const run_mod.Run, index: usize, settings: sensitivity.Settings) void {
-        if (tab.job.running()) return;
+        if (tab.busy()) return;
         if (tab.pending == null) {
             tab.pending = std.heap.page_allocator.create(sensitivity.Result) catch return;
         }
         tab.settings = settings;
         tab.asked = index;
         tab.stop.store(false, .release);
+        if (tab.page_context) |context_bytes| {
+            const memory = std.heap.page_allocator;
+            const asked = page_workers.encodeSensitivity(memory, run, index, run.evaluated.load(.acquire), settings) catch return;
+            defer memory.free(asked);
+            tab.workers.startSensitivity(context_bytes, asked);
+            tab.page_running = true;
+            return;
+        }
         _ = tab.job.start(work, .{ tab, run, index, run.evaluated.load(.acquire), settings, ui_kit.system.io() });
     }
 
@@ -48,7 +60,15 @@ pub const Tab = struct {
 
     /// recolhe a conta que acabou (chamar a cada quadro); verdadeiro quando um resultado novo chegou
     pub fn update(tab: *Tab) bool {
-        if (!tab.job.finished()) return false;
+        if (tab.page_running) switch (tab.workers.takeSensitivity(tab.pending.?)) {
+            .waiting => return false,
+            .ready => tab.page_running = false,
+            .failed => {
+                tab.page_running = false;
+                tab.pending.?.* = .{ .index = tab.asked orelse 0 };
+                tab.pending.?.warn("a conta não terminou", .{});
+            },
+        } else if (!tab.job.finished()) return false;
         const fresh = tab.pending orelse return false;
         tab.pending = tab.result;
         tab.result = fresh;
@@ -58,6 +78,8 @@ pub const Tab = struct {
     /// para a conta (a rodada vai mudar)
     pub fn cancel(tab: *Tab) void {
         tab.stop.store(true, .release);
+        if (tab.page_running) tab.workers.stopSensitivity();
+        tab.page_running = false;
         tab.job.cancel();
         _ = tab.update();
         if (tab.result) |shown| {
@@ -68,7 +90,7 @@ pub const Tab = struct {
 
     /// verdadeiro enquanto calcula
     pub fn busy(tab: *const Tab) bool {
-        return tab.job.running();
+        return tab.page_running or tab.job.running();
     }
 
     /// desenha a aba; `selected` é o avião selecionado na aba Otimizar

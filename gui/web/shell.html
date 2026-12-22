@@ -203,6 +203,143 @@
     Module.pythonState = () => (python() && python().pythonState ? python().pythonState() : 0);
     Module.pythonCall = (request) => python().pythonCall(JSON.stringify(request));
   }
+  // A oficina do aeroopt (aeroopt/run/page_workers.zig): cada avião da rodada é avaliado num Web Worker, outra cópia do
+  // programa sem janela, para a tela não travar. A página só passa bytes: o programa manda (oficinaSend) e, a cada
+  // quadro, pergunta o que voltou (oficinaTake). Parar acaba com os workers na hora, mesmo no meio de uma conta.
+  if (program === 'aeroopt') {
+    const inWorker = () => {
+      let answer = null; // o que fazer com cada pedido, quando o programa terminar de carregar
+      const early = [];
+      const place = (bytes) => { const pointer = Module._malloc(bytes.length); Module.HEAPU8.set(bytes, pointer); return pointer; };
+      const work = (request) => {
+        const pointer = place(request.bytes);
+        if (request.kind === 'context') {
+          if (Module._aeroopt_worker_prepare(pointer, request.bytes.length) !== 1) throw new Error('a rodada não montou');
+        } else if (request.kind === 'job') {
+          const length = Module._aeroopt_worker_evaluate(pointer, request.bytes.length);
+          const out = Module._aeroopt_worker_out();
+          postMessage({ job: request.job, bytes: Module.HEAPU8.slice(out, out + length) });
+        } else {
+          const out = Module._aeroopt_worker_sensitivity(pointer, request.bytes.length);
+          postMessage({ bytes: out ? Module.HEAPU8.slice(out, out + request.size) : new Uint8Array(0) });
+        }
+        Module._free(pointer);
+      };
+      self.onmessage = (event) => {
+        if (event.data.kind !== 'load') { if (answer) answer(event.data); else early.push(event.data); return; }
+        const { base, compiled } = event.data;
+        self.Module = {
+          noInitialRun: true,
+          locateFile: (name) => base + name,
+          instantiateWasm: (imports, done) => { WebAssembly.instantiate(compiled, imports).then((instance) => done(instance, compiled)); return {}; },
+          onRuntimeInitialized: () => { answer = work; for (const request of early) work(request); early.length = 0; },
+        };
+        importScripts(base + 'aeroopt.js');
+      };
+      // um erro dentro de uma promessa também derruba o worker (a página devolve as contas dele)
+      self.addEventListener('unhandledrejection', (event) => { throw event.reason; });
+    };
+    const base = new URL('.', location.href).href;
+    let source = null;
+    let compiled = null;
+    const load = async () => {
+      const answer = await fetch(base + 'aeroopt.wasm');
+      return WebAssembly.compile(await answer.arrayBuffer());
+    };
+    const create = (onAnswer, onDeath) => {
+      source ??= URL.createObjectURL(new Blob(['(' + inWorker + ')()'], { type: 'text/javascript' }));
+      compiled ??= load();
+      const worker = new Worker(source);
+      worker.onmessage = (event) => onAnswer(event.data);
+      worker.onerror = (event) => { console.warn('oficina:', event.message); worker.terminate(); onDeath(); };
+      // o programa compilado uma vez só; os pedidos feitos antes disso esperam em ordem
+      const before = [];
+      let send = (request) => before.push(request);
+      compiled.then((wasm) => {
+        worker.postMessage({ kind: 'load', base, compiled: wasm });
+        send = (request) => worker.postMessage(request);
+        for (const request of before) send(request);
+      }).catch((error) => { console.warn('oficina:', error); compiled = null; worker.terminate(); onDeath(); });
+      return { send: (request) => send(request), end: () => worker.terminate() };
+    };
+    const copy = (pointer, length) => Module.HEAPU8.slice(pointer, pointer + length);
+    const each = 2; // pedidos por worker: o de agora e o próximo, para ele não esperar o quadro
+    let team = [];
+    let answers = [];
+    let lost = [];
+    Module.oficinaStart = (pointer, length) => {
+      Module.oficinaStop();
+      const bytes = copy(pointer, length);
+      const count = Math.min(16, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+      for (let k = 0; k < count; k++) {
+        const member = { jobs: [] };
+        try {
+          member.link = create((data) => {
+            if (!team.includes(member)) return;
+            member.jobs = member.jobs.filter((job) => job !== data.job);
+            answers.push(data);
+          }, () => {
+            if (!team.includes(member)) return;
+            team = team.filter((other) => other !== member);
+            lost.push(...member.jobs);
+          });
+        } catch (error) { console.warn('oficina:', error); break; }
+        member.link.send({ kind: 'context', bytes });
+        team.push(member);
+      }
+    };
+    Module.oficinaStop = () => {
+      for (const member of team) member.link.end();
+      team = [];
+      answers = [];
+      lost = [];
+    };
+    Module.oficinaCount = () => team.length;
+    Module.oficinaSend = (job, pointer, length) => {
+      let free = null;
+      for (const member of team) if (member.jobs.length < each && (!free || member.jobs.length < free.jobs.length)) free = member;
+      if (!free) return 0;
+      free.jobs.push(job);
+      free.link.send({ kind: 'job', job, bytes: copy(pointer, length) });
+      return 1;
+    };
+    Module.oficinaTake = (jobPointer, pointer, capacity) => {
+      if (!answers.length) return -1;
+      const { job, bytes } = answers.shift();
+      new DataView(Module.HEAPU8.buffer).setUint32(jobPointer, job, true);
+      if (bytes.length > capacity) return 0;
+      Module.HEAPU8.set(bytes, pointer);
+      return bytes.length;
+    };
+    Module.oficinaLost = () => (lost.length ? lost.shift() : -1);
+    // a sensibilidade é uma conta só, num worker à parte
+    let analysis = null;
+    Module.oficinaSensitivity = (contextPointer, contextLength, pointer, length) => {
+      Module.oficinaStopSensitivity();
+      const mine = { answer: null };
+      analysis = mine;
+      const requests = [{ kind: 'context', bytes: copy(contextPointer, contextLength) }, { kind: 'sensitivity', bytes: copy(pointer, length), size: 0 }];
+      mine.start = (size) => {
+        requests[1].size = size;
+        try {
+          mine.link = create((data) => { mine.answer = data.bytes; mine.link.end(); }, () => { mine.answer = new Uint8Array(0); });
+          for (const request of requests) mine.link.send(request);
+        } catch (error) { mine.answer = new Uint8Array(0); }
+      };
+    };
+    // 0: ainda na conta; o tamanho pedido: pronta e copiada; -1: não deu
+    Module.oficinaTakeSensitivity = (pointer, size) => {
+      if (!analysis) return -1;
+      if (!analysis.link && !analysis.answer) analysis.start(size);
+      if (!analysis.answer) return 0;
+      const bytes = analysis.answer;
+      analysis = null;
+      if (bytes.length !== size) return -1;
+      Module.HEAPU8.set(bytes, pointer);
+      return size;
+    };
+    Module.oficinaStopSensitivity = () => { if (analysis && analysis.link) analysis.link.end(); analysis = null; };
+  }
   // A sala pelo navegador (core/src/room/browser.zig): quando o app mestre serve esta página, ela volta para ele por
   // um WebSocket no mesmo endereço (/sala). Cada mensagem é um pacote da sala. O programa pergunta a cada quadro
   // (salaTake) e a página copia os bytes direto na memória do wasm; nada chama o programa de volta.

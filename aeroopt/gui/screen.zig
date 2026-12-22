@@ -32,6 +32,7 @@ const panel_mod = @import("optimize/problem_panel.zig");
 const room_work = @import("room_work.zig");
 const room_window_mod = @import("room_window.zig");
 const context_mod = @import("../run/context.zig");
+const page_workers = @import("../run/page_workers.zig");
 
 const tabs = [_][:0]const u8{ "Otimizar", "Sensibilidade" };
 const max_evaluations = run_mod.max_evaluations;
@@ -58,6 +59,8 @@ pub const Screen = struct {
     run: ?*run_mod.Run = null, // grande demais para a pilha: nasce no primeiro Otimizar
     columns: ?*Columns = null,
     job: jobs.Job = .{},
+    paced: ?run_mod.Paced = null, // no navegador: a rodada anda um pedaço por quadro, com as contas nos Web Workers
+    workers: page_workers.Workers = .{},
     help_thread: ?std.Thread = null, // esta máquina ajudando a sala de outra (Entrar, na janela Sala…)
     room_window: room_window_mod.Window = .{},
     /// a prévia de "Exportar → Dados em Excel" (botão direito dos gráficos e tabelas) e das variáveis, a mesma do aerosim
@@ -169,9 +172,26 @@ pub const Screen = struct {
         return true;
     }
 
+    /// verdadeiro enquanto a rodada anda
+    fn running(screen: *const Screen) bool {
+        return screen.paced != null or screen.job.running();
+    }
+
+    /// (a cada quadro) anda a rodada da página; verdadeiro uma vez, quando a rodada acabou
+    fn advance(screen: *Screen) bool {
+        if (screen.paced) |*paced| {
+            if (paced.step(ui_kit.system.io(), screen.workers.remote())) return false;
+            paced.deinit();
+            screen.paced = null;
+            screen.workers.stop();
+            return true;
+        }
+        return screen.job.finished();
+    }
+
     /// verdadeiro enquanto a rodada anda ou o avião selecionado monta (o print espera)
     pub fn busy(screen: *Screen) bool {
-        return screen.job.running() or screen.plane_view.busy() or screen.best_plots.busy() or screen.sensitivity.busy() or (screen.select_best and screen.run != null and screen.selected == null);
+        return screen.running() or screen.plane_view.busy() or screen.best_plots.busy() or screen.sensitivity.busy() or (screen.select_best and screen.run != null and screen.selected == null);
     }
 
     /// os prints: `acao=pontuacao`, `variaveis`, `restricoes` ou `configuracao` (o fluxo) abre o submenu;
@@ -252,7 +272,7 @@ pub const Screen = struct {
     /// começa a rodada com o problema e o projeto abertos
     fn optimize(screen: *Screen) void {
         const panel = &screen.panel;
-        if (screen.job.running()) return;
+        if (screen.running()) return;
         const problem = if (panel.problem) |*opened| opened else return;
         if (panel.project_data == null) panel.project_data = design.store.empty(std.heap.page_allocator, "") catch null; // o avião em branco
         const project = if (panel.project_data) |*opened| opened else return;
@@ -316,6 +336,12 @@ pub const Screen = struct {
                 run.remote = rooms.own_room.remote();
             } else |_| {}
         };
+        if (comptime page_workers.in_page) if (context_mod.write(run.arena.allocator(), ui_kit.system.io(), run, problem, project.root)) |bytes| {
+            screen.sensitivity.page_context = bytes;
+            screen.workers.start(bytes);
+            screen.paced = .start(run);
+            return;
+        } else |_| {};
         _ = screen.job.start(run_mod.execute, .{ run, ui_kit.system.io() });
     }
 
@@ -391,8 +417,9 @@ pub const Screen = struct {
         if (sensitivity_done) screen.saveSensitivity(run);
         screen.best_plots.update(run);
         const panel = &screen.panel;
+        const over = screen.advance();
         const done = run.evaluated.load(.acquire);
-        if (screen.job.running()) {
+        if (screen.running()) {
             panel.progress = @as(f32, @floatFromInt(done)) / @as(f32, @floatFromInt(@max(run.total(), 1)));
             // durante a rodada: os aviões tentados vão para o arquivo a cada quadro, e o CSV da otimização é
             // regravado a cada segundo com os que já acabaram (uma rodada parada no meio não perde nada)
@@ -406,7 +433,7 @@ pub const Screen = struct {
                 screen.saved_at = now;
             }
         }
-        if (screen.job.finished()) {
+        if (over) {
             panel.running = false;
             panel.progress = 1;
             var feasible: usize = 0;
@@ -437,7 +464,7 @@ pub const Screen = struct {
                 } else |_| summary.addText("o CSV da rodada não foi gravado");
             }
             summary.addButton("Fechar");
-            if (!jobs.synchronous) _ = popup.show(summary); // no print, a tela fica sem a janela por cima
+            if (!jobs.synchronous or ui_kit.system.in_browser) _ = popup.show(summary); // no print, a tela fica sem a janela por cima
         }
     }
 
@@ -500,7 +527,7 @@ pub const Screen = struct {
         const run = screen.run orelse return;
         screen.selected = i;
         screen.plane_view.show(run, i);
-        if (!screen.job.running()) screen.best_plots.request(run, i); // no meio da rodada, só no fim
+        if (!screen.running()) screen.best_plots.request(run, i); // no meio da rodada, só no fim
     }
 
     /// desenha a tela inteira e trata o mouse
@@ -534,12 +561,12 @@ pub const Screen = struct {
             screen.drawResults(ui, .{ .x = sidebar_width, .y = top, .width = width - sidebar_width, .height = height - top });
             screen.sidebar.draw(0, top, height - top);
         } else {
-            const running = screen.job.running();
+            const running_now = screen.running();
             if (screen.scroll > 0 and screen.sensitivity.result != null) { // a rolagem pedida na linha de comando (prints)
                 screen.sensitivity.plots.offset = screen.scroll;
                 screen.scroll = 0;
             }
-            screen.sensitivity.draw(ui, .{ .x = 0, .y = top, .width = width, .height = height - top }, if (running) null else screen.run, screen.selected, screen.sensitivitySettings());
+            screen.sensitivity.draw(ui, .{ .x = 0, .y = top, .width = width, .height = height - top }, if (running_now) null else screen.run, screen.selected, screen.sensitivitySettings());
         }
         var subtitle_buffer: [160]u8 = undefined;
         const subtitle = if (screen.panel.path_len > 0)
@@ -711,7 +738,7 @@ pub const Screen = struct {
         y += selected_height + gap;
 
         // o que sai do avião selecionado: o projeto da sprint com ele e o aerosim aberto nele
-        if (screen.selected) |i| if (!screen.job.running()) {
+        if (screen.selected) |i| if (!screen.running()) {
             const button_width: f32 = 300;
             if (dialogs.button(ui, .{ .x = x0, .y = y, .width = button_width, .height = 36 }, "Gravar projeto com este avião")) screen.keepProject(i);
             if (!ui_kit.system.in_browser and dialogs.button(ui, .{ .x = x0 + button_width + gap, .y = y, .width = button_width, .height = 36 }, "Abrir no aerosim (todas as análises)")) screen.openInAerosim(i);
