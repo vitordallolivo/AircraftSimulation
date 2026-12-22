@@ -28,6 +28,8 @@ pub const project_folder = @import("project_folder.zig");
 pub const delivery = @import("delivery.zig");
 /// o versionamento do projeto da equipe (git como processo filho, ou nenhum)
 pub const versioning = @import("versioning.zig");
+/// o versionamento do projeto da equipe no navegador, sem git: a página lê e grava no GitHub
+pub const web_github = @import("web_github.zig");
 /// os papéis do projeto da equipe: capitães, áreas e subáreas, e quem pode pôr o quê na principal
 pub const roles = @import("roles.zig");
 /// a junção campo a campo de dois ZON (o "Juntar" das variantes)
@@ -59,6 +61,7 @@ test {
     _ = project_folder;
     _ = delivery;
     _ = versioning;
+    _ = web_github;
     _ = roles;
     _ = field_merge;
     _ = team_account;

@@ -15,6 +15,8 @@
       no aerosim a barra não aparece (o cabeçalho dele tem "Abrir…" e "Início")
     - keepWork(caminho): o programa guarda o trabalho na memória da página (IndexedDB); na próxima vez ele volta em
       /trabalho antes do programa começar, e a tela oferece "Continuar"
+    - com #projeto=<dono>/<repositório>&variante=<nome> no endereço, o projeto da equipe vem do GitHub (github.js) e abre
+      junto com o programa; "Salvar" manda um commit para a variante
     - no aerosim, os métodos de fora do núcleo (aerosim-python.html, num iframe), baixados só quando um deles é pedido
 -->
 <style>
@@ -55,6 +57,7 @@
 <div id="loading">carregando...</div>
 <div id="drop">solte o arquivo</div>
 <input id="picker" type="file" accept=".aero,.json,.cfg,.ini,.xlsx,.dat,.txt,.csv,.pol" hidden>
+<script src="github.js"></script>
 <script>
   'use strict';
   const program = (location.pathname.split('/').pop() || 'aerosim.html').replace(/\.html$/, '');
@@ -109,6 +112,7 @@
     });
   }
 
+  let teamProject = ''; // a pasta, na memória, do projeto da equipe que veio no endereço
   var Module = {
     canvas: canvas,
     print: (text) => console.log(text),
@@ -159,10 +163,25 @@
         FS.writeFile('/trabalho/' + work.name.replace(/[\/\\']/g, '_'), work.bytes);
         FS.writeFile('/trabalho/quando.txt', work.when || '');
       }).catch(() => { }).finally(() => Module.removeRunDependency('trabalho'));
+    }, () => {
+      if (!Module.addRunDependency || !location.hash.includes('projeto=')) return;
+      Module.addRunDependency('projeto');
+      loading.textContent = program + '\nabrindo o projeto...';
+      github.openFromAddress().then((root) => { teamProject = root; })
+        .catch((error) => { console.warn(error); alert('O projeto não abriu: ' + error.message); })
+        .finally(() => Module.removeRunDependency('projeto'));
     }],
+    github: github.handle,
     // o "Abrir" da tela no celular: o seletor de arquivos do aparelho (logo depois do toque, que ainda vale como gesto)
     pickFile: () => picker.click(),
-    postRun: [() => { loading.remove(); canvas.focus(); }],
+    postRun: [() => {
+      loading.remove();
+      canvas.focus();
+      if (!teamProject) return;
+      const pointer = stringToNewUTF8(teamProject);
+      Module._app_open_file(pointer);
+      Module._free(pointer);
+    }],
     setStatus: (text) => { if (text) loading.textContent = program + '\n' + text.replace('Downloading data...', 'baixando...'); },
   };
   window.addEventListener('error', (event) => { loading.textContent = program + '\nerro: ' + event.message; });

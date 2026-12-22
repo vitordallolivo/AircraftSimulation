@@ -124,6 +124,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
     // daqui para zig-out/web
     const emcc_output: *std.Build.Step.InstallDir = @fieldParentPtr("step", install);
     b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = emcc_output.options.source_dir, .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
+    b.getInstallStep().dependOn(&b.addInstallFile(b.path("../gui/web/github.js"), "web/github.js").step); // os Projetos, igual nas três páginas
     const emcc: *std.Build.Step.Run = @fieldParentPtr("step", install.dependencies.items[0]);
     for (files) |file| emcc.addFileInput(.{ .cwd_relative = file.src_path });
 }

@@ -49,14 +49,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     test_step.dependOn(&b.addRunArtifact(plan_tests).step);
-    // o versionamento pelo GitHub dos Projetos no navegador (o sha dos blobs igual ao do git)
-    const web_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("../teams_project/web_github.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "aircraft", .module = aircraft }},
-    }) });
-    test_step.dependOn(&b.addRunArtifact(web_tests).step);
     // as contas do GitHub e do Google dos Projetos (endereços, PKCE, horários livres), sem rede
     for ([_][]const u8{ "../core/src/aircraft/team_account.zig", "../core/src/aircraft/google_calendar.zig" }) |path| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
@@ -210,6 +202,7 @@ fn buildWeb(b: *std.Build, raylib_zig: *std.Build.Dependency, program: *std.Buil
     });
     const emcc_output: *std.Build.Step.InstallDir = @fieldParentPtr("step", install);
     b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = emcc_output.options.source_dir, .install_dir = .{ .custom = "web" }, .install_subdir = "" }).step);
+    b.getInstallStep().dependOn(&b.addInstallFile(b.path("../gui/web/github.js"), "web/github.js").step); // os Projetos, igual nas três páginas
 }
 
 /// o tipo de um arquivo do pacote no zemscripten (só alcançável pela assinatura do `emccStep`)

@@ -141,7 +141,7 @@ pub const Screen = struct {
 
     /// abre um problema (`.opt.json`) ou um projeto da sprint pela linha de comando ou pela página
     pub fn openFile(screen: *Screen, path: []const u8) void {
-        if (!ui_kit.system.in_browser) if (screen.openTeamProject(path)) return;
+        if (screen.openTeamProject(path)) return;
         screen.panel.openAny(path);
     }
 

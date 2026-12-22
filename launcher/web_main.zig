@@ -1,6 +1,6 @@
 //! A tela inicial do site (`index.html`): a mesma do programa instalado (`screen.zig`), com os programas abrindo nas
-//! páginas deles e os Projetos da equipe lidos e gravados direto no GitHub pela página (`teams_project/web_github.zig`
-//! e `teams_project/web/projetos.html`), sem git e sem instalar nada.
+//! páginas deles e os Projetos da equipe lidos e gravados direto no GitHub pela página (`core/src/aircraft/web_github.zig`
+//! e `gui/web/github.js`), sem git e sem instalar nada.
 const std = @import("std");
 const ui = @import("ui");
 const screen_mod = @import("screen.zig");

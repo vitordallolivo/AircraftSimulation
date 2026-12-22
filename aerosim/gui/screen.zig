@@ -131,6 +131,7 @@ pub const Screen = struct {
     save_prompt: ui_kit.dialogs.TextPrompt = .{},
     save_message: [512]u8 = undefined,
     save_message_len: usize = 0,
+    waiting_save: bool = false, // no navegador: o "Salvar" foi para o GitHub e a resposta ainda não chegou
     importing_into_project: bool = false,
     // no navegador: o trabalho guardado na página (IndexedDB) que o "Continuar" abre, e o último guardado
     continue_file: [256]u8 = undefined,
@@ -204,6 +205,7 @@ pub const Screen = struct {
     fn keepInBrowser(screen: *Screen) void {
         const now = rl.getTime();
         if (now - screen.kept_at < 20) return;
+        if (screen.teamRoot() != null) return; // o projeto da equipe fica no GitHub; o trabalho guardado é o de fora dele
         screen.kept_at = now;
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
@@ -236,6 +238,18 @@ pub const Screen = struct {
         const path = std.fmt.bufPrint(&path_buffer, "/guardado/{s}.aero", .{if (stem.len > 0) stem else "projeto"}) catch return;
         std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = bytes }) catch return;
         ui_kit.system.keepWork(path);
+    }
+
+    /// no navegador: mostra a resposta do GitHub ao último "Salvar" (a variante onde ficou, ou por que não foi)
+    fn followSave(screen: *Screen) void {
+        if (!screen.waiting_save) return;
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const answer = aircraft_model.web_github.takeMessage(arena.allocator(), io()) orelse return;
+        screen.waiting_save = false;
+        _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s}", .{answer}) catch {};
+        ui_kit.toast.show(answer);
+        screen.noteInUse(); // pode ter ido para uma variante nova
     }
 
     /// "Continuar": abre o último projeto (ou `.aero`) e o avião dele, se ele já tiver um
@@ -403,7 +417,7 @@ pub const Screen = struct {
             const folder = if (screen.assembly) |*opened| std.fs.path.dirname(opened.path) orelse "." else exampleFolder(fixed.allocator());
             screen.files.show("Abrir avião (.aero, .json, .cfg ou .xlsx)", folder, &data_sources.aircraft_extensions);
         } else if (std.mem.eql(u8, name, "salvar")) {
-            if (ui_kit.system.in_browser) return screen.saveToDevice();
+            if (ui_kit.system.in_browser and screen.teamRoot() == null) return screen.saveToDevice();
             const opened = &(screen.assembly orelse {
                 _ = std.fmt.bufPrintZ(&screen.assembly_note, "nenhum avião aberto para salvar", .{}) catch {};
                 return;
@@ -1309,7 +1323,8 @@ pub const Screen = struct {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "não salvou '{s}': {s}", .{ std.fs.path.basename(path), @errorName(err) }) catch {};
             return;
         };
-        ui_kit.system.offerDownload(path);
+        const team_root = aircraft_model.project_folder.rootOfWorking(path);
+        if (team_root == null) ui_kit.system.offerDownload(path); // o projeto da equipe vai para o GitHub, não para o computador
         // o arquivo salvo é o aberto daqui em diante: o projeto passa a gravar nele, e ele volta na próxima vez
         if (data_sources.Format.fromPath(path) == .aero) {
             design.stages.adoptDocument(&screen.design_session, io(), path);
@@ -1320,13 +1335,20 @@ pub const Screen = struct {
             screen.shareAircraft();
         }
         // o `.aero` de trabalho de um projeto da equipe volta para a pasta (as mudanças aparecem nos Projetos)
-        if (aircraft_model.project_folder.rootOfWorking(path)) |root| {
+        if (team_root) |root| {
             aircraft_model.project_folder.saveWorking(memory, io(), path) catch |err| {
                 _ = std.fmt.bufPrintZ(&screen.assembly_note, "não levou para o projeto '{s}': {s}", .{ std.fs.path.basename(root), @errorName(err) }) catch {};
                 return;
             };
             const message = if (screen.save_message_len > 0) screen.save_message[0..screen.save_message_len] else "Salvo no aerosim";
             screen.save_message_len = 0;
+            if (ui_kit.system.in_browser) {
+                const sent = aircraft_model.web_github.save(memory, io(), root, message) catch false;
+                _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s}", .{if (sent) "salvando…" else "nada mudou"}) catch {};
+                screen.waiting_save = sent;
+                ui_kit.toast.show(std.mem.sliceTo(&screen.assembly_note, 0));
+                return;
+            }
             const place = teamPlace(memory);
             const before = aircraft_model.project_folder.currentBranch(memory, io(), root) orelse "";
             const committed = aircraft_model.versioning.commitChanges(memory, screen.io orelse io(), place.git, root, message, &.{aircraft_model.project_folder.aerosim_folder}) catch |err| {
@@ -1463,7 +1485,7 @@ pub const Screen = struct {
     /// para a etapa Perfis
     pub fn openFile(screen: *Screen, path: []const u8) void {
         screen.start_window.open = false; // um arquivo pedido (linha de comando, arrastado) passa na frente da tela de início
-        if (!ui_kit.system.in_browser) if (screen.openTeamProject(path)) return;
+        if (screen.openTeamProject(path)) return;
         const format = data_sources.Format.fromPath(path);
         // a janela "Planilha…" aberta: a planilha escolhida (no aparelho ou arrastada) vai para ela
         if (format == .xlsx and screen.sheet_window.open) return screen.sheet_window.openPath(path);
@@ -1515,7 +1537,7 @@ pub const Screen = struct {
             const bytes = project_folder.startingAero(memory, io(), if (marker.nome.len > 0) marker.nome else std.fs.path.basename(root)) catch return true;
             _ = project_folder.fromAero(memory, io(), bytes, root, marker) catch return true;
             const place = teamPlace(memory);
-            _ = aircraft_model.versioning.commitChanges(memory, screen.io orelse io(), place.git, root, "Avião do projeto criado", &.{project_folder.aerosim_folder}) catch {};
+            if (!ui_kit.system.in_browser) _ = aircraft_model.versioning.commitChanges(memory, screen.io orelse io(), place.git, root, "Avião do projeto criado", &.{project_folder.aerosim_folder}) catch {};
         }
         const working = project_folder.openWorking(memory, io(), root, now) catch |err| {
             ui_kit.toast.show(std.fmt.bufPrint(&text, "não abriu o projeto '{s}': {s}", .{ std.fs.path.basename(root), @errorName(err) }) catch "não abriu o projeto");
@@ -2027,7 +2049,10 @@ pub const Screen = struct {
     /// desenha a tela inteira e trata o mouse
     pub fn draw(screen: *Screen, ui: *widgets.Ui, width: f32, height: f32) void {
         rl.clearBackground(theme.colors.background);
-        if (ui_kit.system.in_browser) screen.keepInBrowser();
+        if (ui_kit.system.in_browser) {
+            screen.keepInBrowser();
+            screen.followSave();
+        }
         screen.collectAircraft();
         screen.collectLayout();
         if (comptime room_panel.available) screen.roomTick();

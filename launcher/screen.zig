@@ -213,14 +213,18 @@ pub const Screen = struct {
         if (screen.showing_projects) {
             if (screen.projects.draw(ui, width, height)) screen.showing_projects = false;
             // "Abrir no aerosim/aeroopt": o programa abre com a pasta do projeto
-            if (!in_browser) if (screen.projects.program_request) |request| {
+            if (screen.projects.program_request) |request| {
                 screen.projects.program_request = null;
+                if (in_browser) {
+                    projects_screen.web_github.openProgram(@tagName(request.program), request.root); // a página dele, com o projeto
+                    return;
+                }
                 screen.launch(switch (request.program) {
                     .aerosim => .aerosim,
                     .aeroopt => .aeroopt,
                 }, request.root);
                 screen.projects.setMessage("{s}", .{std.mem.sliceTo(&screen.message, 0)});
-            };
+            }
             return;
         }
         if (!in_browser and screen.showing_settings) {

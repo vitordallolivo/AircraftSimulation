@@ -249,6 +249,7 @@ fn assembleSite(context: *Context, site: []const u8) !void {
         if (!exists(context, built)) return fail("falta {s} (rode sem --sem-compilar)", .{built});
         try copy(context, built, try std.fmt.allocPrint(context.memory, "{s}/{s}{s}", .{ site, web_start.name, extension }));
     }
+    try copy(context, "gui/web/github.js", try std.fmt.allocPrint(context.memory, "{s}/github.js", .{site})); // os Projetos, usado pelas páginas
     // o livro do projeto (todos os .md), o mapa do código e o tracking
     try shell(context, null, &.{ context.zig, "build", "site", "--", "--saida", site }, null);
     // o GitHub Pages não passa a pasta pelo Jekyll (que esconderia arquivos e atrasaria a publicação)

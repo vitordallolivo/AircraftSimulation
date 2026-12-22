@@ -1,5 +1,5 @@
-//! O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
-//! a Git Data API, que aceita chamadas do navegador) para a memória do programa, e cada mudança volta pelo mesmo
+//! O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
+//! com a Git Data API, que aceita chamadas do navegador) para a memória do programa, e cada mudança volta pelo mesmo
 //! caminho. A página escreve o que leu em `/web` (a árvore, as variantes, o histórico) e chama
 //! `projetos_pronto`; este arquivo lê isso e implementa a interface `aircraft.versioning` em cima, e os pedidos que
 //! mudam algo (Entregar, Nova variante, Trocar, Juntar...) vão para a página, que responde chamando
@@ -11,8 +11,8 @@
 //!     /web/historico.txt  commit \t pais (espaço) \t autor \t data \t assinado (1/0) \t refs (espaço) \t assunto
 //!     /web/mensagem.txt   o que a página tem a dizer da última operação
 const std = @import("std");
-const aircraft_model = @import("aircraft");
-const versioning = aircraft_model.versioning;
+const versioning = @import("versioning.zig");
+const project_folder = @import("project_folder.zig");
 
 /// a pasta das respostas da página
 pub const folder = "/web";
@@ -33,6 +33,46 @@ pub fn request(fields: anytype) void {
     out.writer.writeByte(0) catch return;
     const text = out.written();
     std.os.emscripten.emscripten_run_script(@ptrCast(text.ptr));
+}
+
+/// abre o projeto da pasta `root` na página do programa `program` (`aerosim` ou `aeroopt`), na variante aberta
+pub fn openProgram(program: []const u8, root: []const u8) void {
+    request(.{ .op = "programa", .programa = program, .raiz = root });
+}
+
+/// "Salvar" no navegador: manda para o GitHub, com a mensagem `message`, o que mudou em `aerosim/` desde que o projeto
+/// da pasta `root` chegou; falso se nada mudou. A resposta vem depois, por `takeMessage`
+pub fn save(memory: std.mem.Allocator, io: std.Io, root: []const u8, message: []const u8) versioning.Error!bool {
+    var repo: WebRepo = .{ .io = io, .memory = memory, .root = root };
+    const paths = try savedPaths(memory, try repo.changed());
+    if (paths.len == 0) return false;
+    request(.{ .op = "salvar", .raiz = root, .mensagem = message, .caminhos = paths });
+    return true;
+}
+
+/// dos arquivos mudados, os que o "Salvar" manda: os de `aerosim/`; vazio se só a data do manifesto mudou
+fn savedPaths(memory: std.mem.Allocator, changed_paths: []const []const u8) error{OutOfMemory}![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var real_change = false;
+    for (changed_paths) |path| {
+        if (!std.mem.startsWith(u8, path, project_folder.aerosim_folder ++ "/")) continue;
+        try out.append(memory, path);
+        real_change = real_change or !std.mem.endsWith(u8, path, "/manifesto.zon");
+    }
+    return if (real_change) out.items else &.{};
+}
+
+/// a conta que entrou nesta página (vazio sem conta)
+pub fn account(memory: std.mem.Allocator, io: std.Io) []const u8 {
+    return std.mem.trim(u8, readFile(memory, io, "conta.txt"), " \r\n");
+}
+
+/// a resposta da página ao último pedido, uma vez só (nulo enquanto ela não chega)
+pub fn takeMessage(memory: std.mem.Allocator, io: std.Io) ?[]const u8 {
+    const text = readFile(memory, io, "mensagem.txt");
+    if (text.len == 0) return null;
+    std.Io.Dir.cwd().deleteFile(io, folder ++ "/mensagem.txt") catch {};
+    return text;
 }
 
 /// abre uma página (o GitHub para criar o token) numa aba nova
@@ -127,6 +167,7 @@ pub const WebRepo = struct {
         defer walker.deinit();
         while (walker.next(repo.io) catch null) |item| {
             if (item.kind != .file) continue;
+            if (std.mem.startsWith(u8, item.path, ".git/")) continue; // só daqui: a variante aberta e a chave da equipe
             const path = try memory.dupe(u8, item.path);
             try seen.put(memory, path, {});
             const bytes = dir.readFileAlloc(repo.io, path, memory, .limited(64 << 20)) catch continue;
@@ -291,6 +332,16 @@ pub fn blobSha(memory: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     var digest: [std.crypto.hash.Sha1.digest_length]u8 = undefined;
     hasher.final(&digest);
     return std.fmt.allocPrint(memory, "{x}", .{digest});
+}
+
+test "Salvar no navegador manda só o avião, e nada quando só a data mudou" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const all = try savedPaths(memory, &.{ ".aircraftsim/aberto.aero", "aerosim/aeronave.zon", "aerosim/manifesto.zon" });
+    try std.testing.expectEqual(@as(usize, 2), all.len);
+    try std.testing.expectEqualStrings("aerosim/aeronave.zon", all[0]);
+    try std.testing.expectEqual(@as(usize, 0), (try savedPaths(memory, &.{ ".aircraftsim/aberto.aero", "aerosim/manifesto.zon" })).len);
 }
 
 test "sha do blob igual ao do git" {

@@ -164,6 +164,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
   fn `importAero:1634`, `slugOf:1648`, `createProject:1667`, `commitChanges:1686`, `importAsVariant:1703`, `findGit:1729`, `keyOf:1736`, `ownerKeyMatches:1748`
+- `core/src/aircraft/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
+  tipos `WebRepo:102`
+  fn `request:26`, `openProgram:39`, `save:45`, `account:66`, `takeMessage:71`, `openPage:79`, `readFile:84`, `blobSha:327`
 
 **core/src/analysis/**
 
@@ -1014,9 +1017,6 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
   tipos `Task:19`, `Meeting:29`, `Deadline:43`, `Schedule:49`, `Member:56`, `Team:65`, `StoryState:73`, `Story:76`, `Sprint:93`, `Stories:100`, `Contact:158`, `Contacts:165`, `TaskState:255`, `Run:267`
   fn `readStories:106`, `writeStories:111`, `readSchedule:138`, `writeSchedule:143`, `readTeam:148`, `writeTeam:153`, `contactsPath:171`, `readContacts:179`, `writeContacts:184`, `emailOf:189`, `withEmail:196`, `dayOf:225`, `dateOf:241`, `taskState:258`, `parseRun:306`, `readRuns:369`, `convergence:400`
-- `teams_project/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`web/projetos.html`, com
-  tipos `WebRepo:62`
-  fn `request:26`, `openPage:39`, `readFile:44`, `blobSha:286`
 
 
 ## Zig · capacidade gui (`gui`)

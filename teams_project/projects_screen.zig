@@ -23,7 +23,7 @@ const roles_tabs = @import("roles_tabs.zig");
 const plane_view_mod = @import("plane_view.zig");
 const request_view = @import("request_view.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
-pub const web_github = @import("web_github.zig");
+pub const web_github = aircraft_model.web_github;
 
 /// no navegador (a tela inicial do site, `index.html`): sem git nem processos; o projeto vem e vai pelo GitHub (`web_github.zig`)
 const in_browser = @import("builtin").os.tag == .emscripten;
@@ -1795,8 +1795,8 @@ pub const View = struct {
         theme.colors = blueprint.palette;
         theme.colors.panel = blueprint.rgba(0x1a5596, 0);
         // no navegador, cada mudança já vai para o GitHub, e os outros programas são outras páginas
-        const buttons: []const [:0]const u8 = if (in_browser) &.{ "← Lista", "Atualizar", "Exportar .aero" } else &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Enviar", "Exportar .aero" };
-        const actions: []const HeaderAction = if (in_browser) &.{ .list, .update, .export_aero } else &.{ .list, .aerosim, .aeroopt, .update, .send, .export_aero };
+        const buttons: []const [:0]const u8 = if (in_browser) &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Exportar .aero" } else &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Enviar", "Exportar .aero" };
+        const actions: []const HeaderAction = if (in_browser) &.{ .list, .aerosim, .aeroopt, .update, .export_aero } else &.{ .list, .aerosim, .aeroopt, .update, .send, .export_aero };
         const pressed = widgets.header(ui, width, "Projetos", buttons, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
         if (!modal) if (pressed) |button| switch (actions[button]) {
             .list => {

@@ -4,7 +4,8 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
 ## v0.3.5 (na `0.3_dev`, em andamento)
 
-- Ainda sem mudanças.
+- No navegador, um projeto da equipe no GitHub abre direto no aerosim e no aeroopt, com a conta em que a pessoa já entrou nos Projetos. Antes, era preciso exportar o `.aero` e abrir o arquivo; agora, "Salvar" no aerosim pergunta o que mudou e guarda na variante aberta. Se outra pessoa salvou no meio tempo, ou se a principal só muda por pedido, a mudança vai para uma variante nova, e nada se perde.
+- No navegador, "Novo projeto" no aerosim volta a criar o projeto; antes dava erro.
 
 ## v0.3.4 (na `0.3_dev`, fechada em 2026-12-22)
 
