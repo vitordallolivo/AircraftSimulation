@@ -1227,6 +1227,14 @@ pub const GitProcess = struct {
     const Outcome = struct { ok: bool, output: []const u8 };
 
     fn runAllowingFailure(git: *GitProcess, arguments: []const []const u8) Error!Outcome {
+        // sem repositório na própria pasta (nenhum projeto aberto, ou o `.git` apagado), o git subiria e mexeria no
+        // repositório de cima
+        const creates = arguments.len > 0 and std.mem.eql(u8, arguments[0], "init");
+        if (git.root.len == 0) return error.GitFailed;
+        if (!creates) {
+            const marker = try std.fs.path.join(git.memory, &.{ git.root, ".git" });
+            std.Io.Dir.cwd().access(git.io, marker, .{}) catch return error.GitFailed;
+        }
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(git.memory, &.{ git.program, "-C", git.root, "-c", "core.quotepath=false" });
         try argv.appendSlice(git.memory, arguments);
