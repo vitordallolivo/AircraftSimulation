@@ -2,48 +2,28 @@
 
 Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
-## v0.3.4 (na `0.3_dev`, em andamento)
+## v0.3.5 (na `0.3_dev`, em andamento)
 
-- O projeto da equipe inteiro vai cifrado para o git: o avião, as variantes, as entregas e as rodadas, não só o Time. No PC de cada membro a pasta continua aberta, e quem baixa o projeto sem a chave da equipe só vê texto embaralhado. A marca do projeto e a lista de chaves ficam abertas, para o programa reconhecer o projeto. O histórico de antes da cifra continua aberto.
-- A lista dos Projetos ganhou uma barra lateral com as ações separadas em Projeto, Rede e Conta, e a tabela ocupa o resto da tela. Antes não havia como excluir um projeto pela lista; agora "Excluir" (ou a tecla Delete) pergunta se apaga do PC ou só tira da lista, avisa se há mudanças não enviadas, e a cópia do servidor fica como está.
-- As sprints agora se editam e se excluem: clicar na sprint já escolhida (ou clique direito nela) abre nome e datas com "Excluir"; as histórias dela mudam de nome junto ou voltam ao backlog.
-- Convidar ficou de um clique: quem entra copia o "código de entrada" nas Configurações e manda ao dono; o dono cola no "Convidar…", e o programa aprova a chave da pessoa, entrega a chave da equipe e, com o projeto no GitHub, convida a pessoa como colaboradora (ou, sem conta no GitHub, cadastra a chave dela como chave de acesso do repositório). Antes, o convite só criava a ficha e a pessoa ficava "sem chave".
-- No navegador, "Novo projeto" e "Importar .aero" criam o projeto num repositório privado do GitHub.
-- Antes, as histórias, o cronograma e as reuniões do Time iam abertos para o git, e qualquer um com acesso ao repositório lia tudo. Agora vão cifrados com uma chave da equipe, guardada no repositório trancada para cada membro pela chave dele; só quem está no grupo abre. No PC de cada um o Time continua aberto e fora do git.
-- A Equipe ganhou a agenda da equipe no Google: um botão cria uma agenda só do projeto e a compartilha com os e-mails dos membros (e com o grupo de e-mail); quem entra depois recebe também. As reuniões novas vão para essa agenda. Antes, mudar ou excluir uma reunião no programa deixava a do Google como estava; agora ela muda ou sai junto, e os convidados são avisados.
-- A tela inicial ganhou o desenho de planta: fundo azul quadriculado, as logos dos programas em cima, os projetos deste PC logo abaixo e o carimbo com versão, canal e conta.
-- Os Projetos da equipe ganharam as abas Cronograma (tarefas por área, reuniões e prazos), Otimização (as rodadas do aeroopt, com o melhor avião virando variante) e Equipe (membros, chaves aprovadas e reuniões abertas no Google Agenda).
-- Dá para criar um projeto da equipe só no PC, sem GitHub, e entrar no GitHub abre o navegador.
-- O aerosim abre com uma tela de início: continuar o último projeto, abrir, ir aos Projetos da equipe ou começar um novo. Sem nada para continuar, ele pergunta direto onde gravar.
-- No navegador, o aerosim guarda o trabalho na própria página, e na próxima visita oferece continuar de onde parou.
-- Os Projetos da equipe também abrem no site: com a conta do GitHub, a equipe lê, entrega, cria e junta variantes sem instalar nada.
-- A tela inicial do site agora é a mesma do programa instalado, e, para cada programa, mostra em palavras simples o que muda no navegador.
-- Quem hospeda na rede local também serve a tela inicial: outro PC ou o celular entram pelo navegador com o nome e a senha da equipe, sem instalar nada.
-- A lista de versões do instalado volta a carregar (antes dava "SyntaxError").
-- Antes, as janelas de nome e de token fechavam no mesmo clique que as abria; agora ficam abertas até o OK ou o Enter. O endereço e a senha de quem hospeda se copiam com um clique.
-- Entrar no GitHub ficou como no git: o programa mostra um código, o navegador abre e basta aceitar, sem criar token à mão.
-- Enviar um projeto para o GitHub abre uma janela que pergunta onde criar (a sua conta ou uma organização), o nome e se é privado; nada vai para lá sem confirmar. Um projeto apagado no GitHub aparece marcado na lista e pergunta se sai da lista, fica só no PC ou abre.
-- No Cronograma e na Equipe, tarefa, reunião, prazo e convite ganharam uma janela com um campo para cada coisa, as datas em dia, mês e ano e um calendário ao lado (a tarefa marca nele o início e o fim). A aba Equipe mostra cada pessoa num cartão e as reuniões num calendário.
-- Cada pessoa entra com a própria conta do Google, que pode não ser a do GitHub: a reunião vai para a agenda com o Meet e os convites, e a janela sugere os horários livres de quem vai (com "reunião geral" para a equipe inteira). Os e-mails da equipe e a conta ficam só no PC de cada um, nunca no repositório.
-- Um projeto da equipe abre direto no aerosim e no aeroopt ("Abrir no aerosim" e "Abrir no aeroopt" no painel do projeto, ou a pasta do projeto pela linha de comando). O aerosim salva de volta na pasta do projeto, e as mudanças aparecem nos Projetos para enviar; o aeroopt grava as rodadas dentro do projeto, sem perguntar a pasta.
-- Ao salvar um .aero, o aerosim pergunta se ele vira um projeto da equipe ou continua como arquivo, com a caixa "não perguntar de novo para este arquivo". Virar projeto cria a pasta com o primeiro commit (mesmo num PC sem nome configurado no git) e o aerosim passa a trabalhar nela.
-- A Visão do projeto mostra o avião em 3D e a lista das peças. Clicar numa peça, no 3D ou na lista, deixa só ela em destaque e mostra os números dela e as entregas das áreas que trabalham com ela.
-- Antes, um projeto criado no próprio programa (Novo projeto, Importar .aero ou "Virar projeto" do aerosim) não tinha a chave de ninguém, e os botões só do dono, como Convidar, ficavam travados até para quem criou. Agora, ao abrir, quem está na marca como dono recebe a chave deste PC nos assinantes, com um commit.
-- A aba Equipe ganhou "Sair do Google": a autorização da agenda e o e-mail da conta saem deste PC.
-- A tela Versões ganhou o desenho de planta e mostra o nome da versão em uso em palavras ("0.3.4 em desenvolvimento").
-- Os quatro aviões de exemplo vêm com todas as análises rodadas e entregues (Aerodinâmica, Estabilidade, Desempenho, Cargas e Estruturas) e com duas variantes cada, então a Visão do projeto já tem o que mostrar ao importar um deles.
-- Avisos de atualização: quando sai uma versão nova no canal escolhido, a tela inicial abre um aviso com "Atualizar" (baixa e põe em uso) e a caixa "não avisar desta versão". De cinco em cinco minutos, os projetos com servidor são conferidos, e um projeto com mudanças novas lá ganha um aviso dizendo quantas e de quem, com o botão para trazê-las.
-- O aerosim abre sempre sem nada aberto e pergunta: "Continuar" o último projeto, "Abrir…", "Projetos da equipe" ou "Novo projeto" (no navegador também). Antes ele reabria sozinho o último avião, e as etapas do Dimensionamento gravavam por cima dele sem a pessoa perceber. "Novo" no topo agora fecha tudo (avião, variantes, projeto e resultados) e começa um projeto vazio, perguntando onde gravar.
-- Os Projetos da equipe ganharam uma barra lateral em duas partes. "A · Projeto" (Visão, Áreas, Massas, Variantes, Evolução, Otimização) continua no programa; "B · Time" (Histórias, Cronograma, Equipe, Reuniões) abre no navegador, numa página servida pelo próprio programa só para este PC. Histórias é um quadro no jeito do Jira, com sprints, pontos, colunas de arrastar e a entrega da área que fecha cada história. Cada mudança na página vira um commit no projeto, como no programa.
-- Antes, num PC sem nome configurado no git, entregar num projeto clonado falhava; agora o commit sai com o nome do dono do projeto.
-- A tela inicial ganhou "Configurações": entrar e sair do GitHub e do Google deste PC e escolher o arquivo do aplicativo do Google (o JSON baixado do Google Cloud), que fica só neste PC.
-- Antes, "Abrir no aerosim" num projeto recém-criado dava "não abriu o projeto: NoAircraft", porque o projeto não tinha avião. Agora o projeto nasce com um avião que leva o nome dele, tanto no "Novo projeto" dos Projetos quanto no aerosim, e um projeto antigo sem avião ganha um ao abrir.
-- O aerosim tem um projeto só: o "Novo" do topo e o "Novo projeto" da tela de início pedem o nome e criam um projeto da equipe (pasta, histórico e avião). Antes, as etapas (Perfis, Projetar, Empenagem, Motores e montagem, Estudo rápido) tinham "Novo projeto…" e "Abrir projeto…" próprios, que criavam outro projeto à parte; agora elas só mostram o nome do projeto aberto, e o que se guarda nelas vai para o projeto.
-- Salvar num projeto da equipe pergunta o que mudou e guarda a mudança no histórico do projeto. O topo mostra o projeto e a variante aberta.
-- "Importar .aero…", no topo do aerosim com um projeto aberto, traz um .aero para dentro do projeto numa variante nova, com o nome do arquivo, e abre essa variante.
-- A parte Time dos Projetos (Histórias, Cronograma, Equipe e Reuniões) agora fica dentro do programa, na mesma barra lateral, e não abre mais no navegador. Histórias é um quadro de quatro colunas: arrastar um cartão muda a coluna e as sprints viram botões para filtrar.
-- Clicar numa história, numa tarefa, numa reunião ou num prazo abre a janela de editar, onde dá para mudar o título, a data, a hora, as áreas e a pessoa, ou excluir (com confirmação).
-- No modo escuro, o texto dos avisos não aparecia no fundo claro; agora aparece.
+- Ainda sem mudanças.
+
+## v0.3.4 (na `0.3_dev`, fechada em 2026-12-22)
+
+- O projeto da equipe ganhou papéis. O capitão cria áreas e subáreas e diz quem participa e quem revisa em cada uma; uma pessoa pode estar em várias. Antes, qualquer um mudava a principal; agora, num projeto com papéis, quem não pode mudar uma área salva normalmente e a mudança vai para uma variante, sem perder nada.
+- Juntar uma variante na principal virou um pedido, na nova aba "Pedidos": quem revisa vê campo por campo o que muda e aprova, pede mudança ou recusa, e o pedido entra na principal quando todas as áreas mexidas aprovaram. Cada aprovação é assinada pela chave do PC. Se alguém mudar a principal por fora do programa, os outros PCs não aceitam a mudança e avisam quem foi e o que mudou.
+- O projeto inteiro vai cifrado para o git: o avião, as variantes, as rodadas e o Time. Só quem é da equipe abre, e no PC de cada um a pasta continua aberta. O que foi enviado antes da cifra continua legível no histórico. Todos precisam atualizar o programa antes de mexer num projeto cifrado.
+- Antes, o e-mail de quem salvava ia junto de cada mudança, e o GitHub recusava o envio de quem tem o e-mail privado; agora vai um endereço que não é de ninguém, e as mudanças ainda não enviadas são refeitas sem o e-mail.
+- Convidar ficou de um clique: a pessoa copia o "código de entrada" nas Configurações, o dono cola no "Convidar…", e ela já entra com acesso. Quem não tem conta no GitHub baixa e envia o projeto por SSH, com a chave do próprio PC.
+- Antes não dava para tirar ninguém da equipe; agora o cartão da pessoa edita e exclui, e quem sai perde o acesso ao que vier depois.
+- O Time dos Projetos (Histórias, Cronograma, Equipe e Reuniões) fica dentro do programa, com sprints, um quadro de arrastar e janelas para criar, editar e excluir cada item.
+- Cada pessoa entra com a própria conta do Google: as reuniões vão para a agenda com o Meet e os convites, a janela sugere horários livres, e a equipe pode ter uma agenda só do projeto. A conta do Google fica só no PC.
+- O aerosim trabalha num projeto só, o da equipe, que já nasce com um avião. Salvar pergunta o que mudou e guarda no histórico, e "Importar .aero…" traz um avião para uma variante nova. O aeroopt abre o mesmo projeto e grava as rodadas dentro dele.
+- O botão "Entregar…" saiu das análises: salvar com mudanças já entrega o resultado das áreas que rodaram.
+- O aerosim abre sempre sem nada aberto e pergunta por onde começar. Antes ele reabria o último avião, e as etapas do Dimensionamento gravavam por cima dele sem a pessoa perceber.
+- A Visão do projeto mostra o avião em 3D com a lista das peças; clicar numa peça mostra os números dela e as entregas das áreas que trabalham com ela. Os quatro aviões de exemplo vêm com as análises rodadas e duas variantes cada.
+- A tela inicial ganhou o desenho de planta, com os projetos do PC à vista, e "Configurações" para entrar e sair do GitHub e do Google. Entrar no GitHub mostra um código e abre o navegador, sem criar token à mão, e enviar um projeto pergunta onde criar e se é privado.
+- Avisos de atualização: a tela inicial avisa quando sai uma versão nova e quando um projeto da equipe tem mudanças no servidor, com o botão para trazê-las.
+- No navegador, os Projetos da equipe abrem, criam projetos e importam `.aero` com a conta do GitHub, ou pelo endereço de quem hospeda na rede local. O aerosim guarda o trabalho na página e oferece continuar de onde parou.
+- Correções: colar um código de entrada vazio fechava o programa; a lista de versões dava "SyntaxError"; as janelas de nome fechavam no mesmo clique que as abria; quem criava o projeto não conseguia convidar; no modo escuro, o texto dos avisos não aparecia.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

@@ -142,6 +142,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/aircraft/project_folder.zig` — A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
   tipos `Marker:46`, `File:56`, `Stage:59`
   fn `readMarker:62`, `markerText:75`, `splitProject:96`, `joinProject:137`, `safePath:152`, `partsToFiles:161`, `filesToParts:183`, `openMarker:229`, `readFiles:239`, `writeFiles:274`, `toAero:285`, `fromAero:310`, `startingAero:337`, `currentBranch:347`, `hasAircraft:359`, `defaultBase:371`, `newId:383`, `rootOfWorking:395`, `projectRoot:406`, `openWorking:414`, `saveWorking:439`, `replaceAircraft:447`
+- `core/src/aircraft/roles.zig` — Os papéis do projeto da equipe: quem é capitão, as áreas e subáreas (membros, revisores, arquivos) e quem pode
+  tipos `Mode:20`, `Area:28`, `Roles:39`, `Place:142`, `Object:320`, `RequestState:399`, `Comment:415`, `Request:419`
+  fn `defaults:53`, `parse:64`, `toZon:69`, `has:82`, `isCaptain:88`, `areaNamed:93`, `depth:99`, `isMember:120`, `hasReviewer:125`, `placeOf:146`, `missing:179`, `touched:199`, `problem:214`, `renamed:226`, `without:238`, `withPerson:252`, `withoutPerson:265`, `toggled:272`, `slug:280`, `branchFolder:296`, `areaOfVariant:304`, `parseObject:331`, `withSignature:358`, `signerOf:370`, `approversIn:382`, `parseRequest:431`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -151,16 +154,16 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
   tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`
-  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `createRepo:472`, `addSigningKey:486`, `credentialReply:495`
+  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `removeCollaborator:472`, `removeDeployKey:483`, `sshCommand:512`, `sshAddress:522`, `createRepo:527`, `addSigningKey:541`, `credentialReply:550`
 - `core/src/aircraft/team_crypto.zig` — Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
-  fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:142`, `storeLocal:184`, `loadLocal:192`, `encryptFixed:205`, `isEncrypted:212`, `reveal:217`, `runFilter:226`, `openAny:256`
+  fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:142`, `storeLocal:184`, `loadLocal:192`, `keepOldKey:208`, `revealWithHistory:222`, `encryptFixed:241`, `isEncrypted:248`, `reveal:253`, `runFilter:279`, `openAny:310`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
   tipos `Template:5`
 - `core/src/aircraft/vec3.zig` — Vetores 3D (f64) e rotações usados pelo modelo, pelo esqueleto e pelas câmeras.
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
-  tipos `Signature:31`, `Variant:63`, `Commit:82`, `Status:95`, `MergeResult:106`, `FileMerge:110`, `Side:113`, `Versioning:116`, `None:239`, `GitProcess:321`
-  fn `importAero:939`, `slugOf:953`, `createProject:972`, `commitChanges:991`, `importAsVariant:1008`, `findGit:1034`, `keyOf:1041`, `ownerKeyMatches:1053`
+  tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
+  fn `importAero:1629`, `slugOf:1643`, `createProject:1662`, `commitChanges:1681`, `importAsVariant:1698`, `findGit:1724`, `keyOf:1731`, `ownerKeyMatches:1743`
 
 **core/src/analysis/**
 
@@ -992,13 +995,16 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/plan_form.zig` — A janela de preencher o Time: tarefa, reunião, prazo, convite, história e sprint, nova ou aberta para editar (com
   tipos `Kind:18`, `Result:22`, `Form:40`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
-  tipos `Request:16`, `State:52`
-  fn `markedDays:76`, `today:111`, `drawSchedule:120`, `drawStories:284`, `nextStoryId:409`, `drawOptimization:428`, `hasKey:477`, `drawTeam:493`, `drawMeetings:567`, `calendarUrl:626`, `parts:656`, `drawLock:691`, `lockedButton:697`
+  tipos `Request:16`, `State:54`
+  fn `markedDays:78`, `today:113`, `drawSchedule:122`, `drawStories:286`, `nextStoryId:411`, `drawOptimization:430`, `hasKey:479`, `drawTeam:495`, `drawMeetings:570`, `calendarUrl:629`, `parts:659`, `drawLock:694`, `lockedButton:700`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:248`, `View:250`
+  tipos `ProgramRequest:260`, `View:262`
+- `teams_project/roles_tabs.zig` — Os papéis (o cartão da aba Equipe), os pedidos de junção (a aba Pedidos) e as janelas deles: as pessoas de uma área e
+  tipos `Request:19`, `State:39`, `VariantForm:372`
+  fn `drawRoles:120`, `drawPeople:206`, `drawRequests:269`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
@@ -1097,7 +1103,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
   tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:772`
-  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:672`, `tabBar:684`, `primaryButton:726`, `progressBar:737`, `card:748`, `labeledCard:756`, `statusColor:762`, `tableRow:775`, `format:782`, `qrCode:791`
+  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:672`, `tabBar:684`, `primaryButton:726`, `progressBar:737`, `card:748`, `labeledCard:756`, `statusColor:762`, `tableRow:775`, `clipboardText:783`, `format:788`, `qrCode:797`
 
 
 ## Ferramentas (`tools/`)

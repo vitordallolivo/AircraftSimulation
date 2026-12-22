@@ -59,7 +59,7 @@ Uma tarefa nunca depende de um andar acima do dela.
 ## Versões
 
 - A `main` está em `v0.3.0` (PR de 2026-11-19; antes, `v0.2.4` em 2026-10-30).
-- A `0.3_dev` fechou a `0.3.1` em 2026-11-20, a `0.3.2` em 2026-12-07 e a `0.3.3` em 2026-12-20; o que vier agora entra na **`0.3.4`**.
+- A `0.3_dev` fechou a `0.3.1` em 2026-11-20, a `0.3.2` em 2026-12-07, a `0.3.3` em 2026-12-20 e a `0.3.4` em 2026-12-22; o que vier agora entra na **`0.3.5`**.
 - Lançar é dar merge do PR na `main`: o Actions lê a última versão fechada no `CHANGELOG.md` e, se a tag ainda não existe, cria a tag e o Release que a tela Versões lê.
 - Cada tarefa mesclada sobe só o último número (`0.3.1`, `0.3.2`…). A lista inteira feita vira `0.4.0`. A `1.0` tem
   meta própria (abaixo), sem data: nada vira release sem o dono testar cada componente.
@@ -285,7 +285,10 @@ Ferramentas, checks, documentação e git, que valem para os quatro segmentos.
 | T118 | Sincronizar aerosim e Projetos: abrir um projeto sem avião cria o avião dele; tirar "Novo/Abrir projeto" das etapas (um projeto só, o da equipe); Salvar com histórico (commit com "o que mudou"); "Importar .aero…" num projeto abre numa variante nova | Fundação | T111 | alta | Terminado |
 | T119 | Time dentro do programa em Zig (sem página HTML nem servidor local): Histórias em quadro de arrastar com sprints, Cronograma, Equipe e Reuniões; clicar num item abre para editar ou excluir | Interface | T116 | alta | Terminado |
 | T120 | Dados da equipe no git cifrados (chave do grupo para cada membro, pela chave pública dele) e agenda da equipe no Google Calendar ao criar o grupo | Fundação | T119 | alta | Terminado |
-| T121 | Lista dos Projetos com barra lateral e Excluir; cifrar o projeto inteiro (avião e variantes, como o git-crypt) e chave própria do navegador no site | Interface | T120 | alta | Em andamento (lista, Excluir, sprints, convite e cifra do projeto feitos; falta baixar por SSH e a chave do navegador) |
+| T121 | Lista dos Projetos com barra lateral e Excluir; cifrar o projeto inteiro (avião e variantes, como o git-crypt) e chave própria do navegador no site | Interface | T120 | alta | Em andamento (lista, Excluir, sprints, convite e cifra do projeto feitos; falta a chave do navegador) |
+| T122 | Papéis no projeto da equipe: capitães, áreas e subáreas, revisores, pedidos para juntar na principal com aprovação assinada, e a conferência da principal em cada PC | Interface | T121 | alta | Terminado |
+| T123 | Editar e excluir membro (com troca da chave da equipe) e commits sem o e-mail de ninguém | Fundação | T121 | alta | Terminado |
+| T124 | Baixar e enviar por SSH com a chave do PC, para quem não tem conta no GitHub | Fundação | T121 | alta | Em andamento (feito no programa; falta conferir contra o GitHub num PC de verdade) |
 
 ---
 
