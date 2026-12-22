@@ -179,7 +179,7 @@ pub fn partsToFiles(memory: std.mem.Allocator, parts: []const aero_file.Part) (E
 }
 
 /// os arquivos de `aerosim/` de volta nas partes do `.aero` (as etapas juntas no `projeto.zon`, na ordem guardada);
-/// as entregas e o `.gitkeep` ficam de fora
+/// só o `.gitkeep` fica de fora: as entregas de todas as áreas vão junto, senão o "Salvar" de uma apagaria as outras
 pub fn filesToParts(memory: std.mem.Allocator, files: []const File) ![]const aero_file.Part {
     const prefix = aerosim_folder ++ "/";
     const stage_prefix = prefix ++ stages_folder ++ "/";
@@ -191,7 +191,7 @@ pub fn filesToParts(memory: std.mem.Allocator, files: []const File) ![]const aer
         if (!std.mem.startsWith(u8, file.path, prefix)) continue;
         if (!safePath(file.path)) return error.UnsafePath;
         const name = file.path[prefix.len..];
-        if (std.mem.eql(u8, name, ".gitkeep") or std.mem.startsWith(u8, name, "entregas/")) continue;
+        if (std.mem.eql(u8, name, ".gitkeep")) continue;
         if (std.mem.startsWith(u8, file.path, stage_prefix)) {
             const stage_name = file.path[stage_prefix.len..];
             if (std.mem.eql(u8, stage_name, stage_order_name)) {
@@ -520,6 +520,8 @@ test "um .aero vai para a pasta do projeto e volta com as mesmas partes" {
         .{ .name = aero_file.project_part, .data = project },
         .{ .name = "cargas.zon", .data = ".{}" },
         .{ .name = "variantes/01.zon", .data = ".{ .name = \"leve\" }" },
+        .{ .name = "entregas/cargas.zon", .data = ".{}" },
+        .{ .name = "entregas/cargas/fletor.csv", .data = "x,y\n" },
     });
     const marker = try fromAero(memory, io, original, root, .{ .id = "abc", .nome = "Teste", .dono = "vitor" });
     try std.testing.expectEqualStrings("Teste", marker.nome);
@@ -540,6 +542,7 @@ test "um .aero vai para a pasta do projeto e volta com as mesmas partes" {
         }
         if (std.mem.eql(u8, part.name, "variantes/01.zon")) found += 1;
         if (std.mem.eql(u8, part.name, "cargas.zon")) found += 1;
+        if (std.mem.startsWith(u8, part.name, "entregas/")) found += 1;
     }
-    try std.testing.expectEqual(@as(usize, 3), found);
+    try std.testing.expectEqual(@as(usize, 5), found);
 }

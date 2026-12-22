@@ -1383,9 +1383,10 @@ pub const View = struct {
                 view.open = false;
                 var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
                 notice.addText(std.fs.path.basename(view.root));
-                notice.addText("este navegador ainda não tem a chave da equipe: mande o código de entrada ao capitão");
+                notice.addText("este navegador ainda não tem a chave da equipe");
+                notice.addText("mande o código de entrada ao capitão");
                 notice.addButton("Fechar");
-                notice.addButton("Copiar código de entrada");
+                notice.addButton("Copiar código");
                 _ = popup.show(notice);
                 return;
             }
