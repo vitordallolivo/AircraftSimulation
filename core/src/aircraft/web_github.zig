@@ -83,6 +83,13 @@ pub fn copyEntryCode(memory: std.mem.Allocator, io: std.Io) !void {
     request(.{ .op = "copiar", .texto = try team_account.entryCode(memory, name, login, try key.publicLine(memory)) });
 }
 
+/// põe a chave deste navegador na conta do GitHub de quem entrou: é por ela que o programa instalado do capitão
+/// reconhece a pessoa e lhe dá a chave da equipe, sem código. A página relê o projeto `root` quando ele muda lá
+pub fn askEntry(memory: std.mem.Allocator, io: std.Io, root: []const u8) !void {
+    const key = try browserKey(memory, io);
+    request(.{ .op = "pedir_entrada", .raiz = root, .chave = try key.publicLine(memory), .titulo = team_account.browser_key_title });
+}
+
 /// abre na memória o projeto que chegou do GitHub em `root`: tira a chave da equipe do lacre com a chave deste
 /// navegador e decifra os arquivos. Um projeto aberto fica como está; falso se este navegador não tem a chave da equipe
 pub fn unlock(memory: std.mem.Allocator, io: std.Io, root: []const u8) !bool {

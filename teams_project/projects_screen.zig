@@ -80,7 +80,11 @@ const gone_popup_tag: u32 = 0x60e;
 /// o tag da pergunta de excluir um projeto deste PC
 const remove_popup_tag: u32 = 0x60f;
 /// o tag do aviso de projeto cifrado aberto no navegador
-const locked_popup_tag: u32 = 0x610;
+const locked_popup_tag: u32 = 0x612;
+/// o tag da pergunta de quem tem acesso no GitHub e ainda não é da equipe
+const admit_popup_tag: u32 = 0x613;
+/// de quanto em quanto tempo o projeto aberto procura quem entrou pelo GitHub (segundos)
+const admit_interval_seconds: f64 = 45;
 /// o tag da pergunta de apagar uma área
 const area_popup_tag: u32 = 0x610;
 /// o tag do aviso da principal mudada sem permissão no servidor
@@ -154,11 +158,10 @@ const meeting_minutes = 60;
 const suggest_from_hour = 8;
 const suggest_to_hour = 22;
 
-/// a página do GitHub que cria o token já com o nome e as permissões do projeto (repositórios, conteúdo e chaves de
-/// assinatura); a lista de parâmetros é a da documentação "Managing your personal access tokens" do GitHub
-pub const token_page = "https://github.com/settings/personal-access-tokens/new?name=AircraftSimulation" ++
-    "&description=Projetos+da+equipe+no+AircraftSimulation&expires_in=366" ++
-    "&administration=write&contents=write&metadata=read&git_signing_ssh_public_keys=write";
+/// a página do GitHub que cria o token já com o nome e as permissões (as mesmas do login pelo navegador,
+/// `team_account.scopes`). É o token clássico: o "fine-grained" não alcança os repositórios de outra conta em que a
+/// pessoa é colaboradora ("Managing your personal access tokens", na documentação do GitHub)
+pub const token_page = "https://github.com/settings/tokens/new?description=AircraftSimulation&scopes=repo,read:org,admin:ssh_signing_key";
 
 /// abre um endereço no navegador do sistema (no Windows pelo `rundll32`, porque o `cmd /c start` corta no `&`). O
 /// endereço também vai para a área de transferência, para colar no navegador se nenhum abrir. No Linux, tenta um
@@ -445,6 +448,17 @@ pub const View = struct {
     watch_seen: std.ArrayList([]const u8) = .empty,
     /// a pasta de cada aviso aberto (o número do aviso é a posição; null: posição livre)
     watch_notices: [max_watch_notices]?[]const u8 = @splat(null),
+    // quem tem acesso ao projeto aberto no GitHub e pôs a chave do programa na conta de lá (em segundo plano)
+    admit_job: jobs.Job = .{},
+    admit_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    admit_root: []const u8 = "",
+    admit_found: []const team_account.AccountKey = &.{},
+    admit_started: ?f64 = null,
+    /// as chaves de quem não é da equipe pelas quais já se perguntou, e a da pergunta aberta
+    admit_seen: std.ArrayList([]const u8) = .empty,
+    admit_code: []const u8 = "",
+    /// (no navegador) o projeto pedido está cifrado e a chave da equipe ainda não chegou
+    waiting_key: bool = false,
     /// o aviso é de pedidos à espera (abre a aba Pedidos)
     watch_requests: [max_watch_notices]bool = @splat(false),
 
@@ -531,7 +545,7 @@ pub const View = struct {
     /// verdadeiro enquanto a thread trabalha ou o servidor ainda não disse o endereço (o print espera)
     pub fn busy(view: *View) bool {
         if (view.host_child != null and view.host_info == null) view.readHostInfo();
-        return view.job.running() or view.watch_job.running() or view.comparison.loading() or (view.host_child != null and view.host_info == null);
+        return view.job.running() or view.watch_job.running() or view.admit_job.running() or view.comparison.loading() or (view.host_child != null and view.host_info == null);
     }
 
     // ------------------------------------------------------------------ lista
@@ -859,7 +873,7 @@ pub const View = struct {
                 openBrowser(view, token_page);
                 view.setMessage("a página do GitHub abriu no navegador (o link também está copiado: Ctrl+V na barra de endereço)", .{});
                 view.prompt_kind = .token;
-                view.prompt.show("Entrar no GitHub", "cole o token que o GitHub mostrou (começa com github_pat_)", "");
+                view.prompt.show("Entrar no GitHub", "cole o token que o GitHub mostrou (começa com ghp_)", "");
             },
             .refresh_github => if (in_browser) web_github.request(.{ .op = "projetos" }) else view.startJob(.list_github, "", ""),
             .search_lan => view.startJob(.lan_search, "", ""),
@@ -1158,6 +1172,7 @@ pub const View = struct {
     /// a conferência acaba, abre um aviso por projeto com chegada nova, com o botão para atualizar (a cada quadro)
     pub fn watch(view: *View) void {
         if (in_browser or !view.started) return;
+        view.watchEntries();
         if (view.watch_job.finished()) view.noticeArrivals();
         if (view.watch_job.running() or view.job.running()) return;
         const now = rl.getTime();
@@ -1170,6 +1185,79 @@ pub const View = struct {
         view.watch_roots = roots.items;
         view.watch_found = &.{};
         _ = view.watch_job.start(watchThread, .{view});
+    }
+
+    /// com um projeto do GitHub aberto por um capitão: de tempos em tempos procura chaves novas nas contas de quem tem
+    /// acesso a ele lá. A de quem já é da equipe entra sozinha; a de outra pessoa pergunta antes (a cada quadro)
+    fn watchEntries(view: *View) void {
+        if (view.admit_job.finished()) view.admitKeys();
+        if (view.admit_job.running() or view.job.running() or !view.open) return;
+        const overview = view.overview orelse return;
+        if (!overview.owner or view.team_key == null or view.login.len == 0) return;
+        const now = rl.getTime();
+        if (view.admit_started) |last| if (now - last < admit_interval_seconds and std.mem.eql(u8, view.admit_root, view.root)) return;
+        view.admit_started = now;
+        view.admit_found = &.{};
+        _ = view.admit_arena.reset(.free_all);
+        view.admit_root = view.admit_arena.allocator().dupe(u8, view.root) catch return;
+        _ = view.admit_job.start(admitThread, .{view});
+    }
+
+    fn admitThread(view: *View) void {
+        const memory = view.admit_arena.allocator();
+        const where = view.account orelse return;
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.admit_root, .program = view.git_program, .timeout_seconds = 20 };
+        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch return) orelse return;
+        const token = team_account.loadToken(memory, view.io, where) orelse return;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        view.admit_found = team_account.accountKeys(memory, &client, token, full_name) catch return;
+    }
+
+    /// recolhe as chaves achadas: a nova de quem já é da equipe é aprovada na hora
+    fn admitKeys(view: *View) void {
+        if (!view.open or !std.mem.eql(u8, view.admit_root, view.root)) return;
+        if (view.job.running() or view.plan_form.open or view.prompt.open or popup.active()) return;
+        for (view.admit_found) |found| if (view.admitKey(found)) return; // uma por vez: aprovar relê o projeto
+    }
+
+    /// cuida da chave `found`; falso se não há o que fazer com ela
+    fn admitKey(view: *View, found: team_account.AccountKey) bool {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const signers = git.signersAt(versioning.principal) catch return false;
+        if (std.mem.indexOf(u8, signers, found.key_line) != null) return false;
+        const member = isSigner(signers, found.login) or std.ascii.eqlIgnoreCase(found.login, view.login);
+        // outro PC de quem já tem um: a chave nova tomaria o lugar da do primeiro, então fica no código de entrada
+        if (member and !found.browser) return false;
+        const suffix: []const u8 = if (found.browser) web_github.browser_suffix else "";
+        const name = std.fmt.allocPrint(memory, "{s}{s}", .{ found.login, suffix }) catch return false;
+        if (member) {
+            view.approveMember(.{ .nome = name, .github = found.login }, found.key_line);
+            view.startInviteNext();
+            return true;
+        }
+        for (view.admit_seen.items) |seen| if (std.mem.eql(u8, seen, found.key_line)) return false;
+        const gpa = std.heap.page_allocator;
+        view.admit_seen.append(gpa, gpa.dupe(u8, found.key_line) catch return false) catch return false;
+        const code = team_account.entryCode(gpa, name, found.login, found.key_line) catch return false;
+        if (view.admit_code.len > 0) gpa.free(view.admit_code);
+        view.admit_code = code;
+        var asked = popup.Popup.init(.question, "Entrar na equipe?", admit_popup_tag);
+        asked.addText(std.fmt.allocPrint(memory, "{s} tem acesso ao projeto no GitHub", .{found.login}) catch return false);
+        asked.addText("e quer abrir o que está cifrado");
+        asked.addButton("Agora não");
+        asked.addButton("Convidar…");
+        return popup.show(asked);
+    }
+
+    /// `login` está na lista de assinantes `signers`?
+    fn isSigner(signers: []const u8, login: []const u8) bool {
+        var lines = std.mem.tokenizeAny(u8, signers, "\r\n");
+        while (lines.next()) |line| if (std.ascii.eqlIgnoreCase(line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len], login)) return true;
+        return false;
     }
 
     fn watchThread(view: *View) void {
@@ -1384,12 +1472,22 @@ pub const View = struct {
                 var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
                 notice.addText(std.fs.path.basename(view.root));
                 notice.addText("este navegador ainda não tem a chave da equipe");
-                notice.addText("mande o código de entrada ao capitão");
+                if (view.web_server.len > 0) {
+                    notice.addText("mande o código de entrada ao capitão");
+                } else {
+                    notice.addText("e já pediu: ele abre sozinho aqui quando o capitão");
+                    notice.addText("abrir este projeto no programa instalado");
+                    web_github.askEntry(memory, view.io, view.root) catch |err| view.setMessage("a chave deste navegador não abriu: {s}", .{@errorName(err)});
+                }
+                popup.clear();
+                view.waiting_key = true;
                 notice.addButton("Fechar");
                 notice.addButton("Copiar código");
                 _ = popup.show(notice);
                 return;
             }
+            if (view.waiting_key) popup.clear(); // o aviso de que faltava a chave
+            view.waiting_key = false;
         }
         view.overview = team.load(memory, view.io, view.repo(), view.root) catch |err| blk: {
             view.setMessage("não abriu o projeto: {s}", .{@errorName(err)});
@@ -3100,6 +3198,8 @@ pub const View = struct {
         const github = lines.next() orelse "";
         const key_line = lines.next() orelse "";
         const name = lines.next() orelse "";
+        // quem já tem acesso fica com o que tem (o convite rebaixaria um administrador)
+        if (github.len > 0 and team_account.isCollaborator(memory, &client, token, full_name, github)) return;
         if (github.len > 0) return team_account.addCollaborator(memory, &client, token, full_name, github);
         const title = try std.fmt.allocPrint(memory, "AircraftSimulation · {s}", .{name});
         return team_account.addDeployKey(memory, &client, token, full_name, title, key_line);
@@ -3112,8 +3212,10 @@ pub const View = struct {
         defer arena.deinit();
         const memory = arena.allocator();
         var name_buffer: [100]u8 = undefined;
-        const principal = principalOf(&name_buffer, member);
-        if (principal.len == 0) return;
+        const own_principal = principalOf(&name_buffer, member);
+        if (own_principal.len == 0) return;
+        // cada navegador da pessoa tem a sua chave, e um não toma o lugar do outro
+        const principal = if (fromBrowser(member) and key_line.len > 6) std.fmt.allocPrint(memory, "{s}-{x}", .{ own_principal, @as(u24, @truncate(std.hash.Wyhash.hash(0, versioning.keyOf(key_line) orelse key_line))) }) catch return else own_principal;
         // os assinantes valem os da principal: a mudança vai nela, com qualquer variante aberta
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
         const before = git.openPrincipal() catch return view.setMessage("a principal não abriu: {s}", .{git.failure});
@@ -3203,9 +3305,9 @@ pub const View = struct {
             const line = std.mem.trimEnd(u8, raw, "\r");
             if (line.len == 0) continue;
             const first = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
-            // quem sai leva junto a chave do navegador
-            const with_browser = std.fmt.allocPrint(memory, "{s}{s}", .{ principal, browser_principal }) catch return;
-            if (line[0] != '#' and principal.len > 0 and std.ascii.eqlIgnoreCase(first, with_browser)) {
+            // quem sai leva junto as chaves dos navegadores
+            const with_browser = if (fromBrowser(member)) principal else std.fmt.allocPrint(memory, "{s}{s}", .{ principal, browser_principal }) catch return;
+            if (line[0] != '#' and principal.len > 0 and std.ascii.startsWithIgnoreCase(first, with_browser)) {
                 if (removed_key.len == 0) removed_key = versioning.keyOf(line[first.len..]) orelse "";
                 continue;
             }
@@ -3591,6 +3693,11 @@ pub const View = struct {
                 if (answer.button == 1) view.startJob(.undo_server, "", "");
             } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else if (answer.tag == locked_popup_tag) {
                 if (answer.button == 1) view.copyEntryCode();
+            } else if (answer.tag == admit_popup_tag) {
+                if (answer.button == 1 and view.open) {
+                    view.plan_form.show(.invite, plan_tabs.today(view.io));
+                    view.plan_form.takeEntryCode(view.admit_code);
+                }
             } else _ = view.answerWatch(answer);
         }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
@@ -4439,6 +4546,11 @@ pub const View = struct {
             const cut = std.mem.indexOfScalar(u8, name, '|') orelse return;
             view.approveMember(.{ .nome = name["entra:".len..cut] }, name[cut + 1 ..]);
             return view.startInviteNext();
+        }
+        if (std.mem.startsWith(u8, name, "navegador:")) { // a chave `conta|chave` de um navegador, como se o GitHub a listasse
+            const cut = std.mem.indexOfScalar(u8, name, '|') orelse return;
+            _ = view.admitKey(.{ .login = name["navegador:".len..cut], .key_line = name[cut + 1 ..], .browser = true });
+            return;
         }
         if (std.mem.startsWith(u8, name, "sai:")) {
             view.removeMember(.{ .nome = name["sai:".len..] });

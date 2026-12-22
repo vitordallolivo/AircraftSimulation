@@ -545,6 +545,78 @@ pub fn addSigningKey(memory: std.mem.Allocator, client: *std.http.Client, token:
     if (reply.status != .created and reply.status != .unprocessable_entity) return error.Refused;
 }
 
+/// o começo do título com que o programa cadastra uma chave na conta do GitHub, e o título da chave de um navegador
+pub const key_title = "AircraftSimulation";
+pub const browser_key_title = key_title ++ " (navegador)";
+
+/// uma chave deste programa na conta de quem tem acesso ao repositório; o GitHub garante que ela é da conta `login`
+pub const AccountKey = struct { login: []const u8, key_line: []const u8, browser: bool };
+
+/// as chaves do programa cadastradas nas contas que podem gravar no repositório `full_name`
+pub fn accountKeys(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8) ![]const AccountKey {
+    var out: std.ArrayList(AccountKey) = .empty;
+    const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/collaborators?per_page=100", .{ api, full_name });
+    const people = try call(memory, client, .GET, url, token, null);
+    if (people.status != .ok) return error.Refused;
+    for (try writersOf(memory, people.body)) |login| {
+        const keys_url = try std.fmt.allocPrint(memory, "{s}/users/{s}/ssh_signing_keys?per_page=100", .{ api, login });
+        const reply = call(memory, client, .GET, keys_url, token, null) catch continue;
+        if (reply.status == .ok) try keysOf(memory, login, reply.body, &out);
+    }
+    return out.items;
+}
+
+/// as contas que podem gravar, da resposta de `/collaborators`
+fn writersOf(memory: std.mem.Allocator, body: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, body, .{}) catch return error.BadReply;
+    if (value != .array) return error.BadReply;
+    for (value.array.items) |item| {
+        if (item != .object) continue;
+        const permissions = item.object.get("permissions") orelse continue;
+        if (permissions != .object) continue;
+        const push = permissions.object.get("push") orelse continue;
+        if (push == .bool and push.bool) try out.append(memory, textOf(item.object, "login"));
+    }
+    return out.items;
+}
+
+/// as chaves do programa da conta `login`, da resposta de `/users/<login>/ssh_signing_keys`, juntadas em `out`
+fn keysOf(memory: std.mem.Allocator, login: []const u8, body: []const u8, out: *std.ArrayList(AccountKey)) !void {
+    const value = std.json.parseFromSliceLeaky(std.json.Value, memory, body, .{}) catch return;
+    if (value != .array) return;
+    for (value.array.items) |item| {
+        if (item != .object) continue;
+        const title = textOf(item.object, "title");
+        if (!std.mem.startsWith(u8, title, key_title)) continue;
+        var words = std.mem.tokenizeAny(u8, textOf(item.object, "key"), " \t\r\n");
+        const kind = words.next() orelse continue;
+        const text = words.next() orelse continue;
+        if (!std.mem.eql(u8, kind, "ssh-ed25519")) continue;
+        try out.append(memory, .{ .login = login, .key_line = try std.fmt.allocPrint(memory, "{s} {s}", .{ kind, text }), .browser = std.mem.eql(u8, title, browser_key_title) });
+    }
+}
+
+test "chaves da conta: só de quem grava no repositório, e só as deste programa" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const writers = try writersOf(memory, "[{\"login\":\"ana\",\"permissions\":{\"push\":true}},{\"login\":\"leitor\",\"permissions\":{\"push\":false}}]");
+    try std.testing.expectEqual(@as(usize, 1), writers.len);
+    var found: std.ArrayList(AccountKey) = .empty;
+    try keysOf(memory, writers[0], "[{\"key\":\"ssh-ed25519 AAAA\",\"title\":\"AircraftSimulation (navegador)\"},{\"key\":\"ssh-ed25519 BBBB\",\"title\":\"notebook\"},{\"key\":\"ssh-ed25519 CCCC\",\"title\":\"AircraftSimulation (ana)\"}]", &found);
+    try std.testing.expectEqual(@as(usize, 2), found.items.len);
+    try std.testing.expect(found.items[0].browser and !found.items[1].browser);
+    try std.testing.expectEqualStrings("ssh-ed25519 AAAA", found.items[0].key_line);
+}
+
+/// `login` já tem acesso ao repositório `full_name`?
+pub fn isCollaborator(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8, login: []const u8) bool {
+    const url = std.fmt.allocPrint(memory, "{s}/repos/{s}/collaborators/{s}", .{ api, full_name, login }) catch return false;
+    const reply = call(memory, client, .GET, url, token, null) catch return false;
+    return reply.status == .no_content;
+}
+
 /// o "credential helper" do git: para `get` em github.com, devolve a conta e o token do cofre (o token nunca vai
 /// para o endereço do remoto); para o resto, nada (o git segue para o próximo helper)
 pub fn credentialReply(memory: std.mem.Allocator, io: std.Io, where: Paths, operation: []const u8, request: []const u8) ![]const u8 {

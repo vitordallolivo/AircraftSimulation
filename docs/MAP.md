@@ -153,8 +153,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
 - `core/src/aircraft/team_account.zig` — A conta da equipe no GitHub e a chave do PC: entrar pelo "device flow" (o programa mostra um código, a pessoa
-  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`
-  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `removeCollaborator:472`, `removeDeployKey:483`, `sshCommand:512`, `sshAddress:522`, `createRepo:527`, `addSigningKey:541`, `credentialReply:550`
+  tipos `Paths:29`, `Service:78`, `Reply:222`, `DeviceCode:265`, `Poll:283`, `User:299`, `Repo:310`, `Entry:409`, `AccountKey:553`
+  fn `paths:39`, `ensureKey:61`, `saveToken:99`, `loadToken:104`, `forgetToken:109`, `saveSecret:115`, `loadSecret:128`, `forgetSecret:149`, `call:225`, `startDevice:268`, `pollDevice:286`, `user:302`, `projects:316`, `githubName:356`, `organizations:377`, `entryCode:412`, `parseEntry:420`, `addCollaborator:444`, `addDeployKey:457`, `removeCollaborator:472`, `removeDeployKey:483`, `sshCommand:512`, `sshAddress:522`, `createRepo:527`, `addSigningKey:541`, `accountKeys:556`, `isCollaborator:614`, `credentialReply:622`
 - `core/src/aircraft/team_crypto.zig` — Os dados da equipe cifrados no git (no jeito do git-crypt e do age): a equipe tem uma chave de 32 bytes, os
   fn `newTeamKey:42`, `publicOfLine:50`, `seal:77`, `open:97`, `encrypt:118`, `decrypt:142`, `staysOpen:178`, `storeLocal:192`, `loadLocal:200`, `keepOldKey:216`, `revealWithHistory:230`, `encryptFixed:249`, `isEncrypted:256`, `reveal:261`, `runFilter:287`, `openAny:318`
 - `core/src/aircraft/templates.zig` — Os modelos padrão do avião, como o texto .json do arquivo. A Montagem volta a um deles no "Restaurar"; um modelo
@@ -165,8 +165,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
   fn `importAero:1634`, `slugOf:1648`, `createProject:1667`, `commitChanges:1686`, `importAsVariant:1703`, `findGit:1729`, `keyOf:1736`, `ownerKeyMatches:1748`
 - `core/src/aircraft/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
-  tipos `WebRepo:210`
-  fn `request:32`, `copyEntryCode:79`, `unlock:88`, `openProgram:147`, `save:153`, `account:174`, `takeMessage:179`, `openPage:187`, `readFile:192`, `blobSha:455`
+  tipos `WebRepo:217`
+  fn `request:32`, `copyEntryCode:79`, `askEntry:88`, `unlock:95`, `openProgram:154`, `save:160`, `account:181`, `takeMessage:186`, `openPage:194`, `readFile:199`, `blobSha:462`
 
 **core/src/analysis/**
 
@@ -1007,7 +1007,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:277`, `View:279`
+  tipos `ProgramRequest:280`, `View:282`
 - `teams_project/request_view.zig` — O que muda num pedido, desenhado: a planta e a vista de lado da principal e do pedido sobrepostas, e os gráficos
   tipos `Tab:18`, `Column:21`, `RequestView:34`
   fn `readCsv:263`, `overlay:296`

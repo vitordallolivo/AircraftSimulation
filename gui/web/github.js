@@ -97,6 +97,28 @@ const github = (() => {
     if (kept) writeWeb('chave.txt', kept);
   }
 
+  // a chave pública deste navegador entra na conta da pessoa (é o GitHub que garante de quem ela é); depois, enquanto
+  // o projeto não abre, a página olha se a principal mudou lá (o capitão deu a chave da equipe) e o relê
+  let waiting = 0;
+  async function askEntry(root, key, title) {
+    clearInterval(waiting);
+    const { fullName, defaultBranch } = opened[root];
+    const seen = await headOf(fullName, defaultBranch);
+    const reply = await call('/user/ssh_signing_keys', { method: 'POST', body: { title, key } });
+    if (!reply.ok && reply.status !== 422) { // 422: já estava lá
+      done('', 'o token não deixa pôr a chave na sua conta: saia e entre de novo no GitHub, ou mande o código de entrada');
+      return;
+    }
+    waiting = setInterval(async () => {
+      try {
+        if (await headOf(fullName, defaultBranch) === seen) return;
+        clearInterval(waiting);
+        await open(root, fullName, opened[root].branch);
+        done(root, '');
+      } catch (error) { console.warn(error); }
+    }, 15000);
+  }
+
   // ---- a conta e a lista
   async function enter(newToken, quiet) {
     token = newToken;
@@ -335,12 +357,15 @@ const github = (() => {
           return;
         }
         case 'sair':
+          clearInterval(waiting);
           localStorage.removeItem(tokenKey);
           token = ''; login = '';
           writeWeb('conta.txt', ''); writeWeb('repos.txt', '');
           done('', server ? 'saiu' : 'saiu do GitHub');
           return;
+        case 'pedir_entrada': await askEntry(root, request.chave, request.titulo); return;
         case 'abrir': {
+          clearInterval(waiting);
           const fullName = request.repositorio || opened[root].fullName;
           await open(root, fullName, realBranch(root, request.variante));
           done(root, fullName + ' · ' + opened[root].branch);
