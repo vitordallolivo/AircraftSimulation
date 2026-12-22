@@ -80,6 +80,9 @@ pub const Value = struct { name: []const u8, value: f64, unit: []const u8 = "" }
 /// a entrega que uma usou, com a impressão que ela tinha (para saber se a de cima mudou depois)
 pub const Used = struct { area: []const u8, impressao: []const u8 };
 
+/// os textos de um gráfico entregue: o nome da curva em CSV, o título e os eixos
+pub const Graph = struct { nome: []const u8, titulo: []const u8 = "", x: []const u8 = "", y: []const u8 = "" };
+
 /// a entrega de uma área (a parte `entregas/<área>.zon`)
 pub const Delivery = struct {
     area: []const u8 = "",
@@ -94,6 +97,14 @@ pub const Delivery = struct {
     valores: []const Value = &.{},
     /// os nomes das curvas em CSV que vão junto (`entregas/<área>/<nome>.csv`)
     curvas: []const []const u8 = &.{},
+    /// o título e os eixos de cada curva (as entregas antigas não têm)
+    graficos: []const Graph = &.{},
+
+    /// os textos do gráfico `name`, se a entrega os guardou
+    pub fn graph(item: Delivery, name: []const u8) ?Graph {
+        for (item.graficos) |entry| if (std.mem.eql(u8, entry.nome, name)) return entry;
+        return null;
+    }
 
     /// a área desta entrega (nula se o texto não é uma área conhecida)
     pub fn areaOf(item: Delivery) ?Area {

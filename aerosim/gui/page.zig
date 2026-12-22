@@ -968,12 +968,14 @@ pub const Page = struct {
         }
         // as curvas: cada gráfico vira um CSV (a primeira coluna é o x da primeira curva)
         var curves: std.ArrayList([]const u8) = .empty;
+        var graphs: std.ArrayList(delivery.Graph) = .empty;
         for (page.charts) |chart| {
             if (chart.series.len == 0) continue;
             const name = try slug(memory, chart.title);
             if (name.len == 0) continue;
             try store.put(try delivery.curvePartName(memory, area, name), try chartCsv(memory, chart));
             try curves.append(memory, name);
+            try graphs.append(memory, .{ .nome = name, .titulo = chart.title, .x = chart.x_label, .y = chart.y_label });
         }
         if (area == .aerodinamica) if (try page.polarCsv(memory)) |polar| {
             try store.put(try delivery.curvePartName(memory, area, "polar"), polar);
@@ -995,6 +997,7 @@ pub const Page = struct {
             .usa = used.items,
             .valores = values.items,
             .curvas = curves.items,
+            .graficos = graphs.items,
         };
         try store.put(try delivery.partName(memory, area), try delivery.toZon(memory, item));
     }
@@ -3022,17 +3025,34 @@ fn slug(memory: std.mem.Allocator, title: []const u8) ![]const u8 {
     return std.mem.trim(u8, out.items, "_");
 }
 
-/// um gráfico em CSV: x da primeira curva e o y de cada curva com o mesmo número de pontos
+/// um gráfico em CSV: a coluna "x" vale para as curvas à direita dela, até a próxima coluna "x"
 fn chartCsv(memory: std.mem.Allocator, chart: plot.Chart) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(memory);
     const first = chart.series[0];
-    try out.writer.writeAll("x");
-    for (chart.series) |series| if (series.xs.len == first.xs.len) try out.writer.print(",\"{s}\"", .{series.name});
+    var rows: usize = 0;
+    for (chart.series, 0..) |series, index| {
+        // a curva com o próprio x (a polar C_L × C_D de cada método) ganha uma coluna "x" antes dela
+        if (index == 0) try out.writer.writeAll("x") else if (!sameAxis(chart, index)) try out.writer.writeAll(",x");
+        try out.writer.print(",\"{s}\"", .{series.name});
+        rows = @max(rows, series.xs.len);
+    }
     try out.writer.writeByte('\n');
-    for (first.xs, 0..) |x, i| {
-        try out.writer.print("{d}", .{x});
-        for (chart.series) |series| if (series.xs.len == first.xs.len) try out.writer.print(",{d}", .{series.ys[i]});
+    for (0..rows) |row| {
+        if (row < first.xs.len) try out.writer.print("{d}", .{first.xs[row]});
+        for (chart.series, 0..) |series, index| {
+            if (index > 0 and !sameAxis(chart, index)) {
+                try out.writer.writeByte(',');
+                if (row < series.xs.len) try out.writer.print("{d}", .{series.xs[row]});
+            }
+            try out.writer.writeByte(',');
+            if (row < series.ys.len) try out.writer.print("{d}", .{series.ys[row]});
+        }
         try out.writer.writeByte('\n');
     }
     return out.written();
+}
+
+/// a curva `index` tem os mesmos x da curva anterior?
+fn sameAxis(chart: plot.Chart, index: usize) bool {
+    return std.mem.eql(f64, chart.series[index].xs, chart.series[index - 1].xs);
 }

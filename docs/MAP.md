@@ -114,8 +114,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
 - `core/src/aircraft/delivery.zig` — Entregas entre as áreas: o resultado que uma área passa adiante, com a impressão SHA-256 do que ela leu.
-  tipos `Area:20`, `Requirement:43`, `Value:78`, `Used:81`, `Delivery:84`, `State:180`, `Store:218`
-  fn `requirementOf:72`, `partName:111`, `curvePartName:116`, `toZon:121`, `parse:129`, `collect:136`, `find:152`, `fingerprint:159`, `isCurrent:190`, `stateOf:200`, `outdated:210`, `fingerprintAircraft:272`, `tableData:282`
+  tipos `Area:20`, `Requirement:43`, `Value:78`, `Used:81`, `Graph:84`, `Delivery:87`, `State:191`, `Store:229`
+  fn `requirementOf:72`, `partName:122`, `curvePartName:127`, `toZon:132`, `parse:140`, `collect:147`, `find:163`, `fingerprint:170`, `isCurrent:201`, `stateOf:211`, `outdated:221`, `fingerprintAircraft:283`, `tableData:293`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
   tipos `MeanChord:18`, `Model:54`
   fn `chordAndStation:25`, `meanChord:44`, `revision:95`
@@ -163,7 +163,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
-  fn `importAero:1629`, `slugOf:1643`, `createProject:1662`, `commitChanges:1681`, `importAsVariant:1698`, `findGit:1724`, `keyOf:1731`, `ownerKeyMatches:1743`
+  fn `importAero:1634`, `slugOf:1648`, `createProject:1667`, `commitChanges:1686`, `importAsVariant:1703`, `findGit:1729`, `keyOf:1736`, `ownerKeyMatches:1748`
 
 **core/src/analysis/**
 
@@ -1001,10 +1001,13 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:260`, `View:262`
+  tipos `ProgramRequest:261`, `View:263`
+- `teams_project/request_view.zig` — O que muda num pedido, desenhado: a planta e a vista de lado da principal e do pedido sobrepostas, e os gráficos
+  tipos `Tab:18`, `Column:21`, `RequestView:34`
+  fn `readCsv:263`, `overlay:296`
 - `teams_project/roles_tabs.zig` — Os papéis (o cartão da aba Equipe), os pedidos de junção (a aba Pedidos) e as janelas deles: as pessoas de uma área e
-  tipos `Request:19`, `State:39`, `VariantForm:372`
-  fn `drawRoles:120`, `drawPeople:206`, `drawRequests:269`
+  tipos `Request:20`, `State:40`, `VariantForm:389`
+  fn `drawRoles:121`, `drawPeople:207`, `drawRequests:296`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`

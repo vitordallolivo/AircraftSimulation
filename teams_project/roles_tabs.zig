@@ -12,6 +12,7 @@ const roles = aircraft_model.roles;
 const versioning = aircraft_model.versioning;
 const field_merge = aircraft_model.field_merge;
 const plan_tabs = @import("plan_tabs.zig");
+const request_view = @import("request_view.zig");
 
 const Pending = versioning.GitProcess.Pending;
 
@@ -265,8 +266,34 @@ pub fn drawPeople(ui: *widgets.Ui, screen: rl.Rectangle, state: *State, memory: 
     return out;
 }
 
+/// os campos do avião que mudam: o valor na principal e no pedido
+fn drawChanges(ui: *widgets.Ui, area: rl.Rectangle, changes: []const field_merge.Change, memory: std.mem.Allocator) void {
+    const font = ui.fonts.regular;
+    var cell: [300:0]u8 = undefined;
+    var fitted: [300]u8 = undefined;
+    var y = area.y;
+    const columns = [_]f32{ area.x + 6, area.x + area.width * 0.5, area.x + area.width * 0.75 };
+    rl.drawRectangleRec(.{ .x = area.x, .y = y, .width = area.width, .height = 24 }, theme.colors.panel);
+    theme.text(font, "campo", columns[0], y + 4, 14, theme.colors.muted);
+    theme.text(font, "principal", columns[1], y + 4, 14, theme.colors.muted);
+    theme.text(font, "pedido", columns[2], y + 4, 14, theme.colors.muted);
+    y += 28;
+    if (changes.len == 0) theme.text(font, "nada muda no avião", columns[0], y, 14, theme.colors.muted);
+    for (changes, 0..) |change, count| {
+        if (y + 44 > area.y + area.height) {
+            theme.text(font, widgets.format(&cell, "e mais {d}", .{changes.len - count}), columns[0], y, 14, theme.colors.muted);
+            y += 22;
+            break;
+        }
+        theme.text(font, widgets.fitted(font, change.path, 14, columns[1] - columns[0] - 8, &fitted), columns[0], y, 14, theme.colors.ink);
+        theme.text(font, widgets.fitted(font, field_merge.valueText(memory, change.before) catch "?", 14, columns[2] - columns[1] - 8, &fitted), columns[1], y, 14, theme.colors.ink);
+        theme.text(font, widgets.fitted(font, field_merge.valueText(memory, change.after) catch "?", 14, area.x + area.width - columns[2], &fitted), columns[2], y, 14, theme.colors.accent);
+        y += 22;
+    }
+}
+
 /// a aba Pedidos: a lista à esquerda e o pedido escolhido (o que muda, as áreas, os comentários e os botões)
-pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, memory: std.mem.Allocator) Request {
+pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, comparison: *request_view.RequestView, repo: versioning.Versioning, memory: std.mem.Allocator) Request {
     const font = ui.fonts.regular;
     const list_width: f32 = @min(380, area.width * 0.36);
     const list = widgets.card(ui, .{ .x = area.x, .y = area.y, .width = list_width, .height = area.height }, "Pedidos");
@@ -321,23 +348,13 @@ pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, memory: 
     // o que muda no avião
     const bottom = inner.y + inner.height - 40;
     const comments_height = 26 * @as(f32, @floatFromInt(@min(item.data.comentarios.len, 5)));
-    const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.5, inner.x + inner.width * 0.75 };
-    rl.drawRectangleRec(.{ .x = inner.x, .y = y, .width = inner.width, .height = 24 }, theme.colors.panel);
-    theme.text(font, "campo", columns[0], y + 4, 14, theme.colors.muted);
-    theme.text(font, "principal", columns[1], y + 4, 14, theme.colors.muted);
-    theme.text(font, "pedido", columns[2], y + 4, 14, theme.colors.muted);
-    y += 28;
-    if (state.changes.len == 0) theme.text(font, "nada muda no avião", columns[0], y, 14, theme.colors.muted);
-    for (state.changes, 0..) |change, count| {
-        if (y + 44 > bottom - comments_height) {
-            theme.text(font, widgets.format(&cell, "e mais {d}", .{state.changes.len - count}), columns[0], y, 14, theme.colors.muted);
-            y += 22;
-            break;
-        }
-        theme.text(font, widgets.fitted(font, change.path, 14, columns[1] - columns[0] - 8, &fitted), columns[0], y, 14, theme.colors.ink);
-        theme.text(font, widgets.fitted(font, field_merge.valueText(memory, change.before) catch "?", 14, columns[2] - columns[1] - 8, &fitted), columns[1], y, 14, theme.colors.ink);
-        theme.text(font, widgets.fitted(font, field_merge.valueText(memory, change.after) catch "?", 14, inner.x + inner.width - columns[2], &fitted), columns[2], y, 14, theme.colors.accent);
-        y += 22;
+    comparison.drawTabs(ui, .{ .x = inner.x, .y = y, .width = inner.width, .height = 38 });
+    y += 46;
+    const body: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = bottom - comments_height - 10 - y };
+    switch (@as(request_view.Tab, @enumFromInt(comparison.tab))) {
+        .plane => comparison.drawPlane(ui, body),
+        .graphs => comparison.drawGraphs(ui, body, repo),
+        .values => drawChanges(ui, body, state.changes, memory),
     }
     y = bottom - comments_height - 6;
     const skip = item.data.comentarios.len - @min(item.data.comentarios.len, 5);

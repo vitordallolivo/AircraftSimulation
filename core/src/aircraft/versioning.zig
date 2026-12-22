@@ -777,6 +777,11 @@ pub const GitProcess = struct {
         _ = try git.run(&.{ "switch", "-q", "--no-track", "-c", try git.branchName(name), try git.resolve(base) });
     }
 
+    /// os arquivos que mudam de `before` para `after`
+    pub fn changedFiles(git: *GitProcess, before: []const u8, after: []const u8) Error![]const []const u8 {
+        return git.linesOf(&.{ "diff", "--name-only", "--no-renames", "-z", before, after });
+    }
+
     /// o commit de onde `commit` saiu da principal (o "antes" das diferenças de um pedido)
     pub fn baseOf(git: *GitProcess, commit: []const u8) Error![]const u8 {
         return std.mem.trim(u8, try git.run(&.{ "merge-base", principal, commit }), " \r\n");

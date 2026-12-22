@@ -21,6 +21,7 @@ const plan_tabs = @import("plan_tabs.zig");
 const plan_form = @import("plan_form.zig");
 const roles_tabs = @import("roles_tabs.zig");
 const plane_view_mod = @import("plane_view.zig");
+const request_view = @import("request_view.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
 pub const web_github = @import("web_github.zig");
 
@@ -285,6 +286,8 @@ pub const View = struct {
     graph: ?team.Graph = null,
     /// o avião em 3D da Visão e a peça escolhida
     plane_view: plane_view_mod.PlaneView = .{},
+    /// o que muda no pedido escolhido, desenhado
+    comparison: request_view.RequestView = .{},
     plane_components: []const plane_view_mod.Component = &.{},
     points: ?[]const team.EvolutionPoint = null,
     selected_area: usize = 0,
@@ -510,7 +513,7 @@ pub const View = struct {
     /// verdadeiro enquanto a thread trabalha ou o servidor ainda não disse o endereço (o print espera)
     pub fn busy(view: *View) bool {
         if (view.host_child != null and view.host_info == null) view.readHostInfo();
-        return view.job.running() or view.watch_job.running() or (view.host_child != null and view.host_info == null);
+        return view.job.running() or view.watch_job.running() or view.comparison.loading() or (view.host_child != null and view.host_info == null);
     }
 
     // ------------------------------------------------------------------ lista
@@ -1406,6 +1409,8 @@ pub const View = struct {
         const base = view.git.baseOf(item.commit) catch versioning.principal;
         state.changes = team.aircraftChanges(memory, view.repo(), base, item.commit) catch &.{};
         state.outdated = view.outdatedBy(memory, base, item.commit) catch &.{};
+        const files = view.git.changedFiles(base, item.commit) catch &.{};
+        view.comparison.show(view.repo(), view.io, base, item.commit, files) catch view.comparison.clear();
     }
 
     /// as áreas com a entrega em dia em `base` que ficam desatualizadas em `commit`
@@ -1803,7 +1808,7 @@ pub const View = struct {
             .variantes => view.drawVariants(ui, content, &overview),
             .pedidos => {
                 view.loadRequest();
-                view.answerRoles(roles_tabs.drawRequests(ui, content, &view.team_roles, view.arena.allocator()), modal);
+                view.answerRoles(roles_tabs.drawRequests(ui, content, &view.team_roles, &view.comparison, view.repo(), view.arena.allocator()), modal);
             },
             .evolucao => view.drawEvolution(ui, content),
             .otimizacao => {
@@ -4323,6 +4328,10 @@ pub const View = struct {
             return;
         }
         // os trabalhos dos pedidos, pelo nome: criar, juntar (a variante), pedir (a aberta), aprovar (o pedido N)
+        if (std.mem.startsWith(u8, name, "comparar:")) {
+            view.comparison.tab = @min(std.fmt.parseInt(usize, name["comparar:".len..], 10) catch 0, 2);
+            return;
+        }
         if (std.mem.startsWith(u8, name, "criar:")) return view.startJob(.create, name["criar:".len..], "");
         if (std.mem.startsWith(u8, name, "juntar:")) return view.startJob(.merge_into_principal, name["juntar:".len..], "");
         if (std.mem.startsWith(u8, name, "pedir:")) return view.startJob(.ask_merge, if (view.overview) |overview| overview.status.branch else "", name["pedir:".len..]);

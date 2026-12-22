@@ -122,6 +122,19 @@ pub fn build(b: *std.Build) void {
         },
     }) });
     test_step.dependOn(&b.addRunArtifact(plane_view_tests).step);
+    // o que muda num pedido: a leitura dos CSV das entregas e as curvas sobrepostas
+    const request_view_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("../teams_project/request_view.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "raylib", .module = raylib },
+            .{ .name = "ui", .module = ui },
+            .{ .name = "aircraft", .module = aircraft },
+            .{ .name = "aerosim", .module = core_package.module("aerosim") },
+        },
+    }) });
+    test_step.dependOn(&b.addRunArtifact(request_view_tests).step);
     // no navegador: a tela inicial do site (`index.html`), com os Projetos da equipe lidos e gravados pela API do GitHub
     if (target.result.os.tag == .emscripten) return buildWeb(b, raylib_zig, b.createModule(.{
         .root_source_file = b.path("web_main.zig"),
