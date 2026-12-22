@@ -106,7 +106,7 @@ const github = (() => {
     const seen = await headOf(fullName, defaultBranch);
     const reply = await call('/user/ssh_signing_keys', { method: 'POST', body: { title, key } });
     if (!reply.ok && reply.status !== 422) { // 422: já estava lá
-      done('', 'o token não deixa pôr a chave na sua conta: saia e entre de novo no GitHub, ou mande o código de entrada');
+      done('', 'saia do GitHub e entre de novo para pedir permissão');
       return;
     }
     waiting = setInterval(async () => {

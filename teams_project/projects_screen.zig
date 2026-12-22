@@ -1246,8 +1246,7 @@ pub const View = struct {
         if (view.admit_code.len > 0) gpa.free(view.admit_code);
         view.admit_code = code;
         var asked = popup.Popup.init(.question, "Entrar na equipe?", admit_popup_tag);
-        asked.addText(std.fmt.allocPrint(memory, "{s} tem acesso ao projeto no GitHub", .{found.login}) catch return false);
-        asked.addText("e quer abrir o que está cifrado");
+        asked.addText(std.fmt.allocPrint(memory, "{s} quer entrar no projeto", .{found.login}) catch return false);
         asked.addButton("Agora não");
         asked.addButton("Convidar…");
         return popup.show(asked);
@@ -1471,18 +1470,16 @@ pub const View = struct {
                 view.open = false;
                 var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
                 notice.addText(std.fs.path.basename(view.root));
-                notice.addText("este navegador ainda não tem a chave da equipe");
                 if (view.web_server.len > 0) {
-                    notice.addText("mande o código de entrada ao capitão");
+                    notice.addText("Mande o código de entrada ao capitão");
                 } else {
-                    notice.addText("e já pediu: ele abre sozinho aqui quando o capitão");
-                    notice.addText("abrir este projeto no programa instalado");
+                    notice.addText("Aguardando permissão do capitão");
                     web_github.askEntry(memory, view.io, view.root) catch |err| view.setMessage("a chave deste navegador não abriu: {s}", .{@errorName(err)});
                 }
                 popup.clear();
                 view.waiting_key = true;
                 notice.addButton("Fechar");
-                notice.addButton("Copiar código");
+                if (view.web_server.len > 0) notice.addButton("Copiar código");
                 _ = popup.show(notice);
                 return;
             }

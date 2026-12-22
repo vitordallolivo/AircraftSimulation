@@ -157,7 +157,7 @@ pub const Screen = struct {
         const project_folder = @import("aircraft_model").project_folder;
         const root = project_folder.projectRoot(memory, ui_kit.system.io(), path) orelse return false;
         if (ui_kit.system.in_browser and !(@import("aircraft_model").web_github.unlock(memory, ui_kit.system.io(), root) catch false)) {
-            _ = widgets.format(&screen.panel.message, "projeto cifrado: abra-o nos Projetos da equipe para pedir a chave", .{});
+            _ = widgets.format(&screen.panel.message, "sem permissão: abra o projeto nos Projetos da equipe", .{});
             return true;
         }
         const now = @import("aircraft_model").aero_file.isoNow(memory, ui_kit.system.io()) catch "";
