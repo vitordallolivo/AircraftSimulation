@@ -44,6 +44,8 @@ pub const Request = union(enum) {
     /// clique na sprint já escolhida (ou clique direito): editar ou excluir
     open_sprint: usize,
     open_task: usize,
+    /// clique no membro (só capitão): editar ou tirar da equipe
+    open_member: usize,
     open_meeting: usize,
     open_deadline: usize,
 };
@@ -539,7 +541,8 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
         const email_caption = if (email.len > 0) widgets.format(&cell, "{s}", .{email}) else widgets.format(&cell, "pôr o e-mail (só neste PC)", .{});
         theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, email_caption, 12, text_room, &fitted), text_left, tile.y + 44, 12, if (email.len > 0) theme.colors.muted else theme.colors.accent);
         if (ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
-        if (ui.clickedIn(email_rect)) request = .{ .member_email = index };
+        if (ui.clickedIn(email_rect)) request = .{ .member_email = index } else if (owner and ui.clickedIn(tile)) request = .{ .open_member = index };
+        if (owner and ui.hovering(tile) and !ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
         const approved = hasKey(state.signers, member);
         const pill_caption: [:0]const u8 = if (approved) "chave aprovada" else "sem chave";
         const pill_width = theme.textWidth(ui.fonts.regular, pill_caption, 12) + 16;

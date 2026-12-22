@@ -168,6 +168,16 @@ pub const Form = struct {
         if (team_plan.dayOf(sprint.fim)) |day| form.end.set(day);
     }
 
+    /// abre o membro `index` para editar (nome, GitHub, papel, áreas); "Excluir" tira a pessoa da equipe
+    pub fn editMember(form: *Form, index: usize, member: team_plan.Member, today: i64) void {
+        form.show(.invite, today);
+        form.edit_index = index;
+        form.setTitle(member.nome);
+        _ = widgets.format(&form.github, "{s}", .{member.github});
+        _ = widgets.format(&form.role, "{s}", .{member.papel});
+        form.chooseAreas(member.areas);
+    }
+
     /// lê o código de entrada colado (`aircraftsim-entrada-v1 ...`): nome, GitHub e a chave do PC de quem entra
     pub fn takeEntryCode(form: *Form, text: []const u8) void {
         const entry = aircraft_model.team_account.parseEntry(text) orelse return;

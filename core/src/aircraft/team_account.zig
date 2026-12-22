@@ -23,7 +23,7 @@ pub const marker_topic = "aircraftsim-projeto";
 /// o nome no cofre
 const vault_service = "aircraftsim";
 
-pub const Error = error{ NoToken, Refused, BadReply, NotFound };
+pub const Error = error{ NoToken, Refused, BadReply, NotFound, KeyInUse };
 
 /// onde ficam a chave, o token (sem cofre) e a conta
 pub const Paths = struct {
@@ -466,6 +466,61 @@ pub fn addDeployKey(memory: std.mem.Allocator, client: *std.http.Client, token: 
         .not_found => return error.NotFound,
         else => return error.BadReply,
     }
+}
+
+/// tira `login` dos colaboradores do repositório `full_name` (o convite pendente também sai); quem já não era: tudo bem
+pub fn removeCollaborator(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8, login: []const u8) !void {
+    const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/collaborators/{s}", .{ api, full_name, login });
+    const reply = try call(memory, client, .DELETE, url, token, null);
+    switch (reply.status) {
+        .no_content, .not_found => {},
+        .forbidden, .unauthorized => return error.Refused,
+        else => return error.BadReply,
+    }
+}
+
+/// tira do repositório `full_name` a chave de acesso igual a `key_line` (a chave do PC de quem saiu); sem ela: tudo bem
+pub fn removeDeployKey(memory: std.mem.Allocator, client: *std.http.Client, token: []const u8, full_name: []const u8, key_line: []const u8) !void {
+    var wanted = std.mem.tokenizeAny(u8, key_line, " \t\r\n");
+    const wanted_type = wanted.next() orelse return;
+    const wanted_body = wanted.next() orelse return;
+    const url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/keys?per_page=100", .{ api, full_name });
+    const reply = try call(memory, client, .GET, url, token, null);
+    if (reply.status == .forbidden or reply.status == .unauthorized) return error.Refused;
+    if (reply.status != .ok) return error.BadReply;
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, memory, reply.body, .{}) catch return error.BadReply;
+    if (parsed != .array) return error.BadReply;
+    for (parsed.array.items) |item| {
+        if (item != .object) continue;
+        const key_text = if (item.object.get("key")) |value| (if (value == .string) value.string else "") else "";
+        var words = std.mem.tokenizeAny(u8, key_text, " \t\r\n");
+        if (!std.mem.eql(u8, words.next() orelse "", wanted_type) or !std.mem.eql(u8, words.next() orelse "", wanted_body)) continue;
+        const id = item.object.get("id") orelse continue;
+        if (id != .integer) continue;
+        const delete_url = try std.fmt.allocPrint(memory, "{s}/repos/{s}/keys/{d}", .{ api, full_name, id.integer });
+        const deleted = try call(memory, client, .DELETE, delete_url, token, null);
+        if (deleted.status != .no_content and deleted.status != .not_found) return error.BadReply;
+    }
+}
+
+/// a chave do servidor do GitHub (a impressão é a publicada em docs.github.com, "GitHub's SSH key fingerprints":
+/// SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU), para o ssh não aceitar outro no lugar dele
+const github_host_key = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n";
+
+/// o `ssh` que o git usa nos projetos (`core.sshCommand`): só com a chave deste PC, e com a lista de servidores
+/// conhecidos do programa (o GitHub já nela)
+pub fn sshCommand(memory: std.mem.Allocator, io: std.Io, where: Paths) ![]const u8 {
+    const known = try std.fs.path.join(memory, &.{ where.dir, "servidores_ssh" });
+    if (std.Io.Dir.cwd().access(io, known, .{})) |_| {} else |_| try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = known, .data = github_host_key });
+    const key = try memory.dupe(u8, where.key);
+    std.mem.replaceScalar(u8, key, '\\', '/');
+    std.mem.replaceScalar(u8, known, '\\', '/');
+    return std.fmt.allocPrint(memory, "ssh -i \"{s}\" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o 'UserKnownHostsFile=\"{s}\"'", .{ key, known });
+}
+
+/// o endereço SSH de um projeto do GitHub (`git@github.com:dono/nome.git`), para quem não tem conta lá
+pub fn sshAddress(memory: std.mem.Allocator, full_name: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(memory, "git@github.com:{s}.git", .{full_name});
 }
 
 /// cria o repositório `name` (na conta, ou na organização `organization`), privado ou público, com o tópico da marca

@@ -303,8 +303,10 @@ def configurar_repo(pasta):
     if not git("config", "user.name", pasta=pasta, conferir=False).strip():
         git("config", "--local", "user.name", os.environ.get("USER") or os.environ.get("USERNAME") or "membro",
             pasta=pasta)
-    if not git("config", "user.email", pasta=pasta, conferir=False).strip():
-        git("config", "--local", "user.email", f"{socket.gethostname()}@aircraftsim.local", pasta=pasta)
+    # o e-mail de um commit fica aberto para quem lê o repositório: vai sempre um que não é de ninguém
+    nome = git("config", "user.name", pasta=pasta, conferir=False).split("@")[0].lower()
+    apelido = re.sub(r"[^a-z0-9]+", "-", nome).strip("-") or "membro"
+    git("config", "--local", "user.email", f"{apelido}@aircraftsim.local", pasta=pasta)
     return publica
 
 

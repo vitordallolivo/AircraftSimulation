@@ -1312,11 +1312,15 @@ pub const Screen = struct {
             const message = if (screen.save_message_len > 0) screen.save_message[0..screen.save_message_len] else "Salvo no aerosim";
             screen.save_message_len = 0;
             const place = teamPlace(memory);
+            const before = aircraft_model.project_folder.currentBranch(memory, io(), root) orelse "";
             const committed = aircraft_model.versioning.commitChanges(memory, screen.io orelse io(), place.git, root, message, &.{aircraft_model.project_folder.aerosim_folder}) catch |err| {
                 _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo no projeto {s}, mas o histórico não gravou: {s}", .{ std.fs.path.basename(root), @errorName(err) }) catch {};
                 return;
             };
-            _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s} no projeto {s}", .{ if (committed) "salvo e guardado no histórico" else "nada mudou", std.fs.path.basename(root) }) catch {};
+            const after = aircraft_model.project_folder.currentBranch(memory, io(), root) orelse before;
+            if (std.mem.eql(u8, before, after)) {
+                _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s} no projeto {s}", .{ if (committed) "salvo e guardado no histórico" else "nada mudou", std.fs.path.basename(root) }) catch {};
+            } else _ = std.fmt.bufPrintZ(&screen.assembly_note, "a principal pede aprovação: salvo na variante {s}", .{after}) catch {};
             ui_kit.toast.show(std.mem.sliceTo(&screen.assembly_note, 0));
             return;
         }

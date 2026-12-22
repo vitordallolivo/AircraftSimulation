@@ -19,6 +19,7 @@ const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
 const plan_tabs = @import("plan_tabs.zig");
 const plan_form = @import("plan_form.zig");
+const roles_tabs = @import("roles_tabs.zig");
 const plane_view_mod = @import("plane_view.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
 pub const web_github = @import("web_github.zig");
@@ -32,6 +33,7 @@ const aero_file = aircraft_model.aero_file;
 const team_account = aircraft_model.team_account;
 const google_calendar = aircraft_model.google_calendar;
 const team_crypto = aircraft_model.team_crypto;
+const roles = aircraft_model.roles;
 const places = @import("platform").places;
 
 
@@ -40,8 +42,8 @@ const places = @import("platform").places;
 /// a variável de ambiente com a pasta dos projetos (o print e os testes usam outra)
 pub const folder_env = project_folder.folder_env;
 
-const Tab = enum { visao, areas, massas, variantes, evolucao, otimizacao, historias, cronograma, equipe, reunioes };
-const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Evolução", "Otimização" };
+const Tab = enum { visao, areas, massas, variantes, pedidos, evolucao, otimizacao, historias, cronograma, equipe, reunioes };
+const tab_labels = [_][:0]const u8{ "Visão", "Áreas", "Massas", "Variantes", "Pedidos", "Evolução", "Otimização" };
 /// a parte "Time" da barra lateral (as abas depois das do Projeto)
 const time_labels = [_][:0]const u8{ "Histórias", "Cronograma", "Equipe", "Reuniões" };
 /// a largura da barra lateral do projeto aberto
@@ -67,6 +69,10 @@ const Entry = struct {
 const gone_popup_tag: u32 = 0x60e;
 /// o tag da pergunta de excluir um projeto deste PC
 const remove_popup_tag: u32 = 0x60f;
+/// o tag da pergunta de apagar uma área
+const area_popup_tag: u32 = 0x610;
+/// o tag do aviso da principal mudada sem permissão no servidor
+const undo_popup_tag: u32 = 0x611;
 /// o tag dos avisos de mudança no servidor: este mais o número do aviso (até `max_watch_notices`)
 const watch_popup_tag: u32 = 0x700;
 const max_watch_notices = 8;
@@ -74,10 +80,10 @@ const max_watch_notices = 8;
 const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
-const JobKind = enum { github_invite, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
-const PromptKind = enum { member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
+const PromptKind = enum { new_area, rename_area, area_files, request_title, request_change, request_refuse, member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
 
 /// as linhas de ação da lista
 const ListAction = enum { new_project, clone_url, import_aero, open_folder, login, refresh_github, logout, search_lan, host, stop_host };
@@ -212,6 +218,8 @@ const Arrival = struct {
     root: []const u8,
     name: []const u8,
     incoming: versioning.GitProcess.Incoming,
+    /// em vez de mudanças: quantos pedidos esperam a aprovação de quem está neste PC
+    waiting: usize = 0,
 };
 
 const Tone = enum {
@@ -232,8 +240,8 @@ const Tone = enum {
 const FileKind = enum { none, import_new, import_variant, open_folder, export_aero, export_masses, google_client };
 
 /// o menu do botão direito numa variante
-const menu_items = [_][:0]const u8{ "Trocar para esta", "Comparar com a principal", "Juntar na principal…", "Tornar principal", "Renomear", "Arquivar", "Remover" };
-const menu_owner_only = [_]bool{ false, false, false, true, false, false, true };
+const menu_items = [_][:0]const u8{ "Trocar para esta", "Comparar com a principal", "Nova variante a partir desta…", "Juntar na principal…", "Tornar principal", "Renomear", "Arquivar", "Remover" };
+const menu_owner_only = [_]bool{ false, false, false, false, true, false, false, true };
 
 /// a janela Juntar: os arquivos em conflito e a escolha de cada campo (falso: o nosso; verdadeiro: o deles)
 const Merge = struct {
@@ -241,6 +249,10 @@ const Merge = struct {
     choices: [][]bool,
     file_choice: []bool,
     from: []const u8,
+    /// a junção é na principal (falso: a variante aberta recebendo o servidor ou a principal)
+    into_principal: bool = true,
+    /// o pedido que esta junção fecha (vazio: nenhum)
+    request: []const u8 = "",
     scroll: f32 = 0,
 };
 
@@ -287,6 +299,22 @@ pub const View = struct {
     merge: ?Merge = null,
     /// o cronograma, a equipe e as rodadas do aeroopt (abas Cronograma, Otimização e Equipe)
     plan: plan_tabs.State = .{},
+    /// os papéis (aba Equipe) e os pedidos de junção (aba Pedidos)
+    team_roles: roles_tabs.State = .{},
+    variant_form: roles_tabs.VariantForm = .{},
+    /// as regras que o trabalho grava e a mensagem do commit delas
+    rules_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    rules_to_save: roles.Roles = .{},
+    rules_message: []const u8 = "",
+    /// a área e o pedido que a janela aberta muda
+    area_target: ?usize = null,
+    request_answer: roles.RequestState = .aberto,
+    /// quem entrou não tem GitHub: o acesso é pela chave do PC, e o endereço SSH vai para a área de transferência
+    invite_by_key: bool = false,
+    /// o trabalho do servidor que vem depois de aprovar ou tirar alguém
+    invite_next: enum { none, send, invite, remove } = .none,
+    request_target: [160]u8 = undefined,
+    request_target_len: usize = 0,
     /// no navegador: o versionamento pelo GitHub (a página traz e leva o projeto)
     web: ?web_github.WebRepo = null,
 
@@ -396,6 +424,8 @@ pub const View = struct {
     watch_seen: std.ArrayList([]const u8) = .empty,
     /// a pasta de cada aviso aberto (o número do aviso é a posição; null: posição livre)
     watch_notices: [max_watch_notices]?[]const u8 = @splat(null),
+    /// o aviso é de pedidos à espera (abre a aba Pedidos)
+    watch_requests: [max_watch_notices]bool = @splat(false),
 
     // a thread
     job: jobs.Job = .{},
@@ -409,6 +439,8 @@ pub const View = struct {
     job_failure: [300]u8 = undefined,
     job_failure_len: usize = 0,
     job_conflicts: bool = false,
+    job_notice: [300]u8 = undefined,
+    job_notice_len: usize = 0,
 
     /// prepara a aba: a pasta dos projetos e o git a usar
     pub fn start(view: *View, io: std.Io, environ: ?*const std.process.Environ.Map, exe_dir: []const u8, data_root: ?[]const u8) void {
@@ -876,7 +908,7 @@ pub const View = struct {
         const font = ui.fonts.regular;
         const ink_color = theme.colors.ink;
         const muted = theme.colors.muted;
-        const modal = view.files.open or view.prompt.open or view.loggingIn() or view.publish_open or view.plan_form.open or popup.active();
+        const modal = view.files.open or view.prompt.open or view.loggingIn() or view.publish_open or view.plan_form.open or view.variant_form.open or view.team_roles.people != null or popup.active();
         const rows = view.rowCount();
         if (!modal) {
             if (rows > 0) {
@@ -1124,8 +1156,22 @@ pub const View = struct {
         for (view.watch_roots) |root| {
             var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = root, .program = view.git_program, .timeout_seconds = 30 };
             const arrived = git.incoming() catch continue;
-            if (arrived.count == 0) continue;
             const marker = project_folder.openMarker(memory, view.io, root) catch null;
+            // os pedidos que esperam quem está neste PC (cada versão deles avisa uma vez)
+            var waiting: usize = 0;
+            var versions: std.ArrayList(u8) = .empty;
+            const own = (git.ownName() catch null) orelse "";
+            for (git.requests() catch &.{}) |item| if (item.for_me and item.data.estado == .aberto and !std.ascii.eqlIgnoreCase(item.data.quem, own)) {
+                waiting += 1;
+                versions.appendSlice(memory, item.commit) catch {};
+            };
+            if (waiting > 0) found.append(memory, .{
+                .root = root,
+                .name = if (marker) |known| known.nome else std.fs.path.basename(root),
+                .incoming = .{ .newest = versions.items },
+                .waiting = waiting,
+            }) catch {};
+            if (arrived.count == 0) continue;
             found.append(memory, .{
                 .root = root,
                 .name = if (marker) |known| known.nome else std.fs.path.basename(root),
@@ -1148,13 +1194,14 @@ pub const View = struct {
                 if (taken == null) break index;
             } else continue;
             view.watch_seen.append(gpa, gpa.dupe(u8, arrival.incoming.newest) catch continue) catch continue;
-            var asked = popup.Popup.init(.info, "Mudanças no servidor", watch_popup_tag + @as(u32, @intCast(slot)));
+            var asked = popup.Popup.init(.info, if (arrival.waiting > 0) "Pedidos esperando você" else "Mudanças no servidor", watch_popup_tag + @as(u32, @intCast(slot)));
             var line: [240]u8 = undefined;
             asked.addText(arrival.name);
-            asked.addText(std.fmt.bufPrint(&line, "{d} mudança{s} de {s}", .{ arrival.incoming.count, plural(arrival.incoming.count), arrival.incoming.authors }) catch "mudanças novas");
+            if (arrival.waiting > 0) asked.addText(std.fmt.bufPrint(&line, "{d} pedido{s} para aprovar", .{ arrival.waiting, plural(arrival.waiting) }) catch "pedidos para aprovar") else asked.addText(std.fmt.bufPrint(&line, "{d} mudança{s} de {s}", .{ arrival.incoming.count, plural(arrival.incoming.count), arrival.incoming.authors }) catch "mudanças novas");
             asked.addButton("Depois");
-            asked.addButton("Atualizar");
+            asked.addButton(if (arrival.waiting > 0) "Ver" else "Atualizar");
             if (!popup.show(asked)) continue;
+            view.watch_requests[slot] = arrival.waiting > 0;
             view.watch_notices[slot] = gpa.dupe(u8, arrival.root) catch null;
         }
     }
@@ -1169,7 +1216,7 @@ pub const View = struct {
         defer std.heap.page_allocator.free(root);
         if (answer.button != 1) return false;
         view.openProject(root);
-        view.startJob(.update, "", "");
+        if (view.watch_requests[slot]) view.tab = @intFromEnum(Tab.pedidos) else view.startJob(.update, "", "");
         return true;
     }
 
@@ -1197,6 +1244,15 @@ pub const View = struct {
                 rl.drawRectangleLinesEx(rect, 1, blueprint.ink);
             } else if (!modal and ui.hovering(rect)) rl.drawRectangleRec(rect, blueprint.hover);
             theme.text(if (chosen) ui.fonts.bold else ui.fonts.regular, caption, rect.x + 12, rect.y + 11, 16, blueprint.ink);
+            // quantos pedidos esperam quem está neste PC
+            const waiting = if (index == @intFromEnum(Tab.pedidos)) view.team_roles.waiting() else 0;
+            if (waiting > 0) {
+                var count: [12:0]u8 = undefined;
+                const text = widgets.format(&count, "{d}", .{waiting});
+                const badge: rl.Rectangle = .{ .x = rect.x + rect.width - 40, .y = rect.y + 9, .width = 28, .height = 22 };
+                rl.drawRectangleLinesEx(badge, 1.2, blueprint.warning);
+                theme.text(mono, text, badge.x + (badge.width - theme.textWidth(mono, text, 13)) / 2, badge.y + 5, 13, blueprint.warning);
+            }
             if (!modal and ui.clickedIn(rect)) view.tab = index;
             y += row_height + 4;
         }
@@ -1282,6 +1338,7 @@ pub const View = struct {
         view.selected_node = null;
         view.menu_node = null;
         view.merge = null;
+        view.variant_form.open = false;
         view.configureProject();
         view.reloadProject();
     }
@@ -1307,6 +1364,153 @@ pub const View = struct {
             view.plane_components = plane_view_mod.components(memory, mesh, found) catch &.{};
         };
         view.loadPlan();
+        view.loadRoles();
+    }
+
+    /// lê os papéis (os da principal; sem o arquivo, os de começo com o dono da marca), os nomes dos assinantes e os
+    /// pedidos abertos
+    fn loadRoles(view: *View) void {
+        const old = view.team_roles;
+        view.team_roles = .{ .selected_area = old.selected_area, .selected_request = old.selected_request, .scroll = old.scroll };
+        const state = &view.team_roles;
+        const overview = view.overview orelse return;
+        const memory = view.arena.allocator();
+        state.rules = roles.defaults(memory, overview.marker.dono) catch return;
+        if (in_browser) return;
+        if (view.git.rolesAt(versioning.principal)) |found| {
+            if (found) |rules| state.rules = rules;
+        } else |_| view.setMessage("papéis: {s}", .{view.git.failure});
+        if (state.selected_area) |index| if (index >= state.rules.areas.len) {
+            state.selected_area = null;
+        };
+        state.own = (view.git.ownName() catch null) orelse "";
+        var names: std.ArrayList([]const u8) = .empty;
+        var lines = std.mem.tokenizeAny(u8, view.git.signersAt(versioning.principal) catch "", "\r\n");
+        while (lines.next()) |line| {
+            if (line[0] == '#') continue;
+            const name = line[0 .. std.mem.indexOfAny(u8, line, " \t") orelse continue];
+            if (!roles.has(names.items, name)) names.append(memory, name) catch break;
+        }
+        state.names = names.items;
+        state.pending = view.git.requests() catch &.{};
+    }
+
+    /// as diferenças do pedido escolhido (uma vez por pedido): os campos do avião e as entregas que ficam desatualizadas
+    fn loadRequest(view: *View) void {
+        const state = &view.team_roles;
+        if (state.pending.len == 0) return;
+        const item = state.pending[@min(state.selected_request, state.pending.len - 1)];
+        if (std.mem.eql(u8, state.shown_commit, item.commit)) return;
+        state.shown_commit = item.commit;
+        const memory = view.arena.allocator();
+        const base = view.git.baseOf(item.commit) catch versioning.principal;
+        state.changes = team.aircraftChanges(memory, view.repo(), base, item.commit) catch &.{};
+        state.outdated = view.outdatedBy(memory, base, item.commit) catch &.{};
+    }
+
+    /// as áreas com a entrega em dia em `base` que ficam desatualizadas em `commit`
+    fn outdatedBy(view: *View, memory: std.mem.Allocator, base: []const u8, commit: []const u8) ![]const []const u8 {
+        const before_text = (try view.repo().fileAt(base, team.aircraft_path)) orelse return &.{};
+        const after_text = (try view.repo().fileAt(commit, team.aircraft_path)) orelse return &.{};
+        const before = try team.areaStates(memory, try team.deliveriesAt(memory, view.io, view.repo(), base, view.root), (try team.aircraftOf(memory, before_text)).json);
+        const after = try team.areaStates(memory, try team.deliveriesAt(memory, view.io, view.repo(), commit, view.root), (try team.aircraftOf(memory, after_text)).json);
+        var out: std.ArrayList([]const u8) = .empty;
+        for (before, after) |old, new| if (old.state == .definido and new.state == .desatualizado) try out.append(memory, new.area.label());
+        return out.items;
+    }
+
+    /// grava as regras novas na principal e envia (na thread)
+    fn saveRules(view: *View, rules: roles.Roles, message: []const u8) void {
+        if (roles.problem(rules)) |reason| return view.setMessage("papéis: {s}", .{reason});
+        if (view.job.running()) return view.setMessage("espere a tarefa anterior acabar", .{});
+        // uma cópia inteira pelo texto: a memória do projeto pode ser relida antes de o trabalho acabar
+        _ = view.rules_arena.reset(.free_all);
+        const memory = view.rules_arena.allocator();
+        view.rules_to_save = roles.parse(memory, roles.toZon(memory, rules) catch return) catch return;
+        view.rules_message = memory.dupe(u8, message) catch return;
+        view.startJob(.save_roles, "", "");
+    }
+
+    /// o que a pessoa pediu no cartão Papéis e na aba Pedidos
+    fn answerRoles(view: *View, request: roles_tabs.Request, modal: bool) void {
+        if (modal or view.job.running()) return;
+        const state = &view.team_roles;
+        const areas = state.rules.areas;
+        const memory = view.arena.allocator();
+        switch (request) {
+            .none => {},
+            .new_area => |parent| {
+                view.area_target = parent;
+                view.askPlan(.new_area, if (parent == null) "Nova área" else "Nova subárea", "nome", "");
+            },
+            .rename_area => |index| {
+                view.area_target = index;
+                view.askPlan(.rename_area, "Renomear área", "nome novo", areas[index].nome);
+            },
+            .area_files => |index| {
+                view.area_target = index;
+                view.askPlan(.area_files, "Arquivos da área", "pastas ou arquivos do projeto, separados por vírgula", std.mem.join(memory, ", ", areas[index].arquivos) catch "");
+            },
+            .remove_area => |index| {
+                view.area_target = index;
+                var asked = popup.Popup.init(.warning, "Apagar área", area_popup_tag);
+                asked.addText(areas[index].nome);
+                asked.addText("As subáreas dela sobem um nível; os arquivos não mudam.");
+                asked.addButton("Cancelar");
+                asked.addButton("Apagar");
+                _ = popup.show(asked);
+            },
+            .save => |rules| view.saveRules(rules, "Papéis: modo de juntar"),
+            .approve => |index| view.startJob(.approve_request, state.pending[index].name, state.pending[index].commit),
+            .ask_change => |index| {
+                view.setRequestTarget(state.pending[index].name);
+                view.askPlan(.request_change, "Pedir mudança", "o que falta", "");
+            },
+            .refuse => |index| {
+                view.setRequestTarget(state.pending[index].name);
+                view.askPlan(.request_refuse, "Recusar", "motivo", "");
+            },
+            .withdraw => |index| view.startJob(.drop_request, state.pending[index].name, ""),
+            .refresh => |index| {
+                view.setRequestTarget(state.pending[index].name);
+                view.startJob(.refresh_request, state.pending[index].data.variante, state.pending[index].data.titulo);
+            },
+        }
+    }
+
+    fn setRequestTarget(view: *View, name: []const u8) void {
+        copyInto(&view.request_target, &view.request_target_len, name);
+    }
+
+    /// pergunta o título do pedido para juntar `branch`; `lacking`: as áreas que faltam aprovar (vazio: não se sabe)
+    fn askToMerge(view: *View, branch: []const u8, lacking: []const u8) void {
+        view.setRequestTarget(branch);
+        var question: [200]u8 = undefined;
+        const text = if (lacking.len > 0) std.fmt.bufPrint(&question, "falta aprovar: {s} · o que muda", .{lacking}) catch "o que muda" else "o que muda";
+        view.askPlan(.request_title, "Pedir para juntar", text, shortBranch(branch));
+    }
+
+    /// o nome com que a pessoa assina (a lista de assinantes e os papéis usam este)
+    fn principalOf(buffer: []u8, member: team_plan.Member) []const u8 {
+        return if (member.github.len > 0) member.github else versioning.slugOf(buffer, member.nome);
+    }
+
+    /// as regras com `person` como membro das áreas da ficha dele (as que não são das cinco da ficha ficam como estão);
+    /// nulo: nada muda
+    fn rulesWithAreas(memory: std.mem.Allocator, rules: roles.Roles, person: []const u8, chosen: []const []const u8) ?roles.Roles {
+        const areas = memory.dupe(roles.Area, rules.areas) catch return null;
+        var changed = false;
+        for (std.enums.values(delivery.Area)) |kind| {
+            const index = roles.areaNamed(rules, kind.label()) orelse continue;
+            const on = roles.has(chosen, kind.label());
+            if (on == roles.has(areas[index].membros, person)) continue;
+            areas[index].membros = roles.toggled(memory, areas[index].membros, person, on) catch return null;
+            changed = true;
+        }
+        if (!changed) return null;
+        var out = rules;
+        out.areas = areas;
+        return out;
     }
 
     /// lê o cronograma, a equipe e a lista de assinantes do projeto aberto (as rodadas só quando a aba abre)
@@ -1364,26 +1568,15 @@ pub const View = struct {
     fn prepareTeamKey(view: *View, memory: std.mem.Allocator, git: *versioning.GitProcess, own: aircraft_model.ssh_signature.Key) void {
         view.team_key = null;
         view.team_locked = false;
-        const sealed_dir = std.fs.path.join(memory, &.{ view.root, team_crypto.sealed_folder }) catch return;
-        var sealed_texts: std.ArrayList([]const u8) = .empty;
-        var sealed_names: std.ArrayList([]const u8) = .empty;
-        if (std.Io.Dir.cwd().openDir(view.io, sealed_dir, .{ .iterate = true })) |dir_const| {
-            var dir = dir_const;
-            defer dir.close(view.io);
-            var walker = dir.iterate();
-            while (walker.next(view.io) catch null) |item| {
-                if (item.kind != .file) continue;
-                const text = dir.readFileAlloc(view.io, item.name, memory, .limited(4096)) catch continue;
-                sealed_texts.append(memory, text) catch {};
-                sealed_names.append(memory, memory.dupe(u8, item.name) catch continue) catch {};
-            }
-        } else |_| {}
-        const signers_path = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
-        const signers = std.Io.Dir.cwd().readFileAlloc(view.io, signers_path, memory, .limited(1 << 20)) catch "";
+        // as chaves lacradas e os assinantes que valem são os da principal (uma variante antiga tem os de antes)
+        const sealed = git.sealedKeys() catch return;
+        const signers = git.signersAt(versioning.principal) catch "";
         var changed: std.ArrayList([]const u8) = .empty;
         var message: []const u8 = "";
-        const key = if (sealed_texts.items.len == 0) blk: {
+        var before: ?[]const u8 = null; // a variante que estava aberta, se a principal foi aberta para gravar
+        const key = if (sealed.texts.len == 0) blk: {
             // o primeiro a abrir cria a chave da equipe e cifra o Time
+            before = git.openPrincipal() catch return view.setMessage("a chave da equipe nasce na principal, e ela não abriu: {s}", .{git.failure});
             const fresh = team_crypto.newTeamKey(view.io);
             for (secret_paths) |path| {
                 const locked = view.lockFile(memory, fresh, path) catch continue;
@@ -1395,10 +1588,13 @@ pub const View = struct {
             changed.append(memory, ignore_path) catch {};
             message = "Time cifrado: os dados da equipe vão para o git só com a chave da equipe";
             break :blk fresh;
-        } else team_crypto.openAny(sealed_texts.items, own) orelse {
+        } else team_crypto.openAny(sealed.texts, own) orelse {
             view.team_locked = true;
-            return view.setMessage("este PC ainda não tem a chave da equipe: o dono (ou quem já tem) entrega ao abrir o projeto", .{});
+            return view.setMessage("este PC ainda não tem a chave da equipe: o capitão (ou quem já tem) entrega ao abrir o projeto", .{});
         };
+        // a chave trocou desde a última vez: a de antes fica guardada, para o histórico continuar abrindo
+        if (team_crypto.loadLocal(view.io, view.root)) |old_key| if (!std.mem.eql(u8, &old_key, &key)) team_crypto.keepOldKey(view.io, view.root, old_key) catch {};
+        team_crypto.storeLocal(view.io, view.root, key) catch |err| view.setMessage("não guardou a chave da equipe: {s}", .{@errorName(err)});
         // lacra para cada assinante que ainda não tem (e para este PC, se ele não está na lista)
         var lines = std.mem.tokenizeAny(u8, signers, "\r\n");
         var own_listed = false;
@@ -1412,27 +1608,27 @@ pub const View = struct {
             const file_name = versioning.slugOf(&name_buffer, principal);
             if (file_name.len == 0) continue;
             var has = false;
-            for (sealed_names.items) |name| has = has or std.mem.eql(u8, name, file_name);
+            for (sealed.names) |name| has = has or std.mem.eql(u8, name, file_name);
             if (has) continue;
-            const sealed = team_crypto.seal(memory, view.io, key, public) catch continue;
+            if (before == null) before = git.openPrincipal() catch break;
+            const locked = team_crypto.seal(memory, view.io, key, public) catch continue;
             const path = std.fmt.allocPrint(memory, "{s}/{s}", .{ team_crypto.sealed_folder, file_name }) catch continue;
-            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = sealed }}) catch continue;
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = locked }}) catch continue;
             changed.append(memory, path) catch {};
             if (message.len == 0) message = std.fmt.allocPrint(memory, "Chave da equipe para {s}", .{principal}) catch "Chave da equipe";
         }
-        if (!own_listed and sealed_texts.items.len == 0) {
-            const sealed = team_crypto.seal(memory, view.io, key, own_public) catch "";
+        if (!own_listed and sealed.texts.len == 0) {
+            const locked = team_crypto.seal(memory, view.io, key, own_public) catch "";
             var name_buffer: [100]u8 = undefined;
             const path = std.fmt.allocPrint(memory, "{s}/{s}", .{ team_crypto.sealed_folder, versioning.slugOf(&name_buffer, userName(view)) }) catch "";
-            if (sealed.len > 0 and path.len > 0) {
-                project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = sealed }}) catch {};
+            if (locked.len > 0 and path.len > 0) {
+                project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = locked }}) catch {};
                 changed.append(memory, path) catch {};
             }
         }
         view.team_key = key;
         // o projeto inteiro cifrado no git: a chave fica em .git (o filtro lê de lá), o filtro é este programa e o
         // que chegou cifrado (baixado antes de ter a chave) abre na pasta
-        team_crypto.storeLocal(view.io, view.root, key) catch |err| view.setMessage("não guardou a chave da equipe: {s}", .{@errorName(err)});
         if (view.signer.len > 0) git.configureCipher(view.signer) catch |err| view.setMessage("não ligou a cifra: {s} {s}", .{ @errorName(err), git.failure });
         _ = git.revealWorkingTree() catch 0;
         if (changed.items.len > 0) git.versioning().deliver(message, changed.items) catch |err| view.setMessage("a chave da equipe não versionou: {s} {s}", .{ @errorName(err), git.failure });
@@ -1441,6 +1637,7 @@ pub const View = struct {
                 view.setMessage("projeto cifrado: no git só vai embaralhado (o histórico antigo continua aberto)", .{});
             } else |err| view.setMessage("não cifrou o projeto: {s} {s}", .{ @errorName(err), git.failure });
         }
+        if (before) |branch| git.reopen(branch) catch |err| view.setMessage("a variante {s} não voltou a abrir: {s} {s}", .{ branch, @errorName(err), git.failure });
         view.unlockFiles(memory);
     }
 
@@ -1463,14 +1660,15 @@ pub const View = struct {
 
     /// abre neste PC os arquivos do Time cifrados (depois de abrir o projeto ou de trazer mudanças)
     fn unlockFiles(view: *View, memory: std.mem.Allocator) void {
-        const key = view.team_key orelse return;
+        if (view.team_key == null) return;
         for (secret_paths) |path| {
             const locked_full = std.fmt.allocPrint(memory, "{s}/{s}{s}", .{ view.root, path, team_crypto.encrypted_suffix }) catch continue;
             const text = std.Io.Dir.cwd().readFileAlloc(view.io, locked_full, memory, .limited(project_folder.max_file_size)) catch continue;
-            const plain = team_crypto.decrypt(memory, key, text) catch |err| {
-                view.setMessage("{s} não abriu com a chave da equipe: {s}", .{ path, @errorName(err) });
+            const plain = team_crypto.revealWithHistory(memory, view.io, view.root, text);
+            if (team_crypto.isEncrypted(plain)) {
+                view.setMessage("{s} não abriu com a chave da equipe", .{path});
                 continue;
-            };
+            }
             project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = plain }}) catch {};
         }
     }
@@ -1550,7 +1748,7 @@ pub const View = struct {
             "em dia com o servidor";
         const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running()) "trabalhando… · " else "", server });
         var name_buffer: [120:0]u8 = undefined;
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or popup.active();
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or view.variant_form.open or view.team_roles.people != null or popup.active();
         // só a parte de cima (cabeçalho e abas) em desenho de planta; os dados e os gráficos ficam no tema comum
         const normal_colors = theme.colors;
         const top_height = widgets.header_height;
@@ -1603,6 +1801,10 @@ pub const View = struct {
             .areas => view.drawAreas(ui, content, &overview),
             .massas => view.drawMasses(ui, content, &overview),
             .variantes => view.drawVariants(ui, content, &overview),
+            .pedidos => {
+                view.loadRequest();
+                view.answerRoles(roles_tabs.drawRequests(ui, content, &view.team_roles, view.arena.allocator()), modal);
+            },
             .evolucao => view.drawEvolution(ui, content),
             .otimizacao => {
                 if (!view.plan.runs_loaded) view.loadRuns();
@@ -1610,7 +1812,12 @@ pub const View = struct {
             },
             .historias => view.answerPlan(plan_tabs.drawStories(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
             .cronograma => view.answerPlan(plan_tabs.drawSchedule(ui, content, &view.plan, overview.deliveries, plan_tabs.today(view.io)), modal),
-            .equipe => view.answerPlan(plan_tabs.drawTeam(ui, content, &view.plan, overview.owner), modal),
+            .equipe => {
+                const roles_width: f32 = if (in_browser) 0 else @max(420, content.width * 0.36);
+                const members: rl.Rectangle = .{ .x = content.x, .y = content.y, .width = content.width - roles_width - (if (in_browser) @as(f32, 0) else 14), .height = content.height };
+                view.answerPlan(plan_tabs.drawTeam(ui, members, &view.plan, overview.owner), modal);
+                if (!in_browser) view.answerRoles(roles_tabs.drawRoles(ui, .{ .x = members.x + members.width + 14, .y = content.y, .width = roles_width, .height = content.height }, &view.team_roles, overview.owner and !modal, view.arena.allocator()), modal);
+            },
             .reunioes => view.answerPlan(plan_tabs.drawMeetings(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
         }
         theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), sidebar_width + 18, height - 30, 14, theme.colors.muted);
@@ -1656,7 +1863,7 @@ pub const View = struct {
     // ------------------------------------------------------------------ Visão
 
     fn drawOverview(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or popup.active();
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or view.variant_form.open or view.team_roles.people != null or popup.active();
         // a faixa das áreas
         const strip_height: f32 = 54;
         const gap: f32 = 6;
@@ -1954,7 +2161,7 @@ pub const View = struct {
         const side_width: f32 = 420;
         const graph_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = area.width - side_width - 14, .height = area.height };
         const inner = widgets.card(ui, graph_card, "Variantes");
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.variant_menu;
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.variant_menu or view.variant_form.open;
         // os botões de cima
         var button_x = graph_card.x + graph_card.width - 12;
         const captions = [_][:0]const u8{ if (view.show_archived) "Esconder arquivadas" else "Mostrar arquivadas", "Importar .aero", "Nova variante" };
@@ -1970,10 +2177,10 @@ pub const View = struct {
                     view.file_kind = .import_variant;
                     view.files.show("Importar .aero como variante", homeOr(view), &.{".aero"});
                 },
-                else => {
+                else => if (in_browser) {
                     view.prompt_kind = .new_variant;
                     view.prompt.show("Nova variante", "nome (a partir da variante aberta)", "");
-                },
+                } else view.variant_form.show(&view.team_roles, ""),
             };
             button_x -= 8;
         }
@@ -2148,11 +2355,14 @@ pub const View = struct {
         }
         // as ações
         const button_height: f32 = 32;
-        var bottom = rect.y + rect.height - 14 - 4 * (button_height + 10) - 20;
         const branch = branchOf(graph, node);
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.menu_node != null or view.variant_menu;
-        if (widgets.primaryButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Trocar para esta", !view.job.running()) and !modal)
-            view.startJob(.switch_to, branch, "");
+        // a variante aberta pode receber a principal; as outras, abrir
+        const here = std.mem.eql(u8, branch, overview.status.branch);
+        const can_update = here and !in_browser and !std.mem.eql(u8, branch, versioning.principal);
+        var bottom = rect.y + rect.height - 14 - 4 * (button_height + 10) - 20;
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.menu_node != null or view.variant_menu or view.variant_form.open;
+        if (widgets.primaryButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, if (can_update) "Atualizar com a principal" else "Trocar para esta", !view.job.running()) and !modal)
+            view.startJob(if (can_update) .update_variant else .switch_to, branch, "");
         bottom += button_height + 10;
         if (dialogs.button(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Juntar na principal…") and !modal)
             view.startJob(.merge_into_principal, branch, "");
@@ -2164,7 +2374,7 @@ pub const View = struct {
             view.startJob(.remove, branch, "");
         bottom += button_height + 8;
         plan_tabs.drawLock(inner.x + 4, bottom + 2, theme.colors.muted);
-        theme.text(ui.fonts.regular, "só o dono do repositório", inner.x + 20, bottom, 13, theme.colors.muted);
+        theme.text(ui.fonts.regular, "só o capitão", inner.x + 20, bottom, 13, theme.colors.muted);
     }
 
     fn drawContextMenu(view: *View, ui: *widgets.Ui, graph: team.Graph, index: usize, owner: bool) void {
@@ -2191,14 +2401,18 @@ pub const View = struct {
                         view.tab = @intFromEnum(Tab.variantes);
                         view.selectNode(index);
                     },
-                    2 => view.startJob(.merge_into_principal, branch, ""),
-                    3 => view.startJob(.make_principal, branch, ""),
-                    4 => {
+                    2 => if (in_browser) {
+                        view.prompt_kind = .new_variant;
+                        view.prompt.show("Nova variante", "nome (a partir da variante aberta)", "");
+                    } else view.variant_form.show(&view.team_roles, branch),
+                    3 => view.startJob(.merge_into_principal, branch, ""),
+                    4 => view.startJob(.make_principal, branch, ""),
+                    5 => {
                         view.prompt_kind = .rename;
                         view.setJobName(branch);
                         view.prompt.show("Renomear variante", "nome novo", shortBranch(branch));
                     },
-                    5 => view.startJob(.archive, branch, ""),
+                    6 => view.startJob(.archive, branch, ""),
                     else => view.startJob(.remove, branch, ""),
                 }
                 ui.click_taken = true;
@@ -2256,7 +2470,7 @@ pub const View = struct {
 
     // ------------------------------------------------------------------ Juntar
 
-    fn openMerge(view: *View, from: []const u8) void {
+    fn openMerge(view: *View, from: []const u8, into_principal: bool, request: []const u8) void {
         const memory = view.arena.allocator();
         const files = view.repo().resolveConflicts() catch |err| return view.setMessage("não leu os conflitos: {s}", .{@errorName(err)});
         const choices = memory.alloc([]bool, files.len) catch return;
@@ -2267,7 +2481,7 @@ pub const View = struct {
             @memset(slot.*, false);
             whole.* = false;
         }
-        view.merge = .{ .files = files, .choices = choices, .file_choice = file_choice, .from = memory.dupe(u8, from) catch from };
+        view.merge = .{ .files = files, .choices = choices, .file_choice = file_choice, .from = memory.dupe(u8, from) catch from, .into_principal = into_principal, .request = memory.dupe(u8, request) catch "" };
     }
 
     fn drawMerge(view: *View, ui: *widgets.Ui, width: f32, height: f32) void {
@@ -2276,13 +2490,13 @@ pub const View = struct {
         rl.drawRectangleRec(.{ .x = 0, .y = 0, .width = width, .height = height }, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const box: rl.Rectangle = .{ .x = width * 0.12, .y = height * 0.08, .width = width * 0.76, .height = height * 0.84 };
         var title: [200:0]u8 = undefined;
-        const inner = widgets.card(ui, box, widgets.format(&title, "Juntar {s} na principal", .{shortBranch(merge.from)}));
+        const inner = widgets.card(ui, box, if (merge.into_principal) widgets.format(&title, "Juntar {s} na principal", .{shortBranch(merge.from)}) else widgets.format(&title, "Atualizar {s}", .{shortBranch(overview.status.branch)}));
         const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.40, inner.x + inner.width * 0.58, inner.x + inner.width * 0.76 };
         var y = inner.y + 4;
         theme.text(ui.fonts.regular, "campo", columns[0], y, 14, theme.colors.muted);
         theme.text(ui.fonts.regular, "antes", columns[1], y, 14, theme.colors.muted);
-        theme.text(ui.fonts.regular, "principal", columns[2], y, 14, theme.colors.muted);
-        theme.text(ui.fonts.regular, "variante", columns[3], y, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, if (merge.into_principal) "principal" else "aqui", columns[2], y, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, if (merge.into_principal) "variante" else "o que chegou", columns[3], y, 14, theme.colors.muted);
         y += 26;
         const body: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = inner.height - (y - inner.y) - 60 };
         if (ui.hovering(body)) merge.scroll = @max(0, merge.scroll - ui.wheel * 30);
@@ -2322,7 +2536,7 @@ pub const View = struct {
                     const rect: rl.Rectangle = .{ .x = columns[2 + column] - 4, .y = y - 3, .width = 120, .height = 24 };
                     const chosen = merge.file_choice[file_index] == side;
                     if (chosen) widgets.rounded(rect, 5, theme.colors.selected);
-                    theme.text(ui.fonts.regular, if (side) "o da variante" else "o da principal", columns[2 + column], y, 14, if (chosen) theme.colors.accent else theme.colors.ink);
+                    theme.text(ui.fonts.regular, if (merge.into_principal) (if (side) "o da variante" else "o da principal") else (if (side) "o que chegou" else "o daqui"), columns[2 + column], y, 14, if (chosen) theme.colors.accent else theme.colors.ink);
                     if (ui.clickedIn(rect)) merge.file_choice[file_index] = side;
                 }
                 y += 26;
@@ -2339,12 +2553,17 @@ pub const View = struct {
         }
         if (plan_tabs.lockedButton(ui, .{ .x = inner.x + 132, .y = button_y, .width = 230, .height = 34 }, "Passar por cima", overview.owner, theme.colors.failure)) {
             view.repo().override(.theirs) catch |err| view.setMessage("não passou por cima: {s}", .{@errorName(err)});
-            view.merge = null;
-            view.reloadProject();
+            view.mergeClosed(merge.*);
             return;
         }
-        if (dialogs.button(ui, .{ .x = inner.x + 374, .y = button_y, .width = 220, .height = 34 }, "Mandar para o dono aprovar")) {
-            if (view.repo().requestApproval()) |name| view.setMessage("enviado como {s}", .{name}) else |err| view.setMessage("não enviou: {s}", .{@errorName(err)});
+        if (merge.into_principal and dialogs.button(ui, .{ .x = inner.x + 374, .y = button_y, .width = 160, .height = 34 }, "Pedir para juntar…")) {
+            const from = merge.from;
+            if (in_browser) {
+                if (view.repo().requestApproval()) |name| view.setMessage("enviado como {s}", .{name}) else |err| view.setMessage("não enviou: {s}", .{@errorName(err)});
+            } else {
+                view.repo().abortMerge() catch |err| view.setMessage("não desfez: {s}", .{@errorName(err)});
+                view.askToMerge(from, "");
+            }
             view.merge = null;
             view.reloadProject();
             return;
@@ -2372,11 +2591,20 @@ pub const View = struct {
             }
         }
         var message: [300]u8 = undefined;
-        repository.finishMerge(std.fmt.bufPrint(&message, "Juntar {s} na principal", .{shortBranch(merge.from)}) catch "Juntar") catch |err|
-            return view.setMessage("não fechou a junção: {s}", .{@errorName(err)});
+        const text = if (merge.into_principal) std.fmt.bufPrint(&message, "Juntar {s} na principal", .{shortBranch(merge.from)}) catch "Juntar" else "Atualizar com o que chegou";
+        repository.finishMerge(text) catch |err| return view.setMessage("não fechou a junção: {s}", .{@errorName(err)});
+        view.mergeClosed(merge);
+    }
+
+    /// a junção com conflito foi gravada: na principal, falta conferir pelas regras e enviar (e fechar o pedido)
+    fn mergeClosed(view: *View, merge: Merge) void {
         view.merge = null;
-        view.reloadProject();
         view.setMessage("juntou", .{});
+        if (merge.into_principal and !in_browser) {
+            view.setRequestTarget(merge.request);
+            view.startJob(.close_merge, "", "");
+        }
+        view.reloadProject();
     }
 
     // ------------------------------------------------------------------ a thread
@@ -2395,6 +2623,7 @@ pub const View = struct {
         view.job_error = null;
         view.job_failure_len = 0;
         view.job_conflicts = false;
+        view.job_notice_len = 0;
         view.setMessage("{s}…", .{jobLabel(kind)});
         _ = view.job.start(jobThread, .{view});
     }
@@ -2412,10 +2641,53 @@ pub const View = struct {
                 view.job_conflicts = result.conflicts.len > 0;
             } else |err| err,
             .send => repository.send(),
-            .clone => versioning.GitProcess.cloneWith(view.io, memory, view.git_program, extra, name, view.credentialSettings(memory)),
+            .clone => view.cloneJob(memory, extra, name),
             .switch_to => repository.switchTo(name),
-            .create => repository.create(name),
+            .create => if (in_browser) repository.create(name) else git.createFrom(name, if (extra.len > 0) extra else "HEAD"),
+            .save_roles => git.saveRoles(view.rules_to_save, view.rules_message),
+            .send_principal => git.sendPrincipal(),
+            .ask_merge => git.askToMerge(name, extra),
+            .approve_request => blk: {
+                const before = git.currentName() catch |err| break :blk err;
+                if (git.approve(name, extra)) |result| {
+                    view.job_conflicts = result.conflicts.len > 0;
+                    if (!view.job_conflicts) git.reopen(before) catch |err| break :blk err;
+                } else |err| {
+                    const reason = git.failure;
+                    git.reopen(before) catch {};
+                    git.failure = reason;
+                    break :blk err;
+                }
+            },
+            .answer_request => git.answerRequest(name, view.request_answer, extra),
+            .drop_request => git.dropRequest(name),
+            .refresh_request => blk: {
+                repository.switchTo(name) catch |err| break :blk err;
+                const result = git.updateFromPrincipal() catch |err| break :blk err;
+                view.job_conflicts = result.conflicts.len > 0;
+                if (!view.job_conflicts) git.askToMerge(name, extra) catch |err| break :blk err;
+            },
+            .update_variant => if (git.updateFromPrincipal()) |result| {
+                view.job_conflicts = result.conflicts.len > 0;
+            } else |err| err,
+            .close_merge => blk: {
+                git.closeMerge() catch |err| break :blk err;
+                if (view.request_target_len > 0) git.dropRequest(view.request_target[0..view.request_target_len]) catch |err| break :blk err;
+            },
+            .undo_server => git.undoOnServer(),
             .merge_into_principal => blk: {
+                if (!in_browser) {
+                    const before = git.currentName() catch |err| break :blk err;
+                    if (git.mergeIntoPrincipal(name, "", &.{})) |result| {
+                        view.job_conflicts = result.conflicts.len > 0;
+                        break :blk;
+                    } else |err| {
+                        const reason = git.failure;
+                        git.reopen(before) catch {};
+                        git.failure = reason;
+                        break :blk err;
+                    }
+                }
                 repository.switchTo(versioning.principal) catch |err| break :blk err;
                 if (repository.merge(name)) |result| {
                     view.job_conflicts = result.conflicts.len > 0;
@@ -2428,9 +2700,18 @@ pub const View = struct {
             .login_device, .login_token, .list_github => view.accountJob(memory),
             .google_login, .google_create, .google_free, .google_team, .google_update, .google_delete => view.googleJob(memory),
             .publish_github => view.publishJob(memory, &git),
-            .github_invite => view.inviteJob(memory),
+            // a lista de assinantes e as chaves também vão para o servidor
+            .github_invite => blk: {
+                view.inviteJob(memory) catch |err| break :blk err;
+                git.sendPrincipal() catch |err| break :blk err;
+            },
+            .github_remove => blk: {
+                view.uninviteJob(memory) catch |err| break :blk err;
+                git.sendPrincipal() catch |err| break :blk err;
+            },
             .lan_search, .lan_clone, .host_start => view.lanJob(memory),
         };
+        copyInto(&view.job_notice, &view.job_notice_len, git.notice);
         outcome catch |err| {
             view.job_error = err;
             const failure = git.failure;
@@ -2447,14 +2728,16 @@ pub const View = struct {
         const kind = view.job_kind;
         if (view.job_error) |err| {
             const reason = switch (err) {
-                error.OwnerOnly => "só o dono do repositório pode",
+                error.OwnerOnly => "só o capitão pode",
+                error.KeyInUse => "o GitHub só aceita a chave de um PC em um repositório, e a dele já está em outro: ele precisa de uma conta do GitHub (ou a chave sai do outro projeto)",
+                error.NeedsUpdate => "a principal andou: atualize a variante com ela e peça de novo",
                 error.NoGit => "não achei o git",
                 error.NoRemote => "o projeto não tem servidor",
                 error.NotProject => "a pasta não é um projeto (falta a marca)",
                 else => view.job_failure[0..view.job_failure_len],
             };
-            view.setMessage("{s}: {s}", .{ jobLabel(kind), if (reason.len > 0) reason else @errorName(err) });
-        } else view.setMessage("{s}: feito", .{jobLabel(kind)});
+            view.setMessage("{s}: {s}", .{ jobLabel(kind), if (reason.len > 0) reason[0 .. std.mem.indexOfAny(u8, reason, "\r\n") orelse reason.len] else @errorName(err) });
+        } else if (view.job_notice_len > 0) view.setMessage("{s}", .{view.job_notice[0..view.job_notice_len]}) else view.setMessage("{s}: feito", .{jobLabel(kind)});
         switch (kind) {
             .google_login, .google_create, .google_free, .google_team, .google_update, .google_delete => return view.finishGoogle(kind),
             .login_device, .login_token => {
@@ -2488,8 +2771,25 @@ pub const View = struct {
             if (view.job_error == null) view.openProject(view.job_name[0..view.job_name_len]);
             return;
         }
+        const name = view.job_name[0..view.job_name_len];
+        // quem saiu e quem entrou podem ter trocado as chaves; o que chegou também
+        if (view.open and !in_browser and view.job_error == null and !view.job_conflicts and kind == .update) view.configureProject();
         if (view.open) view.reloadProject();
-        if (view.job_conflicts) view.openMerge(view.job_name[0..view.job_name_len]);
+        if (view.job_conflicts) return view.openMerge(name, kind == .merge_into_principal or kind == .approve_request, if (kind == .approve_request) name else "");
+        if (view.job_error) |err| {
+            if (kind == .merge_into_principal and err == error.NeedsApproval) view.askToMerge(name, view.job_failure[0..view.job_failure_len]);
+            return;
+        }
+        if (kind == .github_invite and view.invite_by_key) view.setMessage("acesso dado; o endereço do projeto está copiado: mande para a pessoa (\"Abrir de um endereço…\")", .{});
+        if (kind == .update and std.mem.startsWith(u8, view.job_notice[0..view.job_notice_len], "principal alterada")) {
+            const captain = if (view.overview) |overview| overview.owner else false;
+            var asked = popup.Popup.init(.warning, "Principal alterada sem permissão", undo_popup_tag);
+            asked.addText(view.job_notice[0..view.job_notice_len]);
+            asked.addText("Neste PC continua a última que vale.");
+            asked.addButton("Fechar");
+            if (captain) asked.addButton("Desfazer lá");
+            _ = popup.show(asked);
+        }
     }
 
     // ------------------------------------------------------------------ a conta
@@ -2515,6 +2815,27 @@ pub const View = struct {
         return list;
     }
 
+    /// baixa o projeto de `address` para `folder` (na thread). Sem conta do GitHub neste PC, um endereço de lá é
+    /// tentado primeiro por SSH com a chave do PC (a que o capitão aprovou); se não der, do jeito que foi escrito
+    fn cloneJob(view: *View, memory: std.mem.Allocator, address: []const u8, folder: []const u8) !void {
+        const clone = versioning.GitProcess.cloneWith;
+        if (view.login.len == 0) if (team_account.githubName(address)) |full_name| if (view.account) |where| {
+            if (view.signer.len > 0) _ = try team_account.ensureKey(memory, view.io, where, userName(view));
+            const ssh = try team_account.sshCommand(memory, view.io, where);
+            const setting = try std.fmt.allocPrint(memory, "core.sshCommand={s}", .{ssh});
+            if (clone(view.io, memory, view.git_program, try team_account.sshAddress(memory, full_name), folder, &.{setting})) |_| {
+                var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = folder, .program = view.git_program };
+                return git.setConfig("core.sshCommand", ssh);
+            } else |err| if (err == error.NotProject) return err;
+            clone(view.io, memory, view.git_program, address, folder, view.credentialSettings(memory)) catch |err| {
+                if (err == error.GitFailed) view.setJobFailure("sem acesso: mande o seu código de entrada ao capitão (Configurações) e baixe depois de ele aprovar");
+                return err;
+            };
+            return;
+        };
+        return clone(view.io, memory, view.git_program, address, folder, view.credentialSettings(memory));
+    }
+
     /// copia o código de entrada deste PC (nome, GitHub e a chave pública) para mandar ao dono da equipe
     fn copyEntryCode(view: *View) void {
         const where = view.account orelse return view.setMessage("sem a pasta de configuração deste PC", .{});
@@ -2524,7 +2845,7 @@ pub const View = struct {
         const key = team_account.ensureKey(memory, view.io, where, userName(view)) catch |err| return view.setMessage("a chave deste PC não abriu: {s}", .{@errorName(err)});
         const code = team_account.entryCode(memory, userName(view), view.login, key.publicLine(memory) catch return) catch return;
         rl.setClipboardText(memory.dupeZ(u8, code) catch return);
-        view.setMessage("código de entrada copiado: mande ao dono da equipe", .{});
+        view.setMessage("código de entrada copiado: mande ao capitão da equipe", .{});
     }
 
     /// prepara o repositório do projeto aberto: a chave do PC assina as entregas (criada na primeira vez, sem
@@ -2535,6 +2856,11 @@ pub const View = struct {
         defer arena.deinit();
         const memory = arena.allocator();
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program, .timeout_seconds = 20 };
+        // quem assina é quem está neste PC (sem nome no git, o primeiro commit sairia com o do dono da marca)
+        const name = git.getConfig("user.name") catch "";
+        if (name.len == 0) git.setConfig("user.name", if (view.login.len > 0) view.login else (git.ownName() catch null) orelse userName(view)) catch {};
+        // o e-mail de um commit fica aberto para quem lê o repositório: vai sempre um que não é de ninguém
+        git.ensureProjectAuthor() catch {};
         if (view.account) |where| if (view.signer.len > 0) {
             if (team_account.ensureKey(memory, view.io, where, userName(view))) |key| {
                 git.configureSigning(view.signer, where.public) catch {};
@@ -2552,10 +2878,11 @@ pub const View = struct {
         };
         const helper = view.helperCommand(memory);
         if (helper.len > 0) git.setConfig("credential.https://github.com.helper", helper) catch {};
-        if (view.login.len > 0) {
-            const name = git.getConfig("user.name") catch "";
-            if (name.len == 0) git.setConfig("user.name", view.login) catch {};
-        }
+        // baixado por SSH com a chave deste PC: o caminho dela pode ter mudado de versão para versão
+        const ssh = git.getConfig("core.sshCommand") catch "";
+        if (view.account) |where| if (std.mem.indexOf(u8, ssh, "servidores_ssh") != null) {
+            if (team_account.sshCommand(memory, view.io, where)) |now| git.setConfig("core.sshCommand", now) catch {} else |_| {}
+        };
     }
 
     /// "Sair do Google": apaga deste PC a autorização da agenda (do cofre do sistema) e o e-mail da conta; nada muda
@@ -2690,8 +3017,13 @@ pub const View = struct {
         defer arena.deinit();
         const memory = arena.allocator();
         var name_buffer: [100]u8 = undefined;
-        const principal = if (member.github.len > 0) member.github else versioning.slugOf(&name_buffer, member.nome);
+        const principal = principalOf(&name_buffer, member);
         if (principal.len == 0) return;
+        // os assinantes valem os da principal: a mudança vai nela, com qualquer variante aberta
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const before = git.openPrincipal() catch return view.setMessage("a principal não abriu: {s}", .{git.failure});
+        defer view.reloadProject();
+        defer git.reopen(before) catch |err| view.setMessage("a variante {s} não voltou a abrir: {s}", .{ before, @errorName(err) });
         const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
         const old = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
         var kept: std.ArrayList(u8) = .empty;
@@ -2705,18 +3037,152 @@ pub const View = struct {
         }
         kept.print(memory, "{s} {s}\n", .{ principal, key_line }) catch return;
         project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = project_folder.signers_path, .data = kept.items }}) catch |err| return view.setMessage("não gravou a chave: {s}", .{@errorName(err)});
-        var message_buffer: [160]u8 = undefined;
-        view.repo().deliver(std.fmt.bufPrint(&message_buffer, "Assinantes: chave de {s} aprovada", .{member.nome}) catch "Assinantes", &.{project_folder.signers_path}) catch |err|
-            return view.setMessage("a chave não versionou: {s}", .{@errorName(err)});
-        view.configureProject(); // lacra a chave da equipe para quem entrou
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse {
-            view.setMessage("{s} aprovado; mande o endereço do projeto para baixar", .{member.nome});
-            return view.reloadProject();
+        var paths: std.ArrayList([]const u8) = .empty;
+        paths.append(memory, project_folder.signers_path) catch return;
+        // com papéis no projeto, a pessoa já entra como membro das áreas da ficha
+        if (git.rolesAt(versioning.principal) catch null) |rules| if (rulesWithAreas(memory, rules, principal, member.areas)) |changed| {
+            const text = roles.toZon(memory, changed) catch return;
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = roles.path, .data = text }}) catch return;
+            paths.append(memory, roles.path) catch return;
         };
+        var message_buffer: [160]u8 = undefined;
+        git.versioning().deliver(std.fmt.bufPrint(&message_buffer, "Assinantes: chave de {s} aprovada", .{member.nome}) catch "Assinantes", paths.items) catch |err|
+            return view.setMessage("a chave não versionou: {s} {s}", .{ @errorName(err), git.failure });
+        view.configureProject(); // lacra a chave da equipe para quem entrou
+        view.invite_by_key = false;
+        const address = git.getConfig("remote.origin.url") catch "";
+        const full_name = team_account.githubName(address) orelse {
+            view.setMessage("{s} aprovado; mande o endereço do projeto para baixar", .{member.nome});
+            view.invite_next = if (address.len > 0) .send else .none;
+            return;
+        };
+        if (member.github.len == 0) {
+            const ssh_address = team_account.sshAddress(memory, full_name) catch return;
+            rl.setClipboardText(memory.dupeZ(u8, ssh_address) catch return);
+            view.invite_by_key = true;
+        }
         const extra = std.fmt.allocPrint(memory, "{s}\n{s}\n{s}", .{ member.github, key_line, member.nome }) catch return;
-        view.reloadProject();
-        view.startJob(.github_invite, full_name, extra);
+        view.setJobName(full_name);
+        copyInto(&view.job_extra, &view.job_extra_len, extra);
+        view.invite_next = .invite;
+    }
+
+    /// o que falta no servidor depois de aprovar ou tirar alguém (começa quando a variante aberta já voltou)
+    fn startInviteNext(view: *View) void {
+        const next = view.invite_next;
+        view.invite_next = .none;
+        var name: [256]u8 = undefined;
+        var extra: [512]u8 = undefined;
+        const name_text = name[0..view.job_name_len];
+        const extra_text = extra[0..view.job_extra_len];
+        @memcpy(name_text, view.job_name[0..view.job_name_len]);
+        @memcpy(extra_text, view.job_extra[0..view.job_extra_len]);
+        switch (next) {
+            .none => {},
+            .send => view.startJob(.send_principal, "", ""),
+            .invite => view.startJob(.github_invite, name_text, extra_text),
+            .remove => view.startJob(.github_remove, name_text, extra_text),
+        }
+    }
+
+    /// "Excluir" um membro (só capitão): a chave dele sai dos assinantes e das lacradas, a chave da equipe é trocada
+    /// (lacrada de novo só para quem fica, o projeto cifrado de novo com ela; a velha fica neste PC para o histórico)
+    /// e, com o projeto no GitHub, o acesso dele lá sai também
+    fn removeMember(view: *View, member: team_plan.Member) void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        var name_buffer: [100]u8 = undefined;
+        const principal = principalOf(&name_buffer, member);
+        // na principal, com qualquer variante aberta
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        const before = git.openPrincipal() catch return view.setMessage("a principal não abriu: {s}", .{git.failure});
+        defer view.reloadProject();
+        defer git.reopen(before) catch |err| view.setMessage("a variante {s} não voltou a abrir: {s}", .{ before, @errorName(err) });
+        const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
+        const old = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
+        var kept: std.ArrayList(u8) = .empty;
+        var removed_key: []const u8 = "";
+        var lines = std.mem.splitScalar(u8, old, '\n');
+        while (lines.next()) |raw| {
+            const line = std.mem.trimEnd(u8, raw, "\r");
+            if (line.len == 0) continue;
+            const first = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
+            if (line[0] != '#' and principal.len > 0 and std.ascii.eqlIgnoreCase(first, principal)) {
+                removed_key = versioning.keyOf(line[first.len..]) orelse "";
+                continue;
+            }
+            kept.print(memory, "{s}\n", .{line}) catch return;
+        }
+        var changed: std.ArrayList([]const u8) = .empty;
+        if (removed_key.len > 0) {
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = project_folder.signers_path, .data = kept.items }}) catch |err| return view.setMessage("não tirou a chave: {s}", .{@errorName(err)});
+            changed.append(memory, project_folder.signers_path) catch {};
+        }
+        if (git.rolesAt(versioning.principal) catch null) |rules| {
+            const text = roles.toZon(memory, roles.withoutPerson(memory, rules, principal) catch return) catch return;
+            project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = roles.path, .data = text }}) catch return;
+            changed.append(memory, roles.path) catch {};
+        }
+        // a chave da equipe nova, lacrada só para quem ficou
+        var key_changed = false;
+        if (view.team_key) |old_key| {
+            team_crypto.keepOldKey(view.io, view.root, old_key) catch {};
+            const fresh = team_crypto.newTeamKey(view.io);
+            const sealed_dir = std.fs.path.join(memory, &.{ view.root, team_crypto.sealed_folder }) catch return;
+            std.Io.Dir.cwd().deleteTree(view.io, sealed_dir) catch {};
+            var signer_lines = std.mem.tokenizeAny(u8, kept.items, "\r\n");
+            while (signer_lines.next()) |line| {
+                if (line[0] == '#') continue;
+                const public = team_crypto.publicOfLine(line) orelse continue;
+                const owner_name = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse continue];
+                var file_buffer: [100]u8 = undefined;
+                const file_name = versioning.slugOf(&file_buffer, owner_name);
+                if (file_name.len == 0) continue;
+                const sealed = team_crypto.seal(memory, view.io, fresh, public) catch continue;
+                const path = std.fmt.allocPrint(memory, "{s}/{s}", .{ team_crypto.sealed_folder, file_name }) catch continue;
+                project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = sealed }}) catch continue;
+            }
+            changed.append(memory, team_crypto.sealed_folder) catch {};
+            team_crypto.storeLocal(view.io, view.root, fresh) catch |err| return view.setMessage("não guardou a chave nova: {s}", .{@errorName(err)});
+            view.team_key = fresh;
+            for (secret_paths) |path| {
+                const locked = view.lockFile(memory, fresh, path) catch continue;
+                if (locked) |locked_path| changed.append(memory, locked_path) catch {};
+            }
+            key_changed = true;
+        }
+        if (changed.items.len > 0) {
+            var message_buffer: [200]u8 = undefined;
+            const message = std.fmt.bufPrint(&message_buffer, "Equipe: chave de {s} retirada{s}", .{ member.nome, if (key_changed) "; chave da equipe trocada" else "" }) catch "Equipe: chave retirada";
+            git.reencrypt(message, changed.items) catch |err| return view.setMessage("a saída não versionou: {s} {s}", .{ @errorName(err), git.failure });
+        }
+        // o acesso no GitHub
+        const address = git.getConfig("remote.origin.url") catch "";
+        const full_name = team_account.githubName(address) orelse {
+            view.setMessage("{s} saiu da equipe{s}", .{ member.nome, if (key_changed) "; chave da equipe trocada" else "" });
+            view.invite_next = if (address.len > 0) .send else .none;
+            return;
+        };
+        const extra = std.fmt.allocPrint(memory, "{s}\n{s}", .{ member.github, removed_key }) catch return;
+        view.setJobName(full_name);
+        copyInto(&view.job_extra, &view.job_extra_len, extra);
+        view.invite_next = .remove;
+    }
+
+    /// tira do repositório do GitHub o acesso de quem saiu (colaborador ou chave de acesso). `job_name` =
+    /// `dono/nome`; `job_extra` = GitHub e a chave, um por linha
+    fn uninviteJob(view: *View, memory: std.mem.Allocator) !void {
+        const where = view.account orelse return error.NotFound;
+        const token = team_account.loadToken(memory, view.io, where) orelse return error.NoToken;
+        var client = view.httpClient(memory);
+        defer client.deinit();
+        const full_name = view.job_name[0..view.job_name_len];
+        var lines = std.mem.splitScalar(u8, view.job_extra[0..view.job_extra_len], '\n');
+        const github = lines.next() orelse "";
+        const key_line = lines.next() orelse "";
+        if (github.len > 0) try team_account.removeCollaborator(memory, &client, token, full_name, github);
+        if (key_line.len > 0) try team_account.removeDeployKey(memory, &client, token, full_name, key_line);
     }
 
     fn publishJob(view: *View, memory: std.mem.Allocator, git: *versioning.GitProcess) !void {
@@ -3008,8 +3474,21 @@ pub const View = struct {
             view.plan_form.sprints = view.plan.stories.sprints;
             if (view.plan_form.draw(ui, screen, view.plan.team.membros, plan_tabs.today(view.io), marked[0..marked_count], view.arena.allocator())) |result| view.savePlanResult(result);
         }
+        if (view.team_roles.people) |people| if (roles_tabs.drawPeople(ui, screen, &view.team_roles, view.arena.allocator())) |rules| {
+            view.saveRules(rules, if (people == .captains) "Papéis: capitães" else "Papéis: pessoas da área");
+        };
+        if (view.variant_form.draw(ui, screen, &view.team_roles, view.arena.allocator())) |name| {
+            view.startJob(.create, name, view.variant_form.base[0..view.variant_form.base_length]);
+        }
         if (popup.draw(ui, screen)) |answer| {
-            if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else _ = view.answerWatch(answer);
+            if (answer.tag == area_popup_tag) {
+                if (answer.button == 1) if (view.area_target) |index| if (index < view.team_roles.rules.areas.len) {
+                    view.team_roles.selected_area = null;
+                    view.saveRules(roles.without(view.arena.allocator(), view.team_roles.rules, index) catch return, "Papéis: área apagada");
+                };
+            } else if (answer.tag == undo_popup_tag) {
+                if (answer.button == 1) view.startJob(.undo_server, "", "");
+            } else if (answer.tag == gone_popup_tag) view.answerGone(answer.button) else if (answer.tag == remove_popup_tag) view.answerRemove(answer.button) else _ = view.answerWatch(answer);
         }
         if (view.loggingIn()) view.drawDevice(ui, width, height);
     }
@@ -3022,6 +3501,17 @@ pub const View = struct {
         switch (kind) {
             .none => {},
             .new_variant => view.startJob(.create, text, ""),
+            .new_area, .rename_area, .area_files => view.changeArea(kind, text),
+            .request_title => {
+                var branch: [160]u8 = undefined;
+                const length = view.request_target_len;
+                @memcpy(branch[0..length], view.request_target[0..length]);
+                view.startJob(.ask_merge, branch[0..length], text);
+            },
+            .request_change, .request_refuse => {
+                view.request_answer = if (kind == .request_change) .mudar else .recusado;
+                view.startJob(.answer_request, view.request_target[0..view.request_target_len], text);
+            },
             .rename => view.startJob(.rename, view.job_name[0..view.job_name_len], text),
             .token => if (in_browser) {
                 view.setMessage("entrando no GitHub…", .{});
@@ -3056,6 +3546,27 @@ pub const View = struct {
         }
     }
 
+    /// área nova, nome novo ou arquivos de uma área: monta as regras e grava
+    fn changeArea(view: *View, kind: PromptKind, text: []const u8) void {
+        const memory = view.arena.allocator();
+        const rules = view.team_roles.rules;
+        var message_buffer: [200]u8 = undefined;
+        if (kind == .new_area) {
+            const parent = if (view.area_target) |index| rules.areas[index].nome else "";
+            var changed = rules;
+            changed.areas = std.mem.concat(memory, roles.Area, &.{ rules.areas, &.{.{ .nome = text, .pai = parent }} }) catch return;
+            return view.saveRules(changed, std.fmt.bufPrint(&message_buffer, "Papéis: área {s}", .{text}) catch "Papéis: área nova");
+        }
+        const index = view.area_target orelse return;
+        if (index >= rules.areas.len) return;
+        if (kind == .rename_area) return view.saveRules(roles.renamed(memory, rules, index, text) catch return, std.fmt.bufPrint(&message_buffer, "Papéis: {s} agora é {s}", .{ rules.areas[index].nome, text }) catch "Papéis: área renomeada");
+        const areas = memory.dupe(roles.Area, rules.areas) catch return;
+        areas[index].arquivos = splitList(memory, text);
+        var changed = rules;
+        changed.areas = areas;
+        view.saveRules(changed, std.fmt.bufPrint(&message_buffer, "Papéis: arquivos de {s}", .{areas[index].nome}) catch "Papéis: arquivos da área");
+    }
+
     /// o que a pessoa pediu nas abas Cronograma, Otimização e Equipe
     fn answerPlan(view: *View, request: plan_tabs.Request, modal: bool) void {
         if (modal or view.job.running()) return;
@@ -3086,6 +3597,7 @@ pub const View = struct {
             .remove_story => |index| view.changeStories(index, .remove),
             .open_sprint => |index| if (index < view.plan.stories.sprints.len) view.plan_form.editSprint(index, view.plan.stories.sprints[index], plan_tabs.today(view.io)),
             .open_story => |index| if (index < view.plan.stories.historias.len) view.plan_form.editStory(index, view.plan.stories.historias[index], view.plan.team.membros, plan_tabs.today(view.io)),
+            .open_member => |index| if (index < view.plan.team.membros.len) view.plan_form.editMember(index, view.plan.team.membros[index], plan_tabs.today(view.io)),
             .open_task => |index| if (index < view.plan.schedule.tarefas.len) view.plan_form.editTask(index, view.plan.schedule.tarefas[index], view.plan.team.membros, plan_tabs.today(view.io)),
             .open_meeting => |index| if (index < view.plan.schedule.reunioes.len) view.plan_form.editMeeting(index, view.plan.schedule.reunioes[index], plan_tabs.today(view.io)),
             .open_deadline => |index| if (index < view.plan.schedule.prazos.len) view.plan_form.editDeadline(index, view.plan.schedule.prazos[index], plan_tabs.today(view.io)),
@@ -3172,6 +3684,15 @@ pub const View = struct {
             }
         };
         const kind = form.kind;
+        var removed_member: ?team_plan.Member = null;
+        // quem não pode sair: o último capitão, e quem está neste PC (sairia sem poder terminar)
+        if (kind == .invite and result == .remove) if (edit) |at| if (at < team_file.membros.len) {
+            var name_buffer: [100]u8 = undefined;
+            const person = principalOf(&name_buffer, team_file.membros[at]);
+            const captains = view.team_roles.rules.capitaes;
+            if (captains.len == 1 and roles.has(captains, person)) return view.setMessage("{s} é o único capitão: escolha outro antes (Equipe → Capitães)", .{person});
+            if (std.ascii.eqlIgnoreCase(person, view.team_roles.own)) return view.setMessage("outro capitão precisa tirar você", .{});
+        };
         // a reunião ligada a um evento do Google: o evento muda ou sai junto
         const old_meeting: ?team_plan.Meeting = if (kind == .meeting) (if (edit) |at| (if (at < schedule.reunioes.len) schedule.reunioes[at] else null) else null) else null;
         const file: PlanFile, const message: []const u8 = switch (kind) {
@@ -3193,8 +3714,17 @@ pub const View = struct {
             },
             .invite => blk: {
                 const item: ?team_plan.Member = if (result == .invite) result.invite else null;
+                if (edit) |at| if (at < team_file.membros.len) {
+                    removed_member = team_file.membros[at];
+                };
                 team_file.membros = Edit.apply(team_plan.Member, memory, team_file.membros, edit, item) catch return;
-                break :blk .{ .{ .team = team_file }, std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{if (item) |member| member.nome else ""}) catch "Equipe" };
+                const text = if (item == null and removed_member != null)
+                    std.fmt.bufPrint(&message_buffer, "Equipe: {s} saiu", .{removed_member.?.nome}) catch "Equipe"
+                else if (edit != null)
+                    std.fmt.bufPrint(&message_buffer, "Equipe: {s} editado", .{if (item) |member| member.nome else ""}) catch "Equipe"
+                else
+                    std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{if (item) |member| member.nome else ""}) catch "Equipe";
+                break :blk .{ .{ .team = team_file }, text };
             },
             .story => blk: {
                 var item: ?team_plan.Story = if (result == .story) result.story else null;
@@ -3221,10 +3751,23 @@ pub const View = struct {
             },
         };
         view.writePlan(file, message);
+        if (kind == .invite and result == .remove) if (removed_member) |member| {
+            view.removeMember(member);
+            view.startInviteNext();
+        };
         const entry_key = std.mem.sliceTo(&form.entry_key, 0);
         if (kind == .invite and result == .invite and entry_key.len > 0) {
             view.approveMember(result.invite, entry_key);
+            view.startInviteNext();
             form.entry_key[0] = 0;
+        } else if (kind == .invite and result == .invite and edit != null and !in_browser) {
+            // mudou de área na ficha: os papéis acompanham
+            var name_buffer: [100]u8 = undefined;
+            const person = principalOf(&name_buffer, result.invite);
+            const rules = view.git.rolesAt(versioning.principal) catch null;
+            if (rules) |known| if (roles.has(view.team_roles.names, person)) if (rulesWithAreas(view.arena.allocator(), known, person, result.invite.areas)) |changed| {
+                view.saveRules(changed, std.fmt.bufPrint(&message_buffer, "Papéis: áreas de {s}", .{result.invite.nome}) catch "Papéis");
+            };
         }
         if (view.google_email.len == 0) return;
         var index_text: [20]u8 = undefined;
@@ -3275,8 +3818,9 @@ pub const View = struct {
                 message = std.fmt.bufPrint(&message_buffer, "Cronograma: prazo {s}", .{deadline.nome}) catch "Cronograma";
             },
             .invite => {
-                const member: team_plan.Member = .{ .nome = field(fields, 0), .github = field(fields, 1), .email = field(fields, 2), .areas = splitList(memory, field(fields, 3)), .papel = field(fields, 4) };
+                const member: team_plan.Member = .{ .nome = field(fields, 0), .github = field(fields, 1), .areas = splitList(memory, field(fields, 3)), .papel = field(fields, 4) };
                 team_file.membros = std.mem.concat(memory, team_plan.Member, &.{ team_file.membros, &.{member} }) catch return;
+                if (field(fields, 2).len > 0) view.saveContactNamed(member.nome, field(fields, 2)); // o e-mail fica só neste PC
                 message = std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{member.nome}) catch "Equipe";
             },
             .group_email => return view.saveContact(null, text),
@@ -3774,6 +4318,36 @@ pub const View = struct {
             form.suggest_state = .ready;
             return;
         }
+        if (std.mem.startsWith(u8, name, "area:")) { // escolhe a área N do cartão Papéis
+            view.team_roles.selected_area = std.fmt.parseInt(usize, name["area:".len..], 10) catch null;
+            return;
+        }
+        // os trabalhos dos pedidos, pelo nome: criar, juntar (a variante), pedir (a aberta), aprovar (o pedido N)
+        if (std.mem.startsWith(u8, name, "criar:")) return view.startJob(.create, name["criar:".len..], "");
+        if (std.mem.startsWith(u8, name, "juntar:")) return view.startJob(.merge_into_principal, name["juntar:".len..], "");
+        if (std.mem.startsWith(u8, name, "pedir:")) return view.startJob(.ask_merge, if (view.overview) |overview| overview.status.branch else "", name["pedir:".len..]);
+        if (std.mem.startsWith(u8, name, "aprovar:")) return view.answerRoles(.{ .approve = std.fmt.parseInt(usize, name["aprovar:".len..], 10) catch 0 }, false);
+        if (std.mem.startsWith(u8, name, "atualizar_pedido:")) return view.answerRoles(.{ .refresh = std.fmt.parseInt(usize, name["atualizar_pedido:".len..], 10) catch 0 }, false);
+        if (std.mem.startsWith(u8, name, "entra:")) { // aprova `nome|chave` (sem GitHub)
+            const cut = std.mem.indexOfScalar(u8, name, '|') orelse return;
+            view.approveMember(.{ .nome = name["entra:".len..cut] }, name[cut + 1 ..]);
+            return view.startInviteNext();
+        }
+        if (std.mem.startsWith(u8, name, "sai:")) {
+            view.removeMember(.{ .nome = name["sai:".len..] });
+            return view.startInviteNext();
+        }
+        if (std.mem.eql(u8, name, "atualizar")) return view.startJob(.update, "", "");
+        if (std.mem.startsWith(u8, name, "pessoas:")) { // a janela das pessoas da área N
+            view.team_roles.openPeople(.{ .area = std.fmt.parseInt(usize, name["pessoas:".len..], 10) catch 0 });
+            return;
+        }
+        if (std.mem.eql(u8, name, "nova_area")) return view.answerRoles(.{ .new_area = view.team_roles.selected_area }, false);
+        if (std.mem.startsWith(u8, name, "responder:")) {
+            view.prompt.open = false;
+            return view.answerPrompt(name["responder:".len..]);
+        }
+        if (std.mem.eql(u8, name, "nova_variante")) return view.variant_form.show(&view.team_roles, "");
         if (std.mem.eql(u8, name, "enviar")) {
             _ = widgets.format(&view.publish_name, "albatroz-2027", .{});
             view.publish_open = true;
@@ -3860,7 +4434,17 @@ fn jobLabel(kind: JobKind) []const u8 {
         .google_login => "Entrar no Google",
         .google_create => "Criar na agenda do Google",
         .google_team => "Agenda da equipe",
+        .save_roles => "Papéis",
+        .send_principal => "Enviar a principal",
+        .ask_merge => "Pedir para juntar",
+        .approve_request => "Aprovar",
+        .answer_request => "Responder o pedido",
+        .drop_request => "Tirar o pedido",
+        .refresh_request, .update_variant => "Atualizar com a principal",
+        .close_merge => "Juntar na principal",
+        .undo_server => "Desfazer no servidor",
         .github_invite => "Acesso no GitHub",
+        .github_remove => "Tirar o acesso no GitHub",
         .google_update => "Mudar na agenda do Google",
         .google_delete => "Apagar da agenda do Google",
         .google_free => "Horários livres",

@@ -200,6 +200,42 @@ pub fn loadLocal(io: std.Io, root: []const u8) ?TeamKey {
     return key;
 }
 
+/// onde o PC guarda as chaves da equipe de antes de uma troca (uma por linha, em hexadecimal), para o histórico
+/// antigo continuar abrindo
+pub const old_keys_path = ".git/aircraftsim-chaves-antigas";
+
+/// guarda `key` entre as chaves antigas do projeto `root` (se ainda não está lá)
+pub fn keepOldKey(io: std.Io, root: []const u8, key: TeamKey) !void {
+    var path_buffer: [1024]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buffer, "{s}/{s}", .{ root, old_keys_path });
+    var text: [64 * (2 * key_length + 1)]u8 = undefined;
+    const old = std.Io.Dir.cwd().readFile(io, path, &text) catch text[0..0];
+    const hex = std.fmt.bytesToHex(key, .lower);
+    if (std.mem.indexOf(u8, old, &hex) != null) return;
+    if (old.len + hex.len + 1 > text.len) return; // a lista cheia: as mais velhas ficam
+    @memcpy(text[old.len..][0..hex.len], &hex);
+    text[old.len + hex.len] = '\n';
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text[0 .. old.len + hex.len + 1] });
+}
+
+/// o conteúdo aberto com a chave do PC ou, se não abre, com uma das chaves antigas (o histórico de antes da troca)
+pub fn revealWithHistory(memory: std.mem.Allocator, io: std.Io, root: []const u8, text: []const u8) []const u8 {
+    if (!isEncrypted(text)) return text;
+    if (loadLocal(io, root)) |key| if (decrypt(memory, key, text)) |plain| return plain else |_| {};
+    var path_buffer: [1024]u8 = undefined;
+    const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}", .{ root, old_keys_path }) catch return text;
+    var list: [64 * (2 * key_length + 1)]u8 = undefined;
+    const old = std.Io.Dir.cwd().readFile(io, path, &list) catch return text;
+    var lines = std.mem.tokenizeAny(u8, old, "\r\n");
+    while (lines.next()) |line| {
+        if (line.len != 2 * key_length) continue;
+        var key: TeamKey = undefined;
+        _ = std.fmt.hexToBytes(&key, line) catch continue;
+        if (decrypt(memory, key, text)) |plain| return plain else |_| {}
+    }
+    return text;
+}
+
 /// cifra sempre igual para o mesmo conteúdo (o nonce sai do HMAC do conteúdo, como no git-crypt): sem isso o git
 /// veria todo arquivo como mudado a cada vez que olha a pasta
 pub fn encryptFixed(memory: std.mem.Allocator, team_key: TeamKey, plain: []const u8) ![]const u8 {
@@ -220,6 +256,23 @@ pub fn reveal(memory: std.mem.Allocator, key: ?TeamKey, text: []const u8) []cons
     return decrypt(memory, known, text) catch text;
 }
 
+/// enquanto este arquivo existe, tudo sai cifrado com a chave de agora (a troca da chave da equipe)
+pub const renew_path = ".git/aircraftsim-recifra";
+
+/// o que o git já guarda de `file` (no índice), se está cifrado com uma chave antiga e o conteúdo é o mesmo `plain`:
+/// sem isto, depois de uma troca da chave, um arquivo sem mudança nenhuma apareceria como mudado nas variantes de antes
+fn unchangedInIndex(memory: std.mem.Allocator, io: std.Io, root: []const u8, key: TeamKey, file: []const u8, plain: []const u8) ?[]const u8 {
+    const old_keys = std.fs.path.join(memory, &.{ root, old_keys_path }) catch return null;
+    std.Io.Dir.cwd().access(io, old_keys, .{}) catch return null; // a chave nunca trocou
+    const renewing = std.fs.path.join(memory, &.{ root, renew_path }) catch return null;
+    if (std.Io.Dir.cwd().access(io, renewing, .{})) |_| return null else |_| {}
+    const spec = std.fmt.allocPrint(memory, ":{s}", .{file}) catch return null;
+    const result = std.process.run(memory, io, .{ .argv = &.{ "git", "cat-file", "blob", spec }, .stdout_limit = .limited(1 << 30), .stderr_limit = .limited(1 << 16) }) catch return null;
+    if (result.term != .exited or result.term.exited != 0 or !isEncrypted(result.stdout)) return null;
+    if (decrypt(memory, key, result.stdout)) |_| return null else |_| {}
+    return if (std.mem.eql(u8, revealWithHistory(memory, io, root, result.stdout), plain)) result.stdout else null;
+}
+
 /// o filtro do git (`<programa> cifra limpa|abre|texto [arquivo]`): `limpa` cifra o que vai para o git (recusa sem
 /// a chave, para nada sair aberto), `abre` decifra o que vem dele (sem a chave fica como veio) e `texto` mostra um
 /// arquivo aberto para o `git diff`. Devolve a saída e o código de saída
@@ -230,13 +283,14 @@ pub fn runFilter(memory: std.mem.Allocator, io: std.Io, arguments: []const []con
     if (std.mem.eql(u8, mode, "limpa")) {
         if (input.len == 0 or isEncrypted(input)) return .{ .output = input, .code = 0 }; // vazio não diz nada
         const known = key orelse return .{ .output = "sem a chave da equipe neste PC: o arquivo não vai aberto para o git\n", .code = 1 };
+        if (arguments.len > 1) if (unchangedInIndex(memory, io, root, known, arguments[1], input)) |same| return .{ .output = same, .code = 0 };
         return .{ .output = try encryptFixed(memory, known, input), .code = 0 };
     }
-    if (std.mem.eql(u8, mode, "abre")) return .{ .output = reveal(memory, key, input), .code = 0 };
+    if (std.mem.eql(u8, mode, "abre")) return .{ .output = revealWithHistory(memory, io, root, input), .code = 0 };
     if (std.mem.eql(u8, mode, "texto")) {
         const file = if (arguments.len > 1) arguments[1] else return .{ .output = "", .code = 1 };
         const text = std.Io.Dir.cwd().readFileAlloc(io, file, memory, .limited(1 << 30)) catch return .{ .output = "", .code = 1 };
-        return .{ .output = reveal(memory, key, text), .code = 0 };
+        return .{ .output = revealWithHistory(memory, io, root, text), .code = 0 };
     }
     return .{ .output = "uso: cifra limpa | abre | texto <arquivo>\n", .code = 2 };
 }

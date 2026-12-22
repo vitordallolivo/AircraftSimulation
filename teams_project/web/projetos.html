@@ -197,7 +197,9 @@ carregando...</div>
       entries.push({ path, mode: '100644', type: 'blob', sha: blob.sha });
     });
     const tree = await json('/repos/' + fullName + '/git/trees', { method: 'POST', body: { base_tree: parent.tree.sha, tree: entries } });
-    const commit = await json('/repos/' + fullName + '/git/commits', { method: 'POST', body: { message, tree: tree.sha, parents: [head.object.sha] } });
+    // sem isto o GitHub põe o e-mail da conta no commit, aberto para quem lê o repositório
+    const author = { name: login, email: login + '@aircraftsim.local', date: new Date().toISOString() };
+    const commit = await json('/repos/' + fullName + '/git/commits', { method: 'POST', body: { message, tree: tree.sha, parents: [head.object.sha], author, committer: author } });
     await json('/repos/' + fullName + '/git/refs/heads/' + encodeURIComponent(branch), { method: 'PATCH', body: { sha: commit.sha } });
   }
 
