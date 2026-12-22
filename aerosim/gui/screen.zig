@@ -293,12 +293,28 @@ pub const Screen = struct {
         var text: [300]u8 = undefined;
         const bytes = aircraft_model.project_folder.startingAero(memory, io(), name) catch |err|
             return ui_kit.toast.show(std.fmt.bufPrint(&text, "não criou o avião: {s}", .{@errorName(err)}) catch "não criou o avião");
+        if (ui_kit.system.in_browser) return screen.createInPage(memory, name, bytes);
         std.Io.Dir.cwd().createDirPath(io(), place.base) catch {};
         const root = aircraft_model.versioning.createProject(memory, screen.io orelse io(), place.git, place.base, name, place.owner, bytes) catch |err| switch (err) {
             error.PathAlreadyExists => return ui_kit.toast.show(std.fmt.bufPrint(&text, "já existe um projeto chamado {s}", .{name}) catch "já existe"),
             else => return ui_kit.toast.show(std.fmt.bufPrint(&text, "não criou o projeto: {s}", .{@errorName(err)}) catch "não criou o projeto"),
         };
         _ = screen.openTeamProject(root);
+        screen.showAssembly();
+    }
+
+    /// "Novo projeto" no navegador, que não tem git nem pasta: o avião de começo vai para a memória da página e abre;
+    /// o "Continuar" da próxima vez guarda ele, e "Salvar" grava no computador
+    fn createInPage(screen: *Screen, memory: std.mem.Allocator, name: []const u8, bytes: []const u8) void {
+        var slug_buffer: [100]u8 = undefined;
+        const slug = aircraft_model.versioning.slugOf(&slug_buffer, name);
+        const path = std.fmt.allocPrint(memory, "{s}/{s}.aero", .{ work_folder, if (slug.len > 0) slug else "projeto" }) catch return;
+        std.Io.Dir.cwd().createDirPath(io(), work_folder) catch {};
+        std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = path, .data = bytes }) catch |err| {
+            var text: [160]u8 = undefined;
+            return ui_kit.toast.show(std.fmt.bufPrint(&text, "não criou o projeto: {s}", .{@errorName(err)}) catch "não criou o projeto");
+        };
+        screen.openFile(path);
         screen.showAssembly();
     }
 
