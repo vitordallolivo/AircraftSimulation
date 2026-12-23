@@ -732,6 +732,9 @@ pub fn handle(session: *Session, memory: std.mem.Allocator, io: std.Io, fields: 
         return std.json.parseFromSliceLeaky(Value, memory, out.written(), .{});
     }
     var changed = false;
+    // o avião das etapas antes do pedido: só o que mudar vai para o avião da Montagem
+    const part = if (stage.program or !current.has_project or std.mem.eql(u8, request.do, "show")) null else project_aircraft.Part.ofStage(stage.name);
+    const before_plane = if (part != null) project_aircraft.build(current, memory) catch null else null;
     const message = if (std.mem.eql(u8, request.do, "undo")) blk: {
         changed = try current.undo();
         break :blk if (changed) "desfeito" else "nada para desfazer";
@@ -753,8 +756,8 @@ pub fn handle(session: *Session, memory: std.mem.Allocator, io: std.Io, fields: 
     };
     var page = try stage.page(current, memory);
     // o avião do projeto acompanha as etapas: mudou o projeto, a Montagem e as análises recebem o avião de novo
-    if (changed and !stage.program) if (project_aircraft.Part.ofStage(stage.name)) |part| {
-        page.reload = (project_aircraft.sync(current, memory, .{ .stage = part }) catch null) orelse "";
+    if (changed) if (part) |owner| {
+        page.reload = (project_aircraft.sync(current, memory, .{ .stage = .{ .part = owner, .before = before_plane } }) catch null) orelse "";
     };
     page.requirements = try registry.requirementsSummary(memory, &current.project);
     page.project = current.project.folder;
@@ -1012,4 +1015,21 @@ test "com o projeto dentro do .aero, a remontagem pelas etapas regrava o avião 
     var has_part = false;
     for (document.parts) |item| has_part = has_part or std.mem.eql(u8, item.name, aero_file.project_part);
     try std.testing.expect(has_part);
+
+    // a Montagem muda o motor de lugar e dá estações à fuselagem; depois a etapa dos motores troca a inclinação
+    const before = (try project_aircraft.build(&context, memory)).?;
+    var plane = try std.json.parseFromSliceLeaky(aircraft_model.aircraft.Aircraft, memory, document.json, .{ .ignore_unknown_fields = true });
+    const units = try memory.dupe(aircraft_model.aircraft.Propulsion, plane.propulsion);
+    units[0].x = 0.123;
+    plane.propulsion = units;
+    plane.fuselage.stations = &.{ .{ .x = 0, .width = 0.1, .height = 0.1 }, .{ .x = 0.8, .width = 0.2, .height = 0.1 } };
+    const old_chord = plane.surfaces[0].sections[0].chord;
+    context.project.section("power_draft").getPtr("tilt").?.* = .{ .float = 3 };
+    const after = (try project_aircraft.build(&context, memory)).?;
+    const followed = try project_aircraft.followStage(memory, plane, &before, &after, .power);
+    try std.testing.expectEqual(@as(f64, 0.123), followed.propulsion[0].x);
+    try std.testing.expectEqual(@as(usize, 2), followed.fuselage.stations.len);
+    try std.testing.expectEqual(old_chord, followed.surfaces[0].sections[0].chord);
+    try std.testing.expectEqual(after.propulsion[0].tilt, followed.propulsion[0].tilt);
+    try std.testing.expect(followed.propulsion[0].tilt != plane.propulsion[0].tilt);
 }

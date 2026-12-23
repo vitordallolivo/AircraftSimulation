@@ -1,6 +1,7 @@
 //! O avião do projeto: um avião só, do Dimensionamento à Montagem e às análises. O arquivo do avião é o dono dele:
-//! abrir o projeto nunca regrava o avião. Quando uma etapa muda, ela contribui só com a parte dela (e com as partes
-//! das etapas seguintes, que dependem dela); o resto, o que a pessoa mexeu na Montagem, fica como está:
+//! abrir o projeto nunca regrava o avião. Quando uma etapa muda, só o que mudou nela (e nas etapas seguintes, que
+//! dependem dela) vai para o avião; o resto, o que a pessoa fez na Montagem (um motor em outro lugar, a fuselagem com
+//! estações, uma peça a mais), fica como está. As partes de cada etapa:
 //!
 //!   requisitos                    a densidade do dia, o limite de potência e os avisos da pista
 //!   perfis, asa, empenagem        as superfícies, os tubos e as referências S, c, b
@@ -105,9 +106,35 @@ pub const Part = enum(u8) {
     }
 };
 
-/// o que muda o avião gravado: `.create` só monta quando o projeto ainda não tem avião; `.stage` põe a parte de uma
-/// etapa (e das seguintes) por cima do avião gravado; `.all` põe todas as partes das etapas
-pub const Change = union(enum) { create, stage: Part, all };
+/// o que muda o avião gravado: `.create` só monta quando o projeto ainda não tem avião; `.stage` leva para o avião
+/// gravado o que mudou numa etapa (e nas seguintes); `.all` põe todas as partes das etapas
+pub const Change = union(enum) {
+    create,
+    stage: struct {
+        part: Part,
+        /// o avião das etapas antes da mudança (`build`); nulo: ainda não havia, e a parte inteira entra
+        before: ?model.Aircraft,
+    },
+    all,
+};
+
+/// o avião `existing` com o que mudou de `before` para `rebuilt` nas partes das etapas de `from` em diante. A fuselagem
+/// e as massas mexidas na Montagem valem mais que as estimadas pelas etapas
+pub fn followStage(memory: std.mem.Allocator, existing: model.Aircraft, before: *const model.Aircraft, rebuilt: *const model.Aircraft, from: Part) !model.Aircraft {
+    var after = before.*;
+    contribute(&after, rebuilt, from);
+    var trees: [3]std.json.Value = undefined;
+    for (&trees, [3]*const model.Aircraft{ before, &existing, &after }) |*tree, plane| {
+        const text = try std.json.Stringify.valueAlloc(memory, plane.*, .{ .emit_null_optional_fields = false });
+        tree.* = try std.json.parseFromSliceLeaky(std.json.Value, memory, text, .{});
+    }
+    var merged = (try aircraft_model.field_merge.follow(memory, trees[0], trees[1], trees[2], .after)) orelse return existing;
+    for ([_][]const u8{ "fuselage", "mass" }) |key| {
+        const kept = try aircraft_model.field_merge.follow(memory, trees[0].object.get(key), trees[1].object.get(key), trees[2].object.get(key), .existing);
+        if (kept) |value| try merged.object.put(memory, key, value);
+    }
+    return std.json.parseFromValueLeaky(model.Aircraft, memory, merged, .{ .ignore_unknown_fields = true });
+}
 
 /// o avião `existing` com as partes das etapas de `from` em diante tiradas de `rebuilt`; o resto fica
 pub fn contribute(existing: *model.Aircraft, rebuilt: *const model.Aircraft, from: Part) void {
@@ -162,10 +189,14 @@ pub fn sync(context: *stages.Context, memory: std.mem.Allocator, change: Change)
         switch (change) {
             .create => return null, // o avião já existe: abrir não regrava nada
             .all => {},
-            .stage => |from| {
-                plane = std.json.parseFromSliceLeaky(model.Aircraft, memory, json_text, .{ .ignore_unknown_fields = true }) catch rebuilt;
-                contribute(&plane, &rebuilt, from);
-            },
+            .stage => |stage| if (std.json.parseFromSliceLeaky(model.Aircraft, memory, json_text, .{ .ignore_unknown_fields = true })) |existing| {
+                if (stage.before) |*before| {
+                    plane = try followStage(memory, existing, before, &rebuilt, stage.part);
+                } else {
+                    plane = existing;
+                    contribute(&plane, &rebuilt, stage.part);
+                }
+            } else |_| {},
         }
     }
     var out: std.Io.Writer.Allocating = .init(memory);

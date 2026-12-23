@@ -791,7 +791,7 @@ pub fn apply(context: *stages.Context, memory: std.mem.Allocator, request: stage
 fn send(context: *stages.Context, memory: std.mem.Allocator, performance_next: bool) ![]const u8 {
     // o avião do projeto já é o da Montagem (`project_aircraft`): o botão só leva até ele
     if ((try project_aircraft.build(context, memory)) == null) return "Guarde um conjunto primeiro.";
-    const path = (try project_aircraft.sync(context, memory, .{ .stage = .power })) orelse try project_aircraft.path(context, memory);
+    const path = (try project_aircraft.sync(context, memory, .create)) orelse try project_aircraft.path(context, memory);
     const length = @min(path.len, context.sent_path.len);
     @memcpy(context.sent_path[0..length], path[0..length]);
     context.sent_len = length;

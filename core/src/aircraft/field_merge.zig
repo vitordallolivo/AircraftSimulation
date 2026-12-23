@@ -65,6 +65,101 @@ fn mergeValue(memory: std.mem.Allocator, path: []const u8, base: ?Value, ours: ?
     return ours;
 }
 
+/// quem vale num campo que mudou dos dois lados
+pub const Winner = enum { existing, after };
+
+/// leva para `existing` o que mudou de `before` para `after`; o que não mudou fica como está em `existing`, e onde os dois
+/// mexeram vale o lado `winner`. Uma lista de itens com `name` (as asas, os motores) anda item por item: o que só `existing` tem
+/// fica, e o que ele tirou não volta
+pub fn follow(memory: std.mem.Allocator, before: ?Value, existing: ?Value, after: ?Value, winner: Winner) error{OutOfMemory}!?Value {
+    if (same(before, after)) return existing;
+    if (same(before, existing)) return after;
+    const old = before orelse Value.null;
+    const mine = existing orelse return after;
+    const new = after orelse return if (winner == .existing) mine else null;
+    if (mine == .object and new == .object) {
+        var out: std.json.ObjectMap = .empty;
+        const old_map: std.json.ObjectMap = if (old == .object) old.object else .empty;
+        for (mine.object.keys(), mine.object.values()) |key, value| {
+            if (try follow(memory, old_map.get(key), value, new.object.get(key), winner)) |kept| try out.put(memory, key, kept);
+        }
+        for (new.object.keys(), new.object.values()) |key, value| {
+            if (mine.object.contains(key)) continue;
+            if (try follow(memory, old_map.get(key), null, value, winner)) |kept| try out.put(memory, key, kept);
+        }
+        return .{ .object = out };
+    }
+    if (mine == .array and new == .array) {
+        const old_items: []const Value = if (old == .array) old.array.items else &.{};
+        const mine_items = mine.array.items;
+        const new_items = new.array.items;
+        var out = std.json.Array.init(memory);
+        if (named(old_items) and named(mine_items) and named(new_items)) {
+            for (mine_items, 0..) |item, index| {
+                const source = partner(mine_items, index, old_items);
+                const target = if (source) |from| partner(old_items, from, new_items) else find(new_items, nameOf(item).?);
+                if (target) |to| {
+                    if (try follow(memory, if (source) |from| old_items[from] else null, item, new_items[to], winner)) |kept| try out.append(kept);
+                } else if (source == null) try out.append(item);
+            }
+            for (new_items) |item| {
+                const name = nameOf(item).?;
+                if (find(mine_items, name) == null and find(old_items, name) == null) try out.append(item);
+            }
+            return .{ .array = out };
+        }
+        if (old_items.len == mine_items.len and new_items.len == mine_items.len) {
+            for (old_items, mine_items, new_items) |was, item, now| try out.append((try follow(memory, was, item, now, winner)) orelse now);
+            return .{ .array = out };
+        }
+    }
+    return if (winner == .existing) mine else new;
+}
+
+/// todos os itens são objetos com `name`
+fn named(items: []const Value) bool {
+    for (items) |item| if (nameOf(item) == null) return false;
+    return true;
+}
+
+fn nameOf(item: Value) ?[]const u8 {
+    if (item != .object) return null;
+    const name = item.object.get("name") orelse return null;
+    return if (name == .string) name.string else null;
+}
+
+fn find(items: []const Value, name: []const u8) ?usize {
+    for (items, 0..) |item, index| if (std.mem.eql(u8, nameOf(item).?, name)) return index;
+    return null;
+}
+
+/// o par de `items[index]` na outra lista: o do mesmo nome ou, se ele mudou de nome, o da mesma posição que ficou sem par
+fn partner(items: []const Value, index: usize, others: []const Value) ?usize {
+    if (find(others, nameOf(items[index]).?)) |same_name| return same_name;
+    if (items.len != others.len) return null;
+    return if (find(items, nameOf(others[index]).?) == null) index else null;
+}
+
+test "levar uma mudança para o avião já mexido: o que é dele fica, o que tirou não volta" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const before = try zon_json.read(memory, ".{ .span = 2.0, .body = .{ .length = 1.0, .stations = .{} }, .motors = .{ .{ .name = \"m1\", .x = 0.5, .Kv = 300.0 }, .{ .name = \"m2\", .x = 0.1, .Kv = 300.0 } } }");
+    const existing = try zon_json.read(memory, ".{ .span = 2.0, .body = .{ .length = 1.0, .stations = .{ 1.0, 2.0 } }, .motors = .{ .{ .name = \"m1\", .x = 0.7, .Kv = 300.0 }, .{ .name = \"meu\", .x = 0.9, .Kv = 500.0 }, .{ .name = \"outro\", .x = 0.2, .Kv = 1.0 } } }");
+    const after = try zon_json.read(memory, ".{ .span = 2.4, .body = .{ .length = 1.2, .stations = .{} }, .motors = .{ .{ .name = \"m1\", .x = 0.5, .Kv = 400.0 }, .{ .name = \"m2\", .x = 0.1, .Kv = 400.0 }, .{ .name = \"m3\", .x = 0.0, .Kv = 400.0 } } }");
+    const expected = try zon_json.read(memory, ".{ .span = 2.4, .body = .{ .length = 1.2, .stations = .{ 1.0, 2.0 } }, .motors = .{ .{ .name = \"m1\", .x = 0.7, .Kv = 400.0 }, .{ .name = \"meu\", .x = 0.9, .Kv = 500.0 }, .{ .name = \"outro\", .x = 0.2, .Kv = 1.0 }, .{ .name = \"m3\", .x = 0.0, .Kv = 400.0 } } }");
+    try std.testing.expect(same(expected, try follow(memory, before, existing, after, .after)));
+    // só mudou de nome: a mudança continua chegando nele
+    const renamed = try follow(memory, try zon_json.read(memory, ".{ .{ .name = \"asa\", .c = 1.0 } }"), try zon_json.read(memory, ".{ .{ .name = \"minha\", .c = 1.0 } }"), try zon_json.read(memory, ".{ .{ .name = \"asa\", .c = 2.0 } }"), .after);
+    try std.testing.expect(same(try zon_json.read(memory, ".{ .{ .name = \"minha\", .c = 2.0 } }"), renamed));
+    // mexido dos dois lados: vale o lado pedido
+    const one: Value = .{ .integer = 1 };
+    const two: Value = .{ .integer = 2 };
+    const three: Value = .{ .integer = 3 };
+    try std.testing.expect(same(two, try follow(memory, one, two, three, .existing)));
+    try std.testing.expect(same(three, try follow(memory, one, two, three, .after)));
+}
+
 fn isObject(value: ?Value) bool {
     return if (value) |inner| inner == .object else false;
 }

@@ -5,7 +5,7 @@
 //!   zig build run                                abre o aerosim
 //!   zig build run -- <avião.json>                abre um avião na Montagem
 //!   zig build shot -- <saída.png> [LxA]          desenha a tela e salva uma imagem (sem interação)
-//!   zig build test                               testes (sem janela); -Dlento inclui os lentos, -Dfiltro=<nome> escolhe
+//!   zig build test                               testes (sem janela); -Dlento inclui os lentos, -Dfiltro=<nome> e -Dmodulo=<nome> escolhem
 //!   zig build -Dtarget=wasm32-emscripten         versão para o navegador em zig-out/web/ (aerosim.html, .js, .wasm, .data)
 //!
 //! O raylib vem pelo raylib-zig (build.zig.zon), compilado junto, como no AeroDrive.
@@ -31,10 +31,10 @@ pub fn build(b: *std.Build) void {
     const data_sources = core_package.module("document");
     const design = core_package.module("design");
     const organizer = core_package.module("organizer"); // a caixa de transporte (as peças arrumadas)
-    const data_tests = b.addRunArtifact(b.addTest(.{ .root_module = data_sources }));
+    const filter = b.option([]const u8, "filtro", "só os testes com este texto no nome");
+    const filters: []const []const u8 = if (filter) |text| b.dupeStrings(&.{text}) else &.{};
+    const data_tests = b.addRunArtifact(b.addTest(.{ .root_module = data_sources, .filters = filters }));
     data_tests.setCwd(b.path("."));
-
-    const filter = b.option([]const u8, "filtro", "só os testes dos managers com este texto no nome");
 
     // ---- o raylib e as peças comuns das telas (os testes também as usam, para os popups da sala)
     const display = b.option(enum { X11, Wayland, Both }, "display", "Linux: X11 (padrão), Wayland ou Both") orelse .X11;
@@ -79,26 +79,25 @@ pub fn build(b: *std.Build) void {
             .{ .name = "ui", .module = ui },
             .{ .name = "platform", .module = core_package.module("platform") },
         },
-    }) });
+    }), .filters = filters });
+    // cada módulo é um executável de testes: `-Dmodulo=design` roda só o dele. Os managers e o design rodam da pasta do
+    // aerosim (os aviões em ../data)
     const test_step = b.step("test", "Testes (sem janela)");
-    test_step.dependOn(&b.addRunArtifact(tests).step);
-    // as peças comuns das telas são outro módulo (`ui`): os testes delas rodam à parte
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = ui })).step);
-    // os managers em Zig são outro módulo: os testes deles rodam à parte, da pasta do aerosim (os aviões em ../data)
-    const manager_tests = b.addRunArtifact(b.addTest(.{ .root_module = manager, .filters = if (filter) |text| &.{text} else &.{} }));
-    manager_tests.setCwd(b.path("."));
-    test_step.dependOn(&manager_tests.step);
-    // o design (dimensões, Acertar o CG), da pasta do aerosim (os aviões em ../data)
-    const design_tests = b.addRunArtifact(b.addTest(.{ .root_module = design }));
-    design_tests.setCwd(b.path("."));
-    test_step.dependOn(&design_tests.step);
-    const simulation_tests = b.addRunArtifact(b.addTest(.{ .root_module = simulation }));
-    test_step.dependOn(&simulation_tests.step);
-    // a caixa de transporte (-Dfiltro também vale aqui)
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = organizer, .filters = if (filter) |text| &.{text} else &.{} })).step);
-    // o catálogo e os modelos padrão estão na capacidade "aircraft"
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = aircraft_model })).step);
-    test_step.dependOn(&data_tests.step);
+    const chosen = b.option([]const u8, "modulo", "só os testes de um módulo: tela, pecas, managers, design, simulacao, caixa, aviao ou dados");
+    const suites = [_]struct { name: []const u8, run: *std.Build.Step.Run }{
+        .{ .name = "tela", .run = b.addRunArtifact(tests) },
+        .{ .name = "pecas", .run = b.addRunArtifact(b.addTest(.{ .root_module = ui, .filters = filters })) },
+        .{ .name = "managers", .run = b.addRunArtifact(b.addTest(.{ .root_module = manager, .filters = filters })) },
+        .{ .name = "design", .run = b.addRunArtifact(b.addTest(.{ .root_module = design, .filters = filters })) },
+        .{ .name = "simulacao", .run = b.addRunArtifact(b.addTest(.{ .root_module = simulation, .filters = filters })) },
+        .{ .name = "caixa", .run = b.addRunArtifact(b.addTest(.{ .root_module = organizer, .filters = filters })) },
+        .{ .name = "aviao", .run = b.addRunArtifact(b.addTest(.{ .root_module = aircraft_model, .filters = filters })) },
+        .{ .name = "dados", .run = data_tests },
+    };
+    for (suites) |suite| {
+        if (std.mem.eql(u8, suite.name, "managers") or std.mem.eql(u8, suite.name, "design")) suite.run.setCwd(b.path("."));
+        if (chosen == null or std.mem.eql(u8, chosen.?, suite.name)) test_step.dependOn(&suite.run.step);
+    }
 
     // ---- o retrato dos aviões de exemplo para a regressão bit a bit (`tools/retrato.zig`, chamado pelo `zig build check`)
     const portrait = b.addExecutable(.{ .name = "retrato", .root_module = b.createModule(.{
