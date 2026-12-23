@@ -93,8 +93,9 @@ pub const dark: Palette = .{
     .glow = .{ .r = 0xff, .g = 0x6e, .b = 0x14, .a = 70 },
     .note = hex(0x1c1f26),
     .plot = .{
-        hex(0x4dabf7), hex(0xff922b), hex(0x69db7c), hex(0xff6b6b), hex(0xb197fc),
-        hex(0x3bc9db), hex(0xffd43b), hex(0xf783ac), hex(0xa9e34b), hex(0xced4da),
+        // as mesmas cores do modo claro, na mesma ordem, só que mais claras: a curva verde é verde nos dois
+        hex(0x4dabf7), hex(0x69db7c), hex(0xe599f7), hex(0xff6b6b), hex(0x3bc9db),
+        hex(0xff922b), hex(0xb197fc), hex(0xf783ac), hex(0xa9e34b), hex(0xced4da),
     },
     .groups = .{ hex(0xff7a1a), hex(0x4dabf7), hex(0xb197fc), hex(0x69db7c), hex(0x3bc9db), hex(0xced4da) },
 };

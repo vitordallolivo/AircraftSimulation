@@ -47,9 +47,35 @@ pub const Roles = struct {
     capitao_passa_por_pedido: bool = false,
     /// o revisor aprova o que ele mesmo fez
     auto_aprovar: bool = false,
+    /// quais áreas de começo este arquivo já recebeu (`starting_areas_version`): as novas entram uma vez só, e a que o
+    /// capitão apagar não volta
+    areas_de_comeco: u32 = 0,
 };
 
-/// as regras de um projeto que ainda não tem o arquivo: `owner` capitão e as cinco áreas que entregam
+/// as áreas do projeto que não entregam análise, com as subáreas
+const project_areas = [_]Area{
+    .{ .nome = "Elétrica" },
+    .{ .nome = "SW", .pai = "Elétrica" },
+    .{ .nome = "HW", .pai = "Elétrica" },
+    .{ .nome = "Modelagem" },
+    .{ .nome = "Marketing" },
+};
+const starting_areas_version = 1;
+
+/// as regras de um projeto de antes, com as áreas de começo que ele ainda não recebeu
+pub fn completed(memory: std.mem.Allocator, rules: Roles) !Roles {
+    if (rules.areas_de_comeco >= starting_areas_version) return rules;
+    var list: std.ArrayList(Area) = .empty;
+    try list.appendSlice(memory, rules.areas);
+    for (project_areas) |area| if (areaNamed(rules, area.nome) == null) try list.append(memory, area);
+    var out = rules;
+    out.areas = list.items;
+    out.areas_de_comeco = starting_areas_version;
+    return out;
+}
+
+/// as regras de um projeto que ainda não tem o arquivo: `owner` capitão, as cinco áreas que entregam e as
+/// outras do projeto
 pub fn defaults(memory: std.mem.Allocator, owner: []const u8) !Roles {
     const kinds = std.enums.values(delivery.Area);
     const areas = try memory.alloc(Area, kinds.len);
@@ -57,7 +83,7 @@ pub fn defaults(memory: std.mem.Allocator, owner: []const u8) !Roles {
         .nome = kind.label(),
         .arquivos = try memory.dupe([]const u8, &.{try std.fmt.allocPrint(memory, "aerosim/entregas/{s}", .{@tagName(kind)})}),
     };
-    return .{ .capitaes = try memory.dupe([]const u8, &.{owner}), .areas = areas };
+    return completed(memory, .{ .capitaes = try memory.dupe([]const u8, &.{owner}), .areas = areas });
 }
 
 /// lê o texto das regras

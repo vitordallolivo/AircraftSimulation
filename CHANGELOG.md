@@ -17,6 +17,15 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - No navegador, as chaves e os identificadores passam a sair do gerador de números aleatórios do próprio navegador; antes saíam sempre zerados. Apagar arquivos do projeto na página também passa a funcionar.
 - Salvar um projeto da equipe depois de rodar uma área não apaga mais os resultados das outras. Antes, abrir o projeto no aerosim já perdia as entregas das outras áreas, e o "Salvar" as tirava do projeto; elas continuam no histórico, em cada versão anterior.
 - No navegador, "Novo projeto" no aerosim volta a criar o projeto; antes dava erro.
+- "+ Variante" na Montagem cria a variante no projeto da equipe, e ela aparece nos Projetos na hora. Antes, a variante ficava só dentro do arquivo do avião. A Montagem mostra a lista das variantes do projeto, e clicar numa delas a abre.
+- A aba Evolução compara até quatro variantes, uma por cima da outra: as vistas do avião de cima, de lado e de frente, a massa, a margem e a pontuação a cada entrega, os gráficos das análises e os valores. Antes, mostrava só a linha da principal, e os gráficos sobrepostos só apareciam dentro de um pedido.
+- A tela dos Projetos não para mais enquanto o git trabalha. Antes, abrir um projeto ou mudar algo na equipe travava a janela por alguns segundos; agora dá para continuar mexendo, e o topo mostra "trabalhando…". Abrir um projeto também ficou mais rápido.
+- Os painéis dos Projetos aumentam e diminuem arrastando a divisa entre eles, e o tamanho fica guardado neste PC.
+- Clicar num membro da equipe mostra o link e o QR code do convite dele a qualquer hora, e a janela tem o "Excluir". Antes, o convite só aparecia logo depois de enviado.
+- As áreas do projeto ganharam Elétrica (com SW e HW), Modelagem e Marketing, também nos projetos que já existem, e as tarefas, as reuniões e as pessoas podem escolher qualquer área ou subárea do projeto. Antes, só as cinco das análises.
+- O histórico do projeto não diz mais quem entrou na equipe nem o nome das tarefas, das reuniões e das pessoas: diz só "Equipe" ou "Cronograma". O que já foi enviado continua como está.
+- Corrigido: nos Projetos, um botão escondido atrás da lista de variantes trocava para o modo escuro, e o texto das caixas sumia. Agora há um botão à vista, na tela inicial e no topo dos Projetos, e no modo escuro a tela inicial e os Projetos ficam escuros por inteiro, e as curvas dos gráficos têm as mesmas cores do modo claro.
+- Corrigido: guardar de novo os papéis sem mudar nada dava erro.
 
 ## v0.3.4 (na `0.3_dev`, fechada em 2026-12-22)
 

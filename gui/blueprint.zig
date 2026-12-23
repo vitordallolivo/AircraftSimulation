@@ -7,7 +7,13 @@ const theme = @import("theme.zig");
 const widgets = @import("widgets.zig");
 
 /// o azul da planta
-pub const ground = theme.hex(0x1d5fa6);
+const blue = theme.hex(0x1d5fa6);
+
+/// o fundo da folha: azul no modo claro; no escuro, o mesmo escuro das outras telas, com a grade por cima
+pub fn ground() rl.Color {
+    return if (theme.mode == .dark) theme.dark.panel else blue;
+}
+
 /// o traço e o texto
 pub const ink = theme.hex(0xffffff);
 /// o texto de apoio (rótulos, datas): passa 4,5:1 sobre o azul
@@ -32,7 +38,7 @@ pub fn rgba(rgb: u24, alpha: u8) rl.Color {
 
 /// o fundo: o azul e a grade de 16 px, com a de 96 px mais forte por cima
 pub fn background(width: f32, height: f32) void {
-    rl.clearBackground(ground);
+    rl.clearBackground(ground());
     const minor = rgba(0xffffff, 18);
     const major = rgba(0xffffff, 40);
     var x: f32 = 0;
@@ -105,7 +111,7 @@ pub fn button(font: rl.Font, rect: rl.Rectangle, caption: [:0]const u8, filled: 
     }
     const size: f32 = 13;
     const width = theme.textWidth(font, caption, size);
-    theme.text(font, caption, rect.x + (rect.width - width) / 2, rect.y + (rect.height - size) / 2, size, if (filled) ground else ink);
+    theme.text(font, caption, rect.x + (rect.width - width) / 2, rect.y + (rect.height - size) / 2, size, if (filled) ground() else ink);
     return clicked;
 }
 
@@ -167,9 +173,13 @@ pub fn teamSymbol(x: f32, y: f32, size: f32) void {
 }
 
 /// as cores do tema no desenho de planta: com elas os widgets comuns (abas, botões, cartões, gráficos) saem em
-/// traço branco sobre o azul. Quem desenha troca `theme.colors` por esta e devolve a de antes no fim
-pub const palette: theme.Palette = .{
-    .background = ground,
+/// traço branco sobre o azul (no modo escuro, as cores escuras de sempre). Quem desenha troca `theme.colors` por esta e devolve a de antes no fim
+pub fn palette() theme.Palette {
+    return if (theme.mode == .dark) theme.dark else blue_palette;
+}
+
+const blue_palette: theme.Palette = .{
+    .background = blue,
     .panel = theme.hex(0x1a5596),
     .selected = theme.hex(0x3a74b3),
     .hover = theme.hex(0x2c6aae),
@@ -181,7 +191,7 @@ pub const palette: theme.Palette = .{
     .muted = muted,
     .accent = ink,
     .accent_hover = theme.hex(0xdde9f7),
-    .on_accent = ground,
+    .on_accent = blue,
     .ok = theme.hex(0x8ce99a),
     .warning = warning,
     .failure = theme.hex(0xffa8a8),

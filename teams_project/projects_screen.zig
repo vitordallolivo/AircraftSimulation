@@ -14,6 +14,7 @@ const dialogs = ui_kit.dialogs;
 const popup = ui_kit.popup;
 const plot = ui_kit.plot;
 const jobs = ui_kit.jobs;
+const panes = ui_kit.panes;
 const versioning = aircraft_model.versioning;
 const team = @import("team_overview.zig");
 const team_plan = @import("team_plan.zig");
@@ -21,7 +22,7 @@ const plan_tabs = @import("plan_tabs.zig");
 const plan_form = @import("plan_form.zig");
 const roles_tabs = @import("roles_tabs.zig");
 const plane_view_mod = @import("plane_view.zig");
-const request_view = @import("request_view.zig");
+const comparison_mod = @import("comparison.zig");
 /// o lado do programa dos Projetos no navegador (a página faz o papel do git)
 pub const web_github = aircraft_model.web_github;
 
@@ -56,11 +57,13 @@ fn tabWorks(tab: Tab) bool {
     };
 }
 /// a largura da barra lateral do projeto aberto
-const sidebar_width: f32 = 220;
 
 /// uma linha da lista
 const Entry = struct {
     root: []const u8,
+    /// tem servidor, e quantas mudanças ainda não foram para ele
+    has_server: bool = false,
+    unsent: usize = 0,
     name: []const u8,
     owner: []const u8,
     variants: usize,
@@ -98,7 +101,7 @@ const max_watch_notices = 8;
 const watch_interval_seconds: f64 = 300;
 
 /// o que roda na thread
-const JobKind = enum { save_roles, send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, github_team, accept_invitation, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
+const JobKind = enum { send_principal, ask_merge, approve_request, answer_request, drop_request, refresh_request, update_variant, close_merge, undo_server, github_invite, github_team, accept_invitation, github_remove, google_login, google_create, google_free, google_team, google_update, google_delete, update, send, clone, switch_to, create, merge_into_principal, make_principal, remove, archive, rename, login_device, login_token, list_github, publish_github, lan_search, lan_clone, host_start };
 
 /// o que a pergunta de texto aberta pede
 const PromptKind = enum { new_area, rename_area, area_files, request_title, request_change, request_refuse, member_email, none, clone_url, new_variant, rename, token, publish_name, lan_password, web_name, web_password, new_project, new_task, new_meeting, new_deadline, invite, group_email };
@@ -281,6 +284,51 @@ const Merge = struct {
 /// um programa a abrir com a pasta de um projeto
 pub const ProgramRequest = struct { program: enum { aerosim, aeroopt }, root: []const u8 };
 
+/// uma mudança no projeto aberto que o git grava fora da tela
+const Action = union(enum) {
+    /// a chave deste PC, a da equipe e o git do projeto (ao abrir e depois de Atualizar)
+    configure,
+    /// só reler
+    read,
+    /// um arquivo do Time já pronto
+    plan: struct { path: []const u8, text: []const u8, message: []const u8 },
+    rules: struct { text: []const u8, message: []const u8 },
+    approve: struct { member: team_plan.Member, key_line: []const u8 },
+    remove: team_plan.Member,
+    take_run: struct { name: []const u8, data: []const u8, message: []const u8 },
+    import_variant: []const u8,
+    new_project: []const u8,
+    import_new: []const u8,
+    /// a junção parou em conflitos: lê os campos para a pessoa escolher
+    conflicts: struct { from: []const u8, into_principal: bool, request: []const u8 },
+    /// os campos escolhidos na janela Juntar (a janela vale até o projeto ser relido)
+    finish_merge: Merge,
+    abort_merge,
+    override_merge: Merge,
+};
+
+/// uma mudança na fila: o projeto dela e a memória dos textos
+const Step = struct {
+    arena: std.heap.ArenaAllocator,
+    root: []const u8 = "",
+    action: Action = .read,
+
+    fn destroy(step: *Step) void {
+        const gpa = std.heap.page_allocator;
+        step.arena.deinit();
+        gpa.destroy(step);
+    }
+};
+
+/// um trabalho do servidor que espera as mudanças da fila
+const WaitingJob = struct {
+    kind: JobKind,
+    name: [1024]u8 = undefined,
+    name_len: usize = 0,
+    extra: [512]u8 = undefined,
+    extra_len: usize = 0,
+};
+
 pub const View = struct {
     io: std.Io = undefined,
     environ: ?*const std.process.Environ.Map = null,
@@ -297,6 +345,31 @@ pub const View = struct {
     entries: []const Entry = &.{},
     selected: usize = 0,
 
+    // o git fora da tela: as mudanças entram na fila, uma thread grava e relê o projeto noutra `View` (o ajudante), e a
+    // tela fica com o que ele leu quando não há janela aberta. A tela nunca espera o git
+    work_job: jobs.Job = .{},
+    work_queue: std.ArrayList(*Step) = .empty,
+    work_steps: std.ArrayList(*Step) = .empty,
+    worker: ?*View = null,
+    /// o projeto relido que espera a janela aberta fechar
+    ready: ?*View = null,
+    waiting_jobs: std.ArrayList(WaitingJob) = .empty,
+    frame_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// esta `View` é o ajudante: os trabalhos do servidor e a área de transferência ficam para a tela
+    is_worker: bool = false,
+    next_job: ?JobKind = null,
+    clipboard: []const u8 = "",
+    opened_root: []const u8 = "",
+    want_runs: bool = false,
+    /// a pasta do trabalho do servidor (a tela pode abrir outro projeto enquanto ele roda)
+    job_root: [1024]u8 = undefined,
+    job_root_len: usize = 0,
+    list_job: jobs.Job = .{},
+    list_worker: ?*View = null,
+    list_again: bool = false,
+    /// o servidor do projeto aberto
+    origin: []const u8 = "",
+
     // o projeto aberto
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     open: bool = false,
@@ -309,18 +382,37 @@ pub const View = struct {
     plane_view: plane_view_mod.PlaneView = .{},
     /// a dica da bolinha: a tela só a desenha no fim do quadro, então o texto tem que durar
     node_tip: [200:0]u8 = undefined,
-    /// o que muda no pedido escolhido, desenhado
-    comparison: request_view.RequestView = .{},
+    /// as versões sobrepostas de cada aba (Pedidos, Evolução e Variantes), lidas fora da tela; cada uma guarda a sua, e
+    /// voltar para a aba não lê de novo
+    comparison: comparison_mod.Comparison = .{},
+    comparison_evolution: comparison_mod.Comparison = .{},
+    comparison_variant: comparison_mod.Comparison = .{},
+    /// as variantes marcadas na Evolução
+    compared: [comparison_mod.max_sides][160]u8 = undefined,
+    compared_len: [comparison_mod.max_sides]usize = @splat(0),
+    // as divisas dos painéis (o tamanho fica guardado neste PC)
+    pane_sidebar: panes.Pane = .{ .name = "projetos_lateral", .size = 220 },
+    pane_overview: panes.Pane = .{ .name = "projetos_visao", .size = 0.58 },
+    pane_numbers: panes.Pane = .{ .name = "projetos_numeros", .size = 176, .vertical = true, .fixed = .second },
+    pane_pieces: panes.Pane = .{ .name = "projetos_pecas", .size = 0.32, .vertical = true },
+    pane_changes: panes.Pane = .{ .name = "projetos_mudancas", .size = 0.24, .vertical = true, .fixed = .second },
+    pane_areas: panes.Pane = .{ .name = "projetos_areas", .size = 0.6 },
+    pane_next: panes.Pane = .{ .name = "projetos_proximos", .size = 0.38, .vertical = true, .fixed = .second },
+    pane_masses: panes.Pane = .{ .name = "projetos_massas", .size = 0.58 },
+    pane_variants: panes.Pane = .{ .name = "projetos_variantes", .size = 420, .fixed = .second },
+    pane_requests: panes.Pane = .{ .name = "projetos_pedidos", .size = 340 },
+    pane_evolution: panes.Pane = .{ .name = "projetos_evolucao", .size = 260 },
+    pane_team: panes.Pane = .{ .name = "projetos_equipe", .size = 0.36, .fixed = .second },
     plane_components: []const plane_view_mod.Component = &.{},
-    points: ?[]const team.EvolutionPoint = null,
     selected_area: usize = 0,
     selected_node: ?usize = null,
-    side_changes: []const field_merge.Change = &.{},
-    side_numbers: []const team.Difference = &.{},
     menu_node: ?usize = null,
     menu_at: rl.Vector2 = .{ .x = 0, .y = 0 },
     show_archived: bool = false,
     variant_menu: bool = false,
+    /// o botão do modo claro ou escuro foi clicado: troca no começo do próximo quadro (no meio de um, as cores da
+    /// planta estão no lugar das do tema)
+    flip_mode: bool = false,
     masses_scroll: f32 = 0,
     merge: ?Merge = null,
     /// o cronograma, a equipe e as rodadas do aeroopt (abas Cronograma, Otimização e Equipe)
@@ -328,10 +420,6 @@ pub const View = struct {
     /// os papéis (aba Equipe) e os pedidos de junção (aba Pedidos)
     team_roles: roles_tabs.State = .{},
     variant_form: roles_tabs.VariantForm = .{},
-    /// as regras que o trabalho grava e a mensagem do commit delas
-    rules_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
-    rules_to_save: roles.Roles = .{},
-    rules_message: []const u8 = "",
     /// a área e o pedido que a janela aberta muda
     area_target: ?usize = null,
     request_answer: roles.RequestState = .aberto,
@@ -578,13 +666,46 @@ pub const View = struct {
     /// verdadeiro enquanto a thread trabalha ou o servidor ainda não disse o endereço (o print espera)
     pub fn busy(view: *View) bool {
         if (view.host_child != null and view.host_info == null) view.readHostInfo();
-        return view.job.running() or view.watch_job.running() or view.admit_job.running() or view.comparison.loading() or (view.host_child != null and view.host_info == null);
+        return view.job.running() or view.working() or view.list_job.active or view.ready != null or view.watch_job.running() or view.admit_job.running() or view.comparison.loading() or view.comparison_evolution.loading() or view.comparison_variant.loading() or (view.host_child != null and view.host_info == null);
     }
 
     // ------------------------------------------------------------------ lista
 
     /// relê os projetos da pasta (e os abertos de outras pastas, guardados em `lista.txt`)
     pub fn reloadList(view: *View) void {
+        if (in_browser) {
+            view.readList();
+            if (view.selected >= view.rowCount()) view.selected = 0;
+            return;
+        }
+        if (view.list_job.active) {
+            view.list_again = true;
+            return;
+        }
+        const worker = view.newWorker("") orelse return;
+        view.list_worker = worker;
+        _ = view.list_job.start(readList, .{worker});
+        if (jobs.synchronous) view.takeList();
+    }
+
+    /// mostra a lista que a thread leu
+    fn takeList(view: *View) void {
+        if (!view.list_job.finished()) return;
+        const worker = view.list_worker orelse return;
+        view.list_worker = null;
+        std.mem.swap(std.heap.ArenaAllocator, &view.list_arena, &worker.list_arena);
+        view.entries = worker.entries;
+        worker.destroyWorker();
+        view.markGone();
+        view.dropClonedRepos();
+        if (view.selected >= view.rowCount()) view.selected = 0;
+        if (view.list_again) {
+            view.list_again = false;
+            view.reloadList();
+        }
+    }
+
+    fn readList(view: *View) void {
         _ = view.list_arena.reset(.free_all);
         const memory = view.list_arena.allocator();
         var roots: std.ArrayList([]const u8) = .empty;
@@ -615,12 +736,10 @@ pub const View = struct {
         // no navegador, a lista é a dos projetos do GitHub (abrir traz o projeto para a memória da página)
         if (!in_browser) for (roots.items) |root| if (view.entryOf(memory, root)) |entry| entries.append(memory, entry) catch {};
         view.entries = entries.items;
-        if (!in_browser) view.dropClonedRepos();
-        if (view.selected >= view.rowCount()) view.selected = 0;
     }
 
     fn entryOf(view: *View, memory: std.mem.Allocator, root: []const u8) ?Entry {
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = root, .program = view.git_program, .timeout_seconds = 20 };
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = root, .program = view.git_program, .timeout_seconds = 20, .remember = true };
         const overview = team.load(memory, view.io, git.versioning(), root) catch return null;
         var last: []const u8 = "—";
         var newest: ?*const delivery.Delivery = null;
@@ -652,14 +771,11 @@ pub const View = struct {
             tone = .muted;
         }
         const github = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse "";
-        const gone = view.githubGone(github);
-        if (gone) {
-            state = "apagado no GitHub";
-            tone = .warning;
-        }
         return .{
             .github = github,
-            .gone = gone,
+            .gone = false, // `markGone` confere com a última busca no GitHub
+            .has_server = status.has_remote,
+            .unsent = status.changed.len + status.ahead,
             .root = root,
             .name = overview.marker.nome,
             .owner = overview.marker.dono,
@@ -695,8 +811,6 @@ pub const View = struct {
         var asked = popup.Popup.init(.question, "Projeto apagado no GitHub", gone_popup_tag);
         var line: [200]u8 = undefined;
         asked.addText(std.fmt.bufPrint(&line, "{s} não está mais no GitHub:", .{entry.github}) catch "o repositório não está mais no GitHub:");
-        asked.addText("foi apagado, ou esta conta perdeu o acesso.");
-        asked.addText("A cópia deste PC continua inteira, com o histórico.");
         asked.addButton("Tirar da lista");
         asked.addButton("Manter só no PC");
         asked.addButton("Abrir");
@@ -820,18 +934,10 @@ pub const View = struct {
     fn askRemove(view: *View, entry: Entry) void {
         view.gone_root_len = @min(entry.root.len, view.gone_root.len);
         @memcpy(view.gone_root[0..view.gone_root_len], entry.root[0..view.gone_root_len]);
-        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-        defer arena.deinit();
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = arena.allocator(), .root = entry.root, .program = view.git_program };
-        const status: ?versioning.Status = git.versioning().status() catch null;
         var asked = popup.Popup.init(.warning, "Excluir projeto", remove_popup_tag);
         var line: [200]u8 = undefined;
         asked.addText(std.fmt.bufPrint(&line, "{s}", .{entry.root}) catch entry.name);
-        if (status) |known| {
-            if (known.changed.len > 0 or known.ahead > 0)
-                asked.addText(std.fmt.bufPrint(&line, "{d} mudança(s) não enviada(s) se perdem ao apagar", .{known.changed.len + known.ahead}) catch "há mudanças não enviadas");
-            if (known.has_remote) asked.addText("A cópia do servidor continua lá.");
-        }
+        if (entry.unsent > 0) asked.addText(std.fmt.bufPrint(&line, "{d} mudança(s) não enviada(s) se perdem ao apagar", .{entry.unsent}) catch "há mudanças não enviadas");
         asked.addButton("Apagar do PC");
         asked.addButton("Tirar da lista");
         asked.addButton("Cancelar");
@@ -927,7 +1033,7 @@ pub const View = struct {
         // a lista sai em desenho de planta, como a tela inicial; as janelas (arquivos, nomes) voltam ao tema comum
         blueprint.background(width, height);
         const normal_colors = theme.colors;
-        theme.colors = blueprint.palette;
+        theme.colors = blueprint.palette();
         const drawn = view.drawListBody(ui, width, height);
         theme.colors = normal_colors;
         view.drawWindows(ui, width, height);
@@ -1003,6 +1109,7 @@ pub const View = struct {
         else
             widgets.format(&line_buffer, "{s} · {s} · {d} projeto{s}", .{ account_text, view.base, view.entries.len, plural(view.entries.len) });
         theme.text(ui.fonts.bold, "Projetos da equipe", left, 26, 26, theme.colors.accent);
+        view.modeButton(ui, width - 32, modal);
         theme.text(font, subtitle, left, 62, 15, muted);
         const row_height: f32 = 36;
         const columns = [_]f32{ 0, 0.28, 0.42, 0.52, 0.78 };
@@ -1196,7 +1303,7 @@ pub const View = struct {
 
     /// lê a lista dos projetos na primeira vez (a tela inicial mostra a tabela antes de abrir a aba)
     pub fn ensureStarted(view: *View) void {
-        if (view.started) return;
+        if (view.started) return view.takeList(); // a tela inicial mostra a lista sem abrir os Projetos
         view.started = true;
         view.reloadList();
     }
@@ -1225,7 +1332,7 @@ pub const View = struct {
     /// acesso a ele lá. A de quem já é da equipe entra sozinha; a de outra pessoa pergunta antes (a cada quadro)
     fn watchEntries(view: *View) void {
         if (view.admit_job.finished()) view.admitKeys();
-        if (view.admit_job.running() or view.job.running() or !view.open) return;
+        if (view.admit_job.running() or view.job.running() or view.working() or !view.open) return;
         const overview = view.overview orelse return;
         if (!overview.owner or view.team_key == null or view.login.len == 0) return;
         const now = rl.getTime();
@@ -1265,7 +1372,7 @@ pub const View = struct {
     fn admitKeys(view: *View) void {
         if (!view.open or !std.mem.eql(u8, view.admit_root, view.root)) return;
         view.showAccess();
-        if (view.job.running() or view.plan_form.open or view.prompt.open or popup.active()) return;
+        if (view.job.running() or view.working() or view.ready != null or view.plan_form.open or view.prompt.open or popup.active()) return;
         if (view.takeTeamMembers()) return;
         for (view.admit_found) |found| if (view.admitKey(found)) return; // uma por vez: aprovar relê o projeto
     }
@@ -1309,8 +1416,7 @@ pub const View = struct {
         defer arena.deinit();
         const memory = arena.allocator();
         const linked = copyOf(team_plan.GithubTeam, memory, chosen) catch return;
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse return;
+        const full_name = team_account.githubName(view.origin) orelse return;
         var team_file = view.plan.team;
         var teams: std.ArrayList(team_plan.GithubTeam) = .empty;
         for (team_file.times) |item| if (!std.mem.eql(u8, item.time, linked.time)) teams.append(memory, item) catch return;
@@ -1320,7 +1426,7 @@ pub const View = struct {
         for (view.people_teams) |item| if (std.mem.eql(u8, item.slug, linked.time)) addPeople(memory, &list, item.members, linked, view.login) catch return;
         team_file.times = teams.items;
         team_file.membros = list.items;
-        view.writePlan(.{ .team = team_file }, std.fmt.allocPrint(memory, "Equipe: time {s} entrou", .{linked.time}) catch "Equipe");
+        view.writePlan(.{ .team = team_file }, "Equipe");
         view.startJob(.github_team, full_name, linked.time);
     }
 
@@ -1442,7 +1548,7 @@ pub const View = struct {
 
     /// num projeto que este PC ainda não abre, olha de tempos em tempos se o capitão já deu a chave da equipe
     fn watchLocked(view: *View) void {
-        if (in_browser or !view.open or !view.team_locked or view.login.len == 0 or view.job.running()) return;
+        if (in_browser or !view.open or !view.team_locked or view.login.len == 0 or view.job.running() or view.working()) return;
         const now = rl.getTime();
         if (now - view.locked_checked < admit_interval_seconds) return;
         view.locked_checked = now;
@@ -1501,12 +1607,25 @@ pub const View = struct {
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        const full_name = team_account.githubName(git.getConfig("remote.origin.url") catch "") orelse
+        const full_name = team_account.githubName(view.origin) orelse
             return view.setMessage("o projeto não está no GitHub: publique, ou convide com o código de entrada", .{});
         if (view.login.len == 0) return view.setMessage("entre no GitHub para convidar", .{});
         view.invite_by_key = false;
         view.startJob(.github_invite, full_name, std.fmt.allocPrint(memory, "{s}\n\n{s}", .{ github, name }) catch return);
+    }
+
+    /// a ficha de um membro, com o link e o QR code do convite dele
+    fn openMember(view: *View, index: usize) void {
+        const member = view.plan.team.membros[index];
+        view.plan_form.editMember(index, member, plan_tabs.today(view.io));
+        var name_buffer: [100]u8 = undefined;
+        const person = principalOf(&name_buffer, member);
+        for (view.team_roles.rules.areas) |area| if (roles.has(area.membros, person)) view.plan_form.chooseAreas(&.{area.nome});
+        const full_name = team_account.githubName(view.origin) orelse return;
+        if (member.github.len == 0) return;
+        const link = team_account.inviteLink(&view.invite_link, full_name);
+        view.invite_link_len = link.len;
+        view.plan_form.invite_link = view.invite_link[0..link.len];
     }
 
     /// o link do convite do projeto `full_name`, com o QR code
@@ -1522,13 +1641,19 @@ pub const View = struct {
         _ = popup.show(shown);
     }
 
+    fn copyInviteLink(view: *View) void {
+        var link: [200:0]u8 = undefined;
+        rl.setClipboardText(widgets.format(&link, "{s}", .{view.invite_link[0..view.invite_link_len]}));
+        view.setMessage("link do convite copiado", .{});
+    }
+
     /// cuida da chave `found`; falso se não há o que fazer com ela
     fn admitKey(view: *View, found: team_account.AccountKey) bool {
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        const signers = git.signersAt(versioning.principal) catch return false;
+        const signers = view.team_roles.signers;
+        if (signers.len == 0) return false;
         if (std.mem.indexOf(u8, signers, found.key_line) != null) return false;
         const member = isSigner(signers, found.login) or std.ascii.eqlIgnoreCase(found.login, view.login);
         // outro PC de quem já tem um: a chave nova tomaria o lugar da do primeiro, então fica no código de entrada
@@ -1536,14 +1661,12 @@ pub const View = struct {
         const suffix: []const u8 = if (found.browser) web_github.browser_suffix else "";
         const name = std.fmt.allocPrint(memory, "{s}{s}", .{ found.login, suffix }) catch return false;
         if (member) {
-            view.approveMember(.{ .nome = name, .github = found.login }, found.key_line);
-            view.startInviteNext();
+            view.queue(.{ .approve = .{ .member = .{ .nome = name, .github = found.login }, .key_line = found.key_line } });
             return true;
         }
         // quem o capitão já convidou entra direto, com as áreas da ficha
         for (view.plan.team.membros) |item| if (std.ascii.eqlIgnoreCase(item.github, found.login)) {
-            view.approveMember(.{ .nome = name, .github = found.login, .areas = item.areas, .papel = item.papel }, found.key_line);
-            view.startInviteNext();
+            view.queue(.{ .approve = .{ .member = .{ .nome = name, .github = found.login, .areas = item.areas, .papel = item.papel }, .key_line = found.key_line } });
             return true;
         };
         for (view.admit_seen.items) |seen| if (std.mem.eql(u8, seen, found.key_line)) return false;
@@ -1761,14 +1884,22 @@ pub const View = struct {
         view.menu_node = null;
         view.merge = null;
         view.variant_form.open = false;
-        view.configureProject();
-        view.reloadProject();
+        view.overview = null;
+        view.queue(.configure);
     }
 
+    /// relê o projeto aberto (na thread; no navegador, na hora)
     fn reloadProject(view: *View) void {
+        if (!in_browser) return view.queue(.read);
+        view.readProject();
+        if (view.open) view.showProject();
+    }
+
+    /// lê a pasta e o histórico do projeto para a memória desta `View` (roda na thread: nada de tela aqui)
+    fn readProject(view: *View) void {
         _ = view.arena.reset(.free_all);
         const memory = view.arena.allocator();
-        view.git = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
+        view.git = .{ .io = view.io, .memory = memory, .root = memory.dupe(u8, view.root) catch return, .program = view.git_program, .remember = !in_browser };
         if (in_browser) {
             view.web = .{ .io = view.io, .memory = memory, .root = view.root };
             // o projeto cifrado abre na memória da página com a chave deste navegador, se a equipe já a aceitou
@@ -1776,46 +1907,300 @@ pub const View = struct {
                 view.setMessage("a chave da equipe não abriu: {s}", .{@errorName(err)});
                 break :blk false;
             };
-            if (!unlocked) {
-                view.overview = null;
-                view.open = false;
-                var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
-                notice.addText(std.fs.path.basename(view.root));
-                if (view.web_server.len > 0) {
-                    notice.addText("Mande o código de entrada ao capitão");
-                } else {
-                    notice.addText("Aguardando permissão do capitão");
-                    web_github.askEntry(memory, view.io, view.root) catch |err| view.setMessage("a chave deste navegador não abriu: {s}", .{@errorName(err)});
-                }
-                popup.clear();
-                view.waiting_key = true;
-                notice.addButton("Fechar");
-                if (view.web_server.len > 0) notice.addButton("Copiar código");
-                _ = popup.show(notice);
-                return;
-            }
+            if (!unlocked) return view.waitForKey(memory);
             if (view.waiting_key) popup.clear(); // o aviso de que faltava a chave
             view.waiting_key = false;
         }
-        view.overview = team.load(memory, view.io, view.repo(), view.root) catch |err| blk: {
+        view.overview = team.load(memory, view.io, view.repo(), view.git.root) catch |err| blk: {
             view.setMessage("não abriu o projeto: {s}", .{@errorName(err)});
             break :blk null;
         };
+        view.loadPlan();
+        view.loadRoles();
+        if (view.want_runs) view.loadRuns();
+    }
+
+    /// no navegador: o projeto cifrado que espera a permissão do capitão
+    fn waitForKey(view: *View, memory: std.mem.Allocator) void {
+        view.overview = null;
+        view.open = false;
+        var notice = popup.Popup.init(.warning, "Projeto cifrado", locked_popup_tag);
+        notice.addText(std.fs.path.basename(view.root));
+        if (view.web_server.len > 0) {
+            notice.addText("Mande o código de entrada ao capitão");
+        } else {
+            notice.addText("Aguardando permissão do capitão");
+            web_github.askEntry(memory, view.io, view.root) catch |err| view.setMessage("a chave deste navegador não abriu: {s}", .{@errorName(err)});
+        }
+        popup.clear();
+        view.waiting_key = true;
+        notice.addButton("Fechar");
+        if (view.web_server.len > 0) notice.addButton("Copiar código");
+        _ = popup.show(notice);
+    }
+
+    /// põe na tela o que foi lido: as peças do 3D, os avisos, e nada escolhido que não exista mais
+    fn showProject(view: *View) void {
         view.graph = null;
-        view.points = null;
-        view.side_changes = &.{};
-        view.side_numbers = &.{};
         view.selected_node = null;
+        view.menu_node = null;
         view.plane_components = &.{};
         const plane: ?*const aircraft_model.aircraft.Aircraft = if (view.overview) |*overview| (if (overview.plane) |*found| found else null) else null;
         view.plane_view.rebuild(plane);
         if (view.plane_view.mesh) |*mesh| if (plane) |found| {
-            view.plane_components = plane_view_mod.components(memory, mesh, found) catch &.{};
+            view.plane_components = plane_view_mod.components(view.arena.allocator(), mesh, found) catch &.{};
         };
-        view.loadPlan();
-        view.loadRoles();
         view.showAccess();
         if (!in_browser) view.noticeLocked();
+    }
+
+    // ------------------------------------------------------------------ o git fora da tela
+
+    /// há mudança por gravar ou sendo gravada?
+    fn working(view: *const View) bool {
+        return view.work_job.active or view.work_queue.items.len > 0;
+    }
+
+    /// uma `View` só com o que as leituras e as gravações usam, para rodar numa thread sem tocar na da tela
+    fn newWorker(view: *const View, root: []const u8) ?*View {
+        const gpa = std.heap.page_allocator;
+        const worker = gpa.create(View) catch return null;
+        worker.* = .{
+            .io = view.io,
+            .environ = view.environ,
+            .exe_dir = view.exe_dir,
+            .base = view.base,
+            .git_program = view.git_program,
+            .account = view.account,
+            .login = view.login,
+            .signer = view.signer,
+            .google = view.google,
+            .google_email = view.google_email,
+            .google_zone = view.google_zone,
+            .team_key = view.team_key,
+            .team_locked = view.team_locked,
+            .want_runs = view.want_runs or view.plan.runs_loaded,
+            .is_worker = true,
+            .open = true,
+        };
+        worker.root = gpa.dupe(u8, root) catch "";
+        const memory = worker.arena.allocator();
+        worker.git = .{ .io = view.io, .memory = memory, .root = worker.root, .program = view.git_program };
+        return worker;
+    }
+
+    fn destroyWorker(worker: *View) void {
+        const gpa = std.heap.page_allocator;
+        if (worker.root.len > 0) gpa.free(worker.root);
+        worker.arena.deinit();
+        worker.list_arena.deinit();
+        worker.job_arena.deinit();
+        gpa.destroy(worker);
+    }
+
+    /// põe uma mudança na fila da thread que fala com o git (no navegador, faz na hora)
+    fn queue(view: *View, action: Action) void {
+        if (in_browser) {
+            view.perform(action);
+            return view.reloadProject();
+        }
+        const gpa = std.heap.page_allocator;
+        const step = gpa.create(Step) catch return;
+        step.* = .{ .arena = .init(gpa) };
+        const memory = step.arena.allocator();
+        step.root = memory.dupe(u8, view.root) catch "";
+        step.action = copyAction(memory, action) catch return step.destroy();
+        view.work_queue.append(gpa, step) catch return step.destroy();
+        if (jobs.synchronous) view.pollWork();
+    }
+
+    fn copyAction(memory: std.mem.Allocator, action: Action) !Action {
+        return switch (action) {
+            .configure, .read, .abort_merge => action,
+            .plan => |item| .{ .plan = try copyOf(@TypeOf(item), memory, item) },
+            .rules => |item| .{ .rules = try copyOf(@TypeOf(item), memory, item) },
+            .approve => |item| .{ .approve = .{ .member = try copyOf(team_plan.Member, memory, item.member), .key_line = try memory.dupe(u8, item.key_line) } },
+            .remove => |member| .{ .remove = try copyOf(team_plan.Member, memory, member) },
+            .take_run => |item| .{ .take_run = try copyOf(@TypeOf(item), memory, item) },
+            .import_variant => |text| .{ .import_variant = try memory.dupe(u8, text) },
+            .new_project => |text| .{ .new_project = try memory.dupe(u8, text) },
+            .import_new => |text| .{ .import_new = try memory.dupe(u8, text) },
+            .conflicts => |item| .{ .conflicts = try copyOf(@TypeOf(item), memory, item) },
+            // os campos do conflito ficam na memória do projeto, que só troca depois de a thread acabar
+            .finish_merge, .override_merge => action,
+        };
+    }
+
+    /// faz `action` (na thread, com esta `View` sendo o ajudante)
+    fn perform(view: *View, action: Action) void {
+        switch (action) {
+            .read => {},
+            .configure => view.configureProject(),
+            .plan => |item| {
+                const memory = view.arena.allocator();
+                project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = item.path, .data = item.text }}) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
+                view.deliverPlan(item.message, item.path) catch |err| return view.setMessage("guardado neste PC, mas não versionado: {s}", .{if (view.git.failure.len > 0) view.git.failure else @errorName(err)});
+            },
+            .rules => |item| {
+                const memory = view.arena.allocator();
+                view.git.saveRoles(roles.parse(memory, item.text) catch return, item.message) catch |err|
+                    return view.setMessage("papéis: {s}", .{if (err == error.OwnerOnly) "só o capitão pode" else if (view.git.failure.len > 0) view.git.failure else @errorName(err)});
+                view.setMessage("{s}", .{if (view.git.notice.len > 0) view.git.notice else "papéis guardados"});
+            },
+            .approve => |item| {
+                view.approveMember(item.member, item.key_line);
+                view.startInviteNext();
+            },
+            .remove => |member| {
+                view.removeMember(member);
+                view.startInviteNext();
+            },
+            .take_run => |item| view.saveRun(item.name, item.data, item.message),
+            .import_variant => |path| view.importVariant(path),
+            .new_project => |name| view.createProject(name),
+            .import_new => |path| view.importNew(path),
+            .conflicts => {}, // depois de reler: a janela fica na memória do projeto relido
+            .finish_merge => |merge| view.finishMerge(merge),
+            .abort_merge => view.repo().abortMerge() catch |err| view.setMessage("não desfez: {s}", .{@errorName(err)}),
+            .override_merge => |merge| if (view.repo().override(.theirs)) view.mergeClosed(merge) else |err| view.setMessage("não passou por cima: {s}", .{@errorName(err)}),
+        }
+    }
+
+    /// a thread: grava as mudanças da fila e relê o projeto uma vez só
+    fn workThread(worker: *View, steps: []const *Step, read: bool) void {
+        for (steps) |step| {
+            worker.git.failure = "";
+            worker.git.notice = "";
+            worker.perform(step.action);
+        }
+        if (!read) return;
+        worker.readProject();
+        for (steps) |step| switch (step.action) {
+            .conflicts => |item| worker.openMerge(item.from, item.into_principal, item.request),
+            else => {},
+        };
+    }
+
+    /// começa e recolhe o trabalho do git (a cada quadro)
+    fn pollWork(view: *View) void {
+        const gpa = std.heap.page_allocator;
+        while (true) {
+            if (view.work_job.finished()) view.finishWork();
+            view.adoptReady();
+            if (view.work_job.active or view.work_queue.items.len == 0 or view.job.active) break;
+            // as mudanças seguidas do mesmo projeto vão juntas
+            const root = view.work_queue.items[0].root;
+            var count: usize = 1;
+            while (count < view.work_queue.items.len and std.mem.eql(u8, view.work_queue.items[count].root, root)) count += 1;
+            view.work_steps.clearRetainingCapacity();
+            view.work_steps.appendSlice(gpa, view.work_queue.items[0..count]) catch return;
+            const read = view.open and root.len > 0 and std.mem.eql(u8, root, view.root);
+            const worker = view.newWorker(root) orelse return;
+            view.work_queue.replaceRangeAssumeCapacity(0, count, &.{});
+            view.dropReady();
+            view.worker = worker;
+            _ = view.work_job.start(workThread, .{ worker, view.work_steps.items, read });
+            if (!jobs.synchronous) break;
+        }
+        if (view.working() or view.job.active or view.waiting_jobs.items.len == 0) return;
+        const next = view.waiting_jobs.orderedRemove(0);
+        view.startJob(next.kind, next.name[0..next.name_len], next.extra[0..next.extra_len]);
+    }
+
+    fn dropReady(view: *View) void {
+        if (view.ready) |old| old.destroyWorker();
+        view.ready = null;
+    }
+
+    /// a thread acabou: a mensagem, o que ela deixou para o servidor e o projeto relido
+    fn finishWork(view: *View) void {
+        const worker = view.worker orelse return;
+        view.worker = null;
+        for (view.work_steps.items) |step| step.destroy();
+        view.work_steps.clearRetainingCapacity();
+        if (worker.message[0] != 0) view.message = worker.message else if (std.mem.endsWith(u8, std.mem.sliceTo(&view.message, 0), "…")) view.setMessage("", .{});
+        if (worker.clipboard.len > 0) if (view.arena.allocator().dupeZ(u8, worker.clipboard)) |text| rl.setClipboardText(text) else |_| {};
+        if (worker.next_job) |kind| {
+            view.invite_by_key = worker.invite_by_key;
+            view.setRequestTarget(worker.request_target[0..worker.request_target_len]);
+            view.startJob(kind, worker.job_name[0..worker.job_name_len], worker.job_extra[0..worker.job_extra_len]);
+        }
+        if (worker.opened_root.len > 0) {
+            view.reloadList();
+            view.openProject(worker.opened_root);
+            return worker.destroyWorker();
+        }
+        if (!view.open or !std.mem.eql(u8, worker.root, view.root)) return worker.destroyWorker();
+        view.ready = worker;
+    }
+
+    /// o projeto relido passa a ser o da tela, se nada que a pessoa está mexendo depende do de antes
+    fn adoptReady(view: *View) void {
+        const worker = view.ready orelse return;
+        if (!view.open or !std.mem.eql(u8, worker.root, view.root) or view.work_queue.items.len > 0) return view.dropReady();
+        if (view.overview != null) {
+            if (view.job.active and jobReadsPlan(view.job_kind)) return;
+            if (view.prompt.open or view.merge != null or view.plan_form.open or view.variant_form.open or view.team_roles.people != null or popup.active()) return;
+            if (!jobs.synchronous and rl.isMouseButtonDown(.left)) return;
+        }
+        view.ready = null;
+        defer worker.destroyWorker();
+        view.team_key = worker.team_key;
+        view.team_locked = worker.team_locked;
+        if (worker.overview == null) { // a mensagem já diz por quê
+            if (view.overview == null) view.open = false;
+            return;
+        }
+        var chosen_buffer: [64]u8 = undefined;
+        const chosen = view.chosenHash(&chosen_buffer);
+        const old_plan = view.plan;
+        const old_roles = view.team_roles;
+        std.mem.swap(std.heap.ArenaAllocator, &view.arena, &worker.arena);
+        view.overview = worker.overview;
+        view.origin = worker.origin;
+        view.git = .{ .io = view.io, .memory = view.arena.allocator(), .root = view.root, .program = view.git_program };
+        view.plan = worker.plan;
+        view.plan.selected_run = if (old_plan.selected_run < view.plan.runs.len) old_plan.selected_run else 0;
+        view.plan.sprint_filter = if (old_plan.sprint_filter) |index| (if (index < view.plan.stories.sprints.len) index else null) else null;
+        view.plan.schedule_scroll = old_plan.schedule_scroll;
+        view.plan.team_calendar = old_plan.team_calendar;
+        view.plan.team_day = old_plan.team_day;
+        view.plan.google_email = view.google_email;
+        view.plan_form.area_names = view.plan.area_names;
+        view.team_roles = worker.team_roles;
+        view.team_roles.selected_area = if (old_roles.selected_area) |index| (if (index < view.team_roles.rules.areas.len) index else null) else null;
+        view.team_roles.selected_request = old_roles.selected_request;
+        view.team_roles.scroll = old_roles.scroll;
+        view.merge = worker.merge;
+        view.want_runs = false;
+        view.showProject();
+        if (chosen.len > 0) if (view.graphOf()) |graph| for (graph.nodes, 0..) |node, index| if (std.mem.eql(u8, node.commit.hash, chosen)) {
+            view.selected_node = index;
+        };
+    }
+
+    /// a memória de um quadro só (esvazia no começo do próximo)
+    fn frameMemory(view: *View) std.mem.Allocator {
+        return view.frame_arena.allocator();
+    }
+
+    /// o commit da bolinha escolhida (vazio: nenhuma)
+    fn chosenHash(view: *const View, buffer: []u8) []const u8 {
+        const index = view.selected_node orelse return "";
+        const graph = view.graph orelse return "";
+        if (index >= graph.nodes.len) return "";
+        const hash = graph.nodes[index].commit.hash;
+        const length = @min(hash.len, buffer.len);
+        @memcpy(buffer[0..length], hash[0..length]);
+        return buffer[0..length];
+    }
+
+    /// o trabalho lê o cronograma e a equipe da tela enquanto roda?
+    fn jobReadsPlan(kind: JobKind) bool {
+        return switch (kind) {
+            .google_create, .google_free, .google_team, .google_update => true,
+            else => false,
+        };
     }
 
     /// o aviso do projeto que este PC ainda não abre (sai sozinho quando o capitão der a chave da equipe)
@@ -1845,9 +2230,10 @@ pub const View = struct {
         const overview = view.overview orelse return;
         const memory = view.arena.allocator();
         state.rules = roles.defaults(memory, overview.marker.dono) catch return;
+        view.nameAreas(memory);
         if (in_browser) return;
         if (view.git.rolesAt(versioning.principal)) |found| {
-            if (found) |rules| state.rules = rules;
+            if (found) |rules| state.rules = roles.completed(memory, rules) catch rules;
         } else |_| view.setMessage("papéis: {s}", .{view.git.failure});
         if (state.selected_area) |index| if (index >= state.rules.areas.len) {
             state.selected_area = null;
@@ -1861,45 +2247,50 @@ pub const View = struct {
             if (!roles.has(names.items, name)) names.append(memory, name) catch break;
         }
         state.names = names.items;
+        state.signers = view.git.signersAt(versioning.principal) catch "";
+        view.origin = view.git.getConfig("remote.origin.url") catch "";
         state.pending = view.git.requests() catch &.{};
+        view.nameAreas(memory);
     }
 
-    /// as diferenças do pedido escolhido (uma vez por pedido): os campos do avião e as entregas que ficam desatualizadas
-    fn loadRequest(view: *View) void {
+    /// o commit da principal agora (com o nome só, a comparação não veria a principal andar)
+    fn principalCommit(view: *const View) []const u8 {
+        const overview = view.overview orelse return versioning.principal;
+        for (overview.history) |commit| for (commit.refs) |ref| {
+            if (std.mem.eql(u8, ref, versioning.principal) or std.mem.eql(u8, ref, "HEAD -> " ++ versioning.principal)) return commit.hash;
+        };
+        return versioning.principal;
+    }
+
+    /// compara o pedido escolhido com a principal de onde ele saiu
+    fn compareRequest(view: *View) void {
         const state = &view.team_roles;
         if (state.pending.len == 0) return;
         const item = state.pending[@min(state.selected_request, state.pending.len - 1)];
-        if (std.mem.eql(u8, state.shown_commit, item.commit)) return;
-        state.shown_commit = item.commit;
-        const memory = view.arena.allocator();
-        const base = view.git.baseOf(item.commit) catch versioning.principal;
-        state.changes = team.aircraftChanges(memory, view.repo(), base, item.commit) catch &.{};
-        state.outdated = view.outdatedBy(memory, base, item.commit) catch &.{};
-        const files = view.git.changedFiles(base, item.commit) catch &.{};
-        view.comparison.show(view.repo(), view.io, base, item.commit, files) catch view.comparison.clear();
+        view.comparison.show(view.io, view.git_program, view.root, &.{
+            .{ .name = "principal", .commit = view.principalCommit() },
+            .{ .name = "pedido", .commit = item.commit },
+        }, .{ .only_changed = true, .from_fork = true });
     }
 
-    /// as áreas com a entrega em dia em `base` que ficam desatualizadas em `commit`
-    fn outdatedBy(view: *View, memory: std.mem.Allocator, base: []const u8, commit: []const u8) ![]const []const u8 {
-        const before_text = (try view.repo().fileAt(base, team.aircraft_path)) orelse return &.{};
-        const after_text = (try view.repo().fileAt(commit, team.aircraft_path)) orelse return &.{};
-        const before = try team.areaStates(memory, try team.deliveriesAt(memory, view.io, view.repo(), base, view.root), (try team.aircraftOf(memory, before_text)).json);
-        const after = try team.areaStates(memory, try team.deliveriesAt(memory, view.io, view.repo(), commit, view.root), (try team.aircraftOf(memory, after_text)).json);
-        var out: std.ArrayList([]const u8) = .empty;
-        for (before, after) |old, new| if (old.state == .definido and new.state == .desatualizado) try out.append(memory, new.area.label());
-        return out.items;
+    /// as áreas do projeto, na ordem dos Papéis, para as fichas, as tarefas e as cores
+    fn nameAreas(view: *View, memory: std.mem.Allocator) void {
+        const areas = view.team_roles.rules.areas;
+        const order = roles_tabs.treeOrder(memory, view.team_roles.rules);
+        const names = memory.alloc([]const u8, order.len) catch return;
+        for (names, order) |*name, index| name.* = areas[index].nome;
+        view.plan.area_names = names;
     }
 
-    /// grava as regras novas na principal e envia (na thread)
+    /// grava as regras novas na principal e envia
     fn saveRules(view: *View, rules: roles.Roles, message: []const u8) void {
         if (roles.problem(rules)) |reason| return view.setMessage("papéis: {s}", .{reason});
-        if (view.job.running()) return view.setMessage("espere a tarefa anterior acabar", .{});
-        // uma cópia inteira pelo texto: a memória do projeto pode ser relida antes de o trabalho acabar
-        _ = view.rules_arena.reset(.free_all);
-        const memory = view.rules_arena.allocator();
-        view.rules_to_save = roles.parse(memory, roles.toZon(memory, rules) catch return) catch return;
-        view.rules_message = memory.dupe(u8, message) catch return;
-        view.startJob(.save_roles, "", "");
+        const memory = view.arena.allocator();
+        const text = roles.toZon(memory, rules) catch return;
+        view.team_roles.rules = roles.parse(memory, text) catch return; // já aparece; o git grava por trás
+        view.nameAreas(memory);
+        view.setMessage("guardando…", .{});
+        view.queue(.{ .rules = .{ .text = text, .message = message } });
     }
 
     /// o que a pessoa pediu no cartão Papéis e na aba Pedidos
@@ -1920,13 +2311,12 @@ pub const View = struct {
             },
             .area_files => |index| {
                 view.area_target = index;
-                view.askPlan(.area_files, "Arquivos da área", "pastas ou arquivos do projeto, separados por vírgula", std.mem.join(memory, ", ", areas[index].arquivos) catch "");
+                view.askPlan(.area_files, "Arquivos da área", "pastas ou arquivos, separados por vírgula", std.mem.join(memory, ", ", areas[index].arquivos) catch "");
             },
             .remove_area => |index| {
                 view.area_target = index;
                 var asked = popup.Popup.init(.warning, "Apagar área", area_popup_tag);
                 asked.addText(areas[index].nome);
-                asked.addText("As subáreas dela sobem um nível; os arquivos não mudam.");
                 asked.addButton("Cancelar");
                 asked.addButton("Apagar");
                 _ = popup.show(asked);
@@ -1976,16 +2366,15 @@ pub const View = struct {
         return std.mem.endsWith(u8, member.nome, web_github.browser_suffix);
     }
 
-    /// as regras com `person` como membro das áreas da ficha dele (as que não são das cinco da ficha ficam como estão);
+    /// as regras com `person` como membro das áreas da ficha dele, e só delas;
     /// nulo: nada muda
     fn rulesWithAreas(memory: std.mem.Allocator, rules: roles.Roles, person: []const u8, chosen: []const []const u8) ?roles.Roles {
         const areas = memory.dupe(roles.Area, rules.areas) catch return null;
         var changed = false;
-        for (std.enums.values(delivery.Area)) |kind| {
-            const index = roles.areaNamed(rules, kind.label()) orelse continue;
-            const on = roles.has(chosen, kind.label());
-            if (on == roles.has(areas[index].membros, person)) continue;
-            areas[index].membros = roles.toggled(memory, areas[index].membros, person, on) catch return null;
+        for (areas) |*area| {
+            const on = roles.has(chosen, area.nome);
+            if (on == roles.has(area.membros, person)) continue;
+            area.membros = roles.toggled(memory, area.membros, person, on) catch return null;
             changed = true;
         }
         if (!changed) return null;
@@ -2067,7 +2456,7 @@ pub const View = struct {
             const ignore_path = std.fmt.allocPrint(memory, "{s}/.gitignore", .{team_plan.folder}) catch return;
             project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = ignore_path, .data = "# o Time aberto fica só no PC; no git vão os .cifrado\n*.zon\n" }}) catch {};
             changed.append(memory, ignore_path) catch {};
-            message = "Time cifrado: os dados da equipe vão para o git só com a chave da equipe";
+            message = "dados da equipe cifrados";
             break :blk fresh;
         } else team_crypto.openAny(sealed.texts, own) orelse {
             view.team_locked = true;
@@ -2096,7 +2485,7 @@ pub const View = struct {
             const path = std.fmt.allocPrint(memory, "{s}/{s}", .{ team_crypto.sealed_folder, file_name }) catch continue;
             project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = locked }}) catch continue;
             changed.append(memory, path) catch {};
-            if (message.len == 0) message = std.fmt.allocPrint(memory, "Chave da equipe para {s}", .{principal}) catch "Chave da equipe";
+            if (message.len == 0) message = "Chave da equipe";
         }
         if (!own_listed and sealed.texts.len == 0) {
             const locked = team_crypto.seal(memory, view.io, key, own_public) catch "";
@@ -2115,7 +2504,7 @@ pub const View = struct {
         if (changed.items.len > 0) git.versioning().deliver(message, changed.items) catch |err| view.setMessage("a chave da equipe não versionou: {s} {s}", .{ @errorName(err), git.failure });
         if (!git.cipherRequired()) {
             if (git.encryptProject("Projeto cifrado: no git tudo vai com a chave da equipe")) {
-                view.setMessage("projeto cifrado: no git só vai embaralhado (o histórico antigo continua aberto)", .{});
+                view.setMessage("projeto cifrado", .{});
             } else |err| view.setMessage("não cifrou o projeto: {s} {s}", .{ @errorName(err), git.failure });
         }
         if (before) |branch| git.reopen(branch) catch |err| view.setMessage("a variante {s} não voltou a abrir: {s} {s}", .{ branch, @errorName(err), git.failure });
@@ -2216,19 +2605,9 @@ pub const View = struct {
         return view.graph;
     }
 
-    fn pointsOf(view: *View) []const team.EvolutionPoint {
-        if (view.points == null) if (view.overview) |overview| {
-            view.points = team.evolution(view.arena.allocator(), view.io, view.repo(), overview.history) catch &.{};
-        };
-        return view.points orelse &.{};
-    }
-
     fn drawPanel(view: *View, ui: *widgets.Ui, width: f32, height: f32) bool {
         rl.clearBackground(theme.colors.background);
-        const overview = view.overview orelse {
-            view.open = false;
-            return false;
-        };
+        const overview = view.overview orelse return view.drawOpening(ui, width);
         const status = overview.status;
         var subtitle_buffer: [200:0]u8 = undefined;
         const server = if (!status.has_remote)
@@ -2239,7 +2618,7 @@ pub const View = struct {
             "falta enviar"
         else
             "em dia com o servidor";
-        const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running()) "trabalhando… · " else "", server });
+        const subtitle = widgets.format(&subtitle_buffer, "{s}{s}", .{ if (view.job.running() or view.working()) "trabalhando… · " else "", server });
         var name_buffer: [120:0]u8 = undefined;
         const modal = view.files.open or view.prompt.open or view.merge != null or view.publish_open or view.plan_form.open or view.variant_form.open or view.team_roles.people != null or popup.active();
         // só a parte de cima (cabeçalho e abas) em desenho de planta; os dados e os gráficos ficam no tema comum
@@ -2248,12 +2627,12 @@ pub const View = struct {
         rl.beginScissorMode(0, 0, @intFromFloat(width), @intFromFloat(top_height));
         blueprint.background(width, top_height);
         rl.endScissorMode();
-        theme.colors = blueprint.palette;
+        theme.colors = blueprint.palette();
         theme.colors.panel = blueprint.rgba(0x1a5596, 0);
         // no navegador, cada mudança já vai para o GitHub, e os outros programas são outras páginas
         const buttons: []const [:0]const u8 = if (in_browser) &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Exportar .aero" } else &.{ "← Lista", "Abrir no aerosim", "Abrir no aeroopt", "Atualizar", "Enviar", "Exportar .aero" };
         const actions: []const HeaderAction = if (in_browser) &.{ .list, .aerosim, .aeroopt, .update, .export_aero } else &.{ .list, .aerosim, .aeroopt, .update, .send, .export_aero };
-        const pressed = widgets.header(ui, width, "Projetos", buttons, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
+        const pressed = plainHeader(ui, width, "Projetos", buttons, widgets.format(&name_buffer, "{s}", .{overview.marker.nome}), subtitle);
         if (!modal) if (pressed) |button| switch (actions[button]) {
             .list => {
                 theme.colors = normal_colors;
@@ -2281,47 +2660,53 @@ pub const View = struct {
                 view.files.showSave("Exportar .aero", homeOr(view), &.{".aero"}, std.fmt.bufPrint(&file_name, "{s}.aero", .{overview.marker.nome}) catch "projeto.aero");
             },
         };
-        // a variante aberta, com o menu para trocar
+        // a variante aberta, com o menu para trocar, e o modo claro ou escuro ao lado
         const branch = if (status.branch.len > 0) status.branch else "—";
         var branch_buffer: [140:0]u8 = undefined;
         const branch_text = widgets.format(&branch_buffer, "variante: {s}", .{shortBranch(branch)});
         const branch_width = theme.textWidth(ui.fonts.regular, branch_text, 14) + 64;
         const branch_rect: rl.Rectangle = .{ .x = width - 14 - branch_width, .y = 10, .width = branch_width, .height = widgets.header_height - 20 };
         _ = dialogs.button(ui, branch_rect, branch_text);
+        view.modeButton(ui, branch_rect.x - 10, modal);
         const arrow_x = branch_rect.x + branch_rect.width - 18;
         const arrow_y = branch_rect.y + branch_rect.height / 2;
         rl.drawTriangle(.{ .x = arrow_x, .y = arrow_y - 3 }, .{ .x = arrow_x + 5, .y = arrow_y + 4 }, .{ .x = arrow_x + 10, .y = arrow_y - 3 }, theme.colors.accent);
         if (ui.clickedIn(branch_rect) and !modal) view.variant_menu = !view.variant_menu;
 
         theme.colors = normal_colors;
-        view.drawSidebar(ui, .{ .x = 0, .y = top_height, .width = sidebar_width, .height = height - top_height }, modal);
+        panes.frozen = modal;
+        const sides = view.pane_sidebar.split(ui, .{ .x = 0, .y = top_height, .width = width, .height = height - top_height }, 150, 500);
+        view.drawSidebar(ui, sides.first, modal);
         rl.drawRectangleRec(.{ .x = 0, .y = top_height - 1, .width = width, .height = 1.5 }, blueprint.line);
-        const content: rl.Rectangle = .{ .x = sidebar_width + 16, .y = top_height + 14, .width = width - sidebar_width - 32, .height = height - top_height - 54 };
+        const content: rl.Rectangle = .{ .x = sides.second.x + 2, .y = top_height + 14, .width = sides.second.width - 16, .height = height - top_height - 54 };
         switch (@as(Tab, @enumFromInt(view.tab))) {
             .visao => view.drawOverview(ui, content, &overview),
             .areas => view.drawAreas(ui, content, &overview),
             .massas => view.drawMasses(ui, content, &overview),
             .variantes => view.drawVariants(ui, content, &overview),
             .pedidos => {
-                view.loadRequest();
-                view.answerRoles(roles_tabs.drawRequests(ui, content, &view.team_roles, &view.comparison, view.repo(), view.arena.allocator()), modal);
+                view.compareRequest();
+                view.answerRoles(roles_tabs.drawRequests(ui, content, &view.team_roles, &view.comparison, &view.pane_requests), modal);
             },
-            .evolucao => view.drawEvolution(ui, content),
+            .evolucao => view.drawEvolution(ui, content, &overview),
             .otimizacao => {
-                if (!view.plan.runs_loaded) view.loadRuns();
+                if (!view.plan.runs_loaded and !view.want_runs) {
+                    view.want_runs = true;
+                    view.reloadProject();
+                }
                 view.answerPlan(plan_tabs.drawOptimization(ui, content, &view.plan, view.arena.allocator()), modal);
             },
             .historias => view.answerPlan(plan_tabs.drawStories(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
             .cronograma => view.answerPlan(plan_tabs.drawSchedule(ui, content, &view.plan, overview.deliveries, plan_tabs.today(view.io)), modal),
             .equipe => {
-                const roles_width: f32 = if (in_browser) 0 else @max(420, content.width * 0.36);
-                const members: rl.Rectangle = .{ .x = content.x, .y = content.y, .width = content.width - roles_width - (if (in_browser) @as(f32, 0) else 14), .height = content.height };
-                view.answerPlan(plan_tabs.drawTeam(ui, members, &view.plan, overview.owner), modal);
-                if (!in_browser) view.answerRoles(roles_tabs.drawRoles(ui, .{ .x = members.x + members.width + 14, .y = content.y, .width = roles_width, .height = content.height }, &view.team_roles, overview.owner and !modal, view.arena.allocator()), modal);
+                if (in_browser) return false;
+                const parts = view.pane_team.split(ui, content, 320, 320);
+                view.answerPlan(plan_tabs.drawTeam(ui, parts.first, &view.plan, overview.owner), modal);
+                view.answerRoles(roles_tabs.drawRoles(ui, parts.second, &view.team_roles, overview.owner and !modal, view.arena.allocator()), modal);
             },
             .reunioes => view.answerPlan(plan_tabs.drawMeetings(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
         }
-        theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), sidebar_width + 18, height - 30, 14, theme.colors.muted);
+        theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), sides.second.x + 4, height - 30, 14, theme.colors.muted);
         if (view.variant_menu) view.drawVariantMenu(ui, branch_rect, &overview);
         if (view.merge != null) view.drawMerge(ui, width, height);
         view.drawWindows(ui, width, height);
@@ -2330,6 +2715,30 @@ pub const View = struct {
                 view.open = false;
                 view.reloadList();
             }
+        }
+        return false;
+    }
+
+    /// o botão do modo claro ou escuro no alto, encostado em `right`
+    fn modeButton(view: *View, ui: *widgets.Ui, right: f32, modal: bool) void {
+        const caption: [:0]const u8 = if (theme.mode == .dark) "Modo claro" else "Modo escuro";
+        const button_width = theme.textWidth(ui.fonts.regular, caption, 14) + 32;
+        const rect: rl.Rectangle = .{ .x = right - button_width, .y = 10, .width = button_width, .height = widgets.header_height - 20 };
+        if (dialogs.button(ui, rect, caption) and !modal) view.flip_mode = true;
+    }
+
+    /// o projeto que ainda está sendo lido
+    fn drawOpening(view: *View, ui: *widgets.Ui, width: f32) bool {
+        const normal_colors = theme.colors;
+        blueprint.background(width, widgets.header_height);
+        theme.colors = blueprint.palette();
+        theme.colors.panel = blueprint.rgba(0x1a5596, 0);
+        var title: [200:0]u8 = undefined;
+        const pressed = plainHeader(ui, width, "Projetos", &.{"← Lista"}, widgets.format(&title, "{s}", .{std.fs.path.basename(view.root)}), "Abrindo…");
+        theme.colors = normal_colors;
+        if (pressed != null or rl.isKeyPressed(.escape) or !(view.working() or view.ready != null)) {
+            view.open = false;
+            view.reloadList();
         }
         return false;
     }
@@ -2383,10 +2792,10 @@ pub const View = struct {
         }
         const top = area.y + strip_height + 14;
         const bottom = area.y + area.height;
-        const left_width = area.width * 0.58;
+        const halves = view.pane_overview.split(ui, .{ .x = area.x, .y = top, .width = area.width, .height = bottom - top }, 320, 260);
+        const left_width = halves.first.width;
         // os números (dois de quatro), embaixo do 3D
         const card_width: f32 = (left_width - 30) / 4;
-        const card_height: f32 = 76;
         var numbers: [8]struct { name: []const u8, value: f64, unit: []const u8, origin: []const u8, color: rl.Color } = undefined;
         var number_count: usize = 0;
         if (overview.plane != null) {
@@ -2403,25 +2812,23 @@ pub const View = struct {
             }
         }
         const rows: f32 = if (number_count > 4) 2 else if (number_count > 0) 1 else 0;
-        const numbers_height = rows * (card_height + 10);
-        const view_rect: rl.Rectangle = .{ .x = area.x, .y = top, .width = left_width, .height = bottom - top - numbers_height };
+        const left = if (rows > 0) view.pane_numbers.split(ui, halves.first, 64 * rows, 160) else null;
+        const view_rect = if (left) |parts| parts.first else halves.first;
+        const card_height: f32 = if (left) |parts| (parts.second.height - 10 * (rows - 1)) / rows else 0;
         view.plane_view.draw3d(ui, view_rect, modal);
         for (numbers[0..number_count], 0..) |number, index| {
-            numberCard(ui, cardRect(area.x, bottom - numbers_height + 10, card_width, card_height, index), number.name, number.value, number.unit, number.origin, number.color);
+            numberCard(ui, cardRect(area.x, left.?.second.y, card_width, card_height, index), number.name, number.value, number.unit, number.origin, number.color);
         }
         // à direita: as peças, a peça escolhida (os números dela e as entregas das áreas que a usam) e as mudanças
-        const right_x = area.x + left_width + 14;
-        const right_width = area.width - left_width - 14;
-        const right_height = bottom - top;
-        const list_rect: rl.Rectangle = .{ .x = right_x, .y = top, .width = right_width, .height = right_height * 0.32 };
-        view.plane_view.drawList(ui, list_rect, view.plane_components, modal);
-        const detail_rect: rl.Rectangle = .{ .x = right_x, .y = list_rect.y + list_rect.height + 10, .width = right_width, .height = right_height * 0.43 };
-        view.drawPiece(ui, detail_rect, overview);
-        const changes: rl.Rectangle = .{ .x = right_x, .y = detail_rect.y + detail_rect.height + 10, .width = right_width, .height = bottom - detail_rect.y - detail_rect.height - 10 };
+        const right = view.pane_pieces.split(ui, halves.second, 80, 240);
+        const lower = view.pane_changes.split(ui, right.second, 80, 100);
+        view.plane_view.drawList(ui, right.first, view.plane_components, modal);
+        view.drawPiece(ui, lower.first, overview);
+        const changes = lower.second;
         const inner = widgets.card(ui, changes, "Mudanças");
         const columns = [_]f32{ inner.x + 6, inner.x + 100, inner.x + 190 };
         var y = inner.y + 2;
-        const line = team.lineOf(view.arena.allocator(), overview.history, overview.status.branch) catch &.{};
+        const line = team.lineOf(view.frameMemory(), overview.history, overview.status.branch) catch &.{};
         var position = line.len;
         while (position > 0) {
             position -= 1;
@@ -2445,8 +2852,7 @@ pub const View = struct {
         });
         const mesh = view.plane_view.mesh orelse return;
         const selected = view.plane_view.selected orelse {
-            const inner = widgets.card(ui, rect, "Peça");
-            theme.text(ui.fonts.regular, "clique numa peça no 3D ou na lista", inner.x + 6, inner.y + 4, 14, theme.colors.muted);
+            _ = widgets.card(ui, rect, "Peça");
             return;
         };
         const key = mesh.components[selected];
@@ -2495,8 +2901,9 @@ pub const View = struct {
     // ------------------------------------------------------------------ Áreas
 
     fn drawAreas(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
-        const graph_width = area.width * 0.6;
-        const graph_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = graph_width, .height = area.height };
+        const halves = view.pane_areas.split(ui, area, 360, 260);
+        const right = view.pane_next.split(ui, halves.second, 90, 160);
+        const graph_card = halves.first;
         const inner = widgets.card(ui, graph_card, "Dependências");
         // a posição de cada área: a coluna é a profundidade no fluxo (quem ela usa vem antes)
         var depth: [team.area_count]usize = @splat(0);
@@ -2546,7 +2953,7 @@ pub const View = struct {
             if (ui.clickedIn(rect)) view.selected_area = index;
         }
         // a área escolhida e os próximos
-        const side: rl.Rectangle = .{ .x = area.x + graph_width + 14, .y = area.y, .width = area.width - graph_width - 14, .height = area.height * 0.6 };
+        const side = right.first;
         const summary = overview.areas[view.selected_area];
         const detail = widgets.card(ui, side, widgets.format(&cell, "{s}", .{summary.area.label()}));
         var y = detail.y + 6;
@@ -2571,8 +2978,7 @@ pub const View = struct {
                 y = textLine(ui, detail.x + 6, y, widgets.format(&cell, "{s}: {s} {s}", .{ entry.name, ui_kit.numbers.significant(&digits, entry.value, 4), entry.unit }), theme.colors.ink);
             }
         } else y = textLine(ui, detail.x + 6, y, "sem entrega", theme.colors.failure);
-        const next_card: rl.Rectangle = .{ .x = side.x, .y = side.y + side.height + 14, .width = side.width, .height = area.height - side.height - 14 };
-        const next = widgets.card(ui, next_card, "Próximos");
+        const next = widgets.card(ui, right.second, "Próximos");
         y = next.y + 6;
         var order: usize = 1;
         for (std.enums.values(delivery.Area)) |area_id| {
@@ -2588,8 +2994,8 @@ pub const View = struct {
 
     fn drawMasses(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
         var cell: [200:0]u8 = undefined;
-        const table_width = area.width * 0.58;
-        const table_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = table_width, .height = area.height };
+        const halves = view.pane_masses.split(ui, area, 360, 240);
+        const table_card = halves.first;
         const inner = widgets.card(ui, table_card, "Massas");
         if (dialogs.button(ui, .{ .x = table_card.x + table_card.width - 130, .y = table_card.y + 6, .width = 118, .height = 26 }, "Exportar CSV")) {
             if (in_browser) return view.exportMasses(web_github.folder ++ "/massas.csv");
@@ -2625,9 +3031,8 @@ pub const View = struct {
         rl.drawRectangleRec(.{ .x = inner.x, .y = inner.y + inner.height - 30, .width = inner.width, .height = 1 }, theme.colors.line);
         theme.text(ui.fonts.bold, widgets.format(&cell, "massa vazia: {d:.3} kg · CG x = {d:.3} m", .{ overview.empty_mass, overview.cg_x }), inner.x + 6, inner.y + inner.height - 22, 15, theme.colors.ink);
         // a pizza por área
-        const pie_card: rl.Rectangle = .{ .x = area.x + table_width + 14, .y = area.y, .width = area.width - table_width - 14, .height = area.height };
-        const pie_inner = widgets.card(ui, pie_card, "Por área");
-        const sums = team.massByArea(view.arena.allocator(), overview.masses) catch &.{};
+        const pie_inner = widgets.card(ui, halves.second, "Por área");
+        const sums = team.massByArea(view.frameMemory(), overview.masses) catch &.{};
         const radius = @min(pie_inner.width * 0.32, pie_inner.height * 0.32);
         const center: rl.Vector2 = .{ .x = pie_inner.x + pie_inner.width / 2, .y = pie_inner.y + radius + 20 };
         var angle: f32 = -90;
@@ -2660,8 +3065,8 @@ pub const View = struct {
     // ------------------------------------------------------------------ Variantes
 
     fn drawVariants(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
-        const side_width: f32 = 420;
-        const graph_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = area.width - side_width - 14, .height = area.height };
+        const halves = view.pane_variants.split(ui, area, 280, 500);
+        const graph_card = halves.first;
         const inner = widgets.card(ui, graph_card, "Variantes");
         const modal = view.files.open or view.prompt.open or view.merge != null or view.variant_menu or view.variant_form.open;
         // os botões de cima
@@ -2689,7 +3094,7 @@ pub const View = struct {
         }
         const graph = view.graphOf() orelse return;
         if (graph.lanes.len == 0) return;
-        const label_width: f32 = 230;
+        const label_width: f32 = @min(230, graph_card.width * 0.3);
         const row_height = @min(@as(f32, 90), (inner.height - 50) / @as(f32, @floatFromInt(graph.lanes.len)));
         const plot_left = inner.x + label_width + 30;
         const plot_right = inner.x + inner.width - 30;
@@ -2782,18 +3187,12 @@ pub const View = struct {
             last_label = at.x;
             theme.text(ui.fonts.regular, widgets.format(&cell, "{s}", .{shortDay(node.commit.date)}), at.x - 18, top + row_height * @as(f32, @floatFromInt(graph.lanes.len)) + 8, 13, theme.colors.muted);
         }
-        view.drawSide(ui, .{ .x = area.x + area.width - side_width, .y = area.y, .width = side_width, .height = area.height }, overview, graph);
+        view.drawSide(ui, halves.second, overview, graph);
         if (view.menu_node) |index| view.drawContextMenu(ui, graph, index, overview.owner);
     }
 
     fn selectNode(view: *View, index: usize) void {
         view.selected_node = index;
-        const graph = view.graph orelse return;
-        const node = graph.nodes[index];
-        const memory = view.arena.allocator();
-        if (in_browser) return; // a outra versão do avião só o git tem
-        view.side_changes = team.aircraftChanges(memory, view.repo(), versioning.principal, node.commit.hash) catch &.{};
-        view.side_numbers = team.compareNumbers(memory, view.io, view.repo(), versioning.principal, node.commit.hash) catch &.{};
     }
 
     /// o nome da variante dona da bolinha (a ponta dela ou a linha)
@@ -2818,43 +3217,19 @@ pub const View = struct {
         var fitted_buffer: [220]u8 = undefined;
         y = textLine(ui, inner.x + 6, y, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{node.commit.subject}), 14, inner.width - 12, &fitted_buffer), theme.colors.ink);
         y += 8;
-        // os campos do avião que mudaram em relação à principal
-        if (view.side_changes.len > 0) {
-            const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.48, inner.x + inner.width * 0.74 };
-            rl.drawRectangleRec(.{ .x = inner.x, .y = y, .width = inner.width, .height = 24 }, theme.colors.panel);
-            theme.text(ui.fonts.regular, "campo", columns[0], y + 4, 14, theme.colors.muted);
-            theme.text(ui.fonts.regular, "principal", columns[1], y + 4, 14, theme.colors.muted);
-            theme.text(ui.fonts.regular, "aqui", columns[2], y + 4, 14, theme.colors.muted);
-            y += 28;
-            const memory = view.arena.allocator();
-            for (view.side_changes, 0..) |change, count| {
-                if (count >= 6) break;
-                const width = columns[1] - columns[0] - 6;
-                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{change.path}), 14, width, &fitted_buffer), columns[0], y, 14, theme.colors.ink);
-                const before = field_merge.valueText(memory, change.before) catch "?";
-                const after = field_merge.valueText(memory, change.after) catch "?";
-                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{before}), 14, columns[2] - columns[1] - 6, &fitted_buffer), columns[1], y, 14, theme.colors.ink);
-                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{after}), 14, inner.x + inner.width - columns[2], &fitted_buffer), columns[2], y, 14, theme.colors.accent);
-                y += 22;
+        // no navegador não há o histórico para comparar
+        if (!in_browser) {
+            view.comparison_variant.show(view.io, view.git_program, view.root, &.{
+                .{ .name = "principal", .commit = view.principalCommit() },
+                .{ .name = name, .commit = node.commit.hash },
+            }, .{ .graphs = false });
+            const room = rect.y + rect.height - 14 - 4 * 42 - 20 - y;
+            const plane_height = std.math.clamp(room * 0.45, 0, 340);
+            if (plane_height > 120) {
+                view.comparison_variant.drawPlane(ui, .{ .x = inner.x, .y = y, .width = inner.width, .height = plane_height });
+                y += plane_height + 8;
             }
-            if (view.side_changes.len > 6) y = textLine(ui, inner.x + 6, y, widgets.format(&cell, "e mais {d}", .{view.side_changes.len - 6}), theme.colors.muted);
-            y += 8;
-        }
-        // os números
-        if (view.side_numbers.len > 0) {
-            const columns = [_]f32{ inner.x + 6, inner.x + inner.width * 0.58, inner.x + inner.width * 0.80 };
-            rl.drawRectangleRec(.{ .x = inner.x, .y = y, .width = inner.width, .height = 24 }, theme.colors.panel);
-            theme.text(ui.fonts.regular, "principal", columns[1], y + 4, 14, theme.colors.muted);
-            theme.text(ui.fonts.regular, "aqui", columns[2], y + 4, 14, theme.colors.muted);
-            y += 28;
-            for (view.side_numbers, 0..) |number, count| {
-                if (count >= 6) break;
-                theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{number.name}), 14, columns[1] - columns[0] - 6, &fitted_buffer), columns[0], y, 14, theme.colors.ink);
-                theme.text(ui.fonts.regular, optionalNumber(cell[0..40], number.before), columns[1], y, 14, theme.colors.ink);
-                const changed = number.before == null or number.after == null or @abs(number.before.? - number.after.?) > 1e-12;
-                theme.text(ui.fonts.regular, optionalNumber(cell[40..80], number.after), columns[2], y, 14, if (changed) theme.colors.accent else theme.colors.ink);
-                y += 22;
-            }
+            view.comparison_variant.drawValues(ui, .{ .x = inner.x, .y = y, .width = inner.width, .height = rect.y + rect.height - 14 - 4 * 42 - 26 - y });
         }
         // as ações
         const button_height: f32 = 32;
@@ -2862,7 +3237,7 @@ pub const View = struct {
         // a variante aberta pode receber a principal; as outras, abrir
         const here = std.mem.eql(u8, branch, overview.status.branch);
         const can_update = here and !in_browser and !std.mem.eql(u8, branch, versioning.principal);
-        var bottom = rect.y + rect.height - 14 - 4 * (button_height + 10) - 20;
+        var bottom = rect.y + rect.height - 14 - 4 * (button_height + 10);
         const modal = view.files.open or view.prompt.open or view.merge != null or view.menu_node != null or view.variant_menu or view.variant_form.open;
         if (widgets.primaryButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, if (can_update) "Atualizar com a principal" else "Trocar para esta", !view.job.running()) and !modal)
             view.startJob(if (can_update) .update_variant else .switch_to, branch, "");
@@ -2879,9 +3254,6 @@ pub const View = struct {
         }
         if (plan_tabs.lockedButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, "Remover", overview.owner, theme.colors.failure) and !modal)
             view.startJob(.remove, branch, "");
-        bottom += button_height + 8;
-        plan_tabs.drawLock(inner.x + 4, bottom + 2, theme.colors.muted);
-        theme.text(ui.fonts.regular, "só o capitão", inner.x + 20, bottom, 13, theme.colors.muted);
     }
 
     /// a ação de uma variante funciona aqui? No navegador, comparar e trocar a principal precisam do git, e a principal
@@ -2955,46 +3327,78 @@ pub const View = struct {
 
     // ------------------------------------------------------------------ Evolução
 
-    fn drawEvolution(view: *View, ui: *widgets.Ui, area: rl.Rectangle) void {
-        const points = view.pointsOf();
-        const memory = view.arena.allocator();
-        if (points.len == 0) {
-            _ = widgets.card(ui, area, "Evolução");
+    /// as variantes marcadas à esquerda, uma por cima da outra: as vistas do avião, os números a cada entrega, os
+    /// gráficos e os valores
+    fn drawEvolution(view: *View, ui: *widgets.Ui, area: rl.Rectangle, overview: *const team.Overview) void {
+        const sides_area = view.pane_evolution.split(ui, area, 180, 400);
+        view.keepCompared(overview);
+        const list = widgets.card(ui, sides_area.first, "Variantes");
+        var sides: [comparison_mod.max_sides]comparison_mod.Side = undefined;
+        var count: usize = 0;
+        for (0..comparison_mod.max_sides) |slot| {
+            const branch = view.comparedAt(slot) orelse continue;
+            for (overview.variants) |variant| if (std.mem.eql(u8, variant.name, branch)) {
+                sides[count] = .{ .name = variant.shortName(), .commit = variant.commit, .branch = variant.name };
+                count += 1;
+            };
+        }
+        var cell: [200:0]u8 = undefined;
+        var fitted: [200]u8 = undefined;
+        var y = list.y + 4;
+        for (overview.variants) |variant| {
+            if (variant.archived) continue;
+            if (y + 30 > list.y + list.height) break;
+            const row: rl.Rectangle = .{ .x = list.x, .y = y, .width = list.width, .height = 30 };
+            const place: ?usize = for (sides[0..count], 0..) |side, index| {
+                if (std.mem.eql(u8, side.branch, variant.name)) break index;
+            } else null;
+            if (ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
+            const box: rl.Rectangle = .{ .x = row.x + 8, .y = row.y + 7, .width = 16, .height = 16 };
+            if (place) |index| widgets.rounded(box, 4, comparison_mod.sideColor(index)) else widgets.roundedLines(box, 4, theme.colors.line);
+            theme.text(if (place != null) ui.fonts.bold else ui.fonts.regular, widgets.fitted(ui.fonts.bold, widgets.format(&cell, "{s}", .{variant.shortName()}), 15, row.width - 44, &fitted), row.x + 34, row.y + 7, 15, theme.colors.ink);
+            if (ui.clickedIn(row)) view.toggleCompared(variant.name, count);
+            y += 34;
+        }
+        const inner = widgets.card(ui, sides_area.second, "Evolução");
+        if (count == 0) return;
+        view.comparison_evolution.show(view.io, view.git_program, view.root, sides[0..count], .{ .history = overview.history });
+        view.comparison_evolution.drawTabs(ui, .{ .x = inner.x, .y = inner.y, .width = inner.width, .height = 38 }, true);
+        view.comparison_evolution.draw(ui, .{ .x = inner.x, .y = inner.y + 46, .width = inner.width, .height = inner.height - 46 });
+    }
+
+    fn comparedAt(view: *const View, slot: usize) ?[]const u8 {
+        const length = view.compared_len[slot];
+        return if (length > 0) view.compared[slot][0..length] else null;
+    }
+
+    /// tira as marcas de variantes que não existem mais; sem marca nenhuma, começa com a principal e a variante aberta
+    /// (ou a mais nova)
+    fn keepCompared(view: *View, overview: *const team.Overview) void {
+        var any = false;
+        for (0..comparison_mod.max_sides) |slot| {
+            const branch = view.comparedAt(slot) orelse continue;
+            const still_there = for (overview.variants) |variant| {
+                if (std.mem.eql(u8, variant.name, branch)) break true;
+            } else false;
+            if (still_there) any = true else view.compared_len[slot] = 0;
+        }
+        if (any) return;
+        copyInto(&view.compared[0], &view.compared_len[0], versioning.principal);
+        var other: ?versioning.Variant = null;
+        for (overview.variants) |variant| {
+            if (variant.archived or std.mem.eql(u8, variant.name, versioning.principal)) continue;
+            if (other == null or variant.current or (!other.?.current and std.mem.order(u8, variant.date, other.?.date) == .gt)) other = variant;
+        }
+        if (other) |variant| copyInto(&view.compared[1], &view.compared_len[1], variant.name);
+    }
+
+    fn toggleCompared(view: *View, branch: []const u8, count: usize) void {
+        for (0..comparison_mod.max_sides) |slot| if (view.comparedAt(slot)) |known| if (std.mem.eql(u8, known, branch)) {
+            if (count > 1) view.compared_len[slot] = 0;
             return;
-        }
-        const xs = memory.alloc(f64, points.len) catch return;
-        for (xs, 0..) |*x, index| x.* = @floatFromInt(index + 1);
-        const charts = [_]struct { title: [:0]const u8, label: [:0]const u8, keyword: ?[]const u8 }{
-            .{ .title = "Massa vazia", .label = "massa (kg)", .keyword = null },
-            .{ .title = "Margem estática", .label = "margem", .keyword = "margem" },
-            .{ .title = "C_L máximo", .label = "C_L", .keyword = "máx" },
-            .{ .title = "Pontuação", .label = "pontos", .keyword = "pontua" },
         };
-        const gap: f32 = 14;
-        const width = (area.width - gap) / 2;
-        const height = (area.height - gap) / 2;
-        for (charts, 0..) |chart, index| {
-            const rect: rl.Rectangle = .{ .x = area.x + @as(f32, @floatFromInt(index % 2)) * (width + gap), .y = area.y + @as(f32, @floatFromInt(index / 2)) * (height + gap), .width = width, .height = height };
-            const values: []const ?f64 = if (chart.keyword) |keyword| team.seriesOf(memory, points, keyword) catch &.{} else blk: {
-                const out = memory.alloc(?f64, points.len) catch return;
-                for (points, out) |point, *slot| slot.* = point.empty_mass;
-                break :blk out;
-            };
-            // só os commits que têm o número
-            var chart_xs: std.ArrayList(f64) = .empty;
-            var chart_ys: std.ArrayList(f64) = .empty;
-            for (values, xs) |value, x| if (value) |number| {
-                chart_xs.append(memory, x) catch {};
-                chart_ys.append(memory, number) catch {};
-            };
-            if (chart_xs.items.len == 0) {
-                const inner = widgets.card(ui, rect, chart.title);
-                theme.text(ui.fonts.regular, "sem entregas com esse número", inner.x + 6, inner.y + 6, 14, theme.colors.muted);
-                continue;
-            }
-            const series = [_]plot.Series{.{ .name = chart.title, .xs = chart_xs.items, .ys = chart_ys.items, .marker = .circle, .marker_line = true, .in_legend = false }};
-            plot.lines(ui, rect, .{ .title = chart.title, .x_label = "entrega na principal", .y_label = chart.label }, &series);
-        }
+        for (&view.compared, &view.compared_len) |*buffer, *length| if (length.* == 0) return copyInto(buffer, length, branch);
+        view.setMessage("no máximo {d} variantes juntas", .{comparison_mod.max_sides});
     }
 
     // ------------------------------------------------------------------ Juntar
@@ -3075,14 +3479,14 @@ pub const View = struct {
         ui.popClip();
         const button_y = box.y + box.height - 48;
         if (dialogs.button(ui, .{ .x = inner.x, .y = button_y, .width = 120, .height = 34 }, "Cancelar")) {
-            view.repo().abortMerge() catch |err| view.setMessage("não desfez: {s}", .{@errorName(err)});
             view.merge = null;
-            view.reloadProject();
+            view.queue(.abort_merge);
             return;
         }
         if (plan_tabs.lockedButton(ui, .{ .x = inner.x + 132, .y = button_y, .width = 230, .height = 34 }, "Passar por cima", overview.owner, theme.colors.failure)) {
-            view.repo().override(.theirs) catch |err| view.setMessage("não passou por cima: {s}", .{@errorName(err)});
-            view.mergeClosed(merge.*);
+            const closing = merge.*;
+            view.merge = null;
+            view.queue(.{ .override_merge = closing });
             return;
         }
         if (merge.into_principal and dialogs.button(ui, .{ .x = inner.x + 374, .y = button_y, .width = 160, .height = 34 }, "Pedir para juntar…")) {
@@ -3090,22 +3494,24 @@ pub const View = struct {
             if (in_browser) {
                 if (view.repo().requestApproval()) |name| view.setMessage("enviado como {s}", .{name}) else |err| view.setMessage("não enviou: {s}", .{@errorName(err)});
             } else {
-                view.repo().abortMerge() catch |err| view.setMessage("não desfez: {s}", .{@errorName(err)});
+                view.queue(.abort_merge);
                 view.askToMerge(from, "");
             }
             view.merge = null;
-            view.reloadProject();
+            if (in_browser) view.reloadProject();
             return;
         }
         if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 170, .y = button_y, .width = 150, .height = 34 }, "Juntar", true)) {
-            view.finishMerge();
+            const closing = merge.*;
+            view.merge = null;
+            view.setMessage("juntando…", .{});
+            view.queue(.{ .finish_merge = closing });
             return;
         }
         ui.click_taken = true;
     }
 
-    fn finishMerge(view: *View) void {
-        const merge = view.merge orelse return;
+    fn finishMerge(view: *View, merge: Merge) void {
         const repository = view.repo();
         const memory = view.arena.allocator();
         for (merge.files, 0..) |file, file_index| {
@@ -3133,7 +3539,6 @@ pub const View = struct {
             view.setRequestTarget(merge.request);
             view.startJob(.close_merge, "", "");
         }
-        view.reloadProject();
     }
 
     // ------------------------------------------------------------------ a thread
@@ -3144,11 +3549,26 @@ pub const View = struct {
     }
 
     fn startJob(view: *View, kind: JobKind, name: []const u8, extra: []const u8) void {
+        if (view.is_worker) { // a tela começa quando a thread acabar
+            view.next_job = kind;
+            view.setJobName(name);
+            copyInto(&view.job_extra, &view.job_extra_len, extra);
+            return;
+        }
+        if (view.working() and !view.job.active) {
+            // depois das mudanças que estão sendo gravadas
+            var waiting: WaitingJob = .{ .kind = kind };
+            copyInto(&waiting.name, &waiting.name_len, name);
+            copyInto(&waiting.extra, &waiting.extra_len, extra);
+            view.waiting_jobs.append(std.heap.page_allocator, waiting) catch return;
+            return view.setMessage("{s}…", .{jobLabel(kind)});
+        }
         if (view.job.running()) return view.setMessage("espere a tarefa anterior acabar", .{});
         view.job_kind = kind;
         view.setJobName(name);
         view.job_extra_len = @min(extra.len, view.job_extra.len);
         @memcpy(view.job_extra[0..view.job_extra_len], extra[0..view.job_extra_len]);
+        copyInto(&view.job_root, &view.job_root_len, view.root);
         view.job_error = null;
         view.job_failure_len = 0;
         view.job_conflicts = false;
@@ -3162,8 +3582,9 @@ pub const View = struct {
         const memory = view.job_arena.allocator();
         const name = view.job_name[0..view.job_name_len];
         const extra = view.job_extra[0..view.job_extra_len];
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
-        var web: web_github.WebRepo = .{ .io = view.io, .memory = memory, .root = view.root };
+        const root = view.job_root[0..view.job_root_len];
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = root, .program = view.git_program };
+        var web: web_github.WebRepo = .{ .io = view.io, .memory = memory, .root = root };
         const repository = if (in_browser) web.interface() else git.versioning();
         const outcome: anyerror!void = switch (view.job_kind) {
             .update => if (repository.update()) |result| {
@@ -3173,7 +3594,6 @@ pub const View = struct {
             .clone => view.cloneJob(memory, extra, name),
             .switch_to => repository.switchTo(name),
             .create => if (in_browser) repository.create(name) else git.createFrom(name, if (extra.len > 0) extra else "HEAD"),
-            .save_roles => git.saveRoles(view.rules_to_save, view.rules_message),
             .send_principal => git.sendPrincipal(),
             .ask_merge => git.askToMerge(name, extra),
             .approve_request => blk: {
@@ -3267,6 +3687,8 @@ pub const View = struct {
 
     /// recolhe o fim da tarefa (a cada quadro)
     fn poll(view: *View) void {
+        view.takeList();
+        view.pollWork();
         if (!view.job.finished()) return;
         const kind = view.job_kind;
         if (view.job_error) |err| {
@@ -3328,9 +3750,8 @@ pub const View = struct {
         }
         const name = view.job_name[0..view.job_name_len];
         // quem saiu e quem entrou podem ter trocado as chaves; o que chegou também
-        if (view.open and !in_browser and view.job_error == null and !view.job_conflicts and kind == .update) view.configureProject();
-        if (view.open) view.reloadProject();
-        if (view.job_conflicts) return view.openMerge(name, kind == .merge_into_principal or kind == .approve_request, if (kind == .approve_request) name else "");
+        if (view.open and !in_browser and view.job_error == null and !view.job_conflicts and kind == .update) view.queue(.configure) else if (view.open and !view.job_conflicts) view.reloadProject();
+        if (view.job_conflicts) return view.queue(.{ .conflicts = .{ .from = name, .into_principal = kind == .merge_into_principal or kind == .approve_request, .request = if (kind == .approve_request) name else "" } });
         if (view.job_error) |err| {
             if (kind == .merge_into_principal and err == error.NeedsApproval) view.askToMerge(name, view.job_failure[0..view.job_failure_len]);
             return;
@@ -3346,7 +3767,7 @@ pub const View = struct {
             const key_line = lines.next() orelse "";
             if (github.len > 0 and key_line.len == 0) view.showInviteLink(name, github);
         }
-        if (kind == .github_invite and view.invite_by_key) view.setMessage("acesso dado; o endereço do projeto está copiado: mande para a pessoa (\"Abrir de um endereço…\")", .{});
+        if (kind == .github_invite and view.invite_by_key) view.setMessage("acesso dado; endereço do projeto copiado", .{});
         if (kind == .update and std.mem.startsWith(u8, view.job_notice[0..view.job_notice_len], "principal alterada")) {
             const captain = if (view.overview) |overview| overview.owner else false;
             var asked = popup.Popup.init(.warning, "Principal alterada sem permissão", undo_popup_tag);
@@ -3394,7 +3815,7 @@ pub const View = struct {
                 return git.setConfig("core.sshCommand", ssh);
             } else |err| if (err == error.NotProject) return err;
             clone(view.io, memory, view.git_program, address, folder, view.credentialSettings(memory)) catch |err| {
-                if (err == error.GitFailed) view.setJobFailure("sem acesso: mande o seu código de entrada ao capitão (Configurações) e baixe depois de ele aprovar");
+                if (err == error.GitFailed) view.setJobFailure("Aguardando permissão do capitão");
                 return err;
             };
             return;
@@ -3426,7 +3847,7 @@ pub const View = struct {
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
-        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program, .timeout_seconds = 20 };
+        var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program, .timeout_seconds = 20, .remember = true };
         // quem assina é quem está neste PC (sem nome no git, o primeiro commit sairia com o do dono da marca)
         const name = git.getConfig("user.name") catch "";
         if (name.len == 0) git.setConfig("user.name", if (view.login.len > 0) view.login else (git.ownName() catch null) orelse userName(view)) catch {};
@@ -3614,7 +4035,6 @@ pub const View = struct {
         // os assinantes valem os da principal: a mudança vai nela, com qualquer variante aberta
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
         const before = git.openPrincipal() catch return view.setMessage("a principal não abriu: {s}", .{git.failure});
-        defer view.reloadProject();
         defer git.reopen(before) catch |err| view.setMessage("a variante {s} não voltou a abrir: {s}", .{ before, @errorName(err) });
         const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
         const old = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
@@ -3637,8 +4057,7 @@ pub const View = struct {
             project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = roles.path, .data = text }}) catch return;
             paths.append(memory, roles.path) catch return;
         };
-        var message_buffer: [160]u8 = undefined;
-        git.versioning().deliver(std.fmt.bufPrint(&message_buffer, "Assinantes: chave de {s} aprovada", .{member.nome}) catch "Assinantes", paths.items) catch |err|
+        git.versioning().deliver("Assinantes", paths.items) catch |err|
             return view.setMessage("a chave não versionou: {s} {s}", .{ @errorName(err), git.failure });
         view.configureProject(); // lacra a chave da equipe para quem entrou
         view.invite_by_key = false;
@@ -3650,7 +4069,7 @@ pub const View = struct {
         };
         if (member.github.len == 0) {
             const ssh_address = team_account.sshAddress(memory, full_name) catch return;
-            rl.setClipboardText(memory.dupeZ(u8, ssh_address) catch return);
+            view.clipboard = view.arena.allocator().dupe(u8, ssh_address) catch return;
             view.invite_by_key = true;
         }
         const extra = std.fmt.allocPrint(memory, "{s}\n{s}\n{s}", .{ member.github, key_line, member.nome }) catch return;
@@ -3689,7 +4108,6 @@ pub const View = struct {
         // na principal, com qualquer variante aberta
         var git: versioning.GitProcess = .{ .io = view.io, .memory = memory, .root = view.root, .program = view.git_program };
         const before = git.openPrincipal() catch return view.setMessage("a principal não abriu: {s}", .{git.failure});
-        defer view.reloadProject();
         defer git.reopen(before) catch |err| view.setMessage("a variante {s} não voltou a abrir: {s}", .{ before, @errorName(err) });
         const signers_full = std.fs.path.join(memory, &.{ view.root, project_folder.signers_path }) catch return;
         const old = std.Io.Dir.cwd().readFileAlloc(view.io, signers_full, memory, .limited(1 << 20)) catch "";
@@ -3751,8 +4169,7 @@ pub const View = struct {
             key_changed = true;
         }
         if (changed.items.len > 0) {
-            var message_buffer: [200]u8 = undefined;
-            const message = std.fmt.bufPrint(&message_buffer, "Equipe: chave de {s} retirada{s}", .{ member.nome, if (key_changed) "; chave da equipe trocada" else "" }) catch "Equipe: chave retirada";
+            const message = if (key_changed) "Assinantes: chave da equipe trocada" else "Assinantes";
             git.reencrypt(message, changed.items) catch |err| return view.setMessage("a saída não versionou: {s} {s}", .{ @errorName(err), git.failure });
         }
         // o acesso no GitHub
@@ -4042,7 +4459,7 @@ pub const View = struct {
         const box: rl.Rectangle = .{ .x = (width - 520) / 2, .y = height * 0.25, .width = 520, .height = 190 };
         const inner = widgets.card(ui, box, "Entrar no Google");
         theme.text(ui.fonts.regular, "escolha a sua conta na página que abriu no navegador", inner.x + 10, inner.y + 14, 15, theme.colors.ink);
-        theme.text(ui.fonts.regular, "a conta fica só neste PC (o endereço também foi copiado)", inner.x + 10, inner.y + 40, 13, theme.colors.muted);
+        theme.text(ui.fonts.regular, "endereço copiado", inner.x + 10, inner.y + 40, 13, theme.colors.muted);
         if (dialogs.button(ui, .{ .x = box.x + 20, .y = box.y + box.height - 52, .width = 120, .height = 34 }, "Cancelar")) {
             if (view.google_loopback) |loopback| loopback.cancel();
         }
@@ -4065,6 +4482,10 @@ pub const View = struct {
             openBrowser(view, view.google_url[0..view.google_url_len]);
         }
         if (view.job.running() and view.job_kind == .google_login) view.drawGoogleWait(ui, width, height);
+        if (view.plan_form.copy_asked) {
+            view.plan_form.copy_asked = false;
+            view.copyInviteLink();
+        }
         if (view.plan_form.suggest_asked and !view.job.running()) view.askFreeTimes();
         if (view.plan_form.open) {
             var marked: [64]i64 = undefined;
@@ -4093,9 +4514,7 @@ pub const View = struct {
                 if (answer.button == 1) view.acceptInvitation() else view.askInvitations();
             } else if (answer.tag == link_popup_tag) {
                 if (answer.button == 1) {
-                    var link: [200:0]u8 = undefined;
-                    rl.setClipboardText(widgets.format(&link, "{s}", .{view.invite_link[0..view.invite_link_len]}));
-                    view.setMessage("link do convite copiado", .{});
+                    view.copyInviteLink();
                 }
             } else if (answer.tag == admit_popup_tag) {
                 if (answer.button == 1 and view.open) {
@@ -4133,7 +4552,11 @@ pub const View = struct {
             } else view.startJob(.login_token, "", text),
             .publish_name => view.startJob(.publish_github, text, ""),
             .member_email => view.saveContact(view.email_member, text),
-            .new_project => view.createProject(text),
+            .new_project => {
+                if (in_browser) return view.createProject(text);
+                view.setMessage("criando {s}…", .{text});
+                view.queue(.{ .new_project = text });
+            },
             .new_task, .new_meeting, .new_deadline, .invite, .group_email => view.savePlan(kind, text),
             .web_name => {
                 view.web_name_len = @min(text.len, view.web_name.len);
@@ -4164,26 +4587,26 @@ pub const View = struct {
     fn changeArea(view: *View, kind: PromptKind, text: []const u8) void {
         const memory = view.arena.allocator();
         const rules = view.team_roles.rules;
-        var message_buffer: [200]u8 = undefined;
         if (kind == .new_area) {
             const parent = if (view.area_target) |index| rules.areas[index].nome else "";
             var changed = rules;
             changed.areas = std.mem.concat(memory, roles.Area, &.{ rules.areas, &.{.{ .nome = text, .pai = parent }} }) catch return;
-            return view.saveRules(changed, std.fmt.bufPrint(&message_buffer, "Papéis: área {s}", .{text}) catch "Papéis: área nova");
+            return view.saveRules(changed, "Papéis: área nova");
         }
         const index = view.area_target orelse return;
         if (index >= rules.areas.len) return;
-        if (kind == .rename_area) return view.saveRules(roles.renamed(memory, rules, index, text) catch return, std.fmt.bufPrint(&message_buffer, "Papéis: {s} agora é {s}", .{ rules.areas[index].nome, text }) catch "Papéis: área renomeada");
+        if (kind == .rename_area) return view.saveRules(roles.renamed(memory, rules, index, text) catch return, "Papéis: área renomeada");
         const areas = memory.dupe(roles.Area, rules.areas) catch return;
         areas[index].arquivos = splitList(memory, text);
         var changed = rules;
         changed.areas = areas;
-        view.saveRules(changed, std.fmt.bufPrint(&message_buffer, "Papéis: arquivos de {s}", .{areas[index].nome}) catch "Papéis: arquivos da área");
+        view.saveRules(changed, "Papéis: arquivos da área");
     }
 
     /// o que a pessoa pediu nas abas Cronograma, Otimização e Equipe
     fn answerPlan(view: *View, request: plan_tabs.Request, modal: bool) void {
-        if (modal or view.job.running()) return;
+        view.plan_form.area_names = view.plan.area_names;
+        if (modal or (view.job.running() and jobReadsPlan(view.job_kind))) return;
         switch (request) {
             .none => {},
             .new_task => view.plan_form.show(.task, plan_tabs.today(view.io)),
@@ -4192,12 +4615,12 @@ pub const View = struct {
             .new_deadline => view.plan_form.show(.deadline, plan_tabs.today(view.io)),
             .invite => view.openInvite(),
             .invite_link => |index| if (index < view.plan.team.membros.len) view.inviteAccount(view.plan.team.membros[index].github, view.plan.team.membros[index].nome),
-            .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo (fica só neste PC)", if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email),
+            .group_email => view.askPlan(.group_email, "Grupo de e-mail", "endereço do grupo", if (view.plan.contacts.grupo_email.len > 0) view.plan.contacts.grupo_email else view.plan.team.grupo_email),
             .member_email => |index| if (index < view.plan.team.membros.len) {
                 view.email_member = index;
                 const member = view.plan.team.membros[index];
                 var question: [160]u8 = undefined;
-                view.askPlan(.member_email, "E-mail", std.fmt.bufPrint(&question, "e-mail de {s} (fica só neste PC)", .{member.nome}) catch "e-mail (fica só neste PC)", team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome));
+                view.askPlan(.member_email, "E-mail", std.fmt.bufPrint(&question, "e-mail de {s}", .{member.nome}) catch "e-mail", team_plan.emailOf(view.plan.contacts, view.plan.team, member.nome));
             },
             .google_login => view.startJob(.google_login, "", ""),
             .google_logout => view.googleLogout(),
@@ -4212,7 +4635,7 @@ pub const View = struct {
             .remove_story => |index| view.changeStories(index, .remove),
             .open_sprint => |index| if (index < view.plan.stories.sprints.len) view.plan_form.editSprint(index, view.plan.stories.sprints[index], plan_tabs.today(view.io)),
             .open_story => |index| if (index < view.plan.stories.historias.len) view.plan_form.editStory(index, view.plan.stories.historias[index], view.plan.team.membros, plan_tabs.today(view.io)),
-            .open_member => |index| if (index < view.plan.team.membros.len) view.plan_form.editMember(index, view.plan.team.membros[index], plan_tabs.today(view.io)),
+            .open_member => |index| if (index < view.plan.team.membros.len) view.openMember(index),
             .open_task => |index| if (index < view.plan.schedule.tarefas.len) view.plan_form.editTask(index, view.plan.schedule.tarefas[index], view.plan.team.membros, plan_tabs.today(view.io)),
             .open_meeting => |index| if (index < view.plan.schedule.reunioes.len) view.plan_form.editMeeting(index, view.plan.schedule.reunioes[index], plan_tabs.today(view.io)),
             .open_deadline => |index| if (index < view.plan.schedule.prazos.len) view.plan_form.editDeadline(index, view.plan.schedule.prazos[index], plan_tabs.today(view.io)),
@@ -4245,26 +4668,29 @@ pub const View = struct {
     /// o que um dos arquivos do Time vira depois de uma mudança
     const PlanFile = union(enum) { schedule: team_plan.Schedule, team: team_plan.Team, stories: team_plan.Stories };
 
-    /// grava um arquivo do Time e faz o commit dele com `message`; depois relê
+    /// muda um arquivo do Time: a tela já mostra o novo, e o git grava e faz o commit com `message` por trás
     fn writePlan(view: *View, file: PlanFile, message: []const u8) void {
         const memory = view.arena.allocator();
-        const path = switch (file) {
+        const refused = "não gravou: {s}";
+        const path, const text = switch (file) {
             .schedule => |schedule| blk: {
-                team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-                break :blk team_plan.schedule_path;
+                const text = team_plan.toZon(memory, schedule) catch |err| return view.setMessage(refused, .{@errorName(err)});
+                view.plan.schedule = team_plan.parse(team_plan.Schedule, memory, text) catch |err| return view.setMessage(refused, .{@errorName(err)});
+                break :blk .{ team_plan.schedule_path, text };
             },
             .team => |team_file| blk: {
-                team_plan.writeTeam(memory, view.io, view.root, team_file) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-                break :blk team_plan.team_path;
+                const text = team_plan.toZon(memory, team_file) catch |err| return view.setMessage(refused, .{@errorName(err)});
+                view.plan.team = team_plan.parse(team_plan.Team, memory, text) catch |err| return view.setMessage(refused, .{@errorName(err)});
+                break :blk .{ team_plan.team_path, text };
             },
             .stories => |stories| blk: {
-                team_plan.writeStories(memory, view.io, view.root, stories) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-                break :blk team_plan.stories_path;
+                const text = team_plan.toZon(memory, stories) catch |err| return view.setMessage(refused, .{@errorName(err)});
+                view.plan.stories = team_plan.parse(team_plan.Stories, memory, text) catch |err| return view.setMessage(refused, .{@errorName(err)});
+                break :blk .{ team_plan.stories_path, text };
             },
         };
-        view.deliverPlan(message, path) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
         view.setMessage("{s}", .{message});
-        view.reloadProject();
+        view.queue(.{ .plan = .{ .path = path, .text = text, .message = message } });
     }
 
     fn askPlan(view: *View, kind: PromptKind, title: []const u8, question: []const u8, initial: []const u8) void {
@@ -4348,13 +4774,7 @@ pub const View = struct {
                     for (teams) |*linked| linked.fora = std.mem.concat(memory, []const u8, &.{ linked.fora, &.{member.github} }) catch return;
                     team_file.times = teams;
                 };
-                const text = if (item == null and removed_member != null)
-                    std.fmt.bufPrint(&message_buffer, "Equipe: {s} saiu", .{removed_member.?.nome}) catch "Equipe"
-                else if (edit != null)
-                    std.fmt.bufPrint(&message_buffer, "Equipe: {s} editado", .{if (item) |member| member.nome else ""}) catch "Equipe"
-                else
-                    std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{if (item) |member| member.nome else ""}) catch "Equipe";
-                break :blk .{ .{ .team = team_file }, text };
+                break :blk .{ .{ .team = team_file }, "Equipe" };
             },
             .story => blk: {
                 var item: ?team_plan.Story = if (result == .story) result.story else null;
@@ -4382,13 +4802,11 @@ pub const View = struct {
         };
         view.writePlan(file, message);
         if (kind == .invite and result == .remove) if (removed_member) |member| {
-            view.removeMember(member);
-            view.startInviteNext();
+            view.queue(.{ .remove = member });
         };
         const entry_key = std.mem.sliceTo(&form.entry_key, 0);
         if (kind == .invite and result == .invite and entry_key.len > 0) {
-            view.approveMember(result.invite, entry_key);
-            view.startInviteNext();
+            view.queue(.{ .approve = .{ .member = result.invite, .key_line = entry_key } });
             form.entry_key[0] = 0;
         } else if (kind == .invite and result == .invite and edit == null and result.invite.github.len > 0 and !in_browser) {
             view.inviteAccount(result.invite.github, result.invite.nome);
@@ -4396,9 +4814,9 @@ pub const View = struct {
             // mudou de área na ficha: os papéis acompanham
             var name_buffer: [100]u8 = undefined;
             const person = principalOf(&name_buffer, result.invite);
-            const rules = view.git.rolesAt(versioning.principal) catch null;
-            if (rules) |known| if (roles.has(view.team_roles.names, person)) if (rulesWithAreas(view.arena.allocator(), known, person, result.invite.areas)) |changed| {
-                view.saveRules(changed, std.fmt.bufPrint(&message_buffer, "Papéis: áreas de {s}", .{result.invite.nome}) catch "Papéis");
+            const known = view.team_roles.rules;
+            if (roles.has(view.team_roles.names, person)) if (rulesWithAreas(view.arena.allocator(), known, person, result.invite.areas)) |changed| {
+                view.saveRules(changed, "Papéis");
             };
         }
         if (view.google_email.len == 0) return;
@@ -4428,43 +4846,37 @@ pub const View = struct {
         }.at;
         var schedule = view.plan.schedule;
         var team_file = view.plan.team;
-        var message_buffer: [200]u8 = undefined;
         var message: []const u8 = "";
         switch (kind) {
             .new_task => {
                 const task: team_plan.Task = .{ .area = field(fields, 0), .pessoa = field(fields, 1), .nome = field(fields, 2), .inicio = field(fields, 3), .fim = field(fields, 4) };
                 if (team_plan.dayOf(task.inicio) == null or team_plan.dayOf(task.fim) == null) return view.setMessage("datas em AAAA-MM-DD", .{});
                 schedule.tarefas = std.mem.concat(memory, team_plan.Task, &.{ schedule.tarefas, &.{task} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Cronograma: tarefa {s}", .{task.nome}) catch "Cronograma";
+                message = "Cronograma: tarefa nova";
             },
             .new_meeting => {
                 const meeting: team_plan.Meeting = .{ .titulo = field(fields, 0), .quando = field(fields, 1), .areas = splitList(memory, field(fields, 2)) };
                 if (team_plan.dayOf(meeting.quando) == null) return view.setMessage("data em AAAA-MM-DD HH:MM", .{});
                 schedule.reunioes = std.mem.concat(memory, team_plan.Meeting, &.{ schedule.reunioes, &.{meeting} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Cronograma: reunião {s}", .{meeting.titulo}) catch "Cronograma";
+                message = "Cronograma: reunião nova";
             },
             .new_deadline => {
                 const deadline: team_plan.Deadline = .{ .nome = field(fields, 0), .data = field(fields, 1) };
                 if (team_plan.dayOf(deadline.data) == null) return view.setMessage("data em AAAA-MM-DD", .{});
                 schedule.prazos = std.mem.concat(memory, team_plan.Deadline, &.{ schedule.prazos, &.{deadline} }) catch return;
-                message = std.fmt.bufPrint(&message_buffer, "Cronograma: prazo {s}", .{deadline.nome}) catch "Cronograma";
+                message = "Cronograma: prazo novo";
             },
             .invite => {
                 const member: team_plan.Member = .{ .nome = field(fields, 0), .github = field(fields, 1), .areas = splitList(memory, field(fields, 3)), .papel = field(fields, 4) };
                 team_file.membros = std.mem.concat(memory, team_plan.Member, &.{ team_file.membros, &.{member} }) catch return;
                 if (field(fields, 2).len > 0) view.saveContactNamed(member.nome, field(fields, 2)); // o e-mail fica só neste PC
-                message = std.fmt.bufPrint(&message_buffer, "Equipe: {s} entrou", .{member.nome}) catch "Equipe";
+                message = "Equipe";
             },
             .group_email => return view.saveContact(null, text),
             else => return,
         }
         const is_team = kind == .invite or kind == .group_email;
-        const written = if (is_team) team_plan.writeTeam(memory, view.io, view.root, team_file) else team_plan.writeSchedule(memory, view.io, view.root, schedule);
-        written catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-        const path = if (is_team) team_plan.team_path else team_plan.schedule_path;
-        view.deliverPlan(message, path) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
-        view.setMessage("{s}", .{message});
-        view.reloadProject();
+        view.writePlan(if (is_team) .{ .team = team_file } else .{ .schedule = schedule }, message);
     }
 
     /// botão direito numa tarefa aberta: marca feita hoje
@@ -4476,12 +4888,7 @@ pub const View = struct {
         tasks[index].feito = memory.dupe(u8, team_plan.dateOf(&day_text, plan_tabs.today(view.io))) catch return;
         var schedule = view.plan.schedule;
         schedule.tarefas = tasks;
-        team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-        var message_buffer: [200]u8 = undefined;
-        const message = std.fmt.bufPrint(&message_buffer, "Cronograma: {s} feita", .{tasks[index].nome}) catch "Cronograma";
-        view.deliverPlan(message, team_plan.schedule_path) catch |err| return view.setMessage("gravou, mas não versionou: {s}", .{@errorName(err)});
-        view.setMessage("{s}", .{message});
-        view.reloadProject();
+        view.writePlan(.{ .schedule = schedule }, "Cronograma: tarefa feita");
     }
 
     /// abre no navegador a página do Google Agenda com a reunião preenchida, convidando o grupo (ou cada membro)
@@ -4534,7 +4941,7 @@ pub const View = struct {
         } else contacts.grupo_email = memory.dupe(u8, email) catch return;
         team_plan.writeContacts(memory, view.io, where.dir, view.projectName(), contacts) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
         view.plan.contacts = contacts;
-        view.setMessage("e-mail guardado só neste PC", .{});
+        view.setMessage("e-mail guardado", .{});
     }
 
     /// pede os horários livres do dia `day` de quem vai à reunião (a janela de Marcar reunião pediu)
@@ -4546,7 +4953,7 @@ pub const View = struct {
         _ = view.google_arena.reset(.free_all);
         const memory = view.google_arena.allocator();
         var areas: std.ArrayList([]const u8) = .empty;
-        for (std.enums.values(aircraft_model.delivery.Area), form.chosen_areas) |area, on| if (on) areas.append(memory, area.label()) catch {};
+        for (form.area_names[0..@min(form.area_names.len, form.chosen_areas.len)], 0..) |area, index| if (form.chosen_areas[index]) areas.append(memory, area) catch {};
         view.google_guests = view.guestsOf(memory, areas.items, form.general or areas.items.len == 0);
         view.google_free_day = day;
         form.suggest_state = .loading;
@@ -4688,7 +5095,7 @@ pub const View = struct {
                 view.google_email = memory.dupe(u8, view.job_name[0..view.job_name_len]) catch "";
                 if (view.job_extra_len > 0) view.google_zone = memory.dupe(u8, view.job_extra[0..view.job_extra_len]) catch view.google_zone;
                 view.plan.google_email = view.google_email;
-                view.setMessage("agenda do Google: {s} (só neste PC)", .{view.google_email});
+                view.setMessage("agenda do Google: {s}", .{view.google_email});
             },
             .google_create => {
                 const memory = view.arena.allocator();
@@ -4700,12 +5107,8 @@ pub const View = struct {
                 meetings[index].agenda = memory.dupe(u8, view.google_event_calendar[0..view.google_event_calendar_len]) catch "";
                 var schedule = view.plan.schedule;
                 schedule.reunioes = meetings;
-                team_plan.writeSchedule(memory, view.io, view.root, schedule) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-                var message_buffer: [200]u8 = undefined;
-                const message = std.fmt.bufPrint(&message_buffer, "Cronograma: Meet da reunião {s}", .{meetings[index].titulo}) catch "Cronograma";
-                view.deliverPlan(message, team_plan.schedule_path) catch {};
+                view.writePlan(.{ .schedule = schedule }, "Cronograma: Meet da reunião");
                 view.setMessage("reunião criada na {s}; os convites foram enviados", .{if (view.google_event_calendar_len > 0) "agenda da equipe" else "sua agenda"});
-                view.reloadProject();
             },
             .google_update => view.setMessage("reunião mudada no Google; os convidados foram avisados", .{}),
             .google_delete => view.setMessage("reunião apagada do Google; os convidados foram avisados", .{}),
@@ -4740,16 +5143,19 @@ pub const View = struct {
         const best = run.best orelse return;
         var slug_buffer: [100]u8 = undefined;
         const name = std.fmt.allocPrint(memory, "aeroopt-{s}-{d}", .{ slugOf(&slug_buffer, run.problem), @as(i64, @intFromFloat(run.numbers[best])) }) catch return;
+        const data = std.fmt.allocPrint(memory, "{s}\n{s}\n", .{ run.header, run.best_line }) catch return;
+        const message = std.fmt.allocPrint(memory, "Otimização: avião nº {d} de {s}", .{ @as(i64, @intFromFloat(run.numbers[best])), run.problem }) catch return;
+        view.setMessage("criando {s}…", .{name});
+        view.queue(.{ .take_run = .{ .name = name, .data = data, .message = message } });
+    }
+
+    fn saveRun(view: *View, name: []const u8, data: []const u8, message: []const u8) void {
+        const memory = view.arena.allocator();
         view.repo().create(name) catch |err| return view.setMessage("não criou a variante: {s}", .{@errorName(err)});
         const path = team_plan.runs_folder ++ "/escolhido.csv";
-        const full = std.fs.path.join(memory, &.{ view.root, path }) catch return;
-        if (std.fs.path.dirname(full)) |folder| std.Io.Dir.cwd().createDirPath(view.io, folder) catch {};
-        const data = std.fmt.allocPrint(memory, "{s}\n{s}\n", .{ run.header, run.best_line }) catch return;
-        std.Io.Dir.cwd().writeFile(view.io, .{ .sub_path = full, .data = data }) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
-        const message = std.fmt.allocPrint(memory, "Otimização: avião nº {d} de {s}", .{ @as(i64, @intFromFloat(run.numbers[best])), run.problem }) catch return;
+        project_folder.writeFiles(memory, view.io, view.root, &.{.{ .path = path, .data = data }}) catch |err| return view.setMessage("não gravou: {s}", .{@errorName(err)});
         view.repo().deliver(message, &.{path}) catch |err| return view.setMessage("não versionou: {s}", .{@errorName(err)});
         view.setMessage("variante {s}", .{name});
-        view.reloadProject();
     }
 
     fn answerFile(view: *View, path: []const u8) void {
@@ -4762,8 +5168,14 @@ pub const View = struct {
                 view.remember(root);
                 view.openProject(root);
             },
-            .import_new => view.importNew(path),
-            .import_variant => view.importVariant(path),
+            .import_new => {
+                view.setMessage("importando…", .{});
+                view.queue(.{ .import_new = path });
+            },
+            .import_variant => {
+                view.setMessage("importando…", .{});
+                view.queue(.{ .import_variant = path });
+            },
             .export_aero => view.exportAero(path),
             .export_masses => view.exportMasses(path),
             .google_client => view.installGoogleClient(path),
@@ -4800,8 +5212,7 @@ pub const View = struct {
             error.PathAlreadyExists => return view.setMessage("já existe um projeto chamado {s}", .{name}),
             else => return view.setMessage("não criou o projeto: {s}", .{@errorName(err)}),
         };
-        view.reloadList();
-        view.openProject(root);
+        view.opened_root = view.arena.allocator().dupe(u8, root) catch "";
     }
 
     /// no navegador: a pasta do projeto na memória da página (a marca, o avião, a lista de assinantes vazia) e a página
@@ -4844,14 +5255,12 @@ pub const View = struct {
             error.PathAlreadyExists => return view.setMessage("já existe um projeto chamado {s}", .{std.fs.path.stem(path)}),
             else => return view.setMessage("não virou projeto: {s}", .{@errorName(err)}),
         };
-        view.reloadList();
-        view.openProject(root);
+        view.opened_root = view.arena.allocator().dupe(u8, root) catch "";
     }
 
     /// "Importar .aero" nas Variantes: o .aero vira uma variante nova (`entrega/<nome>-<data>` não; a variante
     /// `variante/<nome>`), com um commit
     fn importVariant(view: *View, path: []const u8) void {
-        if (view.job.running()) return;
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena.deinit();
         const memory = arena.allocator();
@@ -4862,12 +5271,11 @@ pub const View = struct {
         const repository = if (in_browser) web.interface() else git.versioning();
         const name = std.fs.path.stem(path);
         repository.create(name) catch |err| return view.setMessage("não criou a variante: {s} {s}", .{ @errorName(err), git.failure });
-        const overview = view.overview orelse return;
-        _ = project_folder.fromAero(memory, view.io, bytes, view.root, overview.marker) catch |err| return view.setMessage("não abriu o .aero: {s}", .{@errorName(err)});
+        const marker = project_folder.openMarker(memory, view.io, view.root) catch |err| return view.setMessage("não leu a marca do projeto: {s}", .{@errorName(err)});
+        _ = project_folder.fromAero(memory, view.io, bytes, view.root, marker) catch |err| return view.setMessage("não abriu o .aero: {s}", .{@errorName(err)});
         var message: [200]u8 = undefined;
         repository.deliver(std.fmt.bufPrint(&message, "Importado de {s}", .{std.fs.path.basename(path)}) catch "Importado", &.{}) catch |err|
             return view.setMessage("não entregou: {s} {s}", .{ @errorName(err), git.failure });
-        view.reloadProject();
         view.setMessage("variante {s} criada do .aero", .{name});
     }
 
@@ -4890,6 +5298,9 @@ pub const View = struct {
             view.started = true;
             view.reloadList();
         }
+        _ = view.frame_arena.reset(.retain_capacity);
+        if (view.flip_mode) ui.setMode(if (theme.mode == .dark) .light else .dark, true);
+        view.flip_mode = false;
         view.poll();
         if (view.open) return view.drawPanel(ui, width, height);
         return view.drawList(ui, width, height);
@@ -4920,7 +5331,7 @@ pub const View = struct {
             if (index < view.plane_components.len) view.plane_view.selected = view.plane_components[index].index;
             return;
         }
-        if (std.mem.startsWith(u8, name, "novo:")) return view.createProject(name["novo:".len..]);
+        if (std.mem.startsWith(u8, name, "novo:")) return if (in_browser) view.createProject(name["novo:".len..]) else view.queue(.{ .new_project = name["novo:".len..] });
         if (std.mem.eql(u8, name, "navegador")) return openBrowser(view, token_page);
         if (std.mem.startsWith(u8, name, "editar_historia:")) return view.answerPlan(.{ .open_story = std.fmt.parseInt(usize, name["editar_historia:".len..], 10) catch 0 }, false);
         if (std.mem.startsWith(u8, name, "editar_sprint:")) return view.answerPlan(.{ .open_sprint = std.fmt.parseInt(usize, name["editar_sprint:".len..], 10) catch 0 }, false);
@@ -4974,9 +5385,11 @@ pub const View = struct {
         }
         // os trabalhos dos pedidos, pelo nome: criar, juntar (a variante), pedir (a aberta), aprovar (o pedido N)
         if (std.mem.startsWith(u8, name, "comparar:")) {
-            view.comparison.tab = @min(std.fmt.parseInt(usize, name["comparar:".len..], 10) catch 0, 2);
+            view.comparison.tab = @min(std.fmt.parseInt(usize, name["comparar:".len..], 10) catch 0, 3);
+            view.comparison_evolution.tab = view.comparison.tab;
             return;
         }
+        if (std.mem.startsWith(u8, name, "membro:")) return view.openMember(std.fmt.parseInt(usize, name["membro:".len..], 10) catch 0);
         if (std.mem.startsWith(u8, name, "criar:")) return view.startJob(.create, name["criar:".len..], "");
         if (std.mem.startsWith(u8, name, "juntar:")) return view.startJob(.merge_into_principal, name["juntar:".len..], "");
         if (std.mem.startsWith(u8, name, "pedir:")) return view.startJob(.ask_merge, if (view.overview) |overview| overview.status.branch else "", name["pedir:".len..]);
@@ -4984,8 +5397,7 @@ pub const View = struct {
         if (std.mem.startsWith(u8, name, "atualizar_pedido:")) return view.answerRoles(.{ .refresh = std.fmt.parseInt(usize, name["atualizar_pedido:".len..], 10) catch 0 }, false);
         if (std.mem.startsWith(u8, name, "entra:")) { // aprova `nome|chave` (sem GitHub)
             const cut = std.mem.indexOfScalar(u8, name, '|') orelse return;
-            view.approveMember(.{ .nome = name["entra:".len..cut] }, name[cut + 1 ..]);
-            return view.startInviteNext();
+            return view.queue(.{ .approve = .{ .member = .{ .nome = name["entra:".len..cut] }, .key_line = name[cut + 1 ..] } });
         }
         if (std.mem.startsWith(u8, name, "navegador:")) { // a chave `conta|chave` de um navegador, como se o GitHub a listasse
             const cut = std.mem.indexOfScalar(u8, name, '|') orelse return;
@@ -4994,8 +5406,7 @@ pub const View = struct {
         }
         if (std.mem.startsWith(u8, name, "link:")) return view.showInviteLink(name["link:".len..], "ana"); // a janela do convite
         if (std.mem.startsWith(u8, name, "sai:")) {
-            view.removeMember(.{ .nome = name["sai:".len..] });
-            return view.startInviteNext();
+            return view.queue(.{ .remove = .{ .nome = name["sai:".len..] } });
         }
         if (std.mem.eql(u8, name, "atualizar")) return view.startJob(.update, "", "");
         if (std.mem.startsWith(u8, name, "pessoas:")) { // a janela das pessoas da área N
@@ -5042,6 +5453,14 @@ pub const View = struct {
 };
 
 // ------------------------------------------------------------------ ajudas
+
+/// o cabeçalho sem o botão de tema claro ou escuro: no canto dele fica a lista das variantes
+fn plainHeader(ui: *widgets.Ui, width: f32, title: [:0]const u8, buttons: []const [:0]const u8, name: [:0]const u8, note: [:0]const u8) ?usize {
+    const shown = widgets.show_mode_button;
+    widgets.show_mode_button = false;
+    defer widgets.show_mode_button = shown;
+    return widgets.header(ui, width, title, buttons, name, note);
+}
 
 /// a pasta dos projetos: `AIRCRAFTSIM_PROJETOS`, senão `<Documentos>/AircraftSimulation/projetos`
 fn projectsFolder(gpa: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map) ![]const u8 {
@@ -5094,7 +5513,6 @@ fn jobLabel(kind: JobKind) []const u8 {
         .google_login => "Entrar no Google",
         .google_create => "Criar na agenda do Google",
         .google_team => "Agenda da equipe",
-        .save_roles => "Papéis",
         .send_principal => "Enviar a principal",
         .ask_merge => "Pedir para juntar",
         .approve_request => "Aprovar",

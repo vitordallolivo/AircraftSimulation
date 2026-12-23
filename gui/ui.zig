@@ -16,6 +16,7 @@ pub const room_lobby = @import("room_lobby.zig");
 pub const native_dialog = @import("native_dialog.zig");
 pub const menus = @import("menus.zig");
 pub const jobs = @import("jobs.zig");
+pub const panes = @import("panes.zig");
 pub const scroll = @import("scroll.zig");
 pub const export_file = @import("export.zig");
 pub const table = @import("table.zig");

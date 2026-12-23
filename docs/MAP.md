@@ -143,8 +143,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Marker:46`, `File:56`, `Stage:59`
   fn `readMarker:62`, `markerText:75`, `splitProject:96`, `joinProject:137`, `safePath:152`, `partsToFiles:161`, `filesToParts:183`, `openMarker:229`, `readFiles:239`, `writeFiles:274`, `toAero:285`, `fromAero:310`, `startingAero:337`, `currentBranch:347`, `hasAircraft:359`, `defaultBase:371`, `newId:383`, `rootOfWorking:395`, `projectRoot:406`, `openWorking:414`, `saveWorking:439`, `replaceAircraft:447`
 - `core/src/aircraft/roles.zig` — Os papéis do projeto da equipe: quem é capitão, as áreas e subáreas (membros, revisores, arquivos) e quem pode
-  tipos `Mode:20`, `Area:28`, `Roles:39`, `Place:142`, `Object:320`, `RequestState:399`, `Comment:415`, `Request:419`
-  fn `defaults:53`, `parse:64`, `toZon:69`, `has:82`, `isCaptain:88`, `areaNamed:93`, `depth:99`, `isMember:120`, `hasReviewer:125`, `placeOf:146`, `missing:179`, `touched:199`, `problem:214`, `renamed:226`, `without:238`, `withPerson:252`, `withoutPerson:265`, `toggled:272`, `slug:280`, `branchFolder:296`, `areaOfVariant:304`, `parseObject:331`, `withSignature:358`, `signerOf:370`, `approversIn:382`, `parseRequest:431`
+  tipos `Mode:20`, `Area:28`, `Roles:39`, `Place:168`, `Object:346`, `RequestState:425`, `Comment:441`, `Request:445`
+  fn `completed:66`, `defaults:79`, `parse:90`, `toZon:95`, `has:108`, `isCaptain:114`, `areaNamed:119`, `depth:125`, `isMember:146`, `hasReviewer:151`, `placeOf:172`, `missing:205`, `touched:225`, `problem:240`, `renamed:252`, `without:264`, `withPerson:278`, `withoutPerson:291`, `toggled:298`, `slug:306`, `branchFolder:322`, `areaOfVariant:330`, `parseObject:357`, `withSignature:384`, `signerOf:396`, `approversIn:408`, `parseRequest:457`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
   tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
@@ -163,7 +163,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
-  fn `importAero:1634`, `slugOf:1648`, `createProject:1667`, `commitChanges:1686`, `importAsVariant:1703`, `findGit:1729`, `keyOf:1736`, `ownerKeyMatches:1748`
+  fn `importAero:1792`, `slugOf:1806`, `createProject:1825`, `commitChanges:1844`, `importAsVariant:1861`, `branchFromHere:1878`, `findGit:1904`, `keyOf:1911`, `ownerKeyMatches:1923`
 - `core/src/aircraft/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
   tipos `WebRepo:223`
   fn `request:32`, `forget:79`, `copyEntryCode:85`, `askEntry:94`, `unlock:101`, `openProgram:160`, `save:166`, `account:187`, `takeMessage:192`, `openPage:200`, `readFile:205`, `blobSha:468`
@@ -981,7 +981,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `launcher/main.zig` — A tela inicial do AircraftSimulation instalado (o mesmo menu do site): escolhe e abre o aerosim, o aeroopt ou
   fn `main:20`
 - `launcher/screen.zig` — A tela inicial do programa instalado, no desenho de planta (blueprint: fundo azul com grade, traço branco e o
-  tipos `Screen:81`
+  tipos `Screen:83`
 - `launcher/tests.zig` — Os testes sem janela da tela inicial: onde estão os programas e os dados, e as versões (baixar, conferir, trocar).
 - `launcher/updater.zig` — As versões do programa instalado: atualizar, passar para o beta e voltar para uma versão anterior.
   tipos `Channel:43`, `Release:54`, `Progress:160`, `Verdict:270`, `Store:308`
@@ -998,28 +998,28 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **teams_project/**
 
+- `teams_project/comparison.zig` — O mesmo avião em até quatro variantes, uma por cima da outra: as três vistas, os gráficos das entregas, os números
+  tipos `Tab:24`, `Side:27`, `Column:30`, `Row:36`, `Options:39`, `Comparison:85`
+  fn `drawRow:407`, `sideColor:419`, `readCsv:586`, `overlay:620`
 - `teams_project/plan_form.zig` — A janela de preencher o Time: tarefa, reunião, prazo, convite, história e sprint, nova ou aberta para editar (com
-  tipos `Kind:18`, `Result:22`, `Form:42`
+  tipos `Kind:18`, `Result:22`, `Form:43`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
-  tipos `Request:16`, `State:56`
-  fn `markedDays:83`, `today:118`, `drawSchedule:127`, `drawStories:291`, `nextStoryId:416`, `drawOptimization:435`, `hasKey:485`, `drawTeam:515`, `drawMeetings:603`, `calendarUrl:662`, `parts:692`, `drawLock:727`, `lockedButton:733`
+  tipos `Request:17`, `State:63`
+  fn `markedDays:92`, `areaColor:114`, `areaIndex:120`, `today:138`, `drawSchedule:147`, `drawStories:314`, `nextStoryId:439`, `drawOptimization:458`, `hasKey:505`, `drawTeam:535`, `drawMeetings:623`, `calendarUrl:683`, `parts:713`, `drawLock:748`, `lockedButton:754`
 - `teams_project/plane_view.zig` — A Visão do projeto da equipe: o avião em 3D (as peças do esqueleto, as mesmas da Montagem do aerosim) e a lista
   tipos `Kind:16`, `Component:19`, `Fact:22`, `PlaneView:24`
   fn `components:123`, `kindOf:133`, `kindLabel:167`, `areasOf:196`, `facts:208`, `surfaceGeometry:280`
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
-  tipos `ProgramRequest:282`, `View:284`
-- `teams_project/request_view.zig` — O que muda num pedido, desenhado: a planta e a vista de lado da principal e do pedido sobrepostas, e os gráficos
-  tipos `Tab:18`, `Column:21`, `RequestView:34`
-  fn `readCsv:263`, `overlay:296`
+  tipos `ProgramRequest:285`, `View:332`
 - `teams_project/roles_tabs.zig` — Os papéis (o cartão da aba Equipe), os pedidos de junção (a aba Pedidos) e as janelas deles: as pessoas de uma área e
-  tipos `Request:20`, `State:40`, `VariantForm:389`
-  fn `drawRoles:121`, `drawPeople:207`, `drawRequests:296`
+  tipos `Request:21`, `State:41`, `VariantForm:357`
+  fn `treeOrder:102`, `drawRoles:118`, `drawPeople:205`, `drawRequests:268`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
-  tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:260`, `Node:263`, `Graph:266`, `Difference:315`
-  fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `principalLine:200`, `lineOf:205`, `commitOf:223`, `evolution:230`, `seriesOf:245`, `lanes:280`, `aircraftChanges:318`, `compareNumbers:325`
+  tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:253`, `Node:256`, `Graph:259`
+  fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `lineOf:206`, `commitOf:224`, `evolution:231`, `emptyMass:246`, `lanes:273`
 - `teams_project/team_plan.zig` — O que a equipe planeja e quem ela é: o cronograma (`gestao/cronograma.zon`: tarefas por área e pessoa, reuniões
-  tipos `Task:19`, `Meeting:29`, `Deadline:43`, `Schedule:49`, `Member:56`, `Team:65`, `GithubTeam:75`, `StoryState:84`, `Story:87`, `Sprint:104`, `Stories:111`, `Contact:169`, `Contacts:176`, `TaskState:266`, `Run:278`
-  fn `readStories:117`, `writeStories:122`, `readSchedule:149`, `writeSchedule:154`, `readTeam:159`, `writeTeam:164`, `contactsPath:182`, `readContacts:190`, `writeContacts:195`, `emailOf:200`, `withEmail:207`, `dayOf:236`, `dateOf:252`, `taskState:269`, `parseRun:317`, `readRuns:380`, `convergence:411`
+  tipos `Task:19`, `Meeting:29`, `Deadline:43`, `Schedule:49`, `Member:56`, `Team:65`, `GithubTeam:75`, `StoryState:84`, `Story:87`, `Sprint:104`, `Stories:111`, `Contact:165`, `Contacts:172`, `TaskState:262`, `Run:274`
+  fn `readStories:117`, `parse:132`, `toZon:139`, `readSchedule:155`, `readTeam:160`, `contactsPath:178`, `readContacts:186`, `writeContacts:191`, `emailOf:196`, `withEmail:203`, `dayOf:232`, `dateOf:248`, `taskState:265`, `parseRun:313`, `readRuns:376`, `convergence:407`
 
 
 ## Zig · capacidade gui (`gui`)
@@ -1036,8 +1036,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Action:23`, `Preview:26`, `Editor:42`
   fn `matches:1193`
 - `gui/blueprint.zig` — O desenho de planta (blueprint) da tela inicial e dos Projetos da equipe: o fundo azul com a grade fina e a grossa,
-  tipos `Field:76`, `Logos:113`
-  fn `rgba:27`, `background:34`, `sheet:53`, `rule:60`, `divider:65`, `dashed:70`, `titleBlock:80`, `button:99`, `teamSymbol:144`
+  tipos `Field:82`, `Logos:119`
+  fn `ground:13`, `rgba:33`, `background:40`, `sheet:59`, `rule:66`, `divider:71`, `dashed:76`, `titleBlock:86`, `button:105`, `teamSymbol:150`, `palette:177`
 - `gui/browser_io.zig` — O `std.Io` dos programas no navegador (aerosim, aeroopt, AeroDrive). No Zig 0.16 o `std.Io.Threaded` não compila
 - `gui/checks.zig` — O diagnóstico de uma etapa, como o `ChecksPanel` da GUI em Python: uma linha por verificação (estado, o que se
   tipos `Check:10`, `ChecksPanel:44`
@@ -1064,6 +1064,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/numbers.zig` — Números na tela sem janela (testáveis): o texto curto de um campo e as marcas "redondas" dos eixos.
   tipos `Range:45`
   fn `fieldText:7`, `numberText:12`, `niceStep:28`, `decimalsFor:38`, `significant:95`
+- `gui/panes.zig` — Painéis que a pessoa aumenta e diminui: um retângulo vira dois, com uma divisa de arrastar no meio, e o tamanho
+  tipos `Fixed:20`, `Pane:23`
 - `gui/phone.zig` — O jeito celular das telas: quando a janela é estreita (um celular em pé), a tela troca as abas de cima pela
   tipos `Symbol:76`, `Mark:89`, `Chips:265`, `Level:326`, `Sheet:342`
   fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
@@ -1096,8 +1098,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `gui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:46`, `Fonts:262`, `Program:312`, `Logo:315`
-  fn `hex:9`, `withAlpha:14`, `setMode:108`, `readable:117`, `plotColor:125`, `exact:209`, `spacing:295`, `text:300`, `textWidth:306`
+  tipos `Palette:19`, `Mode:46`, `Fonts:263`, `Program:313`, `Logo:316`
+  fn `hex:9`, `withAlpha:14`, `setMode:109`, `readable:118`, `plotColor:126`, `exact:210`, `spacing:296`, `text:301`, `textWidth:307`
 - `gui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
   fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
 - `gui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico

@@ -6,13 +6,14 @@ const rl = @import("raylib");
 const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
+const panes = ui_kit.panes;
 const dialogs = ui_kit.dialogs;
 const aircraft_model = @import("aircraft");
 const roles = aircraft_model.roles;
 const versioning = aircraft_model.versioning;
 const field_merge = aircraft_model.field_merge;
 const plan_tabs = @import("plan_tabs.zig");
-const request_view = @import("request_view.zig");
+const comparison_mod = @import("comparison.zig");
 
 const Pending = versioning.GitProcess.Pending;
 
@@ -43,6 +44,8 @@ pub const State = struct {
     own: []const u8 = "",
     /// os nomes da lista de assinantes
     names: []const []const u8 = &.{},
+    /// a lista de assinantes da principal, como está gravada
+    signers: []const u8 = "",
     selected_area: ?usize = null,
     scroll: f32 = 0,
     // a janela das pessoas (as marcas seguem `names`)
@@ -52,12 +55,6 @@ pub const State = struct {
     // os pedidos
     pending: []const Pending = &.{},
     selected_request: usize = 0,
-    /// o pedido cujas diferenças estão lidas
-    shown_commit: []const u8 = "",
-    changes: []const field_merge.Change = &.{},
-    /// as áreas cuja entrega fica desatualizada com a mudança
-    outdated: []const []const u8 = &.{},
-
     /// quantos pedidos de outras pessoas esperam por quem está neste PC
     pub fn waiting(state: *const State) usize {
         var count: usize = 0;
@@ -102,7 +99,7 @@ fn otherMode(mode: roles.Mode) roles.Mode {
 }
 
 /// as áreas na ordem da árvore (cada uma seguida das subáreas dela)
-fn treeOrder(memory: std.mem.Allocator, rules: roles.Roles) []const usize {
+pub fn treeOrder(memory: std.mem.Allocator, rules: roles.Roles) []const usize {
     var out: std.ArrayList(usize) = .empty;
     appendChildren(memory, rules, null, &out);
     return out.items;
@@ -130,6 +127,8 @@ pub fn drawRoles(ui: *widgets.Ui, area: rl.Rectangle, state: *State, captain: bo
     var list_buffer: [240]u8 = undefined;
     var fitted: [300]u8 = undefined;
     const order = treeOrder(memory, rules);
+    const names = memory.alloc([]const u8, order.len) catch return .none;
+    for (names, order) |*name, index| name.* = rules.areas[index].nome;
     const footer: f32 = if (state.selected_area != null) 78 else 0;
     const body: rl.Rectangle = .{ .x = inner.x, .y = inner.y + 4, .width = inner.width, .height = inner.height - footer - 4 };
     const content = row_height * @as(f32, @floatFromInt(order.len + 2));
@@ -147,20 +146,19 @@ pub fn drawRoles(ui: *widgets.Ui, area: rl.Rectangle, state: *State, captain: bo
     y += row_height;
     // o que não é de área nenhuma
     theme.text(ui.fonts.bold, "Geral", inner.x + 26, y + 5, 15, theme.colors.ink);
-    theme.text(font, "avião montado e massas", inner.x + 26, y + 24, 13, theme.colors.muted);
     if (modeChip(ui, .{ .x = inner.x + inner.width - chip_width - 8, .y = y + 9, .width = chip_width, .height = 24 }, rules.juntar_geral, captain)) {
         var changed = rules;
         changed.juntar_geral = otherMode(rules.juntar_geral);
         request = .{ .save = changed };
     }
     y += row_height;
-    for (order, 0..) |index, position| {
+    for (order) |index| {
         const item = rules.areas[index];
         const indent = 20 * @as(f32, @floatFromInt(@min(roles.depth(rules, index), 6)));
         const row: rl.Rectangle = .{ .x = inner.x + indent, .y = y, .width = inner.width - indent, .height = row_height - 4 };
         const chip: rl.Rectangle = .{ .x = inner.x + inner.width - chip_width - 8, .y = y + 9, .width = chip_width, .height = 24 };
         if (state.selected_area == index) widgets.rounded(row, 6, theme.colors.selected) else if (ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
-        rl.drawCircleV(.{ .x = row.x + 13, .y = y + 13 }, 5, theme.colors.plot[position % theme.colors.plot.len]);
+        rl.drawCircleV(.{ .x = row.x + 13, .y = y + 13 }, 5, plan_tabs.areaColor(plan_tabs.areaIndex(names, item.nome)));
         theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, item.nome, 15, text_width - indent, &fitted), row.x + 26, y + 5, 15, theme.colors.ink);
         const reviewers = joined(list_buffer[0..110], item.revisores);
         const members = joined(list_buffer[110..], item.membros);
@@ -266,38 +264,12 @@ pub fn drawPeople(ui: *widgets.Ui, screen: rl.Rectangle, state: *State, memory: 
     return out;
 }
 
-/// os campos do avião que mudam: o valor na principal e no pedido
-fn drawChanges(ui: *widgets.Ui, area: rl.Rectangle, changes: []const field_merge.Change, memory: std.mem.Allocator) void {
-    const font = ui.fonts.regular;
-    var cell: [300:0]u8 = undefined;
-    var fitted: [300]u8 = undefined;
-    var y = area.y;
-    const columns = [_]f32{ area.x + 6, area.x + area.width * 0.5, area.x + area.width * 0.75 };
-    rl.drawRectangleRec(.{ .x = area.x, .y = y, .width = area.width, .height = 24 }, theme.colors.panel);
-    theme.text(font, "campo", columns[0], y + 4, 14, theme.colors.muted);
-    theme.text(font, "principal", columns[1], y + 4, 14, theme.colors.muted);
-    theme.text(font, "pedido", columns[2], y + 4, 14, theme.colors.muted);
-    y += 28;
-    if (changes.len == 0) theme.text(font, "nada muda no avião", columns[0], y, 14, theme.colors.muted);
-    for (changes, 0..) |change, count| {
-        if (y + 44 > area.y + area.height) {
-            theme.text(font, widgets.format(&cell, "e mais {d}", .{changes.len - count}), columns[0], y, 14, theme.colors.muted);
-            y += 22;
-            break;
-        }
-        theme.text(font, widgets.fitted(font, change.path, 14, columns[1] - columns[0] - 8, &fitted), columns[0], y, 14, theme.colors.ink);
-        theme.text(font, widgets.fitted(font, field_merge.valueText(memory, change.before) catch "?", 14, columns[2] - columns[1] - 8, &fitted), columns[1], y, 14, theme.colors.ink);
-        theme.text(font, widgets.fitted(font, field_merge.valueText(memory, change.after) catch "?", 14, area.x + area.width - columns[2], &fitted), columns[2], y, 14, theme.colors.accent);
-        y += 22;
-    }
-}
-
 /// a aba Pedidos: a lista à esquerda e o pedido escolhido (o que muda, as áreas, os comentários e os botões)
-pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, comparison: *request_view.RequestView, repo: versioning.Versioning, memory: std.mem.Allocator) Request {
+pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, comparison: *comparison_mod.Comparison, pane: *panes.Pane) Request {
     const font = ui.fonts.regular;
-    const list_width: f32 = @min(380, area.width * 0.36);
-    const list = widgets.card(ui, .{ .x = area.x, .y = area.y, .width = list_width, .height = area.height }, "Pedidos");
-    const detail_card: rl.Rectangle = .{ .x = area.x + list_width + 14, .y = area.y, .width = area.width - list_width - 14, .height = area.height };
+    const sides = pane.split(ui, area, 220, 480);
+    const list = widgets.card(ui, sides.first, "Pedidos");
+    const detail_card = sides.second;
     if (state.pending.len == 0) {
         theme.text(font, "nenhum pedido aberto", list.x + 6, list.y + 8, 15, theme.colors.muted);
         _ = widgets.card(ui, detail_card, "");
@@ -340,22 +312,18 @@ pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, comparis
         x += width + 8;
     }
     y += 36;
-    if (state.outdated.len > 0) {
+    if (comparison.outdated().len > 0) {
         var names: [200]u8 = undefined;
-        theme.text(font, widgets.fitted(font, widgets.format(&cell, "entrega desatualizada: {s}", .{joined(&names, state.outdated)}), 14, inner.width - 12, &fitted), inner.x + 6, y, 14, theme.colors.warning);
+        theme.text(font, widgets.fitted(font, widgets.format(&cell, "entrega desatualizada: {s}", .{joined(&names, comparison.outdated())}), 14, inner.width - 12, &fitted), inner.x + 6, y, 14, theme.colors.warning);
         y += 26;
     }
     // o que muda no avião
     const bottom = inner.y + inner.height - 40;
     const comments_height = 26 * @as(f32, @floatFromInt(@min(item.data.comentarios.len, 5)));
-    comparison.drawTabs(ui, .{ .x = inner.x, .y = y, .width = inner.width, .height = 38 });
+    comparison.drawTabs(ui, .{ .x = inner.x, .y = y, .width = inner.width, .height = 38 }, false);
     y += 46;
     const body: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = bottom - comments_height - 10 - y };
-    switch (@as(request_view.Tab, @enumFromInt(comparison.tab))) {
-        .plane => comparison.drawPlane(ui, body),
-        .graphs => comparison.drawGraphs(ui, body, repo),
-        .values => drawChanges(ui, body, state.changes, memory),
-    }
+    comparison.draw(ui, body);
     y = bottom - comments_height - 6;
     const skip = item.data.comentarios.len - @min(item.data.comentarios.len, 5);
     for (item.data.comentarios[skip..]) |comment| {

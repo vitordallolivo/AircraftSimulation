@@ -116,7 +116,10 @@ pub const Screen = struct {
     in_use_name: [160:0]u8 = [_:0]u8{0} ** 160, // o nome do avião (e da variante), em destaque
     // a primeira edição de um avião montado vira uma variante: a janela pede o nome dela
     variant_prompt: ui_kit.dialogs.TextPrompt = .{},
+    team_work: TeamWork = .{},
+    commit_later: bool = false, // "Salvar" só na pasta: o commit sai no trabalho que vem em seguida
     variant_base: usize = 0, // o avião de onde a variante saiu (Cancelar volta para ele)
+    branch_list: ui_kit.menus.ItemList = .{}, // as variantes (branches) do projeto da equipe
     variant_list: ui_kit.menus.ItemList = .{}, // a lista "Variantes" da Montagem
     keep_base: bool = false, // edições que não fazem variante (Salvar grava o refino no arquivo)
     // a sala (rede local): a janela, e as travas para a mudança que veio da sala não voltar para a lista "a transmitir"
@@ -149,7 +152,7 @@ pub const Screen = struct {
 
     /// a tela ainda vai mudar sozinha (aba ou "rodar" pendente, uma conta andando): o print espera
     pub fn busy(screen: *const Screen) bool {
-        if (screen.pending_export) return true;
+        if (screen.pending_export or screen.team_work.job.active) return true;
         if (screen.deliver_all != null) return true;
         if (screen.pending_tab != null or screen.pending_run or screen.pending_stage_len > 0 or screen.pending_assembly_len > 0 or screen.pending_undo > 0) return true;
         const page = screen.shown orelse return false;
@@ -349,10 +352,163 @@ pub const Screen = struct {
         screen.save(working[0..opened.path.len]);
     }
 
+    /// o projeto da equipe aberto está numa variante (uma branch que não é a principal)?
+    fn onTeamVariant(screen: *const Screen) bool {
+        const root = screen.teamRoot() orelse return false;
+        var memory: [1024]u8 = undefined;
+        var fixed = std.heap.FixedBufferAllocator.init(&memory);
+        const branch = aircraft_model.project_folder.currentBranch(fixed.allocator(), io(), root) orelse return false;
+        return !std.mem.eql(u8, branch, aircraft_model.versioning.principal);
+    }
+
+    /// o que o git faz por trás enquanto a tela segue: o commit do "Salvar", a variante nova e a troca de variante
+    const TeamWork = struct {
+        job: ui_kit.jobs.Job = .{},
+        arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+        kind: enum { save, branch, switch_to, list } = .list,
+        io: std.Io = undefined,
+        git: []const u8 = "",
+        root: []const u8 = "",
+        /// a mensagem do commit, ou o nome da variante
+        text: []const u8 = "",
+        /// o `.aero` de trabalho com o avião da variante nova
+        working: []const u8 = "",
+        aero: []const u8 = "",
+        note: []const u8 = "",
+        failed: bool = false,
+        /// as variantes do projeto e a que está aberta
+        branches: []const aircraft_model.versioning.Variant = &.{},
+        /// outro "Salvar" chegou no meio: faz o commit dele em seguida
+        again: bool = false,
+
+        fn run(work: *TeamWork) void {
+            const memory = work.arena.allocator();
+            work.note = work.step(memory) catch |err| blk: {
+                work.failed = true;
+                break :blk @errorName(err);
+            };
+            var git: aircraft_model.versioning.GitProcess = .{ .io = work.io, .memory = memory, .root = work.root, .program = work.git };
+            work.branches = git.versioning().variants() catch &.{};
+        }
+
+        fn step(work: *TeamWork, memory: std.mem.Allocator) ![]const u8 {
+            const versioning = aircraft_model.versioning;
+            const project_folder = aircraft_model.project_folder;
+            const paths = [_][]const u8{project_folder.aerosim_folder};
+            const name = std.fs.path.basename(work.root);
+            switch (work.kind) {
+                .list => return "",
+                .save => {
+                    const before = project_folder.currentBranch(memory, work.io, work.root) orelse "";
+                    const committed = try versioning.commitChanges(memory, work.io, work.git, work.root, work.text, &paths);
+                    const after = project_folder.currentBranch(memory, work.io, work.root) orelse before;
+                    if (!std.mem.eql(u8, before, after)) return std.fmt.allocPrint(memory, "a principal pede aprovação: salvo na variante {s}", .{after});
+                    return std.fmt.allocPrint(memory, "{s} · {s}", .{ if (committed) "salvo" else "nada mudou", name });
+                },
+                .branch => {
+                    const branch = try versioning.branchFromHere(memory, work.io, work.git, work.root, work.text);
+                    try std.Io.Dir.cwd().writeFile(work.io, .{ .sub_path = work.working, .data = work.aero });
+                    try project_folder.saveWorking(memory, work.io, work.working);
+                    _ = try versioning.commitChanges(memory, work.io, work.git, work.root, try std.fmt.allocPrint(memory, "Variante {s}", .{work.text}), &paths);
+                    return std.fmt.allocPrint(memory, "variante {s} criada no projeto", .{branch});
+                },
+                .switch_to => {
+                    _ = try versioning.commitChanges(memory, work.io, work.git, work.root, "Salvo antes de trocar de variante", &paths);
+                    var git: versioning.GitProcess = .{ .io = work.io, .memory = memory, .root = work.root, .program = work.git };
+                    try git.versioning().switchTo(work.text);
+                    return std.fmt.allocPrint(memory, "variante {s}", .{work.text});
+                },
+            }
+        }
+
+        /// a tela espera (a pasta do projeto está mudando de variante)?
+        fn blocks(work: *const TeamWork) bool {
+            return work.job.active and (work.kind == .branch or work.kind == .switch_to);
+        }
+    };
+
+    /// começa um trabalho do git no projeto aberto; falso se outro ainda roda
+    fn startTeamWork(screen: *Screen, kind: @FieldType(TeamWork, "kind"), text: []const u8) bool {
+        const work = &screen.team_work;
+        const root = screen.teamRoot() orelse return false;
+        if (work.job.active) return false;
+        // as variantes da lista moram na mesma memória: somem até o trabalho acabar
+        work.branches = &.{};
+        _ = work.arena.reset(.free_all);
+        const memory = work.arena.allocator();
+        work.kind = kind;
+        work.io = screen.io orelse io();
+        work.git = teamPlace(memory).git;
+        work.root = memory.dupe(u8, root) catch return false;
+        work.text = memory.dupe(u8, text) catch return false;
+        work.failed = false;
+        return true;
+    }
+
+    /// recolhe o trabalho do git que acabou (a cada quadro)
+    fn pollTeamWork(screen: *Screen) void {
+        const work = &screen.team_work;
+        if (!work.job.active) if (screen.teamRoot()) |root| if (!ui_kit.system.in_browser and !std.mem.eql(u8, root, work.root)) {
+            if (screen.startTeamWork(.list, "")) _ = work.job.start(TeamWork.run, .{work});
+        };
+        if (!work.job.finished()) return;
+        if (work.note.len > 0) {
+            var text: [300]u8 = undefined;
+            const shown = if (work.failed) std.fmt.bufPrint(&text, "o git não gravou: {s}", .{work.note}) catch "o git não gravou" else work.note;
+            _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s}", .{shown}) catch {};
+            ui_kit.toast.show(shown);
+        }
+        const open = screen.teamRoot() orelse return;
+        if (!std.mem.eql(u8, open, work.root)) return;
+        if (work.kind == .branch or work.kind == .switch_to) {
+            _ = screen.openTeamProject(work.root);
+            screen.showAssembly();
+        } else screen.noteInUse();
+        if (work.again) {
+            work.again = false;
+            if (screen.startTeamWork(.save, "Salvo no aerosim")) _ = work.job.start(TeamWork.run, .{work});
+        }
+    }
+
+    /// a variante que acabou de ganhar o nome vira a branch `variante/<name>` do projeto: a variante aberta fica como
+    /// estava, e a tela passa para a nova
+    fn startBranch(screen: *Screen, name: []const u8) void {
+        const opened = &(screen.assembly orelse return);
+        const work = &screen.team_work;
+        if (!screen.startTeamWork(.branch, if (name.len > 0) name else "variante")) return ui_kit.toast.show("espere o salvamento anterior acabar");
+        const memory = work.arena.allocator();
+        opened.variant = false; // no arquivo da branch, é ela o avião montado
+        const variants = screen.extraParts(memory) catch &.{};
+        opened.variant = true;
+        work.working = memory.dupe(u8, opened.path) catch return;
+        work.aero = aeroBytes(memory, opened.path, opened.path, memory.dupe(u8, opened.source) catch return, design.stages.projectPart(&screen.design_session, memory), variants) catch |err| {
+            var text: [160]u8 = undefined;
+            return ui_kit.toast.show(std.fmt.bufPrint(&text, "a variante não foi criada: {s}", .{@errorName(err)}) catch "a variante não foi criada");
+        };
+        _ = work.job.start(TeamWork.run, .{work});
+    }
+
+    /// abre a variante `index` da lista do projeto (o que não foi salvo vai antes para a de agora)
+    fn openBranch(screen: *Screen, index: usize) void {
+        const work = &screen.team_work;
+        if (work.job.active or index >= work.branches.len or work.branches[index].current) return;
+        var name: [200]u8 = undefined;
+        const wanted = std.fmt.bufPrint(&name, "{s}", .{work.branches[index].name}) catch return;
+        if (screen.assembly) |*opened| if (opened.history.count > 0) {
+            var working: [std.fs.max_path_bytes]u8 = undefined;
+            @memcpy(working[0..opened.path.len], opened.path);
+            screen.commit_later = true;
+            screen.save(working[0..opened.path.len]);
+            screen.commit_later = false;
+        };
+        if (screen.startTeamWork(.switch_to, wanted)) _ = work.job.start(TeamWork.run, .{work});
+    }
+
     /// "Importar .aero…": o `.aero` em `path` entra no projeto aberto numa variante nova (uma branch dele), que abre
     fn importIntoProject(screen: *Screen, path: []const u8) void {
         var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const root_now = screen.teamRoot() orelse return ui_kit.toast.show("abra um projeto antes de importar");
+        if (screen.team_work.job.active) return ui_kit.toast.show("espere o salvamento anterior acabar");
         const root = root_buffer[0..root_now.len];
         @memcpy(root, root_now);
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -364,7 +520,9 @@ pub const Screen = struct {
         var working: [std.fs.max_path_bytes]u8 = undefined;
         if (screen.assembly) |opened| {
             @memcpy(working[0..opened.path.len], opened.path);
+            screen.commit_later = true; // o commit do que estava aberto sai na importação
             screen.save(working[0..opened.path.len]);
+            screen.commit_later = false;
         }
         const variant = aircraft_model.versioning.importAsVariant(memory, screen.io orelse io(), place.git, root, path) catch |err|
             return ui_kit.toast.show(std.fmt.bufPrint(&text, "não importou: {s}", .{@errorName(err)}) catch "não importou");
@@ -675,7 +833,8 @@ pub const Screen = struct {
         // as análises rodam o avião editado, mesmo antes de salvar
         screen.shareAircraft();
         // a primeira mudança no avião montado não mexe nele: vira uma variante, e a janela pede o nome dela
-        const branching = remembered and !opened.variant and !screen.keep_base and opened.history.count > 0;
+        // (com uma variante do projeto da equipe aberta, a mudança já é dela)
+        const branching = remembered and !opened.variant and !screen.keep_base and opened.history.count > 0 and !screen.onTeamVariant();
         // a variante nova só chega à sala inteira quando ganha o nome (`nameVariant`)
         if (share_before) |text| if (!branching) screen.roomRecord(text, share_name[0..share_name_len], opened);
         if (branching) screen.branchVariant();
@@ -707,7 +866,7 @@ pub const Screen = struct {
         screen.showSwitched();
         var name_buffer: [64]u8 = undefined;
         const suggestion = std.fmt.bufPrint(&name_buffer, "variante {d}", .{screen.fleet_count - 1}) catch "variante";
-        screen.variant_prompt.show("Nova variante", "o avião montado fica como está; nome desta variante:", suggestion);
+        screen.variant_prompt.show("Nova variante", "nome", suggestion);
     }
 
     /// o nome que a janela deu à variante nova: o avião passa a se chamar "<avião> — <nome>"
@@ -725,7 +884,9 @@ pub const Screen = struct {
         // o nome não é um passo do Ctrl+Z da variante
         if (opened.history.pop()) |step| opened.history.release(step);
         screen.fleetNote("variante nova");
-        if (screen.roomActive()) screen.roomShareElement(opened);
+        if (screen.roomActive()) return screen.roomShareElement(opened);
+        // num projeto da equipe, a variante é uma branch dele
+        if (!ui_kit.system.in_browser and screen.teamRoot() != null) screen.startBranch(trimmed);
     }
 
     // ---- a sala (rede local): as variantes abertas viram elementos que os outros programas da rede veem
@@ -1349,17 +1510,11 @@ pub const Screen = struct {
                 ui_kit.toast.show(std.mem.sliceTo(&screen.assembly_note, 0));
                 return;
             }
-            const place = teamPlace(memory);
-            const before = aircraft_model.project_folder.currentBranch(memory, io(), root) orelse "";
-            const committed = aircraft_model.versioning.commitChanges(memory, screen.io orelse io(), place.git, root, message, &.{aircraft_model.project_folder.aerosim_folder}) catch |err| {
-                _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo no projeto {s}, mas o histórico não gravou: {s}", .{ std.fs.path.basename(root), @errorName(err) }) catch {};
-                return;
-            };
-            const after = aircraft_model.project_folder.currentBranch(memory, io(), root) orelse before;
-            if (std.mem.eql(u8, before, after)) {
-                _ = std.fmt.bufPrintZ(&screen.assembly_note, "{s} no projeto {s}", .{ if (committed) "salvo e guardado no histórico" else "nada mudou", std.fs.path.basename(root) }) catch {};
-            } else _ = std.fmt.bufPrintZ(&screen.assembly_note, "a principal pede aprovação: salvo na variante {s}", .{after}) catch {};
-            ui_kit.toast.show(std.mem.sliceTo(&screen.assembly_note, 0));
+            if (screen.commit_later) return;
+            if (screen.startTeamWork(.save, message)) {
+                _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvando…", .{}) catch {};
+                _ = screen.team_work.job.start(TeamWork.run, .{&screen.team_work});
+            } else screen.team_work.again = true;
             return;
         }
         _ = std.fmt.bufPrintZ(&screen.assembly_note, "salvo em {s}", .{path}) catch {};
@@ -1915,6 +2070,7 @@ pub const Screen = struct {
     /// "+ Variante": uma cópia do avião atual, com as edições dele, para variar a partir dele, e passa para ela
     fn addVariant(screen: *Screen) void {
         const opened = &(screen.assembly orelse return);
+        if (screen.team_work.job.active and screen.teamRoot() != null) return;
         if (screen.fleet_count >= max_fleet) {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "já há {d} aviões abertos; feche um antes", .{max_fleet}) catch {};
             return;
@@ -1926,12 +2082,17 @@ pub const Screen = struct {
         };
         var name_buffer: [160]u8 = undefined;
         const name = std.fmt.bufPrint(&name_buffer, "{s} (variante {d})", .{ opened.loaded.ac.name, screen.fleet_count + 1 }) catch opened.loaded.ac.name;
+        screen.variant_base = screen.fleet_current;
         screen.fleet[screen.fleet_current] = screen.assembly;
         screen.assembly = copy;
         screen.fleet_current = screen.fleet_count;
         screen.fleet_count += 1;
         const fresh = &screen.assembly.?;
         fresh.variant = true;
+        if (!ui_kit.system.in_browser and !screen.roomActive() and screen.teamRoot() != null) {
+            screen.showSwitched();
+            return screen.variant_prompt.show("Nova variante", "nome", "");
+        }
         config_tab.rename(fresh.document_arena.allocator(), &fresh.document, name) catch {};
         screen.showSwitched();
         screen.commitDocument(null);
@@ -2056,7 +2217,7 @@ pub const Screen = struct {
         if (ui_kit.system.in_browser) {
             screen.keepInBrowser();
             screen.followSave();
-        }
+        } else screen.pollTeamWork();
         screen.collectAircraft();
         screen.collectLayout();
         if (comptime room_panel.available) screen.roomTick();
@@ -2086,7 +2247,7 @@ pub const Screen = struct {
         const page_modal = if (page) |p| p.modalOpen() else false;
         // "Exportar → Dados em Excel" dos gráficos e tabelas: a prévia monta a planilha antes de gravar
         ui.exporter = screen.sheet_preview.exporter(); // o Excel do botão direito abre a prévia desta janela
-        const modal = screen.start_window.open or screen.project_prompt.open or screen.save_prompt.open or screen.files.open or screen.requirements_open or screen.sheet_window.open or screen.sheet_preview.open or screen.variant_prompt.open or page_modal or screen.room_window.open or ui_kit.popup.active();
+        const modal = screen.start_window.open or screen.project_prompt.open or screen.save_prompt.open or screen.files.open or screen.requirements_open or screen.sheet_window.open or screen.sheet_preview.open or screen.variant_prompt.open or screen.team_work.blocks() or page_modal or screen.room_window.open or ui_kit.popup.active();
         const wheel = ui.wheel;
         if (modal) {
             ui.click_taken = true;
@@ -2233,6 +2394,16 @@ pub const Screen = struct {
             if (screen.variant_prompt.open) {
                 if (screen.variant_prompt.draw(ui, whole)) |typed| screen.nameVariant(typed) else if (!screen.variant_prompt.open) screen.dropVariant();
             }
+            if (screen.team_work.blocks()) {
+                rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+                const caption: [:0]const u8 = if (screen.team_work.kind == .branch) "Criando a variante…" else "Abrindo a variante…";
+                const caption_width = theme.textWidth(ui.fonts.bold, caption, 18);
+                const box: rl.Rectangle = .{ .x = whole.x + (whole.width - caption_width - 60) / 2, .y = whole.y + whole.height * 0.4, .width = caption_width + 60, .height = 60 };
+                widgets.rounded(box, 8, theme.colors.field);
+                widgets.roundedLines(box, 8, theme.colors.line);
+                theme.text(ui.fonts.bold, caption, box.x + 30, box.y + 21, 18, theme.colors.ink);
+                ui.click_taken = true;
+            }
             // a janela da sala e, por cima dela, o popup da vez (com um popup aberto a janela de baixo não recebe o clique)
             const popup_open = ui_kit.popup.active();
             const clicked_before = ui.clicked;
@@ -2330,6 +2501,25 @@ pub const Screen = struct {
                     return null;
                 }
                 variants_height += 8;
+            }
+            // as variantes do projeto da equipe: clicar abre a escolhida
+            const work = &screen.team_work;
+            if (!work.job.active and work.branches.len > 1 and screen.teamRoot() != null) {
+                var labels: [24][:0]const u8 = undefined;
+                var label_buffers: [24][120]u8 = undefined;
+                const shown = @min(work.branches.len, labels.len);
+                var current: usize = 0;
+                for (work.branches[0..shown], 0..) |branch, k| {
+                    labels[k] = widgets.format(&label_buffers[k], "{s}", .{if (std.mem.eql(u8, branch.name, aircraft_model.versioning.principal)) "principal" else branch.shortName()});
+                    if (branch.current) current = k;
+                }
+                const top = rect.y + 34 + variants_height;
+                const height = @min(@as(f32, @floatFromInt(shown)), 5) * ui_kit.menus.ItemList.line_height + 6;
+                if (screen.branch_list.draw(ui, .{ .x = rect.x + 12, .y = top, .width = side_width - 6, .height = height }, labels[0..shown], current)) |picked| {
+                    screen.openBranch(picked);
+                    return null;
+                }
+                variants_height += height + 8;
             }
             var fleet_height: f32 = 0;
             if (ui_kit.menus.buttonGrid(ui, rect.x + 12, rect.y + 34 + variants_height, side_width - 6, &fleet_buttons, 4, &fleet_height)) |pressed| {

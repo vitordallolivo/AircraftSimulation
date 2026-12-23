@@ -275,7 +275,7 @@ pub const View = struct {
             const label_width = theme.textWidth(font, label, 16);
             const area: rl.Rectangle = .{ .x = x - 2, .y = channel_y - 3, .width = label_width + 4, .height = 22 };
             if (view.channel == option) rl.drawRectangleRec(area, ink) else rl.drawRectangleLinesEx(area, 1, blueprint.faint);
-            theme.text(font, label, x, channel_y, 16, if (view.channel == option) blueprint.ground else muted);
+            theme.text(font, label, x, channel_y, 16, if (view.channel == option) blueprint.ground() else muted);
             if (ui.clickedIn(area) and view.channel != option) view.switchChannel();
             x += label_width + 12;
         }

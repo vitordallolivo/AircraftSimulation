@@ -34,7 +34,8 @@ pub const Result = union(enum) {
 /// os pontos que uma história pode valer
 const point_choices = [_]u32{ 1, 2, 3, 5, 8, 13 };
 
-const areas = std.enums.values(delivery.Area);
+/// quantas áreas do projeto cabem na janela
+const max_areas = 32;
 
 /// os campos de texto da janela
 const TextField = enum { none, title, github, role };
@@ -54,9 +55,14 @@ pub const Form = struct {
     calendar: date_picker.Calendar = .{},
     /// o próximo clique no calendário marca o fim (só na tarefa)
     picking_end: bool = false,
-    chosen_areas: [areas.len]bool = [_]bool{false} ** areas.len,
+    chosen_areas: [max_areas]bool = @splat(false),
     /// a pessoa da tarefa: índice em `members` (nulo: ninguém ainda)
     person: ?usize = null,
+    /// as áreas do projeto (a tela põe antes de abrir)
+    area_names: []const []const u8 = &.{},
+    /// na ficha de um membro: o link do convite dele (vazio: o projeto não está no GitHub), e o "Copiar link"
+    invite_link: []const u8 = "",
+    copy_asked: bool = false,
     problem: [120:0]u8 = [_:0]u8{0} ** 120,
     /// reunião geral: chama a equipe inteira
     general: bool = false,
@@ -95,8 +101,7 @@ pub const Form = struct {
 
     /// abre a janela de `kind`; as datas começam em `day` (hoje, ou o dia escolhido no calendário da Equipe)
     pub fn show(form: *Form, kind: Kind, day: i64) void {
-        const sprints = form.sprints;
-        form.* = .{ .open = true, .kind = kind, .sprints = sprints };
+        form.* = .{ .open = true, .kind = kind, .sprints = form.sprints, .area_names = form.area_names };
         form.start.set(day);
         form.end.set(day + 7);
         form.calendar.showDay(day);
@@ -106,12 +111,20 @@ pub const Form = struct {
         _ = widgets.format(&form.title, "{s}", .{text});
     }
 
-    fn chooseAreas(form: *Form, names: []const []const u8) void {
-        for (areas, 0..) |area, index| {
-            for (names) |name| if (std.ascii.eqlIgnoreCase(name, area.label()) or std.ascii.eqlIgnoreCase(name, @tagName(area))) {
+    /// marca as áreas `names`
+    pub fn chooseAreas(form: *Form, names: []const []const u8) void {
+        for (form.shownAreas(), 0..) |area, index| {
+            // um time do GitHub vem pelo endereço dele ("eletrica")
+            var buffer: [100]u8 = undefined;
+            const slug = aircraft_model.versioning.slugOf(&buffer, area);
+            for (names) |name| if (std.ascii.eqlIgnoreCase(name, area) or std.ascii.eqlIgnoreCase(name, slug)) {
                 form.chosen_areas[index] = true;
             };
         }
+    }
+
+    fn shownAreas(form: *const Form) []const []const u8 {
+        return form.area_names[0..@min(form.area_names.len, max_areas)];
     }
 
     fn choosePerson(form: *Form, name: []const u8, members: []const team_plan.Member) void {
@@ -262,7 +275,7 @@ pub const Form = struct {
             const picked = chips(ui, area.x, y, area.width, names[0..shown], &chosen);
             if (picked.clicked) |index| {
                 form.chosen_team = if (form.chosen_team == index) null else index;
-                form.chosen_areas = [_]bool{false} ** areas.len;
+                form.chosen_areas = @splat(false);
                 if (form.chosen_team != null) form.chooseAreas(&.{ form.teams[index].slug, form.teams[index].name });
                 form.editing = .none;
             }
@@ -330,7 +343,8 @@ pub const Form = struct {
         rl.drawRectangleRec(screen, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
         const with_calendar = form.kind != .invite;
         const with_people = form.kind == .invite and form.edit_index == null;
-        const width: f32 = if (with_calendar or with_people) 760 else 520;
+        const with_code = form.kind == .invite and form.invite_link.len > 0;
+        const width: f32 = if (with_calendar or with_people or with_code) 760 else 520;
         const box_height: f32 = switch (form.kind) {
             .meeting => 560,
             .story => 600,
@@ -339,7 +353,7 @@ pub const Form = struct {
         };
         const box: rl.Rectangle = .{ .x = screen.x + (screen.width - width) / 2, .y = screen.y + @max(20, (screen.height - box_height) / 2), .width = width, .height = box_height };
         const inner = widgets.card(ui, box, if (form.edit_index != null) "Editar" else titleOf(form.kind));
-        const column_width: f32 = if (with_calendar or with_people) 420 else inner.width - 20;
+        const column_width: f32 = if (with_calendar or with_people or with_code) 420 else inner.width - 20;
         const x = inner.x + 10;
         var y = inner.y + 6;
 
@@ -372,20 +386,16 @@ pub const Form = struct {
             .task => {
                 label(ui, "área", x, y);
                 y += 20;
-                var single = [_]bool{false} ** areas.len;
-                for (&single, form.chosen_areas) |*slot, on| slot.* = on;
-                var names: [areas.len][]const u8 = undefined;
-                for (areas, 0..) |area, index| names[index] = area.label();
-                const picked = chips(ui, x, y, column_width, &names, &single);
+                const picked = chips(ui, x, y, column_width, form.shownAreas(), form.chosen_areas[0..form.shownAreas().len]);
                 if (picked.clicked) |index| {
-                    form.chosen_areas = [_]bool{false} ** areas.len;
+                    form.chosen_areas = @splat(false);
                     form.chosen_areas[index] = true;
                 }
                 y += picked.height + 6;
                 label(ui, "quem faz", x, y);
                 y += 20;
                 if (members.len == 0) {
-                    theme.text(ui.fonts.regular, "ninguém na equipe ainda (Equipe → Convidar)", x, y + 6, 14, theme.colors.muted);
+                    theme.text(ui.fonts.regular, "ninguém na equipe ainda", x, y + 6, 14, theme.colors.muted);
                     y += 34;
                 } else {
                     var people: [24][]const u8 = undefined;
@@ -423,9 +433,7 @@ pub const Form = struct {
                 y += 44;
                 label(ui, "áreas", x, y);
                 y += 20;
-                var names: [areas.len][]const u8 = undefined;
-                for (areas, 0..) |area, index| names[index] = area.label();
-                const picked = chips(ui, x, y, column_width, &names, &form.chosen_areas);
+                const picked = chips(ui, x, y, column_width, form.shownAreas(), form.chosen_areas[0..form.shownAreas().len]);
                 if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
                 y += picked.height + 4;
                 const check: rl.Rectangle = .{ .x = x, .y = y, .width = 20, .height = 20 };
@@ -446,13 +454,9 @@ pub const Form = struct {
             .story => {
                 label(ui, "área", x, y);
                 y += 20;
-                var single = [_]bool{false} ** areas.len;
-                for (&single, form.chosen_areas) |*slot, on| slot.* = on;
-                var names: [areas.len][]const u8 = undefined;
-                for (areas, 0..) |area, index| names[index] = area.label();
-                const picked = chips(ui, x, y, column_width, &names, &single);
+                const picked = chips(ui, x, y, column_width, form.shownAreas(), form.chosen_areas[0..form.shownAreas().len]);
                 if (picked.clicked) |index| {
-                    form.chosen_areas = [_]bool{false} ** areas.len;
+                    form.chosen_areas = @splat(false);
                     form.chosen_areas[index] = true;
                 }
                 y += picked.height + 6;
@@ -528,9 +532,7 @@ pub const Form = struct {
                 }
                 label(ui, "áreas", x, y);
                 y += 20;
-                var names: [areas.len][]const u8 = undefined;
-                for (areas, 0..) |area, index| names[index] = area.label();
-                const picked = chips(ui, x, y, column_width, &names, &form.chosen_areas);
+                const picked = chips(ui, x, y, column_width, form.shownAreas(), form.chosen_areas[0..form.shownAreas().len]);
                 if (picked.clicked) |index| form.chosen_areas[index] = !form.chosen_areas[index];
                 y += picked.height + 12;
                 // sem GitHub, o código de entrada que a pessoa mandou preenche nome e GitHub e traz a chave do PC dela
@@ -573,6 +575,14 @@ pub const Form = struct {
             }
         }
 
+        if (with_code) {
+            // o convite de quem está na ficha, para mandar de novo a qualquer hora
+            const left = x + column_width + 24;
+            label(ui, "convite", left, inner.y + 6);
+            const room = inner.x + inner.width - left - 8;
+            const side = widgets.qrCode(form.invite_link, left, inner.y + 28, @floor(room / (widgets.qrSide(form.invite_link, 1))));
+            if (dialogs.button(ui, .{ .x = left, .y = inner.y + 40 + side, .width = side, .height = 32 }, "Copiar link")) form.copy_asked = true;
+        }
         theme.text(ui.fonts.regular, std.mem.sliceTo(&form.problem, 0), x, box.y + box.height - 84, 14, theme.colors.failure);
         const bottom = box.y + box.height - 52;
         if (dialogs.button(ui, .{ .x = box.x + 20, .y = bottom, .width = 120, .height = 34 }, "Cancelar")) {
@@ -581,7 +591,7 @@ pub const Form = struct {
             return null;
         }
         // "Excluir" (só no que foi aberto para editar): o segundo clique confirma
-        if (form.edit_index != null and form.kind != .invite) {
+        if (form.edit_index != null) {
             const remove_caption: [:0]const u8 = if (form.confirm_remove) "Excluir mesmo?" else "Excluir";
             if (dialogs.button(ui, .{ .x = box.x + 152, .y = bottom, .width = 150, .height = 34 }, remove_caption)) {
                 ui.click_taken = true;
@@ -673,7 +683,7 @@ pub const Form = struct {
         const team = if (form.kind == .invite) form.chosen_team else null;
         if (title.len == 0 and team == null) return error.NoTitle;
         var chosen: std.ArrayList([]const u8) = .empty;
-        for (areas, form.chosen_areas) |area, on| if (on) try chosen.append(memory, area.label());
+        for (form.shownAreas(), 0..) |area, index| if (form.chosen_areas[index]) try chosen.append(memory, area);
         switch (form.kind) {
             .task => {
                 const from = form.start.value() orelse return error.BadDate;
@@ -732,7 +742,7 @@ fn isoDate(memory: std.mem.Allocator, day: i64) ![]const u8 {
 test "a tarefa sai com as datas em AAAA-MM-DD e a área escolhida" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    var form: Form = .{};
+    var form: Form = .{ .area_names = &.{ "Aerodinâmica", "Cargas" } };
     const day = date_picker.daysOf(.{ .year = 2027, .month = 3, .day = 1 });
     form.show(.task, day);
     _ = widgets.format(&form.title, "Polar do perfil", .{});
@@ -753,7 +763,7 @@ test {
 test "convite de um time: sai com o endereço dele e as áreas, sem pedir nome" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    var form: Form = .{};
+    var form: Form = .{ .area_names = &.{ "Aerodinâmica", "Cargas" } };
     form.show(.invite, 0);
     form.teams = &.{.{ .name = "Cargas", .slug = "cargas" }};
     form.chosen_team = 0;

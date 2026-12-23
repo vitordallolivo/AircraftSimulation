@@ -194,12 +194,13 @@ pub const EvolutionPoint = struct {
     subject: []const u8,
     empty_mass: ?f64,
     values: []const delivery.Value,
-};
 
-/// os commits da principal (do mais antigo ao mais novo), seguindo o primeiro pai a partir de `main`
-pub fn principalLine(memory: std.mem.Allocator, history: []const versioning.Commit) ![]const *const versioning.Commit {
-    return lineOf(memory, history, versioning.principal);
-}
+    /// o primeiro número cujo nome tem `keyword` (sem diferenciar maiúsculas)
+    pub fn valueLike(point: EvolutionPoint, keyword: []const u8) ?f64 {
+        for (point.values) |entry| if (std.ascii.indexOfIgnoreCase(entry.name, keyword) != null) return entry.value;
+        return null;
+    }
+};
 
 /// os commits de uma variante (do mais antigo ao mais novo), seguindo o primeiro pai a partir da ponta `branch`
 pub fn lineOf(memory: std.mem.Allocator, history: []const versioning.Commit, branch: []const u8) ![]const *const versioning.Commit {
@@ -226,13 +227,13 @@ pub fn commitOf(history: []const versioning.Commit, hash: []const u8) ?*const ve
     return null;
 }
 
-/// a evolução ao longo da principal: em cada commit, a massa vazia e os números das entregas (lê do histórico)
-pub fn evolution(memory: std.mem.Allocator, io: std.Io, repo: versioning.Versioning, history: []const versioning.Commit) ![]const EvolutionPoint {
+/// a evolução ao longo da variante `branch`: em cada commit, a massa vazia e os números das entregas (lê do histórico)
+pub fn evolution(memory: std.mem.Allocator, io: std.Io, repo: versioning.Versioning, history: []const versioning.Commit, branch: []const u8) ![]const EvolutionPoint {
     var points: std.ArrayList(EvolutionPoint) = .empty;
-    for (try principalLine(memory, history)) |commit| {
+    for (try lineOf(memory, history, branch)) |commit| {
         var empty_mass: ?f64 = null;
         if (repo.fileAt(commit.hash, aircraft_path) catch null) |text| {
-            if (aircraftOf(memory, text)) |read| empty_mass = params.dryMass(&read.plane).m else |_| {}
+            if (aircraftOf(memory, text)) |read| empty_mass = emptyMass(&read.plane) else |_| {}
         }
         var values: std.ArrayList(delivery.Value) = .empty;
         for (try deliveriesAt(memory, io, repo, commit.hash, "")) |item| try values.appendSlice(memory, item.valores);
@@ -241,17 +242,9 @@ pub fn evolution(memory: std.mem.Allocator, io: std.Io, repo: versioning.Version
     return points.items;
 }
 
-/// o primeiro número das entregas cujo nome tem `keyword` (sem diferenciar maiúsculas), ponto a ponto
-pub fn seriesOf(memory: std.mem.Allocator, points: []const EvolutionPoint, keyword: []const u8) ![]const ?f64 {
-    const out = try memory.alloc(?f64, points.len);
-    for (points, out) |point, *slot| {
-        slot.* = null;
-        for (point.values) |entry| if (std.ascii.indexOfIgnoreCase(entry.name, keyword) != null) {
-            slot.* = entry.value;
-            break;
-        };
-    }
-    return out;
+/// a massa vazia do avião (kg)
+pub fn emptyMass(plane: *const aircraft.Aircraft) f64 {
+    return params.dryMass(plane).m;
 }
 
 // ------------------------------------------------------------------ grafo das variantes
@@ -309,40 +302,6 @@ pub fn lanes(memory: std.mem.Allocator, history: []const versioning.Commit, vari
     return .{ .lanes = rows.items, .nodes = nodes.items, .columns = column };
 }
 
-// ------------------------------------------------------------------ comparar
-
-/// um número nas duas versões (nulo: não tem naquela)
-pub const Difference = struct { name: []const u8, before: ?f64, after: ?f64 };
-
-/// os campos do avião que mudaram de `before` para `after` (commits ou variantes)
-pub fn aircraftChanges(memory: std.mem.Allocator, repo: versioning.Versioning, before: []const u8, after: []const u8) ![]const field_merge.Change {
-    const old = (repo.fileAt(before, aircraft_path) catch null) orelse ".{}";
-    const new = (repo.fileAt(after, aircraft_path) catch null) orelse ".{}";
-    return field_merge.diffText(memory, old, new) catch &.{};
-}
-
-/// a massa vazia e os números das entregas nas duas versões
-pub fn compareNumbers(memory: std.mem.Allocator, io: std.Io, repo: versioning.Versioning, before: []const u8, after: []const u8) ![]const Difference {
-    var out: std.ArrayList(Difference) = .empty;
-    try out.append(memory, .{ .name = "Massa vazia", .before = emptyMassAt(memory, repo, before), .after = emptyMassAt(memory, repo, after) });
-    const old = try deliveriesAt(memory, io, repo, before, "");
-    const new = try deliveriesAt(memory, io, repo, after, "");
-    for (new) |item| for (item.valores) |entry| try out.append(memory, .{ .name = entry.name, .before = valueIn(old, entry.name), .after = entry.value });
-    for (old) |item| for (item.valores) |entry| if (valueIn(new, entry.name) == null) try out.append(memory, .{ .name = entry.name, .before = entry.value, .after = null });
-    return out.items;
-}
-
-fn emptyMassAt(memory: std.mem.Allocator, repo: versioning.Versioning, revision: []const u8) ?f64 {
-    const text = (repo.fileAt(revision, aircraft_path) catch null) orelse return null;
-    const read = aircraftOf(memory, text) catch return null;
-    return params.dryMass(&read.plane).m;
-}
-
-fn valueIn(deliveries: []const delivery.Delivery, name: []const u8) ?f64 {
-    for (deliveries) |item| if (item.value(name)) |found| return found;
-    return null;
-}
-
 test "grafo: a principal na primeira linha e cada variante na dela" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -363,6 +322,6 @@ test "grafo: a principal na primeira linha e cada variante na dela" {
     try std.testing.expectEqual(@as(usize, 1), graph.nodeOf("c3").?.row);
     try std.testing.expectEqual(@as(usize, 0), graph.nodeOf("c1").?.row);
     try std.testing.expectEqual(@as(usize, 2), graph.nodeOf("c3").?.column);
-    const line = try principalLine(memory, &history);
+    const line = try lineOf(memory, &history, versioning.principal);
     try std.testing.expectEqual(@as(usize, 2), line.len);
 }

@@ -118,11 +118,6 @@ pub fn readStories(memory: std.mem.Allocator, io: std.Io, root: []const u8) !Sto
     return readOptional(Stories, memory, io, root, stories_path);
 }
 
-/// grava as histórias do projeto em `root`
-pub fn writeStories(memory: std.mem.Allocator, io: std.Io, root: []const u8, stories: Stories) !void {
-    return writeZon(memory, io, root, stories_path, stories);
-}
-
 /// lê um ZON opcional da pasta `root` (sem o arquivo: o valor padrão)
 fn readOptional(comptime T: type, memory: std.mem.Allocator, io: std.Io, root: []const u8, path: []const u8) !T {
     const full = try std.fs.path.join(memory, &.{ root, path });
@@ -130,19 +125,30 @@ fn readOptional(comptime T: type, memory: std.mem.Allocator, io: std.Io, root: [
         error.FileNotFound => return .{},
         else => return err,
     };
+    return parse(T, memory, text);
+}
+
+/// o cronograma, a equipe ou as histórias de um texto em ZON
+pub fn parse(comptime T: type, memory: std.mem.Allocator, text: []const u8) !T {
     const source = try memory.dupeZ(u8, text);
     @setEvalBranchQuota(100_000);
     return std.zon.parse.fromSliceAlloc(T, memory, source, null, .{ .ignore_unknown_fields = true });
 }
 
-/// grava `value` em ZON no arquivo `path` da pasta `root` (cria a pasta `gestao/`)
-fn writeZon(memory: std.mem.Allocator, io: std.Io, root: []const u8, path: []const u8, value: anytype) !void {
+/// `value` em ZON, o texto do arquivo
+pub fn toZon(memory: std.mem.Allocator, value: anytype) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(memory);
     try std.zon.stringify.serialize(value, .{}, &out.writer);
     try out.writer.writeByte('\n');
+    return out.written();
+}
+
+/// grava `value` em ZON no arquivo `path` da pasta `root` (cria a pasta `gestao/`)
+fn writeZon(memory: std.mem.Allocator, io: std.Io, root: []const u8, path: []const u8, value: anytype) !void {
+    const text = try toZon(memory, value);
     const full = try std.fs.path.join(memory, &.{ root, path });
     if (std.fs.path.dirname(full)) |parent| try std.Io.Dir.cwd().createDirPath(io, parent);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = full, .data = out.written() });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = full, .data = text });
 }
 
 /// o cronograma do projeto em `root` (vazio sem o arquivo)
@@ -150,19 +156,9 @@ pub fn readSchedule(memory: std.mem.Allocator, io: std.Io, root: []const u8) !Sc
     return readOptional(Schedule, memory, io, root, schedule_path);
 }
 
-/// grava o cronograma do projeto em `root`
-pub fn writeSchedule(memory: std.mem.Allocator, io: std.Io, root: []const u8, schedule: Schedule) !void {
-    return writeZon(memory, io, root, schedule_path, schedule);
-}
-
 /// a equipe do projeto em `root` (vazia sem o arquivo)
 pub fn readTeam(memory: std.mem.Allocator, io: std.Io, root: []const u8) !Team {
     return readOptional(Team, memory, io, root, team_path);
-}
-
-/// grava a equipe do projeto em `root`
-pub fn writeTeam(memory: std.mem.Allocator, io: std.Io, root: []const u8, team: Team) !void {
-    return writeZon(memory, io, root, team_path, team);
 }
 
 /// o e-mail de uma pessoa da equipe, guardado só neste PC
@@ -475,7 +471,7 @@ test "histórias: gravar e ler de volta (acentos e as colunas)" {
             .{ .id = "H-2", .titulo = "Polar \"com\" flap" },
         },
     };
-    try writeStories(memory, io, root, written);
+    try writeZon(memory, io, root, stories_path, written);
     const read = try readStories(memory, io, root);
     try std.testing.expectEqual(@as(usize, 2), read.historias.len);
     try std.testing.expectEqualStrings("Margem estática com CG novo", read.historias[0].titulo);

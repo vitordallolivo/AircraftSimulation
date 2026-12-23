@@ -342,6 +342,10 @@ pub const GitProcess = struct {
     notice: []const u8 = "",
     /// quanto uma operação pode demorar
     timeout_seconds: i64 = 120,
+    /// guarda as respostas das leituras (o mesmo arquivo do mesmo commit é lido muitas vezes ao abrir um projeto) até
+    /// o próximo comando que muda alguma coisa. Só para uma leitura curta: o que outro programa mudar não aparece
+    remember: bool = false,
+    answers: std.StringHashMapUnmanaged(Outcome) = .empty,
 
     /// a interface
     pub fn versioning(git: *GitProcess) Versioning {
@@ -825,8 +829,16 @@ pub const GitProcess = struct {
         const before = try git.openPrincipal();
         const text = roles_mod.toZon(git.memory, rules) catch return error.OutOfMemory;
         project_folder.writeFiles(git.memory, git.io, git.root, &.{.{ .path = roles_mod.path, .data = text }}) catch return error.GitFailed;
-        try deliver(git, message, &.{roles_mod.path});
-        try git.sendPrincipal();
+        deliver(git, message, &.{roles_mod.path}) catch |err| {
+            const reason = git.failure;
+            git.reopen(before) catch {};
+            git.failure = reason;
+            return err;
+        };
+        // gravado neste PC; sem conseguir enviar agora, vai junto no próximo "Enviar"
+        git.sendPrincipal() catch |err| {
+            git.notice = try std.fmt.allocPrint(git.memory, "guardado neste PC, mas não enviado: {s}", .{if (git.failure.len > 0) git.failure else @errorName(err)});
+        };
         try git.reopen(before);
     }
 
@@ -835,11 +847,27 @@ pub const GitProcess = struct {
         const folder = team_crypto.sealed_folder ++ "/";
         var names: std.ArrayList([]const u8) = .empty;
         var texts: std.ArrayList([]const u8) = .empty;
-        const found = try git.runAllowingFailure(&.{ "ls-tree", "-r", "--name-only", "-z", principal, "--", folder });
+        const found = try git.runAllowingFailure(&.{ "ls-tree", "-r", "-l", "-z", principal, "--", folder });
+        var sizes: std.ArrayList(usize) = .empty;
+        var wanted: std.ArrayList([]const u8) = .empty;
+        try wanted.append(git.memory, "show");
         var files = std.mem.tokenizeScalar(u8, if (found.ok) found.output else "", 0);
-        while (files.next()) |file| {
-            try names.append(git.memory, file[folder.len..]);
-            try texts.append(git.memory, try git.run(&.{ "show", try std.fmt.allocPrint(git.memory, "{s}:{s}", .{ principal, file }) }));
+        while (files.next()) |entry| { // "modo blob hash    tamanho\tarquivo"
+            const tab = std.mem.indexOfScalar(u8, entry, '\t') orelse continue;
+            var words = std.mem.tokenizeScalar(u8, entry[0..tab], ' ');
+            for (0..3) |_| _ = words.next();
+            try sizes.append(git.memory, std.fmt.parseInt(usize, words.next() orelse continue, 10) catch continue);
+            try names.append(git.memory, entry[tab + 1 + folder.len ..]);
+            try wanted.append(git.memory, try std.fmt.allocPrint(git.memory, "{s}:{s}", .{ principal, entry[tab + 1 ..] }));
+        }
+        if (names.items.len == 0) return .{ .names = &.{}, .texts = &.{} };
+        // todas de uma vez: um processo do git por chave demora no Windows. Saem coladas, e o tamanho separa
+        const together = try git.run(wanted.items);
+        var at: usize = 0;
+        for (sizes.items) |size| {
+            if (at + size > together.len) return git.fail("as chaves da equipe não vieram inteiras");
+            try texts.append(git.memory, together[at..][0..size]);
+            at += size;
         }
         return .{ .names = names.items, .texts = texts.items };
     }
@@ -1019,12 +1047,25 @@ pub const GitProcess = struct {
 
     /// grava uma configuração do repositório (`git config chave valor`)
     pub fn setConfig(git: *GitProcess, key: []const u8, value: []const u8) Error!void {
+        if (value.len > 0 and std.mem.eql(u8, try git.getConfig(key), value)) return;
         _ = try git.run(&.{ "config", key, value });
     }
 
     /// uma configuração do repositório (vazia se não tem)
     pub fn getConfig(git: *GitProcess, key: []const u8) Error![]const u8 {
+        if (git.remember) return git.listedConfig(&.{ "config", "--list", "-z" }, key);
         return std.mem.trim(u8, (try git.runAllowingFailure(&.{ "config", "--get", key })).output, " \r\n");
+    }
+
+    /// a configuração `key` na lista inteira (`git config --list -z`: "chave\nvalor", vale a última)
+    fn listedConfig(git: *GitProcess, arguments: []const []const u8, key: []const u8) Error![]const u8 {
+        var value: []const u8 = "";
+        var entries = std.mem.splitScalar(u8, (try git.runAllowingFailure(arguments)).output, 0);
+        while (entries.next()) |entry| {
+            const cut = std.mem.indexOfScalar(u8, entry, '\n') orelse continue;
+            if (std.ascii.eqlIgnoreCase(entry[0..cut], key)) value = entry[cut + 1 ..];
+        }
+        return std.mem.trim(u8, value, " \r\n");
     }
 
     /// assina as entregas com a chave do PC pelo programa `signer` (que responde como o `ssh-keygen -Y`) e confere
@@ -1119,13 +1160,36 @@ pub const GitProcess = struct {
         // o git compara primeiro o tamanho: sem anotar o do arquivo aberto, ele o veria como mudado e recusaria trocar de
         // variante e atualizar. Aqui entram também os que uma versão anterior abriu sem anotar (iguais ao que ele guarda)
         const seen = try git.runAllowingFailure(&.{ "diff-files", "--name-only", "-z" });
-        var changed = std.mem.tokenizeScalar(u8, if (seen.ok) seen.output else "", 0);
-        while (changed.next()) |path| {
-            const kept = try git.runAllowingFailure(&.{ "rev-parse", "-q", "--verify", try std.fmt.allocPrint(git.memory, ":{s}", .{path}) });
-            const here = try git.runAllowingFailure(&.{ "hash-object", "--", path });
-            if (kept.ok and here.ok and std.mem.eql(u8, kept.output, here.output)) try opened.append(git.memory, path);
+        var changed: std.ArrayList([]const u8) = .empty;
+        var listed = std.mem.tokenizeScalar(u8, if (seen.ok) seen.output else "", 0);
+        while (listed.next()) |path| {
+            const full = std.fs.path.join(git.memory, &.{ git.root, path }) catch return error.OutOfMemory;
+            std.Io.Dir.cwd().access(git.io, full, .{}) catch continue; // apagado: o hash-object pararia nele
+            try changed.append(git.memory, path);
         }
-        if (opened.items.len > 0) _ = try git.run(try std.mem.concat(git.memory, []const u8, &.{ &.{ "add", "--" }, opened.items }));
+        // em grupos (a linha de comando do Windows tem limite), e não um processo do git por arquivo
+        const group = 100;
+        var from: usize = 0;
+        while (from < changed.items.len) : (from += group) {
+            const paths_now = changed.items[from..@min(from + group, changed.items.len)];
+            const kept = try git.runAllowingFailure(try std.mem.concat(git.memory, []const u8, &.{ &.{ "ls-files", "-s", "-z", "--" }, paths_now }));
+            const here = try git.runAllowingFailure(try std.mem.concat(git.memory, []const u8, &.{ &.{ "hash-object", "--" }, paths_now }));
+            if (!kept.ok or !here.ok) continue;
+            var hashes = std.mem.tokenizeAny(u8, here.output, "\r\n");
+            for (paths_now) |path| {
+                const hash = hashes.next() orelse break;
+                var entries = std.mem.tokenizeScalar(u8, kept.output, 0);
+                while (entries.next()) |entry| { // "modo hash estágio\tarquivo"
+                    const tab = std.mem.indexOfScalar(u8, entry, '\t') orelse continue;
+                    if (!std.mem.eql(u8, entry[tab + 1 ..], path)) continue;
+                    if (std.mem.indexOf(u8, entry[0..tab], hash) != null) try opened.append(git.memory, path);
+                    break;
+                }
+            }
+        }
+        from = 0;
+        while (from < opened.items.len) : (from += group)
+            _ = try git.run(try std.mem.concat(git.memory, []const u8, &.{ &.{ "add", "--" }, opened.items[from..@min(from + group, opened.items.len)] }));
         return opened.items.len;
     }
 
@@ -1160,14 +1224,14 @@ pub const GitProcess = struct {
     /// e-mail que não é de ninguém (`<nome>@aircraftsim.local`), porque o e-mail de um commit fica aberto para quem lê
     /// o repositório
     pub fn ensureAuthor(git: *GitProcess, fallback: []const u8) Error!void {
-        const named = std.mem.trim(u8, (try git.runAllowingFailure(&.{ "config", "user.name" })).output, " \r\n");
+        const named = try git.getConfig("user.name");
         // um nome que é um e-mail também não vai: fica só o que vem antes do @
         const author = if (named.len > 0) named[0 .. std.mem.indexOfScalar(u8, named, '@') orelse named.len] else if (fallback.len > 0) fallback else "aircraftsim";
         if (!std.mem.eql(u8, author, named)) try git.setConfig("user.name", author);
         const slug = roles_mod.slug(git.memory, author) catch return error.OutOfMemory;
         const email = try std.fmt.allocPrint(git.memory, "{s}" ++ commit_email_domain, .{if (slug.len > 0) slug else "membro"});
-        const current = std.mem.trim(u8, (try git.runAllowingFailure(&.{ "config", "--local", "user.email" })).output, " \r\n");
-        if (!std.mem.eql(u8, current, email)) try git.setConfig("user.email", email);
+        const current = try git.listedConfig(&.{ "config", "--list", "--local", "-z" }, "user.email");
+        if (!std.mem.eql(u8, current, email)) _ = try git.run(&.{ "config", "user.email", email });
     }
 
     /// `ensureAuthor` com o dono da marca do projeto
@@ -1231,14 +1295,44 @@ pub const GitProcess = struct {
 
     const Outcome = struct { ok: bool, output: []const u8 };
 
+    /// comandos que só leem o que está guardado (nunca a pasta): a resposta vale até o próximo que muda alguma coisa
+    fn onlyReads(arguments: []const []const u8) bool {
+        const first = arguments[0];
+        if (std.mem.eql(u8, first, "config")) return arguments.len > 1 and std.mem.startsWith(u8, arguments[1], "--");
+        if (std.mem.eql(u8, first, "remote")) return arguments.len == 1;
+        // entre dois commits ("a...b"), sem olhar a pasta
+        if (std.mem.eql(u8, first, "diff")) return std.mem.indexOf(u8, arguments[arguments.len - 1], "...") != null;
+        for ([_][]const u8{ "show", "cat-file", "merge-base", "ls-tree", "for-each-ref", "rev-list", "rev-parse", "log" }) |name| if (std.mem.eql(u8, first, name)) return true;
+        return false;
+    }
+
+    /// comandos que leem a pasta ou o ramo aberto: não se guardam, mas também não apagam o que está guardado
+    fn leavesHistory(arguments: []const []const u8) bool {
+        for ([_][]const u8{ "status", "symbolic-ref", "diff", "diff-files", "ls-files", "hash-object" }) |name| if (std.mem.eql(u8, arguments[0], name)) return true;
+        return false;
+    }
+
     fn runAllowingFailure(git: *GitProcess, arguments: []const []const u8) Error!Outcome {
+        if (!git.remember) return git.spawn(arguments);
+        if (!onlyReads(arguments)) {
+            if (!leavesHistory(arguments)) git.answers = .empty;
+            return git.spawn(arguments);
+        }
+        const key = try std.mem.join(git.memory, "\x00", arguments);
+        if (git.answers.get(key)) |known| return known;
+        const outcome = try git.spawn(arguments);
+        try git.answers.put(git.memory, key, outcome);
+        return outcome;
+    }
+
+    fn spawn(git: *GitProcess, arguments: []const []const u8) Error!Outcome {
         // sem repositório na própria pasta (nenhum projeto aberto, ou o `.git` apagado), o git subiria e mexeria no
         // repositório de cima
         const creates = arguments.len > 0 and std.mem.eql(u8, arguments[0], "init");
-        if (git.root.len == 0) return error.GitFailed;
+        if (git.root.len == 0) return git.fail("nenhum projeto aberto");
         if (!creates) {
             const marker = try std.fs.path.join(git.memory, &.{ git.root, ".git" });
-            std.Io.Dir.cwd().access(git.io, marker, .{}) catch return error.GitFailed;
+            std.Io.Dir.cwd().access(git.io, marker, .{}) catch return git.fail("a pasta do projeto não tem o histórico (.git)");
         }
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(git.memory, &.{ git.program, "-C", git.root, "-c", "core.quotepath=false" });
@@ -1251,13 +1345,19 @@ pub const GitProcess = struct {
         }) catch |err| return switch (err) {
             error.FileNotFound => error.NoGit,
             error.OutOfMemory => error.OutOfMemory,
-            else => error.GitFailed,
+            error.Timeout => git.fail("o git demorou demais e foi parado"),
+            else => git.fail(@errorName(err)),
         };
         const ok = switch (result.term) {
             .exited => |code| code == 0,
             else => false,
         };
-        if (!ok) git.failure = std.mem.trim(u8, result.stderr, " \r\n");
+        if (!ok) {
+            // alguns erros saem na saída comum ("nothing to commit"); sem texto nenhum, fica o comando
+            const said = std.mem.trim(u8, result.stderr, " \r\n");
+            const other = std.mem.trim(u8, result.stdout, " \r\n");
+            git.failure = if (said.len > 0) said else if (other.len > 0) other else try std.fmt.allocPrint(git.memory, "o git parou em {s}", .{arguments[0]});
+        }
         return .{ .ok = ok, .output = result.stdout };
     }
 
@@ -1309,6 +1409,8 @@ pub const GitProcess = struct {
         try git.ensureCipher();
         _ = try git.run(arguments.items);
         try git.ensureProjectAuthor();
+        // o conteúdo já estava gravado (ex.: a tentativa anterior gravou e só o envio falhou): não há o que entregar
+        if ((try git.runAllowingFailure(&.{ "diff", "--cached", "--quiet" })).ok) return;
         try git.leavePrincipal();
         _ = try git.run(&.{ "commit", "-q", "-m", message });
     }
@@ -1316,7 +1418,8 @@ pub const GitProcess = struct {
     fn variants(context: *anyopaque) Error![]const Variant {
         const git = self(context);
         const current = std.mem.trim(u8, (try git.runAllowingFailure(&.{ "symbolic-ref", "--short", "-q", "HEAD" })).output, " \r\n");
-        const output = try git.run(&.{ "for-each-ref", "--format=%(refname:short)%09%(objectname:short)%09%(authorname)%09%(committerdate:iso-strict)%09%(contents:subject)", "refs/heads/", "refs/remotes/origin/" ++ variant_prefix });
+        const output = try git.run(&.{ "for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(objectname:short)%09%(authorname)%09%(committerdate:iso-strict)%09%(contents:subject)", "refs/heads/", "refs/remotes/origin/" ++ variant_prefix });
+        const signed = try git.signaturesOf(&.{ "--no-walk", "--branches", "--remotes=origin/" ++ variant_prefix ++ "*" });
         var list: std.ArrayList(Variant) = .empty;
         var lines = std.mem.tokenizeScalar(u8, output, '\n');
         while (lines.next()) |line| {
@@ -1328,14 +1431,14 @@ pub const GitProcess = struct {
                 if (std.mem.eql(u8, other.name, name)) break true;
             } else false;
             if (known) continue;
-            const signature = std.mem.trim(u8, (try git.runAllowingFailure(&.{ "log", "-1", "--format=%G?", full_name })).output, " \r\n");
+            const found = signed.get(fields.next() orelse "");
             const variant: Variant = .{
                 .name = name,
                 .commit = fields.next() orelse "",
                 .author = fields.next() orelse "",
                 .date = fields.next() orelse "",
                 .subject = fields.rest(),
-                .signature = Signature.fromGit(if (signature.len > 0) signature[0] else 'N'),
+                .signature = if (found) |known_signature| known_signature.state else .unsigned,
                 .current = std.mem.eql(u8, name, current),
                 .archived = std.mem.startsWith(u8, name, archive_prefix),
             };
@@ -1404,10 +1507,47 @@ pub const GitProcess = struct {
         return git.joined(try git.runAllowingFailure(&.{ "merge", "--no-ff", "--no-edit", "-q", "-m", try std.fmt.allocPrint(git.memory, "Juntar {s}", .{branch}), try git.resolve(branch) }));
     }
 
+    const Signed = struct { state: Signature = .unsigned, name: []const u8 = "" };
+
+    /// a assinatura de cada commit que `git rev-list` acha com `revisions`, conferida aqui mesmo pela lista de
+    /// assinantes da pasta (pelo `%G?` o git abriria o programa que confere duas vezes por commit)
+    fn signaturesOf(git: *GitProcess, revisions: []const []const u8) Error!std.StringHashMapUnmanaged(Signed) {
+        var out: std.StringHashMapUnmanaged(Signed) = .empty;
+        const signers_path = try std.fs.path.join(git.memory, &.{ git.root, project_folder.signers_path });
+        const signers = std.Io.Dir.cwd().readFileAlloc(git.io, signers_path, git.memory, .limited(1 << 20)) catch "";
+        const listed = try git.runAllowingFailure(try std.mem.concat(git.memory, []const u8, &.{ &.{ "rev-list", "--header" }, revisions }));
+        var records = std.mem.tokenizeScalar(u8, listed.output, 0);
+        while (records.next()) |record| {
+            const hash_end = std.mem.indexOfScalar(u8, record, '\n') orelse continue;
+            const hash = record[0..hash_end];
+            const head_end = std.mem.indexOfPos(u8, record, hash_end, "\n\n") orelse continue;
+            // a mensagem vem com quatro espaços na frente de cada linha
+            var raw: std.ArrayList(u8) = .empty;
+            try raw.appendSlice(git.memory, record[hash_end + 1 .. head_end + 2]);
+            var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, record[head_end + 2 ..], "\n"), '\n');
+            while (lines.next()) |line| try raw.print(git.memory, "{s}\n", .{if (std.mem.startsWith(u8, line, "    ")) line[4..] else line});
+            var found = try git.checked(signers, raw.items);
+            // o rev-list apara os espaços do fim das linhas: antes de dizer que não confere, lê o commit como ele é
+            if (found.state == .bad) found = try git.checked(signers, (try git.runAllowingFailure(&.{ "cat-file", "commit", hash })).output);
+            try out.put(git.memory, hash, found);
+        }
+        return out;
+    }
+
+    fn checked(git: *GitProcess, signers: []const u8, raw: []const u8) Error!Signed {
+        const commit = roles_mod.parseObject(git.memory, raw) catch return .{};
+        if (commit.signature.len == 0) return .{};
+        const parsed = ssh_signature.parse(git.memory, commit.signature) catch return .{ .state = .unknown_key };
+        ssh_signature.verify(git.memory, parsed, "git", commit.payload) catch return .{ .state = .bad };
+        const names = ssh_signature.principalsOf(git.memory, signers, parsed.public_blob, "git") catch return .{ .state = .unknown_key };
+        return if (names.len > 0) .{ .state = .member, .name = names[0] } else .{ .state = .unknown_key };
+    }
+
     fn history(context: *anyopaque, count: usize) Error![]const Commit {
         const git = self(context);
         const limit = try std.fmt.allocPrint(git.memory, "-n{d}", .{count});
-        const output = try git.run(&.{ "log", "--branches", "--tags", "--remotes=origin/" ++ variant_prefix ++ "*", "--date-order", limit, "--format=%H%x1f%P%x1f%an%x1f%cI%x1f%G?%x1f%GS%x1f%D%x1f%s%x1e" });
+        const output = try git.run(&.{ "log", "--branches", "--tags", "--remotes=origin/" ++ variant_prefix ++ "*", "--date-order", limit, "--format=%H%x1f%P%x1f%an%x1f%cI%x1f%D%x1f%s%x1e" });
+        const signed = try git.signaturesOf(&.{ "--branches", "--tags", "--remotes=origin/" ++ variant_prefix ++ "*", "--date-order", limit });
         var list: std.ArrayList(Commit) = .empty;
         var records = std.mem.splitScalar(u8, output, 0x1e);
         while (records.next()) |raw| {
@@ -1420,8 +1560,7 @@ pub const GitProcess = struct {
             while (parent_words.next()) |parent| try parents.append(git.memory, parent);
             const author = fields.next() orelse "";
             const date = fields.next() orelse "";
-            const letter = fields.next() orelse "N";
-            const signer = fields.next() orelse "";
+            const signature: Signed = signed.get(hash) orelse .{};
             var refs: std.ArrayList([]const u8) = .empty;
             var ref_words = std.mem.tokenizeSequence(u8, fields.next() orelse "", ", ");
             while (ref_words.next()) |ref| {
@@ -1433,8 +1572,8 @@ pub const GitProcess = struct {
                 .parents = parents.items,
                 .author = author,
                 .date = date,
-                .signer = signer,
-                .signature = Signature.fromGit(if (letter.len > 0) letter[0] else 'N'),
+                .signer = signature.name,
+                .signature = signature.state,
                 .refs = refs.items,
                 .subject = fields.rest(),
             });
@@ -1618,9 +1757,28 @@ pub const GitProcess = struct {
     fn fileAt(context: *anyopaque, revision: []const u8, path: []const u8) Error!?[]const u8 {
         const git = self(context);
         if (!project_folder.safePath(path)) return null;
+        if (git.remember) return git.storedFile(revision, path);
         const spec = try std.fmt.allocPrint(git.memory, "{s}:{s}", .{ try git.resolve(revision), path });
         const result = try git.runAllowingFailure(&.{ "show", spec });
         return if (result.ok) git.revealed(result.output) else null;
+    }
+
+    /// o arquivo `path` de `revision` pelo nome do conteúdo: quando ele não muda de um commit para o outro (quase
+    /// sempre), é lido uma vez só
+    fn storedFile(git: *GitProcess, revision: []const u8, path: []const u8) Error!?[]const u8 {
+        const folder = if (std.mem.indexOfScalar(u8, path, '/')) |cut| path[0 .. cut + 1] else path;
+        const commit = if (revision.len == 40) revision else try git.resolve(revision);
+        const listed = try git.runAllowingFailure(&.{ "ls-tree", "-r", "-z", commit, "--", folder });
+        if (!listed.ok) return null;
+        var entries = std.mem.tokenizeScalar(u8, listed.output, 0);
+        while (entries.next()) |entry| { // "modo blob hash<tab>caminho"
+            const cut = std.mem.indexOfScalar(u8, entry, '\t') orelse continue;
+            if (!std.mem.eql(u8, entry[cut + 1 ..], path)) continue;
+            const hash = entry[(std.mem.lastIndexOfScalar(u8, entry[0..cut], ' ') orelse continue) + 1 .. cut];
+            const content = try git.runAllowingFailure(&.{ "cat-file", "blob", hash });
+            return if (content.ok) git.revealed(content.output) else null;
+        }
+        return null;
     }
 
     fn owner(context: *anyopaque) Error!bool {
@@ -1707,21 +1865,38 @@ pub fn importAsVariant(memory: std.mem.Allocator, io: std.Io, program: []const u
     _ = try commitChanges(memory, io, program, root, "Salvo antes de importar um .aero", &.{project_folder.aerosim_folder});
     var slug_buffer: [100]u8 = undefined;
     const stem = slugOf(&slug_buffer, std.fs.path.stem(aero_path));
-    const base_name = if (stem.len > 0) stem else "importado";
-    const taken = try repo.variants();
-    var name: []const u8 = try memory.dupe(u8, base_name);
-    var number: usize = 2;
-    while (true) : (number += 1) {
-        var used = false;
-        for (taken) |variant| used = used or std.mem.eql(u8, variant.shortName(), name);
-        if (!used) break;
-        name = try std.fmt.allocPrint(memory, "{s}-{d}", .{ base_name, number });
-    }
+    const name = try freeName(memory, repo, if (stem.len > 0) stem else "importado");
     try repo.create(name);
     try project_folder.replaceAircraft(memory, io, root, bytes);
     const message = try std.fmt.allocPrint(memory, "Importado {s}", .{std.fs.path.basename(aero_path)});
     _ = try commitChanges(memory, io, program, root, message, &.{project_folder.aerosim_folder});
     return name;
+}
+
+/// "+ Variante" de um projeto aberto: guarda na variante aberta o que estava por gravar e cria `variante/<nome>` a
+/// partir dela (com número se o nome já existe), que fica aberta; devolve o nome
+pub fn branchFromHere(memory: std.mem.Allocator, io: std.Io, program: []const u8, root: []const u8, wanted: []const u8) ![]const u8 {
+    var git: GitProcess = .{ .io = io, .memory = memory, .root = root, .program = program };
+    _ = try commitChanges(memory, io, program, root, "Salvo antes da variante nova", &.{project_folder.aerosim_folder});
+    var slug_buffer: [100]u8 = undefined;
+    const stem = slugOf(&slug_buffer, wanted);
+    const name = try freeName(memory, git.versioning(), if (stem.len > 0) stem else "variante");
+    try git.versioning().create(name);
+    return name;
+}
+
+/// `wanted`, ou `wanted-2`, `wanted-3`..., o primeiro que nenhuma variante usa
+fn freeName(memory: std.mem.Allocator, repo: Versioning, wanted: []const u8) ![]const u8 {
+    const taken = try repo.variants();
+    var name: []const u8 = try memory.dupe(u8, wanted);
+    var number: usize = 2;
+    while (true) : (number += 1) {
+        const used = for (taken) |variant| {
+            if (std.mem.eql(u8, variant.shortName(), name)) break true;
+        } else false;
+        if (!used) return name;
+        name = try std.fmt.allocPrint(memory, "{s}-{d}", .{ wanted, number });
+    }
 }
 
 /// o git a usar: o portátil que vai no instalador do Windows (`<pasta do programa>/app/git/cmd/git.exe`), se tem;

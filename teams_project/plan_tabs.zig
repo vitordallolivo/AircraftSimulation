@@ -5,6 +5,7 @@ const rl = @import("raylib");
 const ui_kit = @import("ui");
 const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
+const panes = ui_kit.panes;
 const plot = ui_kit.plot;
 const dialogs = ui_kit.dialogs;
 const date_picker = ui_kit.date_picker;
@@ -53,9 +54,17 @@ pub const Request = union(enum) {
 };
 
 /// o que as três abas leram do projeto
+// as divisas dos painéis (o tamanho fica guardado neste PC)
+var pane_runs: panes.Pane = .{ .name = "projetos_rodadas", .size = 380 };
+var pane_curve: panes.Pane = .{ .name = "projetos_convergencia", .size = 0.45, .vertical = true };
+var pane_calendar: panes.Pane = .{ .name = "projetos_calendario", .size = 420 };
+var pane_tasks: panes.Pane = .{ .name = "projetos_tarefas", .size = 250 };
+
 pub const State = struct {
     schedule: team_plan.Schedule = .{},
     team: team_plan.Team = .{},
+    /// as áreas do projeto (as dos Papéis, com as subáreas)
+    area_names: []const []const u8 = &.{},
     /// as linhas de `.aircraftsim/assinantes` (quem já tem a chave aprovada)
     signers: []const u8 = "",
     /// (só o capitão sabe) as contas do GitHub convidadas que ainda não aceitaram, e as que já têm acesso
@@ -102,16 +111,27 @@ fn meetingWhen(buffer: []u8, when: []const u8) []const u8 {
 }
 
 /// a cor de cada área no Gantt (a mesma ordem de `delivery.Area`)
-fn areaColor(index: usize) rl.Color {
+pub fn areaColor(index: usize) rl.Color {
     const index_in = index % theme.colors.plot.len;
     return theme.colors.plot[index_in];
 }
 
-fn areaIndex(name: []const u8) usize {
-    for (std.enums.values(delivery.Area), 0..) |area, index| {
+/// a posição da área na lista de cores: as cinco das entregas primeiro, depois as outras do projeto (`names`)
+pub fn areaIndex(names: []const []const u8, name: []const u8) usize {
+    const kinds = std.enums.values(delivery.Area);
+    for (kinds, 0..) |area, index| {
         if (std.ascii.eqlIgnoreCase(area.label(), name) or std.ascii.eqlIgnoreCase(@tagName(area), name)) return index;
     }
-    return std.enums.values(delivery.Area).len;
+    var position = kinds.len;
+    for (names) |known| {
+        const delivers = for (kinds) |area| {
+            if (std.ascii.eqlIgnoreCase(area.label(), known)) break true;
+        } else false;
+        if (delivers) continue;
+        if (std.ascii.eqlIgnoreCase(known, name)) return position;
+        position += 1;
+    }
+    return position;
 }
 
 /// o dia de hoje (dias desde 1970), pelo relógio do sistema
@@ -158,8 +178,9 @@ pub fn drawSchedule(ui: *widgets.Ui, area: rl.Rectangle, state: *State, deliveri
     if (tasks.len > 0) for (deliveries) |item| if (team_plan.dayOf(item.quando)) |day| {
         first = @min(first, day);
     };
-    const label_width: f32 = 250;
-    const chart: rl.Rectangle = .{ .x = inner.x + label_width, .y = inner.y + 30, .width = inner.width - label_width - 8, .height = inner.height - 60 };
+    const sides = pane_tasks.split(ui, inner, 120, 300);
+    const label_width = sides.first.width + panes.gap;
+    const chart: rl.Rectangle = .{ .x = sides.second.x, .y = inner.y + 30, .width = sides.second.width - 8, .height = inner.height - 60 };
     const span: f32 = @floatFromInt(@max(1, last - first));
     const xOf = struct {
         fn at(rect: rl.Rectangle, start: i64, days: f32, day: i64) f32 {
@@ -183,10 +204,11 @@ pub fn drawSchedule(ui: *widgets.Ui, area: rl.Rectangle, state: *State, deliveri
     const count = @min(tasks.len, order_buffer.len);
     const order = order_buffer[0..count];
     for (order, 0..) |*slot, index| slot.* = index;
-    std.mem.sort(usize, order, tasks, struct {
-        fn before(all: []const team_plan.Task, left: usize, right: usize) bool {
-            const left_area = areaIndex(all[left].area);
-            const right_area = areaIndex(all[right].area);
+    std.mem.sort(usize, order, state, struct {
+        fn before(from: *State, left: usize, right: usize) bool {
+            const all = from.schedule.tarefas;
+            const left_area = areaIndex(from.area_names, all[left].area);
+            const right_area = areaIndex(from.area_names, all[right].area);
             if (left_area != right_area) return left_area < right_area;
             return std.mem.order(u8, all[left].inicio, all[right].inicio) == .lt;
         }
@@ -196,10 +218,10 @@ pub fn drawSchedule(ui: *widgets.Ui, area: rl.Rectangle, state: *State, deliveri
     ui.pushClip(.{ .x = inner.x, .y = chart.y, .width = inner.width, .height = chart.height });
     var y = chart.y + 6 - state.schedule_scroll;
     var previous_area: ?usize = null;
-    var first_row_of_area: [8]?f32 = @splat(null);
+    var first_row_of_area: [32]?f32 = @splat(null);
     for (order) |index| {
         const task = tasks[index];
-        const area_index = areaIndex(task.area);
+        const area_index = areaIndex(state.area_names, task.area);
         const color = areaColor(area_index);
         if (previous_area != area_index) {
             if (previous_area != null) y += 6;
@@ -207,9 +229,10 @@ pub fn drawSchedule(ui: *widgets.Ui, area: rl.Rectangle, state: *State, deliveri
             if (area_index < first_row_of_area.len and first_row_of_area[area_index] == null) first_row_of_area[area_index] = y;
         }
         var cell: [160:0]u8 = undefined;
+        var fitted: [160]u8 = undefined;
         rl.drawRectangleRec(.{ .x = inner.x + 4, .y = y + 4, .width = 4, .height = row_height - 8 }, color);
-        theme.text(ui.fonts.bold, widgets.format(&cell, "{s}", .{task.nome}), inner.x + 16, y + 2, 14, theme.colors.ink);
-        theme.text(ui.fonts.regular, widgets.format(&cell, "{s} · {s}", .{ task.area, task.pessoa }), inner.x + 16, y + 17, 12, theme.colors.muted);
+        theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, widgets.format(&cell, "{s}", .{task.nome}), 14, sides.first.width - 16, &fitted), inner.x + 16, y + 2, 14, theme.colors.ink);
+        theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s} · {s}", .{ task.area, task.pessoa }), 12, sides.first.width - 16, &fitted), inner.x + 16, y + 17, 12, theme.colors.muted);
         const start = team_plan.dayOf(task.inicio) orelse day_now;
         const end = (team_plan.dayOf(task.fim) orelse start) + 1;
         const bar: rl.Rectangle = .{ .x = xOf(chart, first, span, start), .y = y + 7, .width = @max(3, xOf(chart, first, span, end) - xOf(chart, first, span, start)), .height = row_height - 14 };
@@ -363,7 +386,7 @@ pub fn drawStories(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: 
                 dragged_rect = card;
                 continue;
             }
-            drawStoryCard(ui, card, story, day_now);
+            drawStoryCard(ui, card, story, state.area_names, day_now);
             if (state.dragging_story == null and ui.hovering(card)) {
                 if (rl.isMouseButtonPressed(.left)) state.dragging_story = index;
                 if (rl.isMouseButtonPressed(.right)) request = .{ .remove_story = index };
@@ -375,7 +398,7 @@ pub fn drawStories(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: 
     // o cartão arrastado segue o mouse; soltar numa coluna muda o estado
     if (state.dragging_story) |index| {
         if (index < stories.historias.len) if (dragged_rect) |from| {
-            drawStoryCard(ui, .{ .x = ui.mouse.x - from.width / 2, .y = ui.mouse.y - 20, .width = from.width, .height = from.height }, stories.historias[index], day_now);
+            drawStoryCard(ui, .{ .x = ui.mouse.x - from.width / 2, .y = ui.mouse.y - 20, .width = from.width, .height = from.height }, stories.historias[index], state.area_names, day_now);
         };
         if (rl.isMouseButtonReleased(.left)) {
             // soltou em outra coluna: muda; na mesma (um clique): abre para editar ou excluir
@@ -389,10 +412,10 @@ pub fn drawStories(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now: 
 }
 
 /// um cartão do quadro: a faixa da cor da área, o número, o título, a pessoa, os pontos e o prazo
-fn drawStoryCard(ui: *widgets.Ui, card: rl.Rectangle, story: team_plan.Story, day_now: i64) void {
+fn drawStoryCard(ui: *widgets.Ui, card: rl.Rectangle, story: team_plan.Story, area_names: []const []const u8, day_now: i64) void {
     widgets.rounded(card, 6, theme.colors.field);
     widgets.roundedLines(card, 6, theme.colors.line);
-    const color = if (story.area.len > 0) areaColor(areaIndex(story.area)) else theme.colors.muted;
+    const color = if (story.area.len > 0) areaColor(areaIndex(area_names, story.area)) else theme.colors.muted;
     rl.drawRectangleRec(.{ .x = card.x, .y = card.y + 6, .width = 4, .height = card.height - 12 }, color);
     var cell: [200:0]u8 = undefined;
     var fitted: [200]u8 = undefined;
@@ -434,9 +457,8 @@ test "o número da história nova" {
 /// com o melhor avião e o "Levar como variante"
 pub fn drawOptimization(ui: *widgets.Ui, area: rl.Rectangle, state: *State, memory: std.mem.Allocator) Request {
     var request: Request = .none;
-    const list_width = @min(420, area.width * 0.34);
-    const list_card: rl.Rectangle = .{ .x = area.x, .y = area.y, .width = list_width, .height = area.height };
-    const list = widgets.card(ui, list_card, "Rodadas");
+    const sides = pane_runs.split(ui, area, 220, 360);
+    const list = widgets.card(ui, sides.first, "Rodadas");
     if (state.runs.len == 0) {
         theme.text(ui.fonts.regular, "sem rodadas do aeroopt", list.x + 6, list.y + 6, 15, theme.colors.muted);
         return .none;
@@ -454,14 +476,12 @@ pub fn drawOptimization(ui: *widgets.Ui, area: rl.Rectangle, state: *State, memo
         y += 50;
     }
     const run = state.runs[@min(state.selected_run, state.runs.len - 1)];
-    const right_x = area.x + list_width + 14;
-    const right_width = area.width - list_width - 14;
-    const top_height = (area.height - 14) * 0.45;
+    const charts = pane_curve.split(ui, sides.second, 160, 160);
     const curve = team_plan.convergence(memory, run) catch return request;
-    plot.lines(ui, .{ .x = right_x, .y = area.y, .width = right_width, .height = top_height }, .{ .title = "Convergência", .x_label = "geração", .y_label = "melhor nota" }, &.{
+    plot.lines(ui, charts.first, .{ .title = "Convergência", .x_label = "geração", .y_label = "melhor nota" }, &.{
         .{ .name = "melhor nota", .xs = curve.xs, .ys = curve.ys, .marker_line = true },
     });
-    const cloud_rect: rl.Rectangle = .{ .x = right_x, .y = area.y + top_height + 14, .width = right_width, .height = area.height - top_height - 14 };
+    const cloud_rect = charts.second;
     plot.cloud(ui, cloud_rect, .{ .title = "Nota e massa vazia", .x_label = "massa vazia (kg)", .y_label = "nota" }, .{
         .xs = run.empty_mass,
         .ys = run.scores,
@@ -517,7 +537,7 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
     const members_card = area;
     const inner = widgets.card(ui, members_card, "Membros");
     if (lockedButton(ui, .{ .x = members_card.x + members_card.width - 112, .y = members_card.y + 6, .width = 100, .height = 26 }, "Convidar…", owner, theme.colors.accent)) request = .invite;
-    if (state.team.membros.len == 0) theme.text(ui.fonts.regular, "ninguém ainda: \"Convidar…\" põe a primeira pessoa", inner.x + 6, inner.y + 10, 15, theme.colors.muted);
+    if (state.team.membros.len == 0) theme.text(ui.fonts.regular, "ninguém ainda", inner.x + 6, inner.y + 10, 15, theme.colors.muted);
     const tile_width: f32 = @max(240, (inner.width - 12) / @max(1, @floor((inner.width - 12) / 260)));
     const per_row: usize = @intFromFloat(@max(1, @floor((inner.width - 12) / tile_width)));
     for (state.team.membros, 0..) |member, index| {
@@ -528,7 +548,7 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
         widgets.rounded(tile, 8, theme.colors.field);
         widgets.roundedLines(tile, 8, theme.colors.line);
         // a bolinha com a inicial, na cor da primeira área
-        const color = if (member.areas.len > 0) areaColor(areaIndex(member.areas[0])) else theme.colors.muted;
+        const color = if (member.areas.len > 0) areaColor(areaIndex(state.area_names, member.areas[0])) else theme.colors.muted;
         const center: rl.Vector2 = .{ .x = tile.x + 30, .y = tile.y + 30 };
         rl.drawCircleV(center, 18, color);
         var initial: [8:0]u8 = undefined;
@@ -552,13 +572,13 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
             const name_text = widgets.format(&cell, "{s}", .{name});
             const name_width = theme.textWidth(ui.fonts.regular, name_text, 12);
             if (area_x + name_width + 14 > tile.x + tile.width - 130) break;
-            rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 76 }, 4, areaColor(areaIndex(name)));
+            rl.drawCircleV(.{ .x = area_x + 4, .y = tile.y + 76 }, 4, areaColor(areaIndex(state.area_names, name)));
             theme.text(ui.fonts.regular, name_text, area_x + 11, tile.y + 69, 12, theme.colors.ink);
             area_x += name_width + 22;
         }
         const email = team_plan.emailOf(state.contacts, state.team, member.nome);
         const email_rect: rl.Rectangle = .{ .x = text_left, .y = tile.y + 44, .width = text_room, .height = 14 };
-        const email_caption = if (email.len > 0) widgets.format(&cell, "{s}", .{email}) else widgets.format(&cell, "pôr o e-mail (só neste PC)", .{});
+        const email_caption = if (email.len > 0) widgets.format(&cell, "{s}", .{email}) else widgets.format(&cell, "+ e-mail", .{});
         theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, email_caption, 12, text_room, &fitted), text_left, tile.y + 44, 12, if (email.len > 0) theme.colors.muted else theme.colors.accent);
         if (ui.hovering(email_rect)) rl.setMouseCursor(.pointing_hand);
         if (ui.clickedIn(email_rect)) request = .{ .member_email = index } else if (owner and ui.clickedIn(tile)) request = .{ .open_member = index };
@@ -587,7 +607,7 @@ pub fn drawTeam(ui: *widgets.Ui, area: rl.Rectangle, state: *State, owner: bool)
     const group_y = inner.y + inner.height - 30;
     var group_cell: [200:0]u8 = undefined;
     const group = if (state.contacts.grupo_email.len > 0) state.contacts.grupo_email else if (state.team.grupo_email.len > 0) state.team.grupo_email else "—";
-    theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail (só neste PC): {s}", .{group}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
+    theme.text(ui.fonts.regular, widgets.format(&group_cell, "grupo de e-mail: {s}", .{group}), inner.x + 6, group_y + 6, 14, theme.colors.ink);
     if (dialogs.button(ui, .{ .x = inner.x + inner.width - 110, .y = group_y, .width = 104, .height = 26 }, "Trocar…")) request = .group_email;
     // a agenda da equipe no Google: criar uma vez, depois compartilhar de novo com quem tem e-mail
     if (state.google_email.len > 0) {
@@ -619,12 +639,13 @@ pub fn drawMeetings(ui: *widgets.Ui, area: rl.Rectangle, state: *State, day_now:
     }
     var marked: [64]i64 = undefined;
     const marked_count = markedDays(&state.schedule, &marked);
-    const calendar_rect: rl.Rectangle = .{ .x = meetings.x + 6, .y = meetings.y + 4, .width = @min(meetings.width * 0.4, 420), .height = 0 };
+    const sides = pane_calendar.split(ui, meetings, 260, 320);
+    const calendar_rect: rl.Rectangle = .{ .x = meetings.x + 6, .y = meetings.y + 4, .width = sides.first.width - 6, .height = 0 };
     if (state.team_calendar.draw(ui, calendar_rect, day_now, state.team_day, null, marked[0..marked_count])) |day| {
         state.team_day = if (state.team_day != null and state.team_day.? == day) null else day;
     }
     // a lista ao lado do calendário
-    const list_x = calendar_rect.x + calendar_rect.width + 24;
+    const list_x = sides.second.x + 6;
     const list_width = meetings.x + meetings.width - list_x;
     var meeting_y = meetings.y + 4;
     var heading: [80:0]u8 = undefined;

@@ -25,7 +25,7 @@ const version_popup_tag: u32 = 0x7e5;
 const in_browser = @import("builtin").os.tag == .emscripten;
 
 
-const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, settings, docs, code_map, tracking, quit };
+const Action = enum { aerosim, aeroopt, aerodrive, projects, versions, settings, docs, code_map, tracking, color_mode, quit };
 
 /// um dos quatro programas no alto da tela
 const Tile = struct { caption: [:0]const u8, program: ?theme.Program, action: Action };
@@ -45,11 +45,13 @@ const links = if (in_browser) [_]Link{
     .{ .caption = "TRACKING", .action = .tracking },
     .{ .caption = "MAPA", .action = .code_map },
     .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
+    .{ .caption = "MODO", .action = .color_mode },
 } else [_]Link{
     .{ .caption = "SAIR", .action = .quit },
     .{ .caption = "CONFIGURAÇÕES", .action = .settings },
     .{ .caption = "DOCUMENTAÇÃO", .action = .docs },
     .{ .caption = "VERSÕES", .action = .versions },
+    .{ .caption = "MODO", .action = .color_mode },
 };
 
 /// o que muda no navegador, para cada um dos quatro programas (na ordem de `tiles`), em palavras simples
@@ -189,7 +191,7 @@ pub const Screen = struct {
             .docs => ui_kit.system.goPage("livro.html"),
             .code_map => ui_kit.system.goPage("mapa.html"),
             .tracking => ui_kit.system.goPage("tracking.html"),
-            .versions, .settings, .quit => {},
+            .versions, .settings, .color_mode, .quit => {},
         };
         switch (action) {
             .aerosim => screen.launch(.aerosim, null),
@@ -202,7 +204,7 @@ pub const Screen = struct {
             },
             .docs => screen.openDocs(),
             .settings => screen.showing_settings = true,
-            .code_map, .tracking => {},
+            .code_map, .tracking, .color_mode => {},
             .quit => std.process.exit(0),
         }
     }
@@ -274,13 +276,16 @@ pub const Screen = struct {
         theme.text(ui.fonts.bold, "AIRCRAFTSIMULATION", left, frame.y + 20, 22, blueprint.ink);
         var link_x = right;
         for (links) |link| {
-            const link_width = theme.textWidth(mono, link.caption, 13);
+            const caption: [:0]const u8 = if (link.action != .color_mode) link.caption else if (theme.mode == .dark) "MODO CLARO" else "MODO ESCURO";
+            const link_width = theme.textWidth(mono, caption, 13);
             link_x -= link_width;
             const rect: rl.Rectangle = .{ .x = link_x - 8, .y = frame.y + 12, .width = link_width + 16, .height = 40 };
             const hovered = !screen.blocked() and ui.hovering(rect);
             if (hovered) blueprint.rule(link_x, link_x + link_width, frame.y + 44, blueprint.ink);
-            theme.text(mono, link.caption, link_x, frame.y + 26, 13, if (hovered) blueprint.ink else blueprint.muted);
-            if (!screen.blocked() and ui.clickedIn(rect)) screen.activate(link.action);
+            theme.text(mono, caption, link_x, frame.y + 26, 13, if (hovered) blueprint.ink else blueprint.muted);
+            if (!screen.blocked() and ui.clickedIn(rect)) {
+                if (link.action == .color_mode) ui.setMode(if (theme.mode == .dark) .light else .dark, true) else screen.activate(link.action);
+            }
             link_x -= 28;
         }
         blueprint.rule(frame.x, frame.x + frame.width, frame.y + header_height, blueprint.line);

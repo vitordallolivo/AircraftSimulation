@@ -116,7 +116,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(plane_view_tests).step);
     // o que muda num pedido: a leitura dos CSV das entregas e as curvas sobrepostas
     const request_view_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("../teams_project/request_view.zig"),
+        .root_source_file = b.path("../teams_project/comparison.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
