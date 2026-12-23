@@ -1,8 +1,9 @@
 //! A arrumação de peças numa caixa (empacotamento 3D). Cada peça é uma lista de caixas retas no referencial dela; ela
-//! gira só de 90 em 90° (as 24 orientações retas) e vai para um ponto extremo, um canto encostado nas paredes ou nas
-//! peças que já entraram (Crainic, Perboli e Tadei, 2008, "Extreme Point-Based Heuristics for Three-Dimensional Bin
-//! Packing", INFORMS Journal on Computing 20(3), 368–384; a conferir no PDF). Entre os pontos e as orientações que
-//! cabem, fica o que deixa a caixa usada menor.
+//! gira de 90 em 90° (as 24 orientações retas), em cada forma que recebeu (a reta e as inclinadas, `Item.leans`), e vai
+//! para um ponto extremo, um canto encostado nas paredes ou nas peças que já entraram (Crainic, Perboli e Tadei, 2008, "Extreme Point-Based Heuristics for Three-Dimensional Bin
+//! Packing", INFORMS Journal on Computing 20(3), 368–384; a conferir no PDF). Em cada ponto
+//! ela desce à altura livre mais baixa (`Packed.lowest`), que pode ser o vão embaixo ou dentro de outra. Entre os pontos e
+//! as orientações que cabem, fica o que deixa a caixa usada menor.
 //!
 //! O módulo é avulso: não sabe nada do avião. Recebe caixas e devolve onde cada peça foi parar, ou o motivo de não
 //! caber (`check`): uma peça maior que a caixa em qualquer orientação, ou o volume de tudo maior que o da caixa,
@@ -27,15 +28,24 @@ pub const Box = struct {
     }
 };
 
-/// uma peça: as caixas que a envolvem, no referencial dela (a peça gira e anda como uma coisa só)
-pub const Item = struct { boxes: []const Box };
+/// uma peça: as caixas que a envolvem, no referencial dela (a peça gira e anda como uma coisa só), e a mesma peça
+/// inclinada de alguns graus em volta do eixo comprido (`leans`): dois painéis arqueados se fecham melhor tortos
+pub const Item = struct {
+    boxes: []const Box,
+    leans: []const []const Box = &.{},
+
+    /// as caixas da peça na inclinação `lean` (0: reta)
+    pub fn shape(item: Item, lean: u8) []const Box {
+        return if (lean == 0) item.boxes else item.leans[lean - 1];
+    }
+};
 
 /// a caixa de transporte: as medidas internas (comprimento, largura, altura; 0 = sem limite) e a folga entre as peças
 /// e entre elas e as paredes
 pub const Rules = struct { container: V3, clearance: f64 = 0 };
 
 /// onde a peça foi parar: a orientação (`rotations`) e o canto de baixo da caixa que a envolve depois de girada
-pub const Placement = struct { rotation: u8, position: V3 };
+pub const Placement = struct { rotation: u8, lean: u8 = 0, position: V3 };
 
 /// o que não deu: a peça grande demais (`ItemTooBig`) ou as que sobraram (`NoArrangement`)
 pub const Report = struct { item: ?usize = null, unplaced: []const usize = &.{} };
@@ -80,11 +90,15 @@ fn rotateBox(rotation: u8, box: Box) Box {
     return rotated;
 }
 
-/// a caixa que envolve a peça girada (o canto de baixo pode ser negativo)
+/// a caixa que envolve a peça girada, sem inclinação (o canto de baixo pode ser negativo)
 pub fn rotatedBounds(item: Item, rotation: u8) Box {
+    return boundsOf(item.boxes, rotation);
+}
+
+fn boundsOf(boxes: []const Box, rotation: u8) Box {
     var low: V3 = @splat(std.math.inf(f64));
     var top: V3 = @splat(-std.math.inf(f64));
-    for (item.boxes) |box| {
+    for (boxes) |box| {
         const rotated = rotateBox(rotation, box);
         const corner = rotated.high();
         for (0..3) |i| {
@@ -95,9 +109,9 @@ pub fn rotatedBounds(item: Item, rotation: u8) Box {
     return .{ .low = low, .size = .{ top[0] - low[0], top[1] - low[1], top[2] - low[2] } };
 }
 
-/// leva um ponto do referencial da peça para a caixa de transporte, pela arrumação
+/// leva um ponto do referencial da peça (o da inclinação de `placement`) para a caixa de transporte, pela arrumação
 pub fn placePoint(item: Item, placement: Placement, point: V3) V3 {
-    const bounds = rotatedBounds(item, placement.rotation);
+    const bounds = boundsOf(item.shape(placement.lean), placement.rotation);
     const rotated = rotatePoint(placement.rotation, point);
     return .{
         placement.position[0] + rotated[0] - bounds.low[0],
@@ -147,6 +161,10 @@ pub const Outcome = struct {
     }
 };
 
+/// até que folga (fração da largura da caixa) uma peça é testada também no meio dela, e em quantos passos
+const small_slack = 0.1;
+const slack_steps = 5;
+
 /// uma peça girada pronta para testar: as caixas (já com a folga) com o canto de baixo da envoltória em zero
 pub const Turned = struct { boxes: []Box, size: V3 };
 
@@ -177,8 +195,8 @@ const Packed = struct {
         var grid: Packed = .{};
         for (0..2) |i| {
             const extent = if (inner[i] < unlimited) inner[i] else reach[i];
-            grid.counts[i] = grid_cells;
-            grid.cell_size[i] = @max(extent, 1e-6) / @as(f64, @floatFromInt(grid_cells));
+            grid.counts[i] = grid_cells[i];
+            grid.cell_size[i] = @max(extent, 1e-6) / @as(f64, @floatFromInt(grid_cells[i]));
         }
         grid.cells = try memory.alloc(std.ArrayList(u32), grid.counts[0] * grid.counts[1]);
         for (grid.cells) |*cell| cell.* = .empty;
@@ -224,34 +242,38 @@ const Packed = struct {
         return false;
     }
 
-    fn collides(grid: *Packed, memory: std.mem.Allocator, turned: Turned, at: V3) !bool {
-        for (turned.boxes) |box| {
-            const moved: Box = .{ .low = .{ box.low[0] + at[0], box.low[1] + at[1], box.low[2] + at[2] }, .size = box.size };
-            const top = moved.high();
-            const hit = try grid.under(memory, .{ moved.low[0], moved.low[1] }, .{ top[0], top[1] }, moved, struct {
-                fn visit(mine: Box, other: Box) bool {
-                    return overlaps(mine, other);
-                }
-            }.visit);
-            if (hit) return true;
-        }
-        return false;
-    }
-
-    /// a altura mais baixa em que a peça girada, com o canto em (x, y), fica por cima de tudo o que está embaixo dela
-    /// (cada caixa da peça apoiada no topo mais alto das caixas que ela cobre)
-    fn drop(grid: *Packed, memory: std.mem.Allocator, turned: Turned, x: f64, y: f64) !f64 {
+    /// a altura mais baixa em que a peça girada, com o canto em (x, y), não bate em nada: no chão, num vão debaixo ou
+    /// dentro de outra peça, ou por cima de tudo. Começa no chão e, enquanto uma caixa dela bate numa guardada, sobe
+    /// até o topo desta. null: só acima de `ceiling`. `blocker` é a caixa da peça que barrou da última vez: começa por
+    /// ela, que quase sempre barra também no lugar vizinho
+    fn lowest(grid: *Packed, memory: std.mem.Allocator, turned: Turned, x: f64, y: f64, ceiling: f64, blocker: *usize) !?f64 {
+        const Climb = struct { box: Box, height: f64, ceiling: f64 };
         var height: f64 = 0;
-        for (turned.boxes) |box| {
-            const footprint: Box = .{ .low = .{ box.low[0] + x, box.low[1] + y, -1.0e9 }, .size = .{ box.size[0], box.size[1], 2.0e9 } };
-            var highest: struct { footprint: Box, top: f64 = 0 } = .{ .footprint = footprint };
-            _ = try grid.under(memory, .{ footprint.low[0], footprint.low[1] }, .{ footprint.low[0] + box.size[0], footprint.low[1] + box.size[1] }, &highest, struct {
-                fn visit(state: *@TypeOf(highest), other: Box) bool {
-                    if (overlaps(state.footprint, other)) state.top = @max(state.top, other.high()[2]);
-                    return false;
+        if (height > ceiling) return null;
+        var clear: usize = 0; // quantas caixas seguidas não bateram na altura de agora
+        var index: usize = blocker.*;
+        while (clear < turned.boxes.len) : (index = (index + 1) % turned.boxes.len) {
+            const box = turned.boxes[index];
+            var climb: Climb = .{ .box = .{ .low = .{ box.low[0] + x, box.low[1] + y, box.low[2] }, .size = box.size }, .height = height, .ceiling = ceiling };
+            // uma caixa que subiu pode bater numa que já tinha passado: repete até não subir mais
+            while (true) {
+                const before = climb.height;
+                const over = try grid.under(memory, .{ climb.box.low[0], climb.box.low[1] }, .{ climb.box.low[0] + box.size[0], climb.box.low[1] + box.size[1] }, &climb, struct {
+                    fn visit(state: *Climb, other: Box) bool {
+                        const lifted: Box = .{ .low = .{ state.box.low[0], state.box.low[1], state.box.low[2] + state.height }, .size = state.box.size };
+                        if (!overlaps(lifted, other)) return false;
+                        state.height = other.high()[2] - state.box.low[2];
+                        return state.height > state.ceiling;
+                    }
+                }.visit);
+                if (over) {
+                    blocker.* = index;
+                    return null;
                 }
-            }.visit);
-            if (highest.top > 0) height = @max(height, highest.top - box.low[2]);
+                if (climb.height == before) break;
+            }
+            clear = if (climb.height == height) clear + 1 else 1;
+            height = climb.height;
         }
         return height;
     }
@@ -282,24 +304,15 @@ const Packed = struct {
         moved[axis] = state.reach;
         return moved;
     }
-
-    fn occupied(grid: *Packed, memory: std.mem.Allocator, point: V3) !bool {
-        return grid.under(memory, .{ point[0], point[1] }, .{ point[0] + 1e-9, point[1] + 1e-9 }, point, struct {
-            fn visit(spot: V3, box: Box) bool {
-                const top = box.high();
-                return spot[0] >= box.low[0] - 1e-9 and spot[0] < top[0] - 1e-9 and spot[1] >= box.low[1] - 1e-9 and spot[1] < top[1] - 1e-9 and spot[2] >= box.low[2] - 1e-9 and spot[2] < top[2] - 1e-9;
-            }
-        }.visit);
-    }
 };
 
 /// as células da grade do chão em cada eixo
-const grid_cells = 48;
+const grid_cells = [2]usize{ 12, 96 };
 
-fn turnedItem(memory: std.mem.Allocator, item: Item, rotation: u8, clearance: f64) !Turned {
-    const bounds = rotatedBounds(item, rotation);
-    const boxes = try memory.alloc(Box, item.boxes.len);
-    for (item.boxes, boxes) |box, *out| {
+fn turnedItem(memory: std.mem.Allocator, shape: []const Box, rotation: u8, clearance: f64) !Turned {
+    const bounds = boundsOf(shape, rotation);
+    const boxes = try memory.alloc(Box, shape.len);
+    for (shape, boxes) |box, *out| {
         const rotated = rotateBox(rotation, box);
         out.* = .{
             .low = .{ rotated.low[0] - bounds.low[0], rotated.low[1] - bounds.low[1], rotated.low[2] - bounds.low[2] },
@@ -309,30 +322,47 @@ fn turnedItem(memory: std.mem.Allocator, item: Item, rotation: u8, clearance: f6
     return .{ .boxes = boxes, .size = .{ bounds.size[0] + clearance, bounds.size[1] + clearance, bounds.size[2] + clearance } };
 }
 
-/// o teto de pontos extremos guardados (os mais baixos e mais ao fundo ficam)
-const max_points = 200;
+/// o teto de pontos guardados
+const max_points = 400;
+/// a menos disto (m) de outro ponto, o canto de uma caixa de dentro da peça não vira ponto novo (os da peça inteira
+/// entram sempre)
+const point_gap = 5.0e-3;
 
-/// uma tentativa: as peças entram na ordem `order`; `hints[i]`, se não for null, é a orientação que a peça i tenta
-/// primeiro (só se ela não couber em lugar nenhum assim é que as outras 23 entram)
-pub fn decode(memory: std.mem.Allocator, items: []const Item, rules: Rules, order: []const usize, hints: []const ?u8) !Outcome {
+/// a postura de uma peça na caixa: a orientação, a inclinação e, entre dois lugares da mesma altura, se ela fica no
+/// começo ou no fundo da caixa em cada eixo do chão
+pub const Stance = struct { rotation: u8, lean: u8 = 0, far: [2]bool = .{ false, false } };
+
+/// uma tentativa: as peças entram na ordem `order`; `stances[i]` é a postura da peça i (null, ou se
+/// assim ela não couber em lugar nenhum: a melhor das 24 orientações, sem inclinação)
+pub fn decode(memory: std.mem.Allocator, items: []const Item, rules: Rules, order: []const usize, stances: []const ?Stance) !Outcome {
     const shapes = try turnAll(memory, items, rules);
-    return decodeTurned(memory, shapes, rules, order, hints);
+    return decodeTurned(memory, shapes, rules, order, stances);
 }
 
-/// as 24 orientações de cada peça, já com a folga; uma vez só para muitas arrumações (`decodeTurned`)
-pub const Shapes = []const [rotations.len]Turned;
+/// as 24 orientações de cada peça em cada inclinação (`lean * 24 + rotation`), já com a folga; uma vez só para muitas
+/// arrumações (`decodeTurned`)
+pub const Shapes = []const []const Turned;
 
 /// gira cada peça nas 24 orientações (com a folga de `rules`), para `decodeTurned`
 pub fn turnAll(memory: std.mem.Allocator, items: []const Item, rules: Rules) !Shapes {
-    const turned = try memory.alloc([rotations.len]Turned, items.len);
+    const turned = try memory.alloc([]const Turned, items.len);
     for (items, turned) |item, *list| {
-        for (list, 0..) |*entry, rotation| entry.* = try turnedItem(memory, item, @intCast(rotation), rules.clearance);
+        const shapes = try memory.alloc(Turned, rotations.len * (1 + item.leans.len));
+        for (shapes, 0..) |*entry, k| entry.* = try turnedItem(memory, item.shape(@intCast(k / rotations.len)), @intCast(k % rotations.len), rules.clearance);
+        list.* = shapes;
     }
     return turned;
 }
 
+/// verdadeiro se a peça girada cabe na caixa vazia
+pub fn fitsAlone(shape: Turned, rules: Rules) bool {
+    const inner = space(rules);
+    for (0..3) |i| if (shape.size[i] > inner[i] + 1e-9) return false;
+    return true;
+}
+
 /// o mesmo que `decode`, com as peças já giradas por `turnAll`
-pub fn decodeTurned(memory: std.mem.Allocator, turned: Shapes, rules: Rules, order: []const usize, hints: []const ?u8) !Outcome {
+pub fn decodeTurned(memory: std.mem.Allocator, turned: Shapes, rules: Rules, order: []const usize, stances: []const ?Stance) !Outcome {
     var scratch = std.heap.ArenaAllocator.init(memory);
     defer scratch.deinit();
     const temporary = scratch.allocator();
@@ -344,51 +374,40 @@ pub fn decodeTurned(memory: std.mem.Allocator, turned: Shapes, rules: Rules, ord
         reach[i] += @max(list[0].size[0], @max(list[0].size[1], list[0].size[2]));
     };
     var packed_items = try Packed.init(temporary, inner, reach);
-    var points: std.ArrayList(V3) = .empty;
-    try points.append(temporary, .{ 0, 0, 0 });
-    var used: V3 = .{ 0, 0, 0 };
+    var points: std.ArrayList([2]f64) = .empty;
+    try points.append(temporary, .{ 0, 0 });
+    // a caixa que a arrumação ocupa: num eixo com limite, o chão da caixa inteiro está à disposição e só a altura conta
+    var used: V3 = .{ if (inner[0] < unlimited) inner[0] else 0, if (inner[1] < unlimited) inner[1] else 0, 0 };
+    var reached: V3 = .{ 0, 0, 0 };
     var unplaced: usize = 0;
-    var drops: std.ArrayList(V3) = .empty;
+    var spots: std.ArrayList([2]f64) = .empty;
     for (order) |index| {
-        var best: ?struct { rotation: u8, at: V3, merit: [4]f64 } = null;
+        var best: ?struct { stance: Stance, at: V3, merit: [4]f64 } = null;
         for (0..2) |attempt| {
             if (best != null) break;
-            const hint = hints[index];
-            if (attempt == 1 and hint == null) break; // sem dica, a primeira volta já testou todas
-            for (0..rotations.len) |rotation_index| {
-                const rotation: u8 = @intCast(rotation_index);
-                if (attempt == 0 and hint != null and hint.? != rotation) continue;
-                const shape = turned[index][rotation];
-                if (shape.size[0] > inner[0] + 1e-9 or shape.size[1] > inner[1] + 1e-9 or shape.size[2] > inner[2] + 1e-9) continue;
-                // a queda só depende do lugar no chão (x, y): vários pontos em cima um do outro caem no mesmo lugar
-                drops.clearRetainingCapacity();
-                for (points.items) |corner| {
-                    if (corner[0] + shape.size[0] > inner[0] + 1e-9 or corner[1] + shape.size[1] > inner[1] + 1e-9) continue;
-                    // o melhor que este ponto pode dar (a peça no chão): se nem assim ganha, nem calcula a queda
-                    if (best) |current| {
-                        var floor_grown: V3 = undefined;
-                        for (0..3) |i| floor_grown[i] = @max(used[i], (if (i == 2) 0 else corner[i]) + shape.size[i]);
-                        if (floor_grown[0] * floor_grown[1] * floor_grown[2] > current.merit[0] + 1e-12) continue;
+            const wanted = stances[index];
+            if (attempt == 1 and wanted == null) break; // sem postura pedida, a primeira volta já testou todas
+            const asked = attempt == 0 and wanted != null;
+            for (0..if (asked) 1 else rotations.len) |rotation| {
+                const stance: Stance = if (asked) wanted.? else .{ .rotation = @intCast(rotation) };
+                const shape = turned[index][stance.lean * rotations.len + stance.rotation];
+                if (!fitsAlone(shape, rules)) continue;
+                try spotsFor(temporary, &spots, points.items, shape, inner);
+                var blocker: usize = 0;
+                for (spots.items) |spot| {
+                    var grown: V3 = .{ @max(used[0], spot[0] + shape.size[0]), @max(used[1], spot[1] + shape.size[1]), 0 };
+                    // até que altura este lugar ainda ganha do melhor (e cabe na caixa)
+                    var ceiling = inner[2] - shape.size[2] + 1e-9;
+                    if (best) |current| ceiling = @min(ceiling, current.merit[0] / (grown[0] * grown[1]) - shape.size[2] + 1e-9);
+                    if (used[2] > shape.size[2] + ceiling) {
+                        if (best != null and grown[0] * grown[1] * used[2] > best.?.merit[0] + 1e-12) continue;
+                        ceiling = @min(inner[2] - shape.size[2] + 1e-9, used[2] - shape.size[2] + 1e-9);
                     }
-                    // o ponto e a peça solta de cima nele, caindo até encostar (assim uma peça arqueada encaixa na de
-                    // baixo, que um canto reto não acha)
-                    const landing = for (drops.items) |known| {
-                        if (known[0] == corner[0] and known[1] == corner[1]) break known[2];
-                    } else blk: {
-                        const height = try packed_items.drop(temporary, shape, corner[0], corner[1]);
-                        try drops.append(temporary, .{ corner[0], corner[1], height });
-                        break :blk height;
-                    };
-                    const dropped: V3 = .{ corner[0], corner[1], landing };
-                    for ([2]V3{ corner, dropped }, 0..) |point, kind| {
-                        if (point[0] + shape.size[0] > inner[0] + 1e-9 or point[1] + shape.size[1] > inner[1] + 1e-9 or point[2] + shape.size[2] > inner[2] + 1e-9) continue;
-                        var grown: V3 = undefined;
-                        for (0..3) |i| grown[i] = @max(used[i], point[i] + shape.size[i]);
-                        const merit: [4]f64 = .{ grown[0] * grown[1] * grown[2], point[2] + shape.size[2], point[0], point[1] };
-                        if (best) |current| if (!lessThan(merit, current.merit)) continue;
-                        if (kind == 0 and try packed_items.collides(temporary, shape, point)) continue; // a que caiu nunca bate
-                        best = .{ .rotation = rotation, .at = point, .merit = merit };
-                    }
+                    const height = try packed_items.lowest(temporary, shape, spot[0], spot[1], ceiling, &blocker) orelse continue;
+                    grown[2] = @max(used[2], height + shape.size[2]);
+                    const merit: [4]f64 = .{ grown[0] * grown[1] * grown[2], height + shape.size[2], if (stance.far[0]) -spot[0] else spot[0], if (stance.far[1]) -spot[1] else spot[1] };
+                    if (best) |current| if (!lessThan(merit, current.merit)) continue;
+                    best = .{ .stance = stance, .at = .{ spot[0], spot[1], height }, .merit = merit };
                 }
             }
         }
@@ -396,34 +415,24 @@ pub fn decodeTurned(memory: std.mem.Allocator, turned: Shapes, rules: Rules, ord
             unplaced += 1;
             continue;
         };
-        const shape = turned[index][chosen.rotation];
+        const shape = turned[index][chosen.stance.lean * rotations.len + chosen.stance.rotation];
         for (shape.boxes) |box| try packed_items.add(temporary, .{ .low = .{ box.low[0] + chosen.at[0], box.low[1] + chosen.at[1], box.low[2] + chosen.at[2] }, .size = box.size });
-        for (0..3) |i| used[i] = @max(used[i], chosen.at[i] + shape.size[i]);
+        for (0..3) |i| {
+            used[i] = @max(used[i], chosen.at[i] + shape.size[i]);
+            reached[i] = @max(reached[i], chosen.at[i] + shape.size[i]);
+        }
         // a posição de verdade: o espaço de trabalho começa meia folga para dentro da parede e as caixas cresceram
         // meia folga para cada lado
-        placements[index] = .{ .rotation = chosen.rotation, .position = .{ chosen.at[0] + rules.clearance, chosen.at[1] + rules.clearance, chosen.at[2] + rules.clearance } };
-        // os pontos novos: os três cantos de cada caixa da peça e cada um empurrado contra os outros dois eixos
+        placements[index] = .{ .rotation = chosen.stance.rotation, .lean = chosen.stance.lean, .position = .{ chosen.at[0] + rules.clearance, chosen.at[1] + rules.clearance, chosen.at[2] + rules.clearance } };
+        // os pontos novos: os cantos da peça inteira e os de cada caixa dela, no chão, e cada um empurrado contra os
+        // outros eixos
+        const envelope: Box = .{ .low = chosen.at, .size = shape.size };
+        try addCorners(temporary, &points, &packed_items, envelope, inner, 1e-9);
         const start = packed_items.boxes.items.len - shape.boxes.len;
-        for (packed_items.boxes.items[start..]) |box| {
-            const top = box.high();
-            const corners = [3]V3{ .{ top[0], box.low[1], box.low[2] }, .{ box.low[0], top[1], box.low[2] }, .{ box.low[0], box.low[1], top[2] } };
-            for (corners, 0..) |corner, axis| {
-                try addPoint(temporary, &points, &packed_items, corner, inner);
-                try addPoint(temporary, &points, &packed_items, try packed_items.project(temporary, corner, (axis + 1) % 3), inner);
-                try addPoint(temporary, &points, &packed_items, try packed_items.project(temporary, corner, (axis + 2) % 3), inner);
-            }
-        }
-        // os pontos que ficaram dentro de uma peça saem
-        var kept: usize = 0;
-        for (points.items) |point| if (!try packed_items.occupied(temporary, point)) {
-            points.items[kept] = point;
-            kept += 1;
-        };
-        points.items.len = kept;
-        if (points.items.len > max_points) try keepPoints(temporary, &points);
+        for (start..packed_items.boxes.items.len) |added| try addCorners(temporary, &points, &packed_items, packed_items.boxes.items[added], inner, point_gap);
     }
     var used_total: V3 = undefined;
-    for (0..3) |i| used_total[i] = if (used[i] > 0) used[i] + rules.clearance else 0;
+    for (0..3) |i| used_total[i] = if (reached[i] > 0) reached[i] + rules.clearance else 0;
     return .{ .placements = placements, .unplaced = unplaced, .used = used_total };
 }
 
@@ -435,45 +444,55 @@ fn lessThan(first: [4]f64, second: [4]f64) bool {
     return false;
 }
 
-/// corta a lista em `max_points`: primeiro um ponto de cada lugar no chão (x, y), o mais baixo, porque a peça solta
-/// de cima cai até encostar e acha a altura sozinha; depois os mais baixos dos que sobram (os cantos debaixo de outra
-/// peça, num vão, que a queda não alcança). Cortar só pelos mais baixos perdia os pontos em cima de uma pilha alta
-fn keepPoints(memory: std.mem.Allocator, points: *std.ArrayList(V3)) !void {
-    std.mem.sort(V3, points.items, {}, lowerPoint);
-    const first_here = try memory.alloc(bool, points.items.len);
-    defer memory.free(first_here);
-    for (points.items, first_here, 0..) |point, *first, index| {
-        first.* = true;
-        for (points.items[0..index]) |earlier| {
-            if (@abs(earlier[0] - point[0]) < 1e-4 and @abs(earlier[1] - point[1]) < 1e-4) {
-                first.* = false;
-                break;
-            }
+/// os lugares no chão onde a peça girada pode ficar: o canto dela em cada ponto e, com a mesma largura ou o mesmo
+/// comprimento do ponto, encostada nas paredes do fundo. A altura sai de `Packed.lowest`
+fn spotsFor(memory: std.mem.Allocator, spots: *std.ArrayList([2]f64), points: []const [2]f64, shape: Turned, inner: V3) !void {
+    spots.clearRetainingCapacity();
+    const far: [2]f64 = .{ inner[0] - shape.size[0], inner[1] - shape.size[1] };
+    for (points) |point| {
+        try spots.append(memory, point);
+        if (inner[0] < unlimited) try spots.append(memory, .{ far[0], point[1] });
+        if (inner[1] < unlimited) try spots.append(memory, .{ point[0], far[1] });
+    }
+    if (inner[0] < unlimited and inner[1] < unlimited) try spots.append(memory, far);
+    // uma peça quase da largura da caixa: os lugares no meio da folga, onde um painel arqueado assenta melhor no de baixo
+    if (inner[1] < unlimited and far[1] > 0 and far[1] < small_slack * inner[1]) {
+        const count = spots.items.len;
+        for (0..count) |index| for (1..slack_steps) |step| {
+            const share = @as(f64, @floatFromInt(step)) / slack_steps;
+            const from = spots.items[index];
+            if (from[1] == 0) try spots.append(memory, .{ from[0], share * far[1] });
+        };
+    }
+    std.mem.sort([2]f64, spots.items, {}, struct {
+        fn lower(_: void, first: [2]f64, second: [2]f64) bool {
+            return first[0] < second[0] or (first[0] == second[0] and first[1] < second[1]);
         }
+    }.lower);
+    var kept: usize = 0;
+    for (spots.items) |spot| {
+        if (spot[0] < 0 or spot[1] < 0 or spot[0] > far[0] + 1e-9 or spot[1] > far[1] + 1e-9) continue;
+        if (kept > 0 and std.meta.eql(spots.items[kept - 1], spot)) continue;
+        spots.items[kept] = spot;
+        kept += 1;
     }
-    const kept = try memory.alloc(V3, max_points);
-    defer memory.free(kept);
-    var used: usize = 0;
-    for ([2]bool{ true, false }) |pass| for (points.items, first_here) |point, first| {
-        if (first != pass or used == max_points) continue;
-        kept[used] = point;
-        used += 1;
-    };
-    @memcpy(points.items[0..used], kept[0..used]);
-    points.items.len = used;
+    spots.items.len = kept;
 }
 
-fn lowerPoint(_: void, first: V3, second: V3) bool {
-    return lessThan(.{ first[2], first[0], first[1], 0 }, .{ second[2], second[0], second[1], 0 });
+/// os cantos de uma caixa vistos de cima, e cada um empurrado contra as paredes ou a peça vizinha
+fn addCorners(memory: std.mem.Allocator, points: *std.ArrayList([2]f64), packed_items: *Packed, box: Box, inner: V3, gap: f64) !void {
+    const top = box.high();
+    const corners = [3]V3{ .{ top[0], box.low[1], box.low[2] }, .{ box.low[0], top[1], box.low[2] }, box.low };
+    for (corners, 0..) |corner, axis| {
+        try addPoint(points, memory, corner, inner, gap);
+        for (0..2) |along| if (along != axis) try addPoint(points, memory, try packed_items.project(memory, corner, along), inner, gap);
+    }
 }
 
-fn addPoint(memory: std.mem.Allocator, points: *std.ArrayList(V3), packed_items: *Packed, point: V3, inner: V3) !void {
-    for (0..3) |i| if (point[i] >= inner[i] - 1e-9) return;
-    if (try packed_items.occupied(memory, point)) return;
-    for (points.items) |existing| {
-        if (@abs(existing[0] - point[0]) < 1e-9 and @abs(existing[1] - point[1]) < 1e-9 and @abs(existing[2] - point[2]) < 1e-9) return;
-    }
-    try points.append(memory, point);
+fn addPoint(points: *std.ArrayList([2]f64), memory: std.mem.Allocator, point: V3, inner: V3, gap: f64) !void {
+    if (points.items.len >= max_points or point[0] >= inner[0] - 1e-9 or point[1] >= inner[1] - 1e-9) return;
+    for (points.items) |existing| if (@abs(existing[0] - point[0]) < gap and @abs(existing[1] - point[1]) < gap) return;
+    try points.append(memory, .{ point[0], point[1] });
 }
 
 /// a ordem de sempre: da peça de maior volume para a menor
@@ -497,9 +516,9 @@ pub fn volumeOrder(memory: std.mem.Allocator, items: []const Item) ![]usize {
 pub fn pack(memory: std.mem.Allocator, items: []const Item, rules: Rules, report: *Report) Error![]Placement {
     try check(items, rules, report);
     const order = try volumeOrder(memory, items);
-    const hints = try memory.alloc(?u8, items.len);
-    @memset(hints, null);
-    const outcome = try decode(memory, items, rules, order, hints);
+    const stances = try memory.alloc(?Stance, items.len);
+    @memset(stances, null);
+    const outcome = try decode(memory, items, rules, order, stances);
     if (outcome.unplaced > 0) {
         var left: std.ArrayList(usize) = .empty;
         for (outcome.placements, 0..) |placement, i| if (placement == null) try left.append(memory, i);
@@ -606,4 +625,35 @@ test "uma mudança numa van: peças que não são de avião, sem sobrar nenhuma 
             try placed.append(memory, .{ .low = low, .size = turned.size });
         }
     }
+}
+
+test "uma peça entra debaixo de uma mesa já guardada" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    // o tampo e dois pés: o vão embaixo tem 0,8 de largura e 0,3 de altura
+    const table: Item = .{ .boxes = &.{
+        .{ .low = .{ 0, 0, 0.3 }, .size = .{ 1, 1, 0.1 } },
+        .{ .low = .{ 0, 0, 0 }, .size = .{ 0.1, 1, 0.3 } },
+        .{ .low = .{ 0.9, 0, 0 }, .size = .{ 0.1, 1, 0.3 } },
+    } };
+    const block: Item = .{ .boxes = &.{.{ .low = .{ 0, 0, 0 }, .size = .{ 0.8, 0.9, 0.3 } }} };
+    const items = [_]Item{ table, block };
+    const rules: Rules = .{ .container = .{ 1, 1, 0.4 } };
+    const outcome = try decode(memory, &items, rules, &.{ 0, 1 }, &.{ .{ .rotation = 0 }, .{ .rotation = 0 } });
+    try std.testing.expectEqual(@as(usize, 0), outcome.unplaced);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), outcome.placements[1].?.position[2], 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.1), outcome.placements[1].?.position[0], 1e-9);
+}
+
+test "a postura pedida vale: a peça inclinada e encostada no fundo" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const straight = [_]Box{.{ .low = .{ 0, 0, 0 }, .size = .{ 0.5, 0.2, 0.1 } }};
+    const leaning = [_]Box{.{ .low = .{ 0, 0, 0 }, .size = .{ 0.5, 0.19, 0.12 } }};
+    const item: Item = .{ .boxes = &straight, .leans = &.{&leaning} };
+    const outcome = try decode(arena.allocator(), &.{item}, .{ .container = .{ 1, 0.3, 0.2 } }, &.{0}, &.{.{ .rotation = 0, .lean = 1, .far = .{ true, false } }});
+    try std.testing.expectEqual(@as(u8, 1), outcome.placements[0].?.lean);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), outcome.placements[0].?.position[0], 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.12), outcome.used[2], 1e-12);
 }

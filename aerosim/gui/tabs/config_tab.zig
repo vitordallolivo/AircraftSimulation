@@ -426,7 +426,7 @@ fn activeModifiers(aircraft: *const Aircraft) usize {
 }
 
 /// como um campo aparece no editor (o `ParamSpec` de `forms.py`)
-pub const FieldKind = enum { number, optional_number, integer, toggle, choice, text };
+pub const FieldKind = enum { number, optional_number, integer, toggle, choice, text, color };
 
 /// um campo do editor: o nome no arquivo, o texto da tela e o valor atual
 pub const Spec = struct {
@@ -507,7 +507,7 @@ fn itemFieldsOf(memory: std.mem.Allocator, list: *std.ArrayList(Spec), value: an
                 },
                 []const u8 => blk: {
                     spec.text = current;
-                    spec.kind = .text;
+                    spec.kind = if (comptime std.mem.eql(u8, field.name, "color")) .color else .text;
                     const listed = if (kinds != null and std.mem.eql(u8, field.name, "kind")) kinds else form_meta.choices(field.name);
                     if (listed) |options| {
                         spec.kind = .choice;
@@ -1041,7 +1041,7 @@ pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, component: Co
             .optional_number => if (spec.automatic) .null else .{ .float = spec.number },
             .integer => .{ .integer = @intFromFloat(@round(spec.number)) },
             .toggle => .{ .bool = spec.checked },
-            .choice, .text => .{ .string = if (std.mem.eql(u8, spec.name, "mount") and (std.mem.eql(u8, spec.text, wheel_mount_auto) or std.mem.eql(u8, spec.text, motor_mount_auto))) "" else try memory.dupe(u8, spec.text) },
+            .choice, .text, .color => .{ .string = if (std.mem.eql(u8, spec.name, "mount") and (std.mem.eql(u8, spec.text, wheel_mount_auto) or std.mem.eql(u8, spec.text, motor_mount_auto))) "" else try memory.dupe(u8, spec.text) },
         };
         try node.put(memory, spec.name, value);
         if (component.part == .environment and std.mem.eql(u8, spec.name, "density_altitude"))
@@ -1383,19 +1383,19 @@ test "a lista de componentes e o editor da asa, como no Python" {
     try std.testing.expectEqual(expected.len + nongeometric.len, list.len);
     // a asa: os campos do formulário do Python, na ordem
     const wing = try specs(memory, &loaded.ac, list[0]);
-    const names = [_][]const u8{ "name", "role", "x", "y", "z", "dihedral", "incidence", "symmetric", "vertical", "oswald", "eta", "downwash", "enabled", "CLa", "CL0", "CLmax", "CD0", "Cmac", "eps0", "depsda", "mass", "mount", linked_field };
+    const names = [_][]const u8{ "name", "color", "role", "x", "y", "z", "dihedral", "incidence", "symmetric", "vertical", "oswald", "eta", "downwash", "enabled", "CLa", "CL0", "CLmax", "CD0", "Cmac", "eps0", "depsda", "mass", "mount", linked_field };
     try std.testing.expectEqual(names.len, wing.len);
     for (names, wing) |name, spec| try std.testing.expectEqualStrings(name, spec.name);
-    try std.testing.expectEqualStrings("diedro", wing[5].label);
-    try std.testing.expectEqual(@as(f64, 3), wing[5].number);
-    try std.testing.expect(wing[13].automatic and !wing[14].automatic); // CLa auto, CL0 = 0,3
-    try std.testing.expectEqual(@as(f64, 0.3), wing[14].number);
+    try std.testing.expectEqualStrings("diedro", wing[6].label);
+    try std.testing.expectEqual(@as(f64, 3), wing[6].number);
+    try std.testing.expect(wing[14].automatic and !wing[15].automatic); // CLa auto, CL0 = 0,3
+    try std.testing.expectEqual(@as(f64, 0.3), wing[15].number);
 
     // editar o diedro e pôr o CL0 em auto: o arquivo muda só nisso e lê de novo
     var document = try std.json.parseFromSliceLeaky(std.json.Value, memory, bytes, .{});
     const edited = try memory.dupe(Spec, wing);
-    edited[5].number = 5;
-    edited[14].automatic = true;
+    edited[6].number = 5;
+    edited[15].automatic = true;
     try apply(memory, &document, list[0], edited);
     const text = try serialize(memory, document);
     var again = try model.parse(std.testing.allocator, text, &diagnosis);

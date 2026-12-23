@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:33`, `Part:43`, `Stamp:46`, `Loaded:51`, `Document:149`
   fn `looksLike:71`, `isoNow:76`, `createdOf:87`, `write:95`, `writeDocument:102`, `rewrite:122`, `manifestText:135`, `parseManifest:140`, `readDocument:152`, `canonicalJson:192`, `read:197`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `BodyStation:129`, `BodySection:132`, `PlateFace:136`, `Plate:140`, `Fuselage:152`, `Compartment:255`, `Boom:276`, `Propeller:305`, `Motor:306`, `Battery:307`, `ThrustPoly:318`, `Propulsion:331`, `GearLeg:352`, `Wheel:357`, `WheelKind:371`, `PlacedWheel:374`, `Gear:380`, `Tank:429`, `Payload:449`, `PointMass:464`, `Mass:465`, `Environment:476`, `Takeoff:495`, `NamedValue:497`, `AeroTableData:501`, `SimSettings:510`, `Autopilot:512`, `Leg:557`, `MissionEvent:570`, `Mission:571`, `Ballast:581`, `Airfield:582`, `Modifier:600`, `Performance:615`, `JointKind:627`, `Joint:630`, `Transport:633`, `Aircraft:657`, `limits:708`, `Diag:744`, `Loaded:758`
-  fn `mixedAirfoils:16`, `kindGains:54`, `parse:768`, `validate:839`, `semispan:982`, `sortedSections:989`, `sectionAt:1001`, `tailOnBoom:1014`, `mountPoint:1032`, `applyMounts:1066`
+  tipos `Section:13`, `Control:21`, `Device:65`, `Airfoil:82`, `Surface:93`, `BodyStation:131`, `BodySection:134`, `PlateFace:138`, `Plate:142`, `Fuselage:154`, `Compartment:258`, `Boom:280`, `Propeller:310`, `Motor:311`, `Battery:312`, `ThrustPoly:323`, `Propulsion:336`, `GearLeg:358`, `Wheel:363`, `WheelKind:377`, `PlacedWheel:380`, `Gear:386`, `Tank:436`, `Payload:457`, `PointMass:472`, `Mass:473`, `Environment:484`, `Takeoff:503`, `NamedValue:505`, `AeroTableData:509`, `SimSettings:518`, `Autopilot:520`, `Leg:565`, `MissionEvent:578`, `Mission:579`, `Ballast:589`, `Airfield:590`, `Modifier:608`, `Performance:623`, `JointKind:635`, `Joint:638`, `Transport:641`, `Aircraft:665`, `limits:716`, `Diag:752`, `Loaded:766`
+  fn `mixedAirfoils:16`, `kindGains:55`, `parse:776`, `validate:847`, `semispan:990`, `sortedSections:997`, `sectionAt:1009`, `tailOnBoom:1022`, `mountPoint:1040`, `applyMounts:1074`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -114,8 +114,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
 - `core/src/aircraft/delivery.zig` — Entregas entre as áreas: o resultado que uma área passa adiante, com a impressão SHA-256 do que ela leu.
-  tipos `Area:20`, `Requirement:43`, `Value:78`, `Used:81`, `Graph:84`, `Delivery:87`, `State:191`, `Store:229`
-  fn `requirementOf:72`, `partName:122`, `curvePartName:127`, `toZon:132`, `parse:140`, `collect:147`, `find:163`, `fingerprint:170`, `isCurrent:201`, `stateOf:211`, `outdated:221`, `fingerprintAircraft:283`, `tableData:293`
+  tipos `Area:20`, `Requirement:43`, `Value:78`, `Used:81`, `Graph:84`, `Delivery:87`, `State:204`, `Store:242`
+  fn `requirementOf:72`, `partName:122`, `curvePartName:127`, `toZon:132`, `parse:140`, `collect:147`, `find:163`, `fingerprint:170`, `isCurrent:214`, `stateOf:224`, `outdated:234`, `fingerprintAircraft:296`, `tableData:306`
 - `core/src/aircraft/derived.zig` — O avião derivado uma vez: a corda média aerodinâmica (CMA) de cada superfície, as referências S, c e b, a massa
   tipos `MeanChord:18`, `Model:54`
   fn `chordAndStation:25`, `meanChord:44`, `revision:95`
@@ -147,8 +147,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `completed:66`, `defaults:79`, `parse:90`, `toZon:95`, `has:108`, `isCaptain:114`, `areaNamed:119`, `depth:125`, `isMember:146`, `hasReviewer:151`, `placeOf:172`, `missing:205`, `touched:225`, `problem:240`, `renamed:252`, `without:264`, `withPerson:278`, `withoutPerson:291`, `toggled:298`, `slug:306`, `branchFolder:322`, `areaOfVariant:330`, `parseObject:357`, `withSignature:384`, `signerOf:396`, `approversIn:408`, `parseRequest:457`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
-  tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:460`
-  fn `rgba:30`, `controlMix:94`, `build:124`, `stations:141`, `controlAt:171`, `frame:180`, `thrustAxis:454`, `gearLegs:463`, `wheelMount:473`, `attachPoint:480`, `motorBack:534`
+  tipos `Color:27`, `Mesh:71`, `Driver:76`, `Piece:84`, `Skeleton:98`, `Station:174`, `Leg:497`
+  fn `rgba:30`, `painted:52`, `parseColor:59`, `controlMix:120`, `build:159`, `stations:177`, `controlAt:207`, `frame:216`, `thrustAxis:491`, `gearLegs:500`, `wheelMount:510`, `attachPoint:517`, `motorBack:571`
 - `core/src/aircraft/ssh_signature.zig` — A assinatura das entregas sem depender do `ssh-keygen`: a chave Ed25519 do PC (no formato do OpenSSH, a mesma
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
@@ -189,7 +189,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Refs:28`, `Flight:41`, `BatteryRow:751`
   fn `stageColor:23`, `value:60`, `column:66`, `byStage:110`, `stageSpans:126`, `eventStars:155`, `trajectory:193`, `terrainProfile:233`, `timeSeries:264`, `cgSeries:396`, `takeoffWindow:438`, `takeoffAngles:541`, `takeoffTime:562`, `landingWindow:595`, `groundClearance:626`, `lapesWindow:648`, `aircraftGlyphs:704`, `batteryByStage:763`
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
-  fn `label:326`, `unit:331`, `help:336`, `choices:341`
+  fn `label:327`, `unit:332`, `help:337`, `choices:342`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
   tipos `Event:34`, `WheelReactions:42`, `SpanLoad:67`, `Listener:93`, `Store:100`, `MaterialKind:298`, `Material:311`, `Materials:336`, `Shape:384`, `Support:399`, `Component:415`, `Components:473`
   fn `save:262`, `restore:272`, `cellNumber:518`, `fromLabel:523`, `labels:529`
@@ -455,14 +455,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **core/src/organizer/**
 
 - `core/src/organizer/arrange.zig` — O avião na caixa de transporte: tira as peças (`pieces`), junta as que têm união fixa em grupos rígidos, dá a cada
-  tipos `Group:19`, `Arrangement:22`, `Finding:55`, `Report:124`
-  fn `findings:73`, `proofFinding:101`, `attempt:130`, `arrange:172`
+  tipos `Group:22`, `Arrangement:35`, `Finding:67`, `Report:136`
+  fn `findings:85`, `proofFinding:113`, `attempt:164`, `arrange:216`
 - `core/src/organizer/packing.zig` — A arrumação de peças numa caixa (empacotamento 3D). Cada peça é uma lista de caixas retas no referencial dela; ela
-  tipos `Box:15`, `Item:31`, `Rules:35`, `Placement:38`, `Report:41`, `Rotation:46`, `Outcome:139`, `Turned:151`
-  fn `rotatePoint:67`, `rotatedBounds:84`, `placePoint:99`, `check:120`, `decode:317`, `turnAll:326`, `decodeTurned:335`, `volumeOrder:480`, `pack:497`
+  tipos `Box:16`, `Item:33`, `Rules:45`, `Placement:48`, `Report:51`, `Rotation:56`, `Outcome:153`, `Turned:169`, `Stance:333`
+  fn `rotatePoint:77`, `rotatedBounds:94`, `placePoint:113`, `check:134`, `decode:337`, `turnAll:347`, `fitsAlone:358`, `decodeTurned:365`, `volumeOrder:499`, `pack:516`
 - `core/src/organizer/pieces.zig` — As peças do avião desmontado, tiradas das malhas da Montagem (`skeleton`): cada superfície e cada corpo, inteiros
   tipos `Triangle:19`, `Piece:23`, `Frame:26`
-  fn `collect:70`, `frameOf:222`, `boxesOf:428`, `groupsOf:647`
+  fn `collect:82`, `frameOf:234`, `boxesOf:440`, `groupsOf:663`
 - `core/src/organizer/root.zig` — A capacidade "organizer": pega as peças do avião e as arruma. Fica fora do avião (`aircraft`), que só guarda o que
 
 **core/src/physics/**
@@ -718,7 +718,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `about:48`, `piece:54`, `body:72`
 - `aerodrive/src/gfx/render.zig` — Desenho com raylib (pelo raylib-zig) — a única parte que conhece a biblioteca gráfica, junto
   tipos `Scene:90`
-  fn `toScreen:27`, `matrix:33`, `camera3d:44`, `color:48`, `hangarGrid:166`, `drawField:179`, `drawTrail:199`
+  fn `toScreen:27`, `matrix:33`, `camera3d:44`, `color:48`, `hangarGrid:170`, `drawField:183`, `drawTrail:203`
 
 **aerodrive/src/input/**
 
@@ -857,8 +857,10 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/**
 
 - `aerosim/gui/assembly.zig` — O avião da Montagem: lê o `.json` pela capacidade "aircraft" do núcleo (`core/src/aircraft`, a mesma que o simulador
-  tipos `Assembly:26`, `Balance:105`, `BoxView:319`, `BoxRun:339`, `BoxLabel:405`
-  fn `balance:115`, `loadAircraft:127`, `loadAircraftText:135`, `readAircraftText:144`, `load:166`, `fromBytes:174`, `fillAirfoilFiles:192`, `parseDat:227`, `findExample:259`, `buildBox:412`
+  tipos `Assembly:26`, `Balance:105`, `BoxView:319`, `BoxRun:340`, `BoxLabel:407`
+  fn `balance:115`, `loadAircraft:127`, `loadAircraftText:135`, `readAircraftText:144`, `load:166`, `fromBytes:174`, `fillAirfoilFiles:192`, `parseDat:227`, `findExample:259`, `buildBox:414`
+- `aerosim/gui/box_plan.zig` — A caixa de transporte em duas vistas planas, na mesma escala da tela: de lado, com as peças transparentes, e o corte
+  fn `draw:32`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
   tipos `Kind:39`, `shared:44`, `Page:401`
@@ -871,7 +873,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Stats:16`
   fn `leaf:22`, `forEachLeaf:79`, `diff:118`, `read:190`, `write:210`
 - `aerosim/gui/screen.zig` — A tela do aerosim: o cabeçalho, as abas das áreas e as subabas de cada uma, na mesma arrumação da antiga GUI PyQt.
-  tipos `Screen:53`
+  tipos `Screen:54`
 - `aerosim/gui/tests.zig` — Os testes sem janela da interface do aerosim: escalas dos gráficos, exportar, o toque (mouse e dedo) e a leitura
 
 **aerosim/gui/tabs/**
@@ -1065,7 +1067,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Column:8`
   fn `writeCsv:15`, `writeText:33`, `saveCsv:47`, `writePdf:56`, `savePdf:107`, `fileName:115`
 - `gui/form.zig` — O formulário lateral: campos agrupados (cada grupo com o título em azul, abre e fecha no clique), número, marcador,
-  tipos `Kind:15`, `Field:26`, `Group:54`, `Form:65`
+  tipos `Kind:15`, `Field:26`, `Group:54`, `Form:83`
 - `gui/jobs.zig` — As contas longas fora do laço da tela: uma `Job` roda uma função numa thread própria, e a tela continua
   tipos `Job:15`
   fn `Mailbox:75`
@@ -1111,8 +1113,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `gui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois
-  tipos `Palette:19`, `Mode:46`, `Fonts:263`, `Program:313`, `Logo:316`
-  fn `hex:9`, `withAlpha:14`, `setMode:109`, `readable:118`, `plotColor:126`, `exact:210`, `spacing:296`, `text:301`, `textWidth:307`
+  tipos `Palette:25`, `Mode:52`, `Fonts:269`, `Program:319`, `Logo:322`
+  fn `hex:9`, `parseHex:14`, `withAlpha:20`, `setMode:115`, `readable:124`, `plotColor:132`, `exact:216`, `spacing:302`, `text:307`, `textWidth:313`
 - `gui/toast.zig` — Os avisos por cima da janela: uma caixa laranja no canto de cima à direita, que some sozinha depois de uns
   fn `show:26`, `count:44`, `takeClick:49`, `draw:60`
 - `gui/ui.zig` — As peças comuns das telas do aerosim e do aeroopt em Zig: cores e fontes, formas, widgets, formulário, gráfico

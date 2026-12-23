@@ -12,16 +12,18 @@ flowchart LR
     C --> D[forma de cada grupo: referencial do menor retângulo + colunas com a espessura real]
     D --> E{provas: peça maior que a caixa? volume maior?}
     E -- sim --> F[erro com o nome da peça]
-    E -- não --> G[pontos extremos + queda até encostar]
-    G --> H[genético de chaves aleatórias: ordem e orientação]
-    H --> I[reinserção das peças de fora]
+    E -- não --> G[pontos extremos + a altura livre mais baixa]
+    G --> H[busca local: das três maiores peças até todas]
+    H --> I[genético de chaves aleatórias, se sobrou peça]
     I --> J[arrumação ou as peças que sobraram]
 ```
 
 A forma de uma peça é uma grade de colunas no referencial dela, cada coluna com as faixas de altura que a peça ocupa ali.
 Um perfil arqueado encaixa no de baixo, uma partição virada faz uma lente com a outra, e um corpo oco (`hollow_wall`) ou
-feito de chapas (`plates`) deixa o vão livre para outra peça. A colocação é a heurística de pontos extremos (Crainic, Perboli e Tadei, *INFORMS Journal on Computing*
-20(3), 2008); a ordem e a orientação das peças vêm do genético de chaves aleatórias (Bean, *ORSA Journal on Computing*
+feito de chapas (`plates`) deixa o vão livre para outra peça. Um painel largo e
+fino também entra um ou dois graus inclinado, o que fecha melhor a lente de duas asas. A colocação é a heurística de pontos extremos (Crainic, Perboli e Tadei, *INFORMS Journal on Computing*
+20(3), 2008). Uma busca local sorteia mudanças de ordem e de postura, primeiro só com as peças maiores, que são as
+difíceis, e depois com cada uma das outras; se ainda sobra peça, entra o genético de chaves aleatórias (Bean, *ORSA Journal on Computing*
 6(2), 1994; Gonçalves e Resende, *Int. J. Production Economics* 145, 2013), o mesmo `optim.ga` do núcleo, com a
 população avaliada em paralelo e ilhas que trocam os melhores (`islands`, `migration_every`). O que fica de fora vira uma
 linha com o motivo e o que fazer (`arrange.findings`).
@@ -38,5 +40,5 @@ $ cd aerosim && python -m ziglang build test -Dfiltro="mudança numa van" --summ
 Build Summary: 23/23 steps succeeded; 149/149 tests passed
 ```
 
-No aerosim, a vista "Caixa" da Montagem mostra a arrumação do avião aberto, com os nomes das peças e os cortes em x, y e
-z; as medidas da caixa e as uniões ficam no avião (`transport`, `joints`, `cuts`).
+No aerosim, a vista "Caixa" da Montagem mostra a arrumação do avião aberto, de lado e em corte, com cada
+peça de uma cor, ou em 3D, inteira ou cortada em x, y e z; as medidas da caixa e as uniões ficam no avião (`transport`, `joints`, `cuts`).

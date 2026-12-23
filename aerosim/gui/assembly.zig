@@ -319,6 +319,7 @@ test "a análise lê o avião editado na Montagem, sem salvar: o texto da tela v
 pub const BoxView = struct {
     arena: std.heap.ArenaAllocator,
     triangles: []Triangle,
+    owners: []const u16 = &.{}, // de qual peça (de `labels`) é cada triângulo
     container: [3]f64,
     used: [3]f64,
     fits: bool,
@@ -402,7 +403,8 @@ pub const BoxRun = struct {
 };
 
 /// o nome de uma peça na vista da caixa
-pub const BoxLabel = struct { name: [:0]const u8, at: view3d.Body };
+/// o nome e o centro de uma peça; `placed`: ela coube na caixa (as outras ficam ao lado)
+pub const BoxLabel = struct { name: [:0]const u8, at: view3d.Body, placed: bool = true };
 
 fn boxPoint(point: [3]f64) view3d.Body {
     return .{ point[0], point[1], -point[2] };
@@ -428,6 +430,7 @@ pub fn buildBox(gpa: std.mem.Allocator, ac: *const model.Aircraft) !BoxView {
     };
     defer arrangement.deinit();
     var triangles: std.ArrayList(Triangle) = .empty;
+    var owners: std.ArrayList(u16) = .empty;
     var labels: std.ArrayList(BoxLabel) = .empty;
     var low: view3d.Body = .{ 0, 0, -arrangement.container[2] };
     var high: view3d.Body = .{ arrangement.container[0], arrangement.container[1], 0 };
@@ -445,22 +448,23 @@ pub fn buildBox(gpa: std.mem.Allocator, ac: *const model.Aircraft) !BoxView {
         for (group.members) |member| for (arrangement.pieces[member].triangles) |triangle| {
             var points: [3]view3d.Body = undefined;
             for (triangle.points, &points) |point, *out| {
-                out.* = boxPoint(organizer.packing.placePoint(group.item, placement, group.frame.toLocal(point)));
+                out.* = boxPoint(group.placedPoint(placement, point));
                 for (0..3) |i| {
                     piece_low[i] = @min(piece_low[i], out.*[i]);
                     piece_high[i] = @max(piece_high[i], out.*[i]);
                 }
             }
-            const rgba = skeleton.rgba(triangle.color);
+            const rgba = skeleton.painted(triangle.color, triangle.tint);
             const color: rl.Color = .{ .r = @intFromFloat(rgba[0] * 255), .g = @intFromFloat(rgba[1] * 255), .b = @intFromFloat(rgba[2] * 255), .a = 255 };
             try triangles.append(memory, .{ .a = points[0], .b = points[1], .c = points[2], .color = view3d.shaded(points[0], points[1], points[2], color) });
+            try owners.append(memory, @intCast(labels.items.len));
         };
         if (!(piece_low[0] <= piece_high[0])) continue;
         for (0..3) |i| {
             low[i] = @min(low[i], piece_low[i]);
             high[i] = @max(high[i], piece_high[i]);
         }
-        try labels.append(memory, .{ .name = try memory.dupeZ(u8, group.name), .at = .{ 0.5 * (piece_low[0] + piece_high[0]), 0.5 * (piece_low[1] + piece_high[1]), 0.5 * (piece_low[2] + piece_high[2]) } });
+        try labels.append(memory, .{ .name = try memory.dupeZ(u8, group.name), .at = .{ 0.5 * (piece_low[0] + piece_high[0]), 0.5 * (piece_low[1] + piece_high[1]), 0.5 * (piece_low[2] + piece_high[2]) }, .placed = arrangement.placements[index] != null });
     }
     const fits = arrangement.unplaced.len == 0;
     const message: [:0]const u8 = if (fits) blk: {
@@ -475,5 +479,5 @@ pub fn buildBox(gpa: std.mem.Allocator, ac: *const model.Aircraft) !BoxView {
         break :blk try std.fmt.allocPrintSentinel(memory, "Não cabe: {s}", .{names.items}, 0);
     };
     const found = try organizer.arrange.findings(memory, &arrangement);
-    return .{ .arena = arena, .triangles = triangles.items, .container = arrangement.container, .used = arrangement.used, .fits = fits, .message = message, .labels = labels.items, .low = low, .high = high, .findings = found };
+    return .{ .arena = arena, .triangles = triangles.items, .owners = owners.items, .container = arrangement.container, .used = arrangement.used, .fits = fits, .message = message, .labels = labels.items, .low = low, .high = high, .findings = found };
 }

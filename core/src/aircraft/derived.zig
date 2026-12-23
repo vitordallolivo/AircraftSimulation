@@ -88,42 +88,43 @@ pub const Model = struct {
     }
 };
 
-/// a revisão do avião: muda quando qualquer valor do avião muda (o resumo do avião inteiro em JSON). Quem guarda algo
-/// calculado para um avião (as tabelas da Missão, os MTOW salvos) compara a revisão, e não o nome ou meia dúzia de
-/// campos. O refino dos solvers fica de fora: a tela põe o "Refino dos Solvers" no avião de cada rodada, e isso não
-/// é outro avião
+/// a revisão do avião: muda quando qualquer valor do avião muda. Quem guarda algo calculado para um avião (as tabelas da
+/// Missão, os MTOW salvos) compara a revisão, e não o nome ou meia dúzia de campos. O refino dos solvers fica de fora: a
+/// tela põe o "Refino dos Solvers" no avião de cada rodada, e isso não é outro avião. A cor das peças também: ela só
+/// muda o desenho
 pub fn revision(aircraft: *const Aircraft) u64 {
     var hasher: std.hash.Wyhash = .init(0);
-    var buffer: [4096]u8 = undefined;
-    var hashing: HashingWriter = .{ .hasher = &hasher, .interface = .{ .vtable = &HashingWriter.vtable, .buffer = &buffer } };
     var without_refinement = aircraft.*;
     without_refinement.numerics = .{};
-    std.json.Stringify.value(without_refinement, .{ .emit_null_optional_fields = false }, &hashing.interface) catch {};
-    hashing.interface.flush() catch {};
+    hashValue(&hasher, without_refinement);
     return hasher.final();
 }
 
-/// um `std.Io.Writer` que só passa os bytes pelo resumo (sem guardar o texto)
-const HashingWriter = struct {
-    hasher: *std.hash.Wyhash,
-    interface: std.Io.Writer,
-
-    const vtable: std.Io.Writer.VTable = .{ .drain = drain };
-
-    fn drain(writer: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
-        const self: *HashingWriter = @fieldParentPtr("interface", writer);
-        self.hasher.update(writer.buffered());
-        writer.end = 0;
-        var consumed: usize = 0;
-        for (data[0 .. data.len - 1]) |bytes| {
-            self.hasher.update(bytes);
-            consumed += bytes.len;
-        }
-        const last = data[data.len - 1];
-        for (0..splat) |_| self.hasher.update(last);
-        return consumed + last.len * splat;
+/// junta ao resumo um valor do avião, campo por campo (os textos e as listas com o tamanho, para um não emendar no outro)
+fn hashValue(hasher: *std.hash.Wyhash, value: anytype) void {
+    const Value = @TypeOf(value);
+    switch (@typeInfo(Value)) {
+        .@"struct" => |info| if (@hasField(Value, "map")) { // os valores por nome (`std.json.ArrayHashMap`)
+            hashValue(hasher, value.map.keys());
+            hashValue(hasher, value.map.values());
+        } else inline for (info.fields) |field| {
+            if (!comptime std.mem.eql(u8, field.name, "color")) hashValue(hasher, @field(value, field.name));
+        },
+        .optional => {
+            hashValue(hasher, value != null);
+            if (value) |inner| hashValue(hasher, inner);
+        },
+        .array => for (value) |item| hashValue(hasher, item),
+        .pointer => |info| {
+            if (info.size != .slice) @compileError("sem resumo para " ++ @typeName(Value));
+            hashValue(hasher, value.len);
+            if (info.child == u8) hasher.update(value) else for (value) |item| hashValue(hasher, item);
+        },
+        .@"enum" => hashValue(hasher, @intFromEnum(value)),
+        .bool, .int, .float => hasher.update(std.mem.asBytes(&value)),
+        else => @compileError("sem resumo para " ++ @typeName(Value)),
     }
-};
+}
 
 test "a revisão muda com qualquer valor do avião" {
     var plane: Aircraft = .{};
@@ -131,6 +132,9 @@ test "a revisão muda com qualquer valor do avião" {
     try std.testing.expectEqual(before, revision(&plane));
     plane.mass.base_mass += 0.1;
     try std.testing.expect(revision(&plane) != before);
+    plane.mass.base_mass -= 0.1;
+    plane.gear.color = "#ff0000"; // a cor não conta
+    try std.testing.expectEqual(revision(&.{}), revision(&plane));
 }
 
 test "a CMA de uma asa retangular é a corda, no meio da semienvergadura" {

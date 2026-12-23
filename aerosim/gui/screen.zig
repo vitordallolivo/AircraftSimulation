@@ -15,6 +15,7 @@ const page_mod = @import("page.zig");
 const python_bridge = @import("python_bridge.zig");
 const data_sources = @import("document");
 const assembly_mod = @import("assembly.zig");
+const box_plan = @import("box_plan.zig");
 const config_tab = @import("tabs/config_tab.zig");
 const aircraft_model = @import("aircraft_model");
 /// o andamento de "entregar_tudo"
@@ -98,7 +99,8 @@ pub const Screen = struct {
     assembly_tab: usize = 0,
     assembly_drag: ?PieceDrag = null, // a peça sendo arrastada no 3D
     drag_lock: DragLock = .screen, // por onde a peça arrastada anda: no plano da tela ou só num eixo
-    box_cut: BoxCut = .none, // o corte da vista da caixa: nenhum ou um plano normal a x, y ou z
+    painting: bool = false, // a edição que está entrando só muda a cor de uma peça
+    box_cut: BoxCut = .plan, // como a caixa aparece: as duas vistas planas, ou o 3D, inteiro ou cortado
     box_cut_at: f64 = 0.5, // onde fica o plano do corte, de 0 a 1 da caixa
     box_label_text: [3][32]u8 = undefined, // as medidas da caixa escritas na vista
     box_findings: checks_kit.ChecksPanel = .{}, // o diagnóstico da caixa (a linha escolhida)
@@ -775,7 +777,8 @@ pub const Screen = struct {
     fn applyEdit(screen: *Screen) void {
         const opened = &(screen.assembly orelse return);
         const editor = &(screen.assembly_editor orelse return);
-        editor.readBack();
+        screen.painting = editor.readBack();
+        defer screen.painting = false;
         const component = editor.list[editor.selected];
         config_tab.apply(opened.document_arena.allocator(), &opened.document, component, editor.specs) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "a edição não vale: {s}", .{@errorName(err)}) catch {};
@@ -800,6 +803,7 @@ pub const Screen = struct {
         // o avião de antes vai para o Ctrl+Z (sai de novo se a edição não vale ou não mudou nada)
         const remembered = !screen.undoing;
         if (remembered) opened.history.push(opened.source);
+        var stepped = remembered;
         const failed = blk: {
             const text = config_tab.serialize(std.heap.page_allocator, opened.document) catch |err| break :blk @errorName(err);
             defer std.heap.page_allocator.free(text);
@@ -815,6 +819,7 @@ pub const Screen = struct {
         };
         if (remembered) if (opened.history.count > 0 and std.mem.eql(u8, opened.history.steps[opened.history.count - 1], opened.source)) {
             opened.history.release(opened.history.pop().?); // nada mudou (ou não valeu): não é um passo
+            stepped = false;
         };
         if (failed) |reason| {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "a edição não vale e foi desfeita: {s}", .{reason}) catch {};
@@ -840,7 +845,8 @@ pub const Screen = struct {
         screen.shareAircraft();
         // a primeira mudança no avião montado não mexe nele: vira uma variante, e a janela pede o nome dela
         // (com uma variante do projeto da equipe aberta, a mudança já é dela)
-        const branching = remembered and !opened.variant and !screen.keep_base and opened.history.count > 0 and !screen.onTeamVariant();
+        // (pintar uma peça não faz outro avião, então não pede variante)
+        const branching = stepped and !screen.painting and !opened.variant and !screen.keep_base and opened.history.count > 0 and !screen.onTeamVariant();
         // a variante nova só chega à sala inteira quando ganha o nome (`nameVariant`)
         if (share_before) |text| if (!branching) screen.roomRecord(text, share_name[0..share_name_len], opened);
         if (branching) screen.branchVariant();
@@ -1372,7 +1378,7 @@ pub const Screen = struct {
                             spec.automatic = false;
                         },
                         .toggle => spec.checked = std.mem.eql(u8, value, "sim"),
-                        .choice, .text => spec.text = value,
+                        .choice, .text, .color => spec.text = value,
                     }
                     break;
                 };
@@ -1407,10 +1413,10 @@ pub const Screen = struct {
                 screen.assembly_view.azimuth = std.fmt.parseFloat(f32, words.next() orelse continue) catch continue;
                 screen.assembly_view.elevation = std.math.clamp(std.fmt.parseFloat(f32, words.next() orelse "22") catch 22, -85, 85);
                 screen.assembly_view.zoom = std.fmt.parseFloat(f32, words.next() orelse "1") catch 1;
-            } else if (std.mem.startsWith(u8, step, "corte=")) { // corte=x 0.4: o corte da vista da caixa e onde fica o plano
+            } else if (std.mem.startsWith(u8, step, "corte=")) { // corte=x 0.4 (plan, none, x, y, z): como a caixa aparece e onde fica o plano
                 var words = std.mem.tokenizeScalar(u8, step[6..], ' ');
                 const which = words.next() orelse continue;
-                for (std.enums.values(BoxCut)) |cut| if (std.mem.eql(u8, cut.caption()["corte ".len * @intFromBool(cut != .none) ..], which)) {
+                for (std.enums.values(BoxCut)) |cut| if (std.mem.eql(u8, @tagName(cut), which)) {
                     screen.box_cut = cut;
                 };
                 screen.box_cut_at = std.math.clamp(std.fmt.parseFloat(f64, words.next() orelse "0.5") catch 0.5, 0, 1);
@@ -2630,19 +2636,31 @@ pub const Screen = struct {
     fn drawAssemblyView(screen: *Screen, ui: *widgets.Ui, card_rect: rl.Rectangle, phone: bool) void {
         const area = cardInside(card_rect);
         screen.dragPiece(ui, area);
-        screen.assembly_view.handleInput(ui, area);
+        const flat_box = screen.assembly_angle == .box and screen.box_cut == .plan and !phone;
+        if (!flat_box) screen.assembly_view.handleInput(ui, area);
         if (screen.assembly_view.dragging and screen.assembly_angle != .box) screen.assembly_angle = .free;
         screen.assembly_angle.aim(&screen.assembly_view);
         var title_buffer: [160]u8 = undefined;
         var title: [:0]const u8 = "Montagem: nenhum avião aberto (arraste um .aero para a janela)";
         if (screen.assembly_angle == .box) if (screen.assembly) |*opened| {
             title = widgets.format(&title_buffer, "Montagem", .{});
-            screen.drawBoxView(ui, area, opened);
-            _ = widgets.card(ui, card_rect, title);
-            screen.assembly_view.blit(ui, area);
-            if (opened.box) |*shown| theme.text(ui.fonts.bold, shown.message, area.x + 10, area.y + 8, 16, if (shown.fits) theme.colors.ink else theme.colors.failure);
+            if (flat_box) {
+                _ = widgets.card(ui, card_rect, title);
+                if (opened.boxView(std.heap.page_allocator, io())) |shown| box_plan.draw(ui, .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height - 62 }, shown, &screen.box_cut_at);
+            } else {
+                screen.drawBoxView(ui, area, opened);
+                _ = widgets.card(ui, card_rect, title);
+                screen.assembly_view.blit(ui, area);
+            }
+            if (opened.box) |*shown| {
+                // o texto para antes dos botões, quando eles estão na segunda linha
+                const room = if (phone or topBar(ui, card_rect, title).one_row) area.width - 20 else area.width - 2 * (110 + 6) - 24;
+                ui.pushClip(.{ .x = area.x + 10, .y = area.y + 4, .width = room, .height = 24 });
+                defer ui.popClip();
+                theme.text(ui.fonts.bold, shown.message, area.x + 10, area.y + 8, 16, if (shown.fits) theme.colors.ink else theme.colors.failure);
+            }
             if (opened.boxPending()) theme.text(ui.fonts.bold, "Arrumando a caixa…", area.x + 10, area.y + 8, 16, theme.colors.ink);
-            if (opened.box) |*shown| screen.drawBoxFindings(ui, area, shown.findings);
+            if (!flat_box) if (opened.box) |*shown| screen.drawBoxFindings(ui, area, shown.findings);
             screen.drawAssemblyButtons(ui, card_rect, area, title, phone);
             return;
         };
@@ -2880,7 +2898,6 @@ pub const Screen = struct {
             const step_width: f32 = 34;
             const row_x = area.x + area.width - @as(f32, @floatFromInt(cuts.len)) * (cut_width + 4) - 2 * (step_width + 4) - 4;
             const row_y = area.y + area.height - 58;
-            theme.text(ui.fonts.regular, "corte:", row_x - 48, row_y + 6, 13, theme.colors.muted);
             for (cuts, 0..) |cut, k| {
                 const button: rl.Rectangle = .{ .x = row_x + @as(f32, @floatFromInt(k)) * (cut_width + 4), .y = row_y, .width = cut_width, .height = 26 };
                 if (ui_kit.dialogs.button(ui, button, cut.caption())) screen.box_cut = cut;
@@ -2891,7 +2908,7 @@ pub const Screen = struct {
                 const button: rl.Rectangle = .{ .x = steps_x + @as(f32, @floatFromInt(k)) * (step_width + 4), .y = row_y, .width = step_width, .height = 26 };
                 if (ui_kit.dialogs.button(ui, button, caption)) screen.box_cut_at = std.math.clamp(screen.box_cut_at + (if (k == 0) @as(f64, -0.05) else 0.05), 0, 1);
             }
-            if (screen.box_cut != .none) if (screen.assembly.?.box) |*shown| {
+            if (screen.box_cut.axis() != null) if (screen.assembly.?.box) |*shown| {
                 const axis = screen.box_cut.axis().?;
                 var buffer: [48]u8 = undefined;
                 const names = [3][]const u8{ "x", "y", "z" };
@@ -2899,7 +2916,7 @@ pub const Screen = struct {
                 theme.text(ui.fonts.regular, text, row_x - 48, row_y - 20, 13, theme.colors.ink);
             };
             // a roda com o Shift move o plano
-            if (screen.box_cut != .none and ui.hovering(area) and rl.isKeyDown(.left_shift) and ui.wheel != 0) {
+            if (screen.box_cut.axis() != null and ui.hovering(area) and rl.isKeyDown(.left_shift) and ui.wheel != 0) {
                 screen.box_cut_at = std.math.clamp(screen.box_cut_at + 0.02 * @as(f64, ui.wheel), 0, 1);
                 ui.wheel = 0;
             }
@@ -3026,8 +3043,8 @@ const AssemblyEditor = struct {
                         field.choice = @intCast(k);
                     };
                 },
-                .text => {
-                    field.kind = .text;
+                .text, .color => {
+                    field.kind = if (spec.kind == .color) .color else .text;
                     field.setText(spec.text);
                 },
             }
@@ -3041,10 +3058,12 @@ const AssemblyEditor = struct {
         editor.form.open_choice = null;
     }
 
-    /// os valores do formulário de volta nos campos
-    fn readBack(editor: *AssemblyEditor) void {
+    /// os valores do formulário de volta nos campos; verdadeiro se o que mudou foi só a cor
+    fn readBack(editor: *AssemblyEditor) bool {
         const fields = editor.form.fields;
+        var painted = false;
         for (editor.specs, editor.first_field) |*spec, first| {
+            if (spec.kind == .color and !std.mem.eql(u8, spec.text, fields[first].textValue())) painted = true;
             switch (spec.kind) {
                 .number, .integer => spec.number = fields[first].number,
                 .optional_number => {
@@ -3053,9 +3072,10 @@ const AssemblyEditor = struct {
                 },
                 .toggle => spec.checked = fields[first].checked,
                 .choice => spec.text = if (fields[first].choice >= 0 and fields[first].choice < spec.choices.len) spec.choices[@intCast(fields[first].choice)] else spec.text,
-                .text => spec.text = fields[first].textValue(),
+                .text, .color => spec.text = fields[first].textValue(),
             }
         }
+        return painted; // cada edição muda um campo só
     }
 
     /// a lista de componentes, um por linha; o clique escolhe a peça
@@ -3128,8 +3148,10 @@ const DragLock = enum {
     }
 };
 
-/// o corte da vista da caixa: o plano normal a um eixo da caixa, mostrando o que fica antes dele (na altura, embaixo)
+/// como a caixa aparece: duas vistas planas (`box_plan.zig`), o 3D inteiro ou o 3D cortado num plano normal a um eixo
+/// da caixa, mostrando o que fica antes dele (na altura, embaixo)
 const BoxCut = enum {
+    plan,
     none,
     x,
     y,
@@ -3138,7 +3160,8 @@ const BoxCut = enum {
     /// o texto do botão
     fn caption(cut: BoxCut) [:0]const u8 {
         return switch (cut) {
-            .none => "sem corte",
+            .plan => "2D",
+            .none => "3D",
             .x => "corte x",
             .y => "corte y",
             .z => "corte z",
@@ -3148,7 +3171,7 @@ const BoxCut = enum {
     /// o eixo normal ao plano (nulo: sem corte)
     fn axis(cut: BoxCut) ?usize {
         return switch (cut) {
-            .none => null,
+            .plan, .none => null,
             .x => 0,
             .y => 1,
             .z => 2,

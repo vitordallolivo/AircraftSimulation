@@ -168,14 +168,15 @@ pub fn find(deliveries: []const Delivery, area: Area) ?*const Delivery {
 /// a impressão SHA-256 (hexadecimal) do que se lê do avião: as chaves `reads` do JSON do avião, na ordem dada, e o
 /// texto do método (`method`, com o refino); o mesmo avião e o mesmo método dão a mesma impressão em qualquer PC
 pub fn fingerprint(memory: std.mem.Allocator, aircraft_json: []const u8, reads: []const []const u8, method: []const u8) ![64]u8 {
-    const root = try std.json.parseFromSliceLeaky(std.json.Value, memory, aircraft_json, .{});
+    var root = try std.json.parseFromSliceLeaky(std.json.Value, memory, aircraft_json, .{});
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     for (reads) |key| {
         hasher.update(key);
         hasher.update("=");
-        const found = if (root == .object) root.object.get(key) else null;
+        const found = if (root == .object) root.object.getPtr(key) else null;
         if (found) |item| {
-            const text = try std.json.Stringify.valueAlloc(memory, item, .{});
+            dropColors(item);
+            const text = try std.json.Stringify.valueAlloc(memory, item.*, .{});
             hasher.update(text);
         } else hasher.update("null");
         hasher.update("\n");
@@ -185,6 +186,18 @@ pub fn fingerprint(memory: std.mem.Allocator, aircraft_json: []const u8, reads: 
     var digest: [32]u8 = undefined;
     hasher.final(&digest);
     return std.fmt.bytesToHex(digest, .lower);
+}
+
+/// tira do JSON as cores das peças: pintar o avião não muda resultado nenhum
+fn dropColors(value: *std.json.Value) void {
+    switch (value.*) {
+        .object => |*object| {
+            _ = object.orderedRemove("color");
+            for (object.values()) |*item| dropColors(item);
+        },
+        .array => |*array| for (array.items) |*item| dropColors(item),
+        else => {},
+    }
 }
 
 /// a situação de uma análise com as entregas que existem
@@ -329,6 +342,8 @@ test "a impressão muda só quando muda o que a análise lê" {
     const other_wing = try fingerprint(memory, "{\"surfaces\":[{\"x\":0.2}],\"mass\":{\"base_mass\":3}}", reads, "faixas");
     const other_method = try fingerprint(memory, "{\"surfaces\":[{\"x\":0.1}],\"mass\":{\"base_mass\":3}}", reads, "linha sustentadora");
     try std.testing.expectEqualStrings(&base, &other_mass); // a Aerodinâmica não lê a massa
+    const painted = try fingerprint(memory, "{\"surfaces\":[{\"color\":\"#ff0000\",\"x\":0.1}],\"mass\":{\"base_mass\":3}}", reads, "faixas");
+    try std.testing.expectEqualStrings(&base, &painted); // pintar não desatualiza a entrega
     try std.testing.expect(!std.mem.eql(u8, &base, &other_wing));
     try std.testing.expect(!std.mem.eql(u8, &base, &other_method));
 }

@@ -12,6 +12,7 @@ const labels = std.StaticStringMap([]const u8).initComptime([_]Pair{
     .{ "z", "z" },
     .{ "name", "nome" },
     .{ "role", "papel" },
+    .{ "color", "cor" },
     .{ "dihedral", "diedro" },
     .{ "incidence", "incidência" },
     .{ "symmetric", "simétrica" },

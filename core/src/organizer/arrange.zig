@@ -1,8 +1,10 @@
 //! O avião na caixa de transporte: tira as peças (`pieces`), junta as que têm união fixa em grupos rígidos, dá a cada
-//! grupo a forma em caixas no referencial dele e arruma os grupos (`packing`). A arrumação rápida (pontos extremos na
-//! ordem do volume) é o ponto de partida; o genético do núcleo (`optim.ga`) procura uma ordem e uma orientação melhores,
-//! com uma chave aleatória por grupo para a ordem e um gene de orientação por grupo (o "random-key" de Bean, 1994,
-//! "Genetics and random keys for sequencing and optimization", ORSA Journal on Computing 6(2); a conferir no PDF).
+//! grupo a forma em caixas no referencial dele e arruma os grupos (`packing`). A arrumação rápida (na ordem do
+//! volume) é o ponto de partida. Quem fecha a caixa é a busca local (`refine`), que começa com as três maiores peças e
+//! só põe a próxima depois: ela sorteia mudanças de ordem e de postura (a orientação, uma inclinação pequena, a parede
+//! em que a peça encosta) e fica com a melhor. Se ainda sobra peça, entra o genético do núcleo (`optim.ga`), com uma
+//! chave aleatória por grupo para a ordem e um gene de postura por grupo (o "random-key" de Bean, 1994, "Genetics and
+//! random keys for sequencing and optimization", ORSA Journal on Computing 6(2); a conferir no PDF).
 const std = @import("std");
 const aerosim = @import("aerosim");
 const aircraft_model = @import("aircraft_model");
@@ -15,8 +17,19 @@ const ga = aerosim.optim.ga;
 
 pub const V3 = [3]f64;
 
-/// um grupo rígido: as peças (índices em `Arrangement.pieces`), o referencial e a forma para a arrumação
-pub const Group = struct { name: []const u8, members: []const usize, frame: pieces_mod.Frame, item: packing.Item };
+/// um grupo rígido: as peças (índices em `Arrangement.pieces`), o referencial de cada inclinação (o primeiro, sem
+/// nenhuma) e a forma para a arrumação
+pub const Group = struct {
+    name: []const u8,
+    members: []const usize,
+    frames: []const pieces_mod.Frame,
+    item: packing.Item,
+
+    /// um ponto do avião, de uma peça deste grupo, na caixa de transporte
+    pub fn placedPoint(group: Group, placement: packing.Placement, point: V3) V3 {
+        return packing.placePoint(group.item, placement, group.frames[placement.lean].toLocal(point));
+    }
+};
 
 /// a arrumação do avião: as peças, os grupos, onde cada grupo foi (null: não coube), a caixa pedida e a usada
 pub const Arrangement = struct {
@@ -36,8 +49,7 @@ pub const Arrangement = struct {
     /// um ponto do avião, de uma peça do grupo `group`, na caixa de transporte (null: o grupo ficou de fora)
     pub fn placedPoint(arrangement: *const Arrangement, group: usize, point: V3) ?V3 {
         const placement = arrangement.placements[group] orelse return null;
-        const entry = arrangement.groups[group];
-        return packing.placePoint(entry.item, placement, entry.frame.toLocal(point));
+        return arrangement.groups[group].placedPoint(placement, point);
     }
 
     /// o volume das peças (a soma das caixas de cada grupo), para a ocupação
@@ -125,6 +137,28 @@ pub const Report = struct { group: ?[]const u8 = null };
 
 pub const Error = packing.Error || skeleton.Error;
 
+/// o nome de um grupo: o da maior peça dele
+fn mainName(pieces: []const pieces_mod.Piece, members: []const usize) []const u8 {
+    var largest: f64 = -1;
+    var name: []const u8 = "";
+    for (members) |member| {
+        var low: V3 = @splat(std.math.inf(f64));
+        var high: V3 = @splat(-std.math.inf(f64));
+        for (pieces[member].triangles) |triangle| for (triangle.points) |point| for (0..3) |i| {
+            low[i] = @min(low[i], point[i]);
+            high[i] = @max(high[i], point[i]);
+        };
+        const size = @max(high[0] - low[0], high[1] - low[1], high[2] - low[2]);
+        if (size <= largest) continue;
+        largest = size;
+        name = pieces[member].name;
+    }
+    return name;
+}
+
+/// as inclinações testadas num painel (graus, em volta do eixo comprido dele)
+const lean_angles = [_]f64{ -2, -1, 1, 2 };
+
 /// a melhor arrumação que achou, mesmo com grupos de fora (`Arrangement.unplaced`); as provas de que não cabe
 /// (`packing.check`) voltam como erro, com o grupo em `report`
 pub fn attempt(gpa: std.mem.Allocator, ac: *const model.Aircraft, diag: *model.Diag, report: *Report) Error!Arrangement {
@@ -141,15 +175,25 @@ pub fn attempt(gpa: std.mem.Allocator, ac: *const model.Aircraft, diag: *model.D
     const items = try memory.alloc(packing.Item, group_count);
     for (groups, items, 0..) |*group, *item, index| {
         var members: std.ArrayList(usize) = .empty;
-        var name: std.ArrayList(u8) = .empty;
         for (group_of, 0..) |owner, piece| if (owner == index) {
-            if (members.items.len > 0) try name.appendSlice(memory, " + ");
-            try name.appendSlice(memory, pieces[piece].name);
             try members.append(memory, piece);
         };
         const frame = pieces_mod.frameOf(pieces, members.items);
+        var frames: std.ArrayList(pieces_mod.Frame) = .empty;
+        try frames.append(memory, frame);
         item.* = .{ .boxes = try pieces_mod.boxesOf(memory, pieces, members.items, frame, ac.transport.slices) };
-        group.* = .{ .name = name.items, .members = members.items, .frame = frame, .item = item.* };
+        // uma peça larga e fina (um painel) também entra inclinada
+        const size = sortedSize(item.*);
+        if (size[2] < 0.4 * size[1] and size[1] > 0.4 * ac.transport.width) {
+            var leans: std.ArrayList([]const packing.Box) = .empty;
+            for (lean_angles) |angle| {
+                const leaning = frame.leaned(std.math.degreesToRadians(angle));
+                try frames.append(memory, leaning);
+                try leans.append(memory, try pieces_mod.boxesOf(memory, pieces, members.items, leaning, ac.transport.slices));
+            }
+            item.leans = leans.items;
+        }
+        group.* = .{ .name = mainName(pieces, members.items), .members = members.items, .frames = frames.items, .item = item.* };
     }
     const rules: packing.Rules = .{ .container = .{ ac.transport.length, ac.transport.width, ac.transport.height }, .clearance = ac.transport.clearance };
     var packing_report: packing.Report = .{};
@@ -179,36 +223,146 @@ pub fn arrange(gpa: std.mem.Allocator, ac: *const model.Aircraft, diag: *model.D
     return arrangement;
 }
 
-/// a nota de uma tentativa (maior é melhor): cada grupo de fora pesa mais que qualquer caixa; depois, a caixa usada
-/// a nota de uma arrumação: cada peça fora pesa muito, e entre duas com o mesmo número de peças fora, a que deixa
-/// menos volume fora e depois a que usa menos caixa ganha (assim uma roda fora é melhor que um painel fora)
-fn score(items: []const packing.Item, outcome: packing.Outcome) f64 {
+/// a nota de uma arrumação dos grupos de `order` (maior é melhor): manda o volume (o da caixa em volta de cada um) do que
+/// ficou de fora; depois, quantos ficaram de fora e a caixa usada. Uma peça grande é a mais difícil de encaixar, então
+/// ela vem antes de muitas pequenas
+fn score(items: []const packing.Item, order: []const usize, outcome: packing.Outcome) f64 {
     var left_out: f64 = 0;
-    for (items, outcome.placements) |item, placement| if (placement == null) {
-        for (item.boxes) |box| left_out += box.volume();
+    for (order) |index| if (outcome.placements[index] == null) {
+        left_out += packing.rotatedBounds(items[index], 0).volume();
     };
-    return -(@as(f64, @floatFromInt(outcome.unplaced)) * 1.0e3 + left_out * 1.0e3 + outcome.usedVolume());
+    return -(@as(f64, @floatFromInt(outcome.unplaced)) + left_out * 1.0e5 + outcome.usedVolume());
 }
 
-/// a arrumação rápida (ordem do volume, todas as orientações) e o genético por cima dela; fica a melhor. Os indivíduos
-/// de uma geração são arrumados ao mesmo tempo, um por núcleo (`parallel.forEach`); o resultado não depende de quantos
-/// núcleos há
+/// a arrumação rápida (ordem do volume, todas as orientações), o genético e a busca local por cima dela; fica a
+/// melhor. As tentativas de uma geração são feitas ao mesmo tempo, uma por núcleo (`parallel.forEach`); o resultado não
+/// depende de quantos núcleos há
 fn improve(memory: std.mem.Allocator, items: []const packing.Item, rules: packing.Rules, transport: model.Transport) !packing.Outcome {
-    const order = try packing.volumeOrder(memory, items);
-    const free = try memory.alloc(?u8, items.len);
-    @memset(free, null);
-    const shapes = try packing.turnAll(memory, items, rules);
-    var best = try packing.decodeTurned(memory, shapes, rules, order, free);
     const count = items.len;
-    // uma chave e uma orientação por grupo; com grupos demais para o genético, fica a arrumação rápida
-    if (transport.generations == 0 or count < 2 or 2 * count > ga.max_genes) return reinsert(memory, items, shapes, rules, order, best);
+    const shapes = try packing.turnAll(memory, items, rules);
+    const order = try packing.volumeOrder(memory, items);
+    const stances = try memory.alloc(?packing.Stance, count);
+    @memset(stances, null);
+    if (transport.generations == 0 or count < 2) return packing.decodeTurned(memory, shapes, rules, order, stances);
+    // as posturas que cabem na caixa vazia, de cada peça: a busca sorteia entre elas
+    const choices = try memory.alloc([]const ?packing.Stance, count);
+    for (choices, shapes) |*list, turned| list.* = try stancesOf(memory, turned, rules);
     const population: usize = std.math.clamp(transport.population, 4, ga.max_pop);
-    var config: ga.GaCfg = .{ .n_genes = @intCast(2 * count), .pop = @intCast(population), .seed = @intCast(transport.seed) };
-    for (0..count) |k| {
-        config.lo[k] = 0;
-        config.hi[k] = 1;
-        config.card[count + k] = packing.rotations.len;
+    var batch: Batch = try .init(memory, items, shapes, rules, population);
+    defer batch.deinit();
+    var best: Best = .{ .outcome = undefined, .order = order, .stances = stances };
+    var prng = std.Random.DefaultPrng.init(transport.seed);
+    // das peças grandes para as pequenas: cada uma que entra só abre caminho para a próxima quando todas couberam
+    // As grandes são as difíceis, então cada etapa pode gastar até metade das levas que restam
+    var rounds: usize = refine_rounds * @as(usize, transport.generations) * count;
+    for (@min(first_pieces, count)..count + 1) |amount| {
+        batch.active = amount;
+        best.outcome = try packing.decodeTurned(memory, shapes, rules, order[0..amount], stances);
+        rounds -= try refine(memory, &batch, choices, prng.random(), rounds / 2, &best);
     }
+    if (best.outcome.unplaced > 0 and 2 * count <= ga.max_genes) {
+        try evolve(memory, &batch, choices, transport, &best);
+        _ = try refine(memory, &batch, choices, prng.random(), refine_rounds * @as(usize, transport.generations), &best);
+    }
+    return best.outcome;
+}
+
+/// com quantas peças, das maiores, a busca começa
+const first_pieces = 3;
+
+/// a melhor arrumação até agora, com a ordem e as posturas que dão nela
+const Best = struct {
+    outcome: packing.Outcome,
+    order: []usize,
+    stances: []?packing.Stance,
+
+    /// fica com a tentativa `trial` da leva
+    fn take(best: *Best, memory: std.mem.Allocator, batch: *const Batch, trial: usize) !void {
+        const outcome = batch.outcomes[trial];
+        best.outcome = .{ .placements = try memory.dupe(?packing.Placement, outcome.placements), .unplaced = outcome.unplaced, .used = outcome.used };
+        @memcpy(best.order[0..batch.active], batch.orderOf(trial));
+        @memcpy(best.stances, batch.stancesOf(trial));
+    }
+};
+
+/// as posturas de uma peça que cabem na caixa vazia; a primeira opção, null, deixa a arrumação escolher
+fn stancesOf(memory: std.mem.Allocator, turned: []const packing.Turned, rules: packing.Rules) ![]const ?packing.Stance {
+    var list: std.ArrayList(?packing.Stance) = .empty;
+    try list.append(memory, null);
+    for (turned, 0..) |shape, index| if (packing.fitsAlone(shape, rules)) for (0..4) |corner| {
+        try list.append(memory, .{ .rotation = @intCast(index % packing.rotations.len), .lean = @intCast(index / packing.rotations.len), .far = .{ corner & 1 != 0, corner & 2 != 0 } });
+    };
+    return list.items;
+}
+
+/// uma leva de tentativas (cada uma com a ordem e as posturas dela), arrumadas ao mesmo tempo. Cada uma tem a memória
+/// dela, então as threads não dividem nada
+const Batch = struct {
+    items: []const packing.Item,
+    shapes: packing.Shapes,
+    rules: packing.Rules,
+    size: usize,
+    active: usize, // quantos grupos entram nas tentativas (o começo da ordem)
+    orders: []usize,
+    stances: []?packing.Stance,
+    outcomes: []packing.Outcome,
+    scores: []f64,
+    arenas: []std.heap.ArenaAllocator,
+    failed: std.atomic.Value(bool) = .init(false),
+
+    fn init(memory: std.mem.Allocator, items: []const packing.Item, shapes: packing.Shapes, rules: packing.Rules, size: usize) !Batch {
+        const batch: Batch = .{
+            .items = items,
+            .shapes = shapes,
+            .rules = rules,
+            .size = size,
+            .active = items.len,
+            .orders = try memory.alloc(usize, size * items.len),
+            .stances = try memory.alloc(?packing.Stance, size * items.len),
+            .outcomes = try memory.alloc(packing.Outcome, size),
+            .scores = try memory.alloc(f64, size),
+            .arenas = try memory.alloc(std.heap.ArenaAllocator, size),
+        };
+        for (batch.arenas) |*arena| arena.* = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        return batch;
+    }
+
+    fn deinit(batch: *Batch) void {
+        for (batch.arenas) |*arena| arena.deinit();
+    }
+
+    fn orderOf(batch: *const Batch, trial: usize) []usize {
+        return batch.orders[trial * batch.items.len ..][0..batch.active];
+    }
+
+    fn stancesOf(batch: *const Batch, trial: usize) []?packing.Stance {
+        return batch.stances[trial * batch.items.len ..][0..batch.items.len];
+    }
+
+    /// arruma todas e devolve a melhor
+    fn run(batch: *Batch) !usize {
+        for (batch.arenas) |*arena| _ = arena.reset(.retain_capacity);
+        batch.failed.store(false, .monotonic);
+        aerosim.parallel.forEach(batch.size, aerosim.parallel.workers(batch.size), batch, one);
+        if (batch.failed.load(.monotonic)) return error.OutOfMemory;
+        return std.mem.indexOfMax(f64, batch.scores);
+    }
+
+    fn one(batch: *Batch, trial: usize) void {
+        batch.outcomes[trial] = packing.decodeTurned(batch.arenas[trial].allocator(), batch.shapes, batch.rules, batch.orderOf(trial), batch.stancesOf(trial)) catch {
+            batch.failed.store(true, .monotonic);
+            batch.scores[trial] = -std.math.inf(f64);
+            return;
+        };
+        batch.scores[trial] = score(batch.items, batch.orderOf(trial), batch.outcomes[trial]);
+    }
+};
+
+/// o genético: por grupo, uma chave aleatória (a ordem) e a postura
+fn evolve(memory: std.mem.Allocator, batch: *Batch, choices: []const []const ?packing.Stance, transport: model.Transport, best: *Best) !void {
+    const count = choices.len;
+    var config: ga.GaCfg = .{ .n_genes = @intCast(2 * count), .pop = @intCast(batch.size), .seed = @intCast(transport.seed) };
+    for (choices, 0..) |list, k| config.card[count + k] = @intCast(list.len);
     var options: ga.Options = .{
         .islands = transport.islands,
         .migration_every = @max(transport.migration_every, 1),
@@ -216,174 +370,73 @@ fn improve(memory: std.mem.Allocator, items: []const packing.Item, rules: packin
         .restart_after = transport.restart_after,
         .total_generations = transport.generations,
     };
-    const genes = try memory.alloc(f64, population * 2 * count);
-    const children = try memory.alloc(f64, population * 2 * count);
-    const fitness = try memory.alloc(f64, population);
+    const genes = try memory.alloc(f64, batch.size * 2 * count);
+    const children = try memory.alloc(f64, genes.len);
     ga.initWith(&config, options, genes);
-    var evaluation: Evaluation = .{
-        .items = items,
-        .shapes = shapes,
-        .rules = rules,
-        .genes = genes,
-        .count = count,
-        .orders = try memory.alloc(usize, population * count),
-        .hints = try memory.alloc(?u8, population * count),
-        .outcomes = try memory.alloc(packing.Outcome, population),
-        .fitness = fitness,
-        .arenas = try memory.alloc(std.heap.ArenaAllocator, population),
-    };
-    for (evaluation.arenas) |*arena| arena.* = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer for (evaluation.arenas) |*arena| arena.deinit();
-    const best_order = try memory.dupe(usize, order);
-    const threads = aerosim.parallel.workers(population);
+    // o primeiro indivíduo é a arrumação rápida
+    for (best.order, 0..) |item, position| {
+        genes[item] = (@as(f64, @floatFromInt(position)) + 0.5) / @as(f64, @floatFromInt(count));
+        genes[count + item] = 0;
+    }
     for (0..transport.generations) |_| {
-        for (evaluation.arenas) |*arena| _ = arena.reset(.retain_capacity);
-        evaluation.failed.store(false, .monotonic);
-        aerosim.parallel.forEach(population, threads, &evaluation, Evaluation.run);
-        if (evaluation.failed.load(.monotonic)) return error.OutOfMemory;
-        var improved = false;
-        for (0..population) |individual| if (fitness[individual] > score(items, best)) {
-            const outcome = evaluation.outcomes[individual];
-            best = .{ .placements = try memory.dupe(?packing.Placement, outcome.placements), .unplaced = outcome.unplaced, .used = outcome.used };
-            @memcpy(best_order, evaluation.orders[individual * count ..][0..count]);
-            improved = true;
-        };
+        for (0..batch.size) |trial| {
+            const chromosome = genes[trial * 2 * count ..][0 .. 2 * count];
+            const order = batch.orderOf(trial);
+            for (order, 0..) |*slot, k| slot.* = k;
+            std.mem.sort(usize, order, chromosome[0..count], struct {
+                fn lower(keys: []const f64, first: usize, second: usize) bool {
+                    return keys[first] < keys[second] or (keys[first] == keys[second] and first < second);
+                }
+            }.lower);
+            for (batch.stancesOf(trial), choices, chromosome[count..]) |*stance, list, gene| stance.* = list[@min(@as(usize, @intFromFloat(@max(gene, 0))), list.len - 1)];
+        }
+        const winner = try batch.run();
+        const improved = batch.scores[winner] > score(batch.items, best.order[0..batch.active], best.outcome);
+        if (improved) try best.take(memory, batch, winner);
         options.stalled = if (improved) 0 else options.stalled + 1;
-        ga.nextWith(&config, options, genes, fitness, children);
+        ga.nextWith(&config, options, genes, batch.scores, children);
         @memcpy(genes, children);
         config.generation += 1;
     }
-    return reinsert(memory, items, shapes, rules, best_order, best);
 }
 
-/// uma geração do genético para `parallel.forEach`: cada indivíduo vira uma ordem e as orientações e é arrumado na
-/// memória dele (uma arena por indivíduo, então as threads não dividem nada)
-const Evaluation = struct {
-    items: []const packing.Item,
-    shapes: packing.Shapes,
-    rules: packing.Rules,
-    genes: []const f64,
-    count: usize,
-    orders: []usize,
-    hints: []?u8,
-    outcomes: []packing.Outcome,
-    fitness: []f64,
-    arenas: []std.heap.ArenaAllocator,
-    failed: std.atomic.Value(bool) = .init(false),
-
-    fn run(evaluation: *Evaluation, individual: usize) void {
-        const count = evaluation.count;
-        const chromosome = evaluation.genes[individual * 2 * count ..][0 .. 2 * count];
-        const keyed = evaluation.orders[individual * count ..][0..count];
-        const hints = evaluation.hints[individual * count ..][0..count];
-        for (keyed, 0..) |*slot, k| slot.* = k;
-        std.mem.sort(usize, keyed, chromosome[0..count], struct {
-            fn lower(keys: []const f64, first: usize, second: usize) bool {
-                return keys[first] < keys[second] or (keys[first] == keys[second] and first < second);
-            }
-        }.lower);
-        for (hints, 0..) |*hint, k| hint.* = @intFromFloat(std.math.clamp(chromosome[count + k], 0, @as(f64, packing.rotations.len - 1)));
-        const outcome = packing.decodeTurned(evaluation.arenas[individual].allocator(), evaluation.shapes, evaluation.rules, keyed, hints) catch {
-            evaluation.failed.store(true, .monotonic);
-            evaluation.fitness[individual] = -std.math.inf(f64);
-            return;
-        };
-        evaluation.outcomes[individual] = outcome;
-        evaluation.fitness[individual] = score(evaluation.items, outcome);
-    }
-};
-
-/// a busca local por cima da melhor arrumação, enquanto sobra peça. Dois movimentos, e fica o primeiro que melhora a
-/// nota (e recomeça); para quando nenhum melhora:
-/// - cada peça de fora entra logo depois de uma peça arrumada, com essa peça numa das 24 orientações (uma peça
-///   arqueada virada faz uma cavidade que a de fora ocupa) ou sem mexer nela;
-/// - uma peça já arrumada muda de lugar na ordem, com a orientação dela ou solta: indo antes, ela pode cair num vão
-///   (entre dois painéis) e deixar livre o canto que tomava de uma peça de fora
-fn reinsert(memory: std.mem.Allocator, items: []const packing.Item, shapes: packing.Shapes, rules: packing.Rules, start_order: []const usize, start: packing.Outcome) !packing.Outcome {
-    var best = start;
-    const count = items.len;
-    const order = try memory.dupe(usize, start_order);
-    const hints = try memory.alloc(?u8, count);
-    const trial_order = try memory.alloc(usize, count);
-    const trial_hints = try memory.alloc(?u8, count);
-    // as tentativas que a busca pode gastar: cada uma é uma arrumação inteira
-    var budget: usize = local_budget * count;
-    var rounds: usize = 0;
-    search: while (best.unplaced > 0 and rounds < 4 * count and budget > 0) : (rounds += 1) {
-        for (hints, best.placements) |*hint, placement| hint.* = if (placement) |chosen| chosen.rotation else null;
-        for (0..count) |left_out| {
-            if (best.placements[left_out] != null) continue;
-            for (0..count) |host| {
-                if (best.placements[host] == null) continue;
-                moveAfter(order, left_out, host, trial_order);
-                for (0..packing.rotations.len + 1) |turn| {
-                    @memcpy(trial_hints, hints);
-                    if (turn < packing.rotations.len) {
-                        if (hints[host] == @as(u8, @intCast(turn))) continue;
-                        trial_hints[host] = @intCast(turn);
-                    }
-                    if (budget == 0) break :search;
-                    budget -= 1;
-                    const outcome = try packing.decodeTurned(memory, shapes, rules, trial_order, trial_hints);
-                    if (score(items, outcome) > score(items, best)) {
-                        best = outcome;
-                        @memcpy(order, trial_order);
-                        continue :search;
-                    }
-                }
+/// a busca local por cima da melhor arrumação, enquanto sobra peça: em cada leva, cada tentativa é a melhor com uma,
+/// duas ou três mudanças sorteadas (uma peça muda de lugar na ordem, de postura ou as duas coisas; metade das vezes é
+/// uma das que ficaram de fora). Fica a melhor da leva se ela não é pior: andar entre arrumações iguais abre caminho.
+/// Devolve quantas levas gastou
+fn refine(memory: std.mem.Allocator, batch: *Batch, choices: []const []const ?packing.Stance, random: std.Random, rounds: usize, best: *Best) !usize {
+    const active = best.order[0..batch.active];
+    var left_out: std.ArrayList(usize) = .empty;
+    for (0..rounds) |round| {
+        if (best.outcome.unplaced == 0) return round;
+        left_out.clearRetainingCapacity();
+        for (active) |index| if (best.outcome.placements[index] == null) try left_out.append(memory, index);
+        for (0..batch.size) |trial| {
+            const order = batch.orderOf(trial);
+            const stances = batch.stancesOf(trial);
+            @memcpy(order, active);
+            @memcpy(stances, best.stances);
+            for (0..1 + random.uintLessThan(usize, 3)) |_| {
+                const item = if (random.boolean()) left_out.items[random.uintLessThan(usize, left_out.items.len)] else active[random.uintLessThan(usize, active.len)];
+                const kind = random.uintLessThan(u8, 3);
+                if (kind != 0) stances[item] = choices[item][random.uintLessThan(usize, choices[item].len)];
+                if (kind != 1) moveTo(order, item, random.uintLessThan(usize, active.len));
             }
         }
-        // uma peça arrumada vai para logo depois de outra (ou para o começo), antes de onde estava
-        for (0..count) |moved| {
-            if (best.placements[moved] == null) continue;
-            const position = std.mem.indexOfScalar(usize, order, moved).?;
-            for (0..position) |slot| {
-                const host: ?usize = if (slot == 0) null else order[slot - 1];
-                if (host) |index| moveAfter(order, moved, index, trial_order) else moveFirst(order, moved, trial_order);
-                for ([2]bool{ false, true }) |loose| {
-                    @memcpy(trial_hints, hints);
-                    if (loose) trial_hints[moved] = null;
-                    if (budget == 0) break :search;
-                    budget -= 1;
-                    const outcome = try packing.decodeTurned(memory, shapes, rules, trial_order, trial_hints);
-                    if (score(items, outcome) > score(items, best)) {
-                        best = outcome;
-                        @memcpy(order, trial_order);
-                        continue :search;
-                    }
-                }
-            }
-        }
-        break;
+        const winner = try batch.run();
+        if (batch.scores[winner] >= score(batch.items, active, best.outcome)) try best.take(memory, batch, winner);
     }
-    return best;
+    return rounds;
 }
 
-/// quantas arrumações a busca local pode tentar, por peça
-const local_budget = 30;
+/// quantas levas a busca local faz por geração do genético e por peça
+const refine_rounds = 4;
 
-/// a ordem `order` com `moved` tirada de onde estava e posta logo depois de `host`, em `out`
-fn moveAfter(order: []const usize, moved: usize, host: usize, out: []usize) void {
-    var used: usize = 0;
-    for (order) |index| {
-        if (index == moved) continue;
-        out[used] = index;
-        used += 1;
-        if (index == host) {
-            out[used] = moved;
-            used += 1;
-        }
-    }
-}
-
-/// a ordem `order` com `moved` no começo, em `out`
-fn moveFirst(order: []const usize, moved: usize, out: []usize) void {
-    out[0] = moved;
-    var used: usize = 1;
-    for (order) |index| if (index != moved) {
-        out[used] = index;
-        used += 1;
-    };
+/// tira `item` de onde está em `order` e põe na posição `position`
+fn moveTo(order: []usize, item: usize, position: usize) void {
+    const from = std.mem.indexOfScalar(usize, order, item).?;
+    if (from < position) std.mem.copyForwards(usize, order[from..position], order[from + 1 .. position + 1]) else std.mem.copyBackwards(usize, order[position + 1 .. from + 1], order[position..from]);
+    order[position] = item;
 }
 
 const test_plane =
@@ -411,7 +464,7 @@ test "um avião desmontado cabe na caixa: cada peça dentro dela e nenhuma de fo
     try std.testing.expect(result.groups.len >= 5);
     for (result.groups, result.placements) |group, placement| {
         for (group.members) |member| for (result.pieces[member].triangles) |triangle| for (triangle.points) |point| {
-            const placed = packing.placePoint(group.item, placement.?, group.frame.toLocal(point));
+            const placed = group.placedPoint(placement.?, point);
             for (0..3) |k| {
                 try std.testing.expect(placed[k] >= -1e-6);
                 try std.testing.expect(placed[k] <= result.container[k] + 1e-6);
@@ -430,4 +483,39 @@ test "uma peça maior que a caixa dá o erro com o nome dela" {
     try std.testing.expectError(error.ItemTooBig, arrange(gpa, &loaded.ac, &diag, &report));
     defer if (report.group) |name| gpa.free(name);
     try std.testing.expect(std.mem.startsWith(u8, report.group.?, "asa"));
+}
+
+test "uma chapa com janela ocupa só o material, e um tubo atravessado sai reto da caixa" {
+    const plane =
+        \\{"name": "teste", "surfaces": [], "fuselage": {"enabled": true, "name": "chapa", "x_nose": 0, "length": 0.3, "width": 0.1, "height": 0.2,
+        \\  "stations": [{"x": 0, "width": 0.1, "height": 0.2, "corner": 0}, {"x": 0.3, "width": 0.1, "height": 0.2, "corner": 0}],
+        \\  "plates": [{"face": "lateral", "offset": 0, "thickness": 0.004, "outline": [[0, -0.1], [0.3, -0.1], [0.3, 0.1], [0, 0.1]],
+        \\   "windows": [[[0.05, -0.05], [0.25, -0.05], [0.25, 0.05], [0.05, 0.05]]]}]},
+        \\ "gear": {"layout": "custom", "custom": []},
+        \\ "booms": [{"name": "eixo", "enabled": true, "x_start": 0, "y": 0, "z": 0.3, "length": 0.25, "diameter": 0.01, "yaw": 90}],
+        \\ "transport": {"length": 0.4, "width": 0.3, "height": 0.1, "all_removable": true, "generations": 0}}
+    ;
+    const gpa = std.testing.allocator;
+    var diag: model.Diag = .{};
+    var loaded = try model.parse(gpa, plane, &diag);
+    defer loaded.deinit();
+    var report: Report = .{};
+    var result = try arrange(gpa, &loaded.ac, &diag, &report);
+    defer result.deinit();
+    var found: usize = 0;
+    for (result.groups) |group| {
+        const size = sortedSize(group.item);
+        if (std.mem.eql(u8, group.name, "chapa")) {
+            found += 1;
+            var volume: f64 = 0;
+            for (group.item.boxes) |box| volume += box.volume();
+            try std.testing.expectApproxEqRel(@as(f64, (0.3 * 0.2 - 0.2 * 0.1) * 0.004), volume, 0.02);
+            try std.testing.expectApproxEqAbs(@as(f64, 0.004), size[2], 1e-6);
+        } else if (std.mem.eql(u8, group.name, "eixo")) {
+            found += 1;
+            try std.testing.expectApproxEqAbs(@as(f64, 0.25), size[0], 1e-3);
+            try std.testing.expect(size[1] < 0.011);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), found);
 }

@@ -160,7 +160,7 @@ pub fn buildMesh(gpa: std.mem.Allocator, ac: *const model.Aircraft, diagnosis: *
             try keys.append(allocator, try allocator.dupe(u8, piece.component));
             break :blk @intCast(keys.items.len - 1);
         };
-        const rgba = skeleton.rgba(piece.color);
+        const rgba = piece.rgba();
         const color: rl.Color = .{ .r = @intFromFloat(rgba[0] * 255), .g = @intFromFloat(rgba[1] * 255), .b = @intFromFloat(rgba[2] * 255), .a = @intFromFloat(rgba[3] * 255) };
         const list = if (rgba[3] < 1) &translucent else &solid;
         for (piece.mesh.f) |face| {

@@ -16,7 +16,7 @@ pub const V3 = [3]f64;
 
 /// um triângulo da malha, no referencial do avião, com a cor da peça de onde veio e o sólido fechado de que faz parte
 /// (`part`: cada trecho de uma asa, cada pedaço de chapa); dois sólidos de uma peça deixam livre o vão entre eles
-pub const Triangle = struct { points: [3]V3, color: skeleton.Color, part: u32 = 0 };
+pub const Triangle = struct { points: [3]V3, color: skeleton.Color, tint: ?[3]f32 = null, part: u32 = 0 };
 
 /// uma peça do transporte: o nome (que as uniões usam), os triângulos dela e a parede, quando é oca (m; 0: maciça).
 /// Numa peça oca só a casca ocupa lugar, com a espessura da parede, e cabe outra peça dentro
@@ -26,6 +26,18 @@ pub const Piece = struct { name: []const u8, triangles: []const Triangle, wall: 
 pub const Frame = struct {
     origin: V3,
     axes: [3]V3,
+
+    /// o mesmo referencial girado de `angle` (rad) em volta do primeiro eixo
+    pub fn leaned(frame: Frame, angle: f64) Frame {
+        var turned = frame;
+        const cosine = @cos(angle);
+        const sine = @sin(angle);
+        for (0..3) |i| {
+            turned.axes[1][i] = cosine * frame.axes[1][i] + sine * frame.axes[2][i];
+            turned.axes[2][i] = cosine * frame.axes[2][i] - sine * frame.axes[1][i];
+        }
+        return turned;
+    }
 
     /// o ponto do avião no referencial
     pub fn toLocal(frame: Frame, point: V3) V3 {
@@ -98,7 +110,7 @@ pub fn collect(memory: std.mem.Allocator, ac: *const model.Aircraft, built: *con
                     try walls.append(memory, wall);
                     break :blk names.items.len - 1;
                 };
-                for (1..polygon.count - 1) |k| try lists.items[slot].append(memory, .{ .points = .{ polygon.points[0], polygon.points[k], polygon.points[k + 1] }, .color = mesh_piece.color, .part = @intCast(part) });
+                for (1..polygon.count - 1) |k| try lists.items[slot].append(memory, .{ .points = .{ polygon.points[0], polygon.points[k], polygon.points[k + 1] }, .color = mesh_piece.color, .tint = mesh_piece.tint, .part = @intCast(part) });
             }
         }
     }
@@ -529,6 +541,8 @@ const max_vertex_lines = 64;
 /// quanto a casca pode subir dentro de uma coluna (m) e a coluna mais estreita que vale a pena (m)
 const rise = 0.5e-3;
 const narrowest = 0.5e-3;
+/// o comprimento e a largura da menor parte numa peça curva (m)
+const shortest = [2]f64{ 15.0e-3, 1.5e-3 };
 /// dois vértices a menos disto (m) um do outro são o mesmo; um toque menor que isto na borda de uma coluna não conta
 const touch = 2.0e-5;
 
@@ -551,7 +565,9 @@ fn gridLines(memory: std.mem.Allocator, pieces: []const Piece, members: []const 
     var lines: std.ArrayList(f64) = .empty;
     try lines.append(memory, low);
     if (kept < 2 or kept > max_vertex_lines) {
-        try divide(memory, &lines, low, high, uniform);
+        // uma peça pequena não precisa de tantas partes quanto um painel
+        const parts = @min(@as(f64, @floatFromInt(uniform)), @ceil((high - low) / shortest[axis]));
+        try divide(memory, &lines, low, high, @intFromFloat(parts));
         return lines.items;
     }
     const vertices = values.items[0..kept];

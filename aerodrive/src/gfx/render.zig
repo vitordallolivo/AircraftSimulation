@@ -98,7 +98,7 @@ pub const Scene = struct {
         shader.locs[@intFromEnum(rl.ShaderLocationIndex.matrix_view)] = rl.getShaderLocation(shader, "matView");
         const items = try gpa.alloc(Item, skel.pieces.len);
         for (skel.pieces, items) |p, *it| {
-            const rgba = sk.rgba(p.color);
+            const rgba = p.rgba();
             var mat = try rl.loadMaterialDefault();
             mat.shader = shader;
             mat.maps[@intFromEnum(rl.MaterialMapIndex.albedo)].color = color(rgba);
@@ -119,6 +119,10 @@ pub const Scene = struct {
     /// desenha a aeronave (dentro de BeginMode3D): opacas primeiro, depois as transparentes.
     /// `payload_world`: a carga LAPES solta (posição no mundo), se já saiu
     pub fn draw(s: *const Scene, body: pose.Rigid, st: pose.DriveState, payload_world: ?pose.Rigid) void {
+        // as peças valem dos dois lados: o raylib esconderia as faces viradas ao contrário (chapas, rodas, o lado
+        // espelhado da asa)
+        rl.gl.rlDisableBackfaceCulling();
+        defer rl.gl.rlEnableBackfaceCulling();
         inline for (.{ false, true }) |transparent| {
             if (transparent) rl.gl.rlDisableDepthMask();
             for (s.items) |it| {

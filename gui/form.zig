@@ -12,7 +12,7 @@ const numbers = @import("numbers.zig");
 const system = @import("system.zig");
 const numberText = numbers.numberText;
 
-pub const Kind = enum { number, toggle, choice, text, file };
+pub const Kind = enum { number, toggle, choice, text, file, color };
 
 const text_capacity = 256;
 
@@ -34,7 +34,7 @@ pub const Field = struct {
     checked: bool = false,
     choices: [:0]const u8 = "", // opções separadas por ";" (o formato do raygui)
     choice: i32 = 0,
-    text: [text_capacity:0]u8 = [_:0]u8{0} ** text_capacity, // o valor de um campo de texto (um nome, um caminho)
+    text: [text_capacity:0]u8 = [_:0]u8{0} ** text_capacity, // o valor de um campo de texto (um nome, um caminho, uma cor "#3a7bd5")
     enabled: bool = true, // desligado: aparece em cinza e não edita (o campo que outro modo calcula)
     help: [:0]const u8 = "", // a dica com o mouse em cima do rótulo
 
@@ -61,6 +61,24 @@ const band_height: f32 = 30;
 /// a caixa do valor: no mínimo isto, e larga o bastante para a maior opção das escolhas (até metade da linha)
 const control_minimum: f32 = 112;
 
+/// as cores prontas da janela de cor, oito por linha
+const color_choices = [_]rl.Color{
+    theme.hex(0x4c8cd9), theme.hex(0x1f4e9c), theme.hex(0x22b8cf), theme.hex(0x2f9e44), theme.hex(0x94d82d), theme.hex(0xfcc419), theme.hex(0xf76707), theme.hex(0xe03131),
+    theme.hex(0xe64980), theme.hex(0x9c36b5), theme.hex(0x6741d9), theme.hex(0x8b5e3c), theme.hex(0xffffff), theme.hex(0xadb5bd), theme.hex(0x495057), theme.hex(0x15171a),
+};
+const color_columns = 8;
+const color_cell: f32 = 26;
+
+/// a janela de cor do campo em `control`: embaixo dele, encostada à direita
+fn colorCard(control: rl.Rectangle) rl.Rectangle {
+    const width = color_cell * color_columns + 16;
+    const height = 10 + color_cell * @as(f32, color_choices.len / color_columns) + 4 + 110 + 8 + 24 + 10;
+    const below = control.y + control.height + 4;
+    // sem espaço embaixo, abre em cima do campo
+    const y = if (below + height > @as(f32, @floatFromInt(rl.getScreenHeight()))) control.y - height - 4 else below;
+    return .{ .x = control.x + control.width - width, .y = y, .width = width, .height = height };
+}
+
 /// estado do formulário entre quadros: rolagem e o campo em edição
 pub const Form = struct {
     groups: []Group,
@@ -70,6 +88,8 @@ pub const Form = struct {
     open_choice: ?usize = null, // escolha com a lista aberta
     opening: bool = false, // a lista abriu neste quadro (o raygui veria o mesmo clique e fecharia)
     open_drawn: bool = false, // a lista aberta já foi desenhada neste quadro (`drawOpen` uma vez só)
+    picked_color: rl.Color = color_choices[0], // a cor na janela de escolher
+    color_moved: bool = false, // arrastando na escolha livre
     edit_text: [32:0]u8 = [_:0]u8{0} ** 32,
     edit_fresh: bool = false, // o valor antigo está todo marcado: digitar troca ele inteiro
     edit_start: usize = 0,
@@ -129,7 +149,7 @@ pub const Form = struct {
         if (form.open_choice) |index| {
             if (form.fieldRect(index)) |r| {
                 const options = std.mem.count(u8, form.fields[index].choices, ";") + 1;
-                const list: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = r.width, .height = r.height * @as(f32, @floatFromInt(options + 1)) };
+                const list: rl.Rectangle = if (form.fields[index].kind == .color) colorCard(r) else .{ .x = r.x, .y = r.y, .width = r.width, .height = r.height * @as(f32, @floatFromInt(options + 1)) };
                 if (ui.clicked and rl.checkCollisionPointRec(ui.mouse, list)) ui.click_taken = true;
             }
         }
@@ -222,7 +242,7 @@ pub const Form = struct {
                 }
                 return false;
             },
-            .number, .choice, .text, .file => {
+            .number, .choice, .text, .file, .color => {
                 const caption = if (field.unit.len > 0) widgets.format(&buffer, "{s} ({s})", .{ field.label, field.unit }) else field.label;
                 fittedLabel(ui, caption, x, y, width - control_width - 6, label_color);
             },
@@ -255,6 +275,18 @@ pub const Form = struct {
                 if (ui.touch) return askText(field);
                 form.editing = index;
                 widgets.caretToEnd(ui, &field.text);
+            }
+            return false;
+        }
+        if (field.kind == .color) {
+            fieldBox(control);
+            const swatch: rl.Rectangle = .{ .x = control.x + 5, .y = control.y + 5, .width = 22, .height = control.height - 10 };
+            if (theme.parseHex(field.textValue())) |chosen| widgets.rounded(swatch, 3, chosen) else widgets.roundedLines(swatch, 3, theme.colors.muted);
+            theme.text(ui.fonts.mono, if (field.textValue().len > 0) field.text[0..field.textValue().len :0] else "auto", control.x + 34, control.y + 5, 14, if (field.textValue().len > 0) theme.colors.ink else theme.colors.muted);
+            if (field.enabled and ui.clickedIn(control)) {
+                form.open_choice = index;
+                form.opening = true;
+                form.picked_color = theme.parseHex(field.textValue()) orelse color_choices[0];
             }
             return false;
         }
@@ -328,6 +360,60 @@ pub const Form = struct {
         return true;
     }
 
+    /// a janela de cor aberta: as cores prontas, "auto" (a cor de sempre da peça) e a escolha livre; verdadeiro se mudou
+    fn drawColorCard(form: *Form, ui: *widgets.Ui, field: *Field, control: rl.Rectangle) bool {
+        const card = colorCard(control);
+        widgets.rounded(card, 8, theme.colors.field);
+        widgets.roundedLines(card, 8, theme.colors.line);
+        const pressed = rl.isMouseButtonPressed(.left);
+        var changed = false;
+        for (color_choices, 0..) |choice, k| {
+            const cell: rl.Rectangle = .{
+                .x = card.x + 10 + color_cell * @as(f32, @floatFromInt(k % color_columns)),
+                .y = card.y + 10 + color_cell * @as(f32, @floatFromInt(k / color_columns)),
+                .width = color_cell - 4,
+                .height = color_cell - 4,
+            };
+            widgets.rounded(cell, 4, choice);
+            const over = rl.checkCollisionPointRec(ui.mouse, cell);
+            widgets.roundedLines(cell, 4, if (over) theme.colors.ink else theme.colors.line);
+            if (over and pressed) {
+                form.picked_color = choice;
+                form.writeColor(field);
+                changed = true;
+            }
+        }
+        const rows_bottom = card.y + 10 + color_cell * @as(f32, color_choices.len / color_columns);
+        const panel: rl.Rectangle = .{ .x = card.x + 10, .y = rows_bottom + 4, .width = color_cell * color_columns - 34, .height = 110 };
+        const before = form.picked_color;
+        _ = rg.colorPicker(panel, "", &form.picked_color);
+        if (!std.meta.eql(before, form.picked_color)) form.color_moved = true;
+        // a cor vale quando o mouse solta (cada troca refaz o avião)
+        if (form.color_moved and !rl.isMouseButtonDown(.left)) {
+            form.color_moved = false;
+            form.writeColor(field);
+            changed = true;
+        }
+        const automatic: rl.Rectangle = .{ .x = card.x + 10, .y = panel.y + panel.height + 8, .width = card.width - 20, .height = 24 };
+        const over = rl.checkCollisionPointRec(ui.mouse, automatic);
+        widgets.rounded(automatic, 5, if (over) theme.colors.hover else theme.colors.panel);
+        theme.text(ui.fonts.regular, "auto", automatic.x + 0.5 * (automatic.width - theme.textWidth(ui.fonts.regular, "auto", 14)), automatic.y + 4, 14, theme.colors.ink);
+        if (over and pressed) {
+            field.setText("");
+            form.open_choice = null;
+            return true;
+        }
+        if (pressed and !rl.checkCollisionPointRec(ui.mouse, card)) form.open_choice = null;
+        return changed;
+    }
+
+    /// põe a cor escolhida no texto do campo
+    fn writeColor(form: *const Form, field: *Field) void {
+        var buffer: [8]u8 = undefined;
+        const chosen = form.picked_color;
+        field.setText(std.fmt.bufPrint(&buffer, "#{x:0>2}{x:0>2}{x:0>2}", .{ chosen.r, chosen.g, chosen.b }) catch return);
+    }
+
     fn drawOpenChoice(form: *Form, ui: *widgets.Ui, index: usize) bool {
         const field = &form.fields[index];
         const control = form.fieldRect(index) orelse {
@@ -338,6 +424,7 @@ pub const Form = struct {
             form.opening = false;
             return false;
         }
+        if (field.kind == .color) return form.drawColorCard(ui, field, control);
         var active: i32 = field.choice;
         const pressed = rg.dropdownBox(control, field.choices, &active, true);
         if (pressed != 0) {
@@ -346,7 +433,6 @@ pub const Form = struct {
             field.choice = active;
             return changed;
         }
-        _ = ui;
         return false;
     }
 };

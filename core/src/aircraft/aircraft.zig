@@ -20,6 +20,7 @@ pub fn mixedAirfoils(s: *const Surface) bool {
 
 pub const Control = struct {
     kind: []const u8 = "aileron",
+    color: []const u8 = "",
     span_start: f64 = 0.6,
     span_end: f64 = 1.0,
     chord_frac: f64 = 0.25,
@@ -91,6 +92,7 @@ pub const Airfoil = struct {
 
 pub const Surface = struct {
     name: []const u8 = "asa",
+    color: []const u8 = "", // a cor no desenho ("#3a7bd5"); vazia: a do tipo da peça. A física não lê
     role: []const u8 = "wing",
     group: []const u8 = "", // asas com o mesmo grupo voam juntas (a interferência entre asas pega o grupo da asa principal)
     x: f64 = 0,
@@ -151,6 +153,7 @@ pub const Plate = struct {
 /// C_mα, C_nβ, C_Yβ), iguais com ou sem estações; a massa fica no meio do corpo (45 % do comprimento).
 pub const Fuselage = struct {
     name: []const u8 = "fuselagem",
+    color: []const u8 = "",
     enabled: bool = false,
     x_nose: f64 = 0.6,
     y: f64 = 0,
@@ -254,6 +257,7 @@ pub const Fuselage = struct {
 /// massas pontuais dizem em qual compartimento estão (`PointMass.place`)
 pub const Compartment = struct {
     name: []const u8 = "compartimento",
+    color: []const u8 = "",
     kind: []const u8 = "carga",
     host: []const u8 = "",
     enabled: bool = true,
@@ -275,6 +279,7 @@ pub const Compartment = struct {
 /// em que a GUI já grava as superfícies na posição em que ficam presas.
 pub const Boom = struct {
     name: []const u8 = "tubo",
+    color: []const u8 = "",
     enabled: bool = false,
     x_start: f64 = -0.3,
     y: f64 = 0,
@@ -330,6 +335,7 @@ pub const ThrustPoly = struct {
 };
 pub const Propulsion = struct {
     name: []const u8 = "motor",
+    color: []const u8 = "",
     x: f64 = 0.55,
     y: f64 = 0,
     z: f64 = 0,
@@ -379,6 +385,7 @@ pub const PlacedWheel = struct { kind: WheelKind, wheel: Wheel };
 /// pernas livres que as análises montam por dentro. O patim (`tail_skid`, `skid_*`) dos arquivos antigos é ignorado.
 pub const Gear = struct {
     layout: []const u8 = "tricycle",
+    color: []const u8 = "",
     main_x: f64 = -0.05,
     main_track: f64 = 0.6,
     main_z: f64 = 0.22,
@@ -428,6 +435,7 @@ pub const Gear = struct {
 };
 pub const Tank = struct {
     name: []const u8 = "tanque",
+    color: []const u8 = "",
     x: f64 = 0.1,
     y: f64 = 0,
     z: f64 = 0.05,

@@ -10,6 +10,12 @@ pub fn hex(rgb: u24) rl.Color {
     return .{ .r = @truncate(rgb >> 16), .g = @truncate(rgb >> 8), .b = @truncate(rgb), .a = 255 };
 }
 
+/// a cor escrita como "#3a7bd5"; nulo fora desse formato
+pub fn parseHex(content: []const u8) ?rl.Color {
+    if (content.len != 7 or content[0] != '#') return null;
+    return hex(std.fmt.parseInt(u24, content[1..], 16) catch return null);
+}
+
 /// a mesma cor com outra opacidade (0..1)
 pub fn withAlpha(color: rl.Color, alpha: f32) rl.Color {
     return .{ .r = color.r, .g = color.g, .b = color.b, .a = @intFromFloat(std.math.clamp(alpha, 0, 1) * 255) };

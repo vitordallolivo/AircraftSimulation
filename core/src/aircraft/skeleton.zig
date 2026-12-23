@@ -48,6 +48,26 @@ pub fn rgba(c: Color) [4]f32 {
     };
 }
 
+/// a cor de um tipo de peça ou, se o usuário escolheu uma (`tint`), a dele com a mesma transparência
+pub fn painted(c: Color, tint: ?[3]f32) [4]f32 {
+    const base = rgba(c);
+    const chosen = tint orelse return base;
+    return .{ chosen[0], chosen[1], chosen[2], base[3] };
+}
+
+/// a cor escrita no avião ("#3a7bd5"), de 0 a 1; vazia ou fora desse formato: nulo (a do tipo da peça)
+pub fn parseColor(text: []const u8) ?[3]f32 {
+    if (text.len != 7 or text[0] != '#') return null;
+    const value = std.fmt.parseInt(u24, text[1..], 16) catch return null;
+    return .{ @as(f32, @floatFromInt(value >> 16)) / 255, @as(f32, @floatFromInt(value >> 8 & 0xff)) / 255, @as(f32, @floatFromInt(value & 0xff)) / 255 };
+}
+
+test "a cor escolhida troca a do tipo e guarda a transparência" {
+    try std.testing.expectEqual([4]f32{ 1, 0, 0.2, 1 }, painted(.wing, parseColor("#ff0033")));
+    try std.testing.expectEqual(rgba(.tank)[3], painted(.tank, parseColor("#ff0033"))[3]);
+    for ([_][]const u8{ "", "#ff00", "ff00331", "#gg0000" }) |text| try std.testing.expectEqual(rgba(.wing), painted(.wing, parseColor(text)));
+}
+
 pub const Mesh = struct {
     v: []V3, // vértices no corpo
     f: [][3]u32, // triângulos
@@ -65,8 +85,14 @@ pub const Piece = struct {
     id: []const u8,
     component: []const u8, // a chave da GUI: "surface:0", "prop:1", "gear", ...
     color: Color,
+    tint: ?[3]f32 = null, // a cor que o usuário escolheu para a peça
     mesh: Mesh,
     driver: Driver = .fixed,
+
+    /// a cor com que a peça se desenha
+    pub fn rgba(piece: Piece) [4]f32 {
+        return painted(piece.color, piece.tint);
+    }
 };
 
 pub const Skeleton = struct {
@@ -111,14 +137,23 @@ test "mistura de comandos: o tipo é nome; a mistura manda (igual a panel_mix)" 
 const Builder = struct {
     a: std.mem.Allocator,
     list: std.ArrayList(Piece) = .empty,
+    tint: ?[3]f32 = null, // a cor escolhida para a peça que está sendo montada
 
     fn add(b: *Builder, id: []const u8, comp: []const u8, color: Color, m: Mesh, drv: Driver) !void {
-        try b.list.append(b.a, .{ .id = id, .component = comp, .color = color, .mesh = m, .driver = drv });
+        try b.list.append(b.a, .{ .id = id, .component = comp, .color = color, .tint = if (takesTint(color)) b.tint else null, .mesh = m, .driver = drv });
     }
     fn fmt(b: *Builder, comptime f: []const u8, args: anytype) ![]const u8 {
         return std.fmt.allocPrint(b.a, f, args);
     }
 };
+
+/// os tipos que seguem a cor da peça. A hélice, a roda e o líquido ficam com a deles, e o comando tem a própria
+fn takesTint(color: Color) bool {
+    return switch (color) {
+        .control, .propdisk, .blade, .liquid, .wheel, .ballast => false,
+        else => true,
+    };
+}
 
 /// monta o esqueleto (valide a aeronave antes: `model.validate`)
 pub fn build(gpa: std.mem.Allocator, ac: *const Aircraft, diag: *model.Diag) Error!Skeleton {
@@ -128,6 +163,7 @@ pub fn build(gpa: std.mem.Allocator, ac: *const Aircraft, diag: *model.Diag) Err
     var b: Builder = .{ .a = arena.allocator() };
     for (ac.surfaces, 0..) |*s, i| {
         if (!s.enabled) continue;
+        b.tint = parseColor(s.color);
         try surfacePieces(&b, ac, s, i, diag);
         try devicePieces(&b, ac, s, i);
     }
@@ -287,6 +323,7 @@ fn surfacePieces(b: *Builder, ac: *const Aircraft, s: *const Surface, index: usi
             // δ > 0: bordo de fuga para −normal -> eixo no sentido de normal × (−x)
             if (v3.dot(d, v3.cross(v3.mul(n0, mir), .{ -1, 0, 0 })) < 0) d = v3.scale(d, -1);
             try b.add(try b.fmt("{s}/{s}/{d}/{s}", .{ s.name, c.kind, k, tag }), comp, .control, fm, .{ .hinge = .{ .p = pa, .d = d, .mix = controlMix(c, sy), .angle_deg = c.deflection } });
+            b.list.items[b.list.items.len - 1].tint = parseColor(c.color);
         }
     }
 }
@@ -542,18 +579,22 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
     for (0..ac.bodyCount()) |index| {
         const body = ac.bodyAt(index);
         if (!body.enabled) continue;
+        b.tint = parseColor(body.color);
         const component = if (index == 0) "fuselage" else try b.fmt("body:{d}", .{index - 1});
         if (body.plates.len > 0) try platePieces(b, body, component) else try b.add(body.name, component, .fuselage, try bodyMesh(a, body), .fixed);
     }
     for (ac.compartments, 0..) |compartment, i| if (compartment.enabled) {
+        b.tint = parseColor(compartment.color);
         try b.add(compartment.name, try b.fmt("compartment:{d}", .{i}), .payload, try box(a, .{ compartment.x, compartment.y, compartment.z }, .{ compartment.length, compartment.width, compartment.height }), .fixed);
     };
     for (ac.allBooms()) |bm| if (bm.enabled) {
+        b.tint = parseColor(bm.color);
         try b.add(bm.name, "boom", .boom, try cylinder(a, bm.start(), bm.end(), bm.diameter / 2, 16), .fixed);
     };
     var unit: u8 = 0;
     for (ac.propulsion, 0..) |u, i| {
         if (!u.enabled) continue;
+        b.tint = parseColor(u.color);
         const e = thrustAxis(u.tilt, u.toe);
         const p: V3 = .{ u.x, u.y, u.z };
         const D = u.propeller.D;
@@ -572,11 +613,13 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
         unit += 1;
     }
     for (ac.tanks, 0..) |t, i| {
+        b.tint = parseColor(t.color);
         const comp = try b.fmt("tank:{d}", .{i});
         const fill = t.fill();
         try b.add(try b.fmt("{s}/tanque", .{t.name}), comp, .tank, try box(a, .{ t.x, t.y, t.z }, .{ t.side, t.side, @max(t.height, fill) }), .fixed);
         if (fill > 0) try b.add(try b.fmt("{s}/líquido", .{t.name}), comp, .liquid, try box(a, .{ t.x, t.y, t.z + t.height / 2 - fill / 2 }, .{ t.side * 0.96, t.side * 0.96, fill }), .{ .liquid = .{ .tank = @intCast(i), .p = .{ t.x, t.y, t.z + t.height / 2 - fill } } });
     }
+    b.tint = null;
     if (ac.payload.enabled) {
         const P = ac.payload;
         try b.add("LAPES", "payload", .payload, try box(a, .{ P.x, P.y, P.z }, .{ 0.18, 0.12, 0.08 }), .{ .payload = .{ .r = .{ P.x, P.y, P.z } } });
@@ -586,6 +629,7 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
         const sz = std.math.clamp(std.math.cbrt(B.mass / 7800.0) * 1.6, 0.03, 0.12); // cubo de aço com a massa
         try b.add("lastro", "ballast", .ballast, try box(a, .{ B.x, B.y, B.z }, .{ sz, sz, sz }), .fixed);
     }
+    b.tint = parseColor(ac.gear.color);
     var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
     for (wheels[0..ac.gear.placed(&wheels)], 0..) |placed, j| {
         const wheel = placed.wheel;
@@ -632,6 +676,20 @@ test "asa com aileron: duas peças por faixa com comando, dobradiça na linha de
         else => {},
     };
     try testing.expectEqual(@as(usize, 2), hinges);
+}
+
+test "duas asas com cores diferentes, e o comando com a dele" {
+    const secs = [_]model.Section{ .{ .y = 0, .chord = 0.4 }, .{ .y = 1, .chord = 0.4 } };
+    const ctl = [_]model.Control{.{ .kind = "aileron", .color = "#00ff00" }};
+    const surf = [_]Surface{ .{ .name = "frente", .color = "#ff0000", .sections = &secs, .controls = &ctl }, .{ .name = "trás", .x = -1, .sections = &secs } };
+    var d: model.Diag = .{};
+    var sk = try build(testing.allocator, &.{ .surfaces = &surf }, &d);
+    defer sk.deinit();
+    for (sk.pieces) |p| {
+        const front = std.mem.eql(u8, p.component, "surface:0");
+        if (p.color == .control) try testing.expectEqual([4]f32{ 0, 1, 0, 1 }, p.rgba());
+        if (p.color == .wing) try testing.expectEqual(if (front) [4]f32{ 1, 0, 0, 1 } else rgba(.wing), p.rgba());
+    }
 }
 
 test "δ > 0 leva o bordo de fuga para baixo no profundor e para −y no leme" {
