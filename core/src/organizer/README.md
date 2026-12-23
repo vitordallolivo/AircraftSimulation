@@ -18,11 +18,13 @@ flowchart LR
     I --> J[arrumação ou as peças que sobraram]
 ```
 
-A forma de uma peça é uma grade de colunas no referencial dela, cada coluna com a espessura que a peça tem ali, então um
-perfil arqueado encaixa no de baixo, uma partição virada faz uma lente com a outra e um corpo oco (`hollow_wall`) deixa o
-vão livre. A colocação é a heurística de pontos extremos (Crainic, Perboli e Tadei, *INFORMS Journal on Computing*
+A forma de uma peça é uma grade de colunas no referencial dela, cada coluna com as faixas de altura que a peça ocupa ali.
+Um perfil arqueado encaixa no de baixo, uma partição virada faz uma lente com a outra, e um corpo oco (`hollow_wall`) ou
+feito de chapas (`plates`) deixa o vão livre para outra peça. A colocação é a heurística de pontos extremos (Crainic, Perboli e Tadei, *INFORMS Journal on Computing*
 20(3), 2008); a ordem e a orientação das peças vêm do genético de chaves aleatórias (Bean, *ORSA Journal on Computing*
-6(2), 1994; Gonçalves e Resende, *Int. J. Production Economics* 145, 2013), o mesmo `optim.ga` do núcleo.
+6(2), 1994; Gonçalves e Resende, *Int. J. Production Economics* 145, 2013), o mesmo `optim.ga` do núcleo, com a
+população avaliada em paralelo e ilhas que trocam os melhores (`islands`, `migration_every`). O que fica de fora vira uma
+linha com o motivo e o que fazer (`arrange.findings`).
 
 ```zig
 const placements = try organizer.packing.pack(memory, &items, .{ .container = .{ 1.20, 0.80, 0.60 }, .clearance = 0.005 }, &report);

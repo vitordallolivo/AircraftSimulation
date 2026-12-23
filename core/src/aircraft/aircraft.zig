@@ -131,6 +131,20 @@ pub const BodyStation = struct { x: f64 = 0, width: f64 = 0.15, height: f64 = 0.
 /// a seção de um corpo num ponto do comprimento (largura, altura, raio do canto e o z do centro, em relação ao corpo)
 pub const BodySection = struct { width: f64, height: f64, corner: f64, z: f64 };
 
+/// o plano de uma chapa de um corpo: de lado (o contorno em distância do nariz e z, afastada em y), deitada (distância e
+/// y, afastada em z) ou de frente (y e z, afastada na distância do nariz)
+pub const PlateFace = enum { lateral, deitada, frontal };
+
+/// uma chapa de um corpo: um contorno plano com janelas, de espessura `thickness` em volta de `offset`. As coordenadas
+/// saem do nariz do corpo, em metros, com o z para baixo
+pub const Plate = struct {
+    face: PlateFace = .lateral,
+    offset: f64 = 0,
+    thickness: f64 = 0.005,
+    outline: []const [2]f64 = &.{},
+    windows: []const []const [2]f64 = &.{},
+};
+
 /// um corpo: a fuselagem principal (`Aircraft.fuselage`) ou outro (`Aircraft.bodies`: pod, nacele, segunda fuselagem).
 /// A forma vem das estações (`stations`), como as seções da asa; sem estações, é o corpo de sempre: `length`,
 /// `width` e `height`, crescendo no nariz e afinando até a cauda. A aerodinâmica é por coeficientes (área de arrasto,
@@ -151,6 +165,9 @@ pub const Fuselage = struct {
     aero_point: ?[3]f64 = null,
     mass: f64 = 0,
     stations: []const BodyStation = &.{},
+    /// as chapas de um corpo aberto (compartimento, bandeja): com elas, o desenho e a caixa usam as chapas no lugar da
+    /// casca das estações; a aerodinâmica e o volume seguem as estações
+    plates: []const Plate = &.{},
     /// onde o corpo se corta para o transporte (m a partir do nariz). Sem cortes, ele viaja inteiro
     cuts: []const f64 = &.{},
     /// a parede do corpo no transporte (m): 0, ele é maciço; maior, ele é oco (uma gaiola, uma carenagem) e cabe peça
@@ -286,7 +303,7 @@ pub const Boom = struct {
     }
 };
 pub const Propeller = struct { D: f64 = 0.381, Ip: f64 = 5.4e-4, mass: f64 = 0.05, J: []const f64 = &.{}, CT: []const f64 = &.{}, CP: []const f64 = &.{} };
-pub const Motor = struct { Kv: f64 = 310, Rm: f64 = 0.02, B: f64 = 3e-5, tauc: f64 = 0.015, Imax: f64 = 80, Jm: f64 = 1e-4, mass: f64 = 0.5 };
+pub const Motor = struct { Kv: f64 = 310, Rm: f64 = 0.02, B: f64 = 3e-5, tauc: f64 = 0.015, Imax: f64 = 80, Jm: f64 = 1e-4, mass: f64 = 0.5, diameter: f64 = 0.07, length: f64 = 0.11 };
 pub const Battery = struct {
     cells: f64 = 6,
     V_cell: f64 = 3.7,
@@ -344,6 +361,7 @@ pub const Wheel = struct {
     k: f64 = 4000,
     c: f64 = 120,
     diameter: f64 = 0.06,
+    width: f64 = 0.025,
     mass: f64 = 0,
     mount: []const u8 = "",
 };
@@ -627,6 +645,13 @@ pub const Transport = struct {
     generations: u32 = 30,
     population: u32 = 24,
     seed: u32 = 1,
+    /// as ilhas do genético (subpopulações que evoluem separadas e trocam o melhor a cada `migration_every` gerações)
+    islands: u32 = 1,
+    migration_every: u32 = 5,
+    /// a fração de cada geração que nasce sorteada, sem pais
+    immigrants: f64 = 0,
+    /// depois de tantas gerações sem melhorar, fica só a elite e o resto é sorteado (0 = nunca)
+    restart_after: u32 = 0,
 };
 
 pub const Aircraft = struct {
@@ -688,8 +713,10 @@ pub const limits = struct {
     pub const props = 8;
     pub const tanks = 8;
     pub const gear_legs = 16;
-    pub const bodies = 8;
+    pub const bodies = 16;
     pub const stations = 32;
+    pub const plates = 32;
+    pub const plate_points = 128;
     pub const compartments = 16;
     pub const cuts = 16;
     pub const joints = 64;
@@ -791,6 +818,16 @@ fn pos(diag: *Diag, what: []const u8, field: []const u8, v: f64) Error!void {
     }
 }
 
+/// o contorno de uma chapa: três pontos ou mais, todos dentro do tamanho de um avião
+fn checkOutline(diag: *Diag, name: []const u8, outline: []const [2]f64) Error!void {
+    try count(diag, name, outline.len, limits.plate_points);
+    if (outline.len < 3) {
+        diag.set("{s}: o contorno de uma chapa precisa de pelo menos 3 pontos", .{name});
+        return error.TooFewSections;
+    }
+    for (outline) |point| for (point) |coordinate| try num(diag, name, "contorno", coordinate);
+}
+
 fn count(diag: *Diag, what: []const u8, n: usize, max: usize) Error!void {
     if (n > max) {
         diag.set("{s}: {d} itens (máximo {d})", .{ what, n, max });
@@ -866,6 +903,14 @@ pub fn validate(ac: *const Aircraft, diag: *Diag) Error!void {
             diag.set("{s}: precisa de pelo menos 2 estações (nariz e cauda)", .{body.name});
             return error.TooFewSections;
         }
+        try count(diag, body.name, body.plates.len, limits.plates);
+        for (body.plates) |plate| {
+            try num(diag, body.name, "offset", plate.offset);
+            try pos(diag, body.name, "thickness", plate.thickness);
+            try checkOutline(diag, body.name, plate.outline);
+            try count(diag, body.name, plate.windows.len, limits.plates);
+            for (plate.windows) |window| try checkOutline(diag, body.name, window);
+        }
     }
     try count(diag, "compartimentos", ac.compartments.len, limits.compartments);
     try count(diag, "uniões", ac.joints.len, limits.joints);
@@ -896,7 +941,11 @@ pub fn validate(ac: *const Aircraft, diag: *Diag) Error!void {
         inline for (.{ "length", "width", "height" }) |n| try pos(diag, compartment.name, n, @field(compartment, n));
     }
     for (ac.allBooms()) |b| if (b.enabled) {
-        inline for (.{ "x_start", "y", "z", "pitch", "yaw" }) |n| try num(diag, "tubo", n, @field(b, n));
+        inline for (.{ "x_start", "y", "z" }) |n| try num(diag, "tubo", n, @field(b, n));
+        inline for (.{ "pitch", "yaw" }) |n| if (!(@abs(@field(b, n)) <= 180)) { // o não número também cai aqui
+            diag.set("{s}: '{s}' tem de estar entre -180 e 180 graus", .{ b.name, n });
+            return error.BadFraction;
+        };
         inline for (.{ "length", "diameter" }) |n| try pos(diag, "tubo", n, @field(b, n));
     };
     try count(diag, "motores", ac.propulsion.len, limits.props);

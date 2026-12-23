@@ -852,8 +852,14 @@ pub fn layout(memory: std.mem.Allocator, aircraft: *const Aircraft, component: C
             try fields.append(memory, .{ .name = drop_leg, .label = "perna", .kind = .choice, .choices = legs.items, .text = legs.items[leg_index], .group = group });
             try fields.append(memory, .{ .name = drop_distance, .label = "distância na perna", .unit = "m", .kind = .number, .number = if (drop) |event| event.s else 0, .group = group });
         },
-        .fuselage => try listBlocks(memory, &fields, &groups, &lists, aircraft.fuselage.stations, "stations", "estação", &.{}, null),
-        .body => try listBlocks(memory, &fields, &groups, &lists, aircraft.bodies[component.index].stations, "stations", "estação", &.{}, null),
+        .fuselage => {
+            try listBlocks(memory, &fields, &groups, &lists, aircraft.fuselage.stations, "stations", "estação", &.{}, null);
+            try listBlocks(memory, &fields, &groups, &lists, aircraft.fuselage.plates, "plates", "chapa", &.{}, null);
+        },
+        .body => {
+            try listBlocks(memory, &fields, &groups, &lists, aircraft.bodies[component.index].stations, "stations", "estação", &.{}, null);
+            try listBlocks(memory, &fields, &groups, &lists, aircraft.bodies[component.index].plates, "plates", "chapa", &.{}, null);
+        },
         .gear => if (std.mem.eql(u8, aircraft.gear.layout, "custom"))
             try listBlocks(memory, &fields, &groups, &lists, aircraft.gear.custom, "custom", "perna", &.{}, &form_meta.gear_kinds)
         else
@@ -936,7 +942,7 @@ fn ensureWheels(memory: std.mem.Allocator, gear_node: *std.json.ObjectMap) !void
     if (gear_node.get("wheels")) |found| if (found == .array and found.array.items.len >= 3) return;
     const parsed = try std.json.parseFromValueLeaky(model.Gear, memory, .{ .object = gear_node.* }, .{ .ignore_unknown_fields = true });
     var list = std.json.Array.init(memory);
-    for (parsed.threeWheels()) |wheel| try list.append(try literal(memory, "{{\"x\":{d},\"y\":{d},\"z\":{d},\"k\":{d},\"c\":{d},\"diameter\":{d},\"mass\":{d},\"mount\":\"\"}}", .{ wheel.x, wheel.y, wheel.z, wheel.k, wheel.c, wheel.diameter, wheel.mass }));
+    for (parsed.threeWheels()) |wheel| try list.append(try literal(memory, "{{\"x\":{d},\"y\":{d},\"z\":{d},\"k\":{d},\"c\":{d},\"diameter\":{d},\"width\":{d},\"mass\":{d},\"mount\":\"\"}}", .{ wheel.x, wheel.y, wheel.z, wheel.k, wheel.c, wheel.diameter, wheel.width, wheel.mass }));
     try gear_node.put(memory, "wheels", .{ .array = list });
 }
 
@@ -955,6 +961,12 @@ pub fn addItem(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *
         const shape = [_][3]f64{ .{ 0, 0.7, 0.7 }, .{ 0.15, 1, 1 }, .{ 0.7, 1, 1 }, .{ 1, 0.5, 0.5 } };
         for (shape) |station| try items.append(try literal(memory, "{{\"x\":{d},\"width\":{d},\"height\":{d},\"corner\":0.01,\"z\":0}}", .{ station[0] * body.length, station[1] * body.width, station[2] * body.height }));
         return;
+    }
+    if (std.mem.eql(u8, key, "plates") and items.items.len == 0) { // o piso do corpo
+        const body = if (component.part == .body) aircraft.bodies[component.index] else aircraft.fuselage;
+        const half = 0.5 * body.width;
+        const length = body.totalLength();
+        return items.append(try literal(memory, "{{\"face\":\"deitada\",\"offset\":{d},\"thickness\":0.005,\"outline\":[[0,{d}],[{d},{d}],[{d},{d}],[0,{d}]]}}", .{ 0.5 * body.height, -half, length, -half, length, half, half }));
     }
     if (items.items.len == 0 or items.items[items.items.len - 1] != .object) return items.append(.{ .object = .empty });
     var copy = try clone(memory, items.items[items.items.len - 1]);

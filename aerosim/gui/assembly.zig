@@ -9,6 +9,7 @@ const aircraft_model = @import("aircraft_model");
 const view3d = @import("ui").view3d;
 const aircraft_mesh = @import("ui").aircraft_mesh;
 const undo = @import("ui").undo;
+const jobs = @import("ui").jobs;
 const design = @import("design");
 const data_sources = @import("document");
 const organizer = @import("organizer");
@@ -36,16 +37,39 @@ pub const Assembly = struct {
     variant: bool = false, // uma variante (as mudanças ficam nela); falso: o avião montado, que a primeira mudança não toca
     shared_dirty: bool = false, // a sala gravou folhas na árvore: falta ler o avião de novo (`Screen.refreshShared`)
     box: ?BoxView = null, // a caixa de transporte, montada na primeira vez que a vista "Caixa" abre
+    box_run: ?*BoxRun = null, // a arrumação rodando fora da tela
 
-    /// a caixa de transporte deste avião (arrumada uma vez; uma edição refaz)
-    pub fn boxView(assembly: *Assembly, gpa: std.mem.Allocator) ?*const BoxView {
-        if (assembly.box == null) assembly.box = buildBox(gpa, &assembly.loaded.ac) catch return null;
-        return &assembly.box.?;
+    /// a caixa de transporte deste avião (arrumada uma vez, fora da tela; uma edição refaz). Null enquanto arruma
+    pub fn boxView(assembly: *Assembly, gpa: std.mem.Allocator, io: std.Io) ?*const BoxView {
+        if (assembly.box) |*shown| return shown;
+        if (assembly.box_run) |run| {
+            if (!run.finished()) return null;
+            assembly.box = run.result;
+            run.release();
+            assembly.box_run = null;
+            return if (assembly.box) |*shown| shown else null;
+        }
+        const run = BoxRun.start(gpa, io, assembly.path, assembly.source) catch return null;
+        assembly.box_run = run;
+        return assembly.boxView(gpa, io);
+    }
+
+    /// verdadeiro enquanto a caixa está sendo arrumada
+    pub fn boxPending(assembly: *const Assembly) bool {
+        return assembly.box_run != null;
+    }
+
+    /// joga fora a caixa (e a arrumação que roda, que acaba sozinha e se libera)
+    fn dropBox(assembly: *Assembly) void {
+        if (assembly.box) |*shown| shown.deinit();
+        assembly.box = null;
+        if (assembly.box_run) |run| run.abandon();
+        assembly.box_run = null;
     }
 
     /// libera tudo
     pub fn deinit(assembly: *Assembly) void {
-        if (assembly.box) |*shown| shown.deinit();
+        assembly.dropBox();
         assembly.history.clear();
         assembly.mesh.deinit();
         assembly.loaded.deinit();
@@ -67,8 +91,7 @@ pub const Assembly = struct {
         const source = try allocator.dupe(u8, bytes);
         const path = try allocator.dupe(u8, assembly.path);
         assembly.mesh.deinit();
-        if (assembly.box) |*shown| shown.deinit();
-        assembly.box = null;
+        assembly.dropBox();
         assembly.loaded.deinit();
         assembly.loaded = loaded;
         assembly.mesh = mesh;
@@ -301,12 +324,80 @@ pub const BoxView = struct {
     fits: bool,
     message: [:0]const u8,
     labels: []const BoxLabel = &.{}, // o nome de cada peça, no centro dela
+    findings: []const organizer.arrange.Finding = &.{}, // o diagnóstico: a ocupação e o que ficou de fora, com o que fazer
     low: view3d.Body = .{ 0, 0, 0 }, // o que a vista tem que mostrar: a caixa e as peças que ficaram ao lado
     high: view3d.Body = .{ 0, 0, 0 },
 
     /// libera tudo
     pub fn deinit(view: *BoxView) void {
         view.arena.deinit();
+    }
+};
+
+/// a arrumação da caixa numa thread própria (leva segundos): com uma cópia do avião, então a tela pode editar, trocar
+/// ou fechar o avião enquanto ela roda. Quem pediu e já não quer (`abandon`) não espera: a thread acaba e se libera
+pub const BoxRun = struct {
+    gpa: std.mem.Allocator,
+    loaded: model.Loaded,
+    result: ?BoxView = null,
+    thread: ?std.Thread = null,
+    state: std.atomic.Value(u8) = .init(running),
+
+    const running = 0;
+    const done = 1;
+    const abandoned = 2;
+
+    /// lê a cópia do avião do texto `source` e começa a arrumar (na hora, sem thread, no print e na web)
+    pub fn start(gpa: std.mem.Allocator, io: std.Io, path: []const u8, source: []const u8) !*BoxRun {
+        var diagnosis: Diagnosis = .{};
+        var loaded = try model.parse(gpa, source, &diagnosis);
+        errdefer loaded.deinit();
+        try fillAirfoilFiles(loaded.arena.allocator(), io, path, source, &loaded.ac);
+        const run = try gpa.create(BoxRun);
+        run.* = .{ .gpa = gpa, .loaded = loaded };
+        if (jobs.synchronous or !jobs.threads_available) {
+            run.work();
+            return run;
+        }
+        run.thread = std.Thread.spawn(.{}, work, .{run}) catch null;
+        if (run.thread == null) run.work();
+        return run;
+    }
+
+    fn work(run: *BoxRun) void {
+        run.result = buildBox(run.gpa, &run.loaded.ac) catch null;
+        // quem pediu desistiu no meio: ninguém mais vai ler, então a própria thread libera
+        if (run.state.swap(done, .acq_rel) == abandoned) run.destroy();
+    }
+
+    /// verdadeiro quando a arrumação acabou (a thread já foi recolhida)
+    pub fn finished(run: *BoxRun) bool {
+        if (run.state.load(.acquire) != done) return false;
+        if (run.thread) |thread| thread.join();
+        run.thread = null;
+        return true;
+    }
+
+    /// libera a cópia do avião depois que o resultado foi pego
+    pub fn release(run: *BoxRun) void {
+        const gpa = run.gpa;
+        run.loaded.deinit();
+        gpa.destroy(run);
+    }
+
+    /// não quer mais o resultado: se já acabou, libera agora; se não, a thread libera quando acabar
+    pub fn abandon(run: *BoxRun) void {
+        if (run.state.swap(abandoned, .acq_rel) == done) {
+            if (run.thread) |thread| thread.join();
+            run.destroy();
+            return;
+        }
+        if (run.thread) |thread| thread.detach();
+    }
+
+    fn destroy(run: *BoxRun) void {
+        if (run.result) |*shown| shown.deinit();
+        run.release();
     }
 };
 
@@ -331,7 +422,9 @@ pub fn buildBox(gpa: std.mem.Allocator, ac: *const model.Aircraft) !BoxView {
             error.VolumeTooBig => "Não cabe: as peças passam do volume da caixa",
             else => try std.fmt.allocPrintSentinel(memory, "Não deu para arrumar ({s})", .{@errorName(err)}, 0),
         };
-        return .{ .arena = arena, .triangles = &.{}, .container = .{ ac.transport.length, ac.transport.width, ac.transport.height }, .used = .{ 0, 0, 0 }, .fits = false, .message = message };
+        const found = try memory.alloc(organizer.arrange.Finding, 1);
+        found[0] = try organizer.arrange.proofFinding(memory, err, report.group, ac.transport);
+        return .{ .arena = arena, .triangles = &.{}, .container = .{ ac.transport.length, ac.transport.width, ac.transport.height }, .used = .{ 0, 0, 0 }, .fits = false, .message = message, .findings = found };
     };
     defer arrangement.deinit();
     var triangles: std.ArrayList(Triangle) = .empty;
@@ -381,5 +474,6 @@ pub fn buildBox(gpa: std.mem.Allocator, ac: *const model.Aircraft) !BoxView {
         }
         break :blk try std.fmt.allocPrintSentinel(memory, "Não cabe: {s}", .{names.items}, 0);
     };
-    return .{ .arena = arena, .triangles = triangles.items, .container = arrangement.container, .used = arrangement.used, .fits = fits, .message = message, .labels = labels.items, .low = low, .high = high };
+    const found = try organizer.arrange.findings(memory, &arrangement);
+    return .{ .arena = arena, .triangles = triangles.items, .container = arrangement.container, .used = arrangement.used, .fits = fits, .message = message, .labels = labels.items, .low = low, .high = high, .findings = found };
 }

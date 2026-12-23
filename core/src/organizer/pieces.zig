@@ -14,8 +14,9 @@ const linalg = aerosim.linalg;
 
 pub const V3 = [3]f64;
 
-/// um triângulo da malha, no referencial do avião, com a cor da peça de onde veio
-pub const Triangle = struct { points: [3]V3, color: skeleton.Color };
+/// um triângulo da malha, no referencial do avião, com a cor da peça de onde veio e o sólido fechado de que faz parte
+/// (`part`: cada trecho de uma asa, cada pedaço de chapa); dois sólidos de uma peça deixam livre o vão entre eles
+pub const Triangle = struct { points: [3]V3, color: skeleton.Color, part: u32 = 0 };
 
 /// uma peça do transporte: o nome (que as uniões usam), os triângulos dela e a parede, quando é oca (m; 0: maciça).
 /// Numa peça oca só a casca ocupa lugar, com a espessura da parede, e cabe outra peça dentro
@@ -70,7 +71,7 @@ pub fn collect(memory: std.mem.Allocator, ac: *const model.Aircraft, built: *con
     var names: std.ArrayList([]const u8) = .empty;
     var lists: std.ArrayList(std.ArrayList(Triangle)) = .empty;
     var walls: std.ArrayList(f64) = .empty;
-    for (built.pieces) |mesh_piece| {
+    for (built.pieces, 0..) |mesh_piece, part| {
         const cutting = try cuttingOf(memory, ac, mesh_piece);
         const wall = wallOf(ac, mesh_piece);
         for (mesh_piece.mesh.f) |face| {
@@ -97,7 +98,7 @@ pub fn collect(memory: std.mem.Allocator, ac: *const model.Aircraft, built: *con
                     try walls.append(memory, wall);
                     break :blk names.items.len - 1;
                 };
-                for (1..polygon.count - 1) |k| try lists.items[slot].append(memory, .{ .points = .{ polygon.points[0], polygon.points[k], polygon.points[k + 1] }, .color = mesh_piece.color });
+                for (1..polygon.count - 1) |k| try lists.items[slot].append(memory, .{ .points = .{ polygon.points[0], polygon.points[k], polygon.points[k + 1] }, .color = mesh_piece.color, .part = @intCast(part) });
             }
         }
     }
@@ -106,13 +107,13 @@ pub fn collect(memory: std.mem.Allocator, ac: *const model.Aircraft, built: *con
     return pieces;
 }
 
-/// a parede de um corpo oco (`hollow_wall`); as outras peças são maciças
+/// a parede de um corpo oco (`hollow_wall`); as outras peças e as chapas são maciças
 fn wallOf(ac: *const model.Aircraft, mesh_piece: skeleton.Piece) f64 {
     const component = mesh_piece.component;
-    if (std.mem.eql(u8, component, "fuselage")) return ac.fuselage.hollow_wall;
+    if (std.mem.eql(u8, component, "fuselage")) return if (ac.fuselage.plates.len > 0) 0 else ac.fuselage.hollow_wall;
     if (std.mem.startsWith(u8, component, "body:")) {
         const index = std.fmt.parseInt(usize, component["body:".len..], 10) catch return 0;
-        if (index < ac.bodies.len) return ac.bodies[index].hollow_wall;
+        if (index < ac.bodies.len and ac.bodies[index].plates.len == 0) return ac.bodies[index].hollow_wall;
     }
     return 0;
 }
@@ -215,10 +216,93 @@ fn nameOf(memory: std.mem.Allocator, ac: *const model.Aircraft, mesh_piece: skel
     return null;
 }
 
-/// o referencial de um conjunto de peças: a origem no centro da superfície e os eixos principais dela (a análise de
+/// o referencial de um conjunto de peças: o dos eixos principais ou o das faces planas, o que der a menor caixa em volta
+/// delas. Uma asa sai justa pelos eixos principais; um corpo de chapas, só pelas faces (um motor na ponta entorta os
+/// eixos principais)
+pub fn frameOf(pieces: []const Piece, members: []const usize) Frame {
+    const principal = principalFrame(pieces, members);
+    const flat = flatFrame(pieces, members, principal.origin) orelse return principal;
+    return if (volumeIn(pieces, members, flat) < volumeIn(pieces, members, principal) * (1 - 1e-6)) flat else principal;
+}
+
+/// o referencial das faces planas: a normal com mais área, a de mais área perpendicular a ela e a terceira, do lado
+/// mais comprido para o mais curto; null, sem duas faces perpendiculares
+fn flatFrame(pieces: []const Piece, members: []const usize, origin: V3) ?Frame {
+    var normals: [64]V3 = undefined;
+    var areas: [64]f64 = undefined;
+    var count: usize = 0;
+    for (members) |member| for (pieces[member].triangles) |triangle| {
+        const scaled = triangleNormal(triangle.points);
+        const length = @sqrt(dot(scaled, scaled));
+        if (length == 0) continue;
+        const normal: V3 = .{ scaled[0] / length, scaled[1] / length, scaled[2] / length };
+        for (normals[0..count], areas[0..count]) |known, *area| {
+            if (@abs(dot(known, normal)) > 1 - 1e-9) {
+                area.* += length;
+                break;
+            }
+        } else if (count < normals.len) {
+            normals[count] = normal;
+            areas[count] = length;
+            count += 1;
+        }
+    };
+    if (count < 2) return null;
+    const first = std.mem.indexOfMax(f64, areas[0..count]);
+    var second: ?usize = null;
+    for (normals[0..count], 0..) |normal, i| {
+        if (@abs(dot(normal, normals[first])) > 1e-6) continue;
+        if (second == null or areas[i] > areas[second.?]) second = i;
+    }
+    const along = normals[first];
+    const across = normals[second orelse return null];
+    const unordered: [3]V3 = .{ along, across, cross(along, across) };
+    const extent = extentIn(pieces, members, .{ .origin = origin, .axes = unordered });
+    var order: [3]usize = .{ 0, 1, 2 };
+    std.mem.sort(usize, &order, extent, struct {
+        fn longer(sizes: V3, one: usize, other: usize) bool {
+            return sizes[one] > sizes[other];
+        }
+    }.longer);
+    const longest = unordered[order[0]];
+    const middle = unordered[order[1]];
+    return .{ .origin = origin, .axes = .{ longest, middle, cross(longest, middle) } };
+}
+
+/// as medidas da caixa reta em volta das peças, nos eixos do referencial
+fn extentIn(pieces: []const Piece, members: []const usize, frame: Frame) V3 {
+    var low: V3 = @splat(std.math.inf(f64));
+    var high: V3 = @splat(-std.math.inf(f64));
+    for (members) |member| for (pieces[member].triangles) |triangle| for (triangle.points) |point| {
+        const local = frame.toLocal(point);
+        for (0..3) |i| {
+            low[i] = @min(low[i], local[i]);
+            high[i] = @max(high[i], local[i]);
+        }
+    };
+    return .{ high[0] - low[0], high[1] - low[1], high[2] - low[2] };
+}
+
+fn volumeIn(pieces: []const Piece, members: []const usize, frame: Frame) f64 {
+    const extent = extentIn(pieces, members, frame);
+    return extent[0] * extent[1] * extent[2];
+}
+
+fn cross(first: V3, second: V3) V3 {
+    return .{ first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2], first[0] * second[1] - first[1] * second[0] };
+}
+
+/// a normal de um triângulo, com o comprimento de duas vezes a área dele
+fn triangleNormal(points: [3]V3) V3 {
+    const edge_one: V3 = .{ points[1][0] - points[0][0], points[1][1] - points[0][1], points[1][2] - points[0][2] };
+    const edge_two: V3 = .{ points[2][0] - points[0][0], points[2][1] - points[0][1], points[2][2] - points[0][2] };
+    return cross(edge_one, edge_two);
+}
+
+/// o referencial dos eixos principais: a origem no centro da superfície e os eixos principais dela (a análise de
 /// componentes principais da casca, cada triângulo pesando pela área: os autovetores da covariância, do maior autovalor
 /// para o menor). Pesar pela área faz a malha mais fina num lugar não puxar os eixos para lá
-pub fn frameOf(pieces: []const Piece, members: []const usize) Frame {
+fn principalFrame(pieces: []const Piece, members: []const usize) Frame {
     var area_total: f64 = 0;
     var first_moment: V3 = .{ 0, 0, 0 };
     var second_moment: [3][3]f64 = @splat(@splat(0));
@@ -266,39 +350,60 @@ pub fn frameOf(pieces: []const Piece, members: []const usize) Frame {
     // uma peça trapezoidal, como uma EV, ficam tortos em relação às bordas dela), depois no plano da largura e da
     // espessura (num perfil arqueado, a espessura fica normal à corda, e não inclinada pelo arqueamento); o lado comprido
     // fica sempre no primeiro dos dois
-    axes = bestTurn(pieces, members, mean, axes, 0, 1);
-    axes = bestTurn(pieces, members, mean, axes, 1, 2);
+    // a primeira volta procura no meio giro inteiro; as outras só acertam o que um giro mudou no plano do outro
+    for (0..3) |round| {
+        axes = bestTurn(pieces, members, mean, axes, 0, 1, round == 0);
+        axes = bestTurn(pieces, members, mean, axes, 0, 2, round == 0);
+        axes = bestTurn(pieces, members, mean, axes, 1, 2, round == 0);
+    }
     return .{ .origin = mean, .axes = axes };
 }
 
-/// os eixos girados no plano de `first` e `second` (em meio grau) até o retângulo em volta da peça nesse plano ficar
-/// com a menor área, com o lado de `first` o mais comprido
-fn bestTurn(pieces: []const Piece, members: []const usize, mean: V3, axes: [3]V3, first: usize, second: usize) [3]V3 {
+/// os eixos girados no plano de `first` e `second` até o retângulo em volta da peça nesse plano ficar com a menor área,
+/// com o lado de `first` o mais comprido: de meio em meio grau (com `whole`) e, em volta do melhor, pela seção áurea
+fn bestTurn(pieces: []const Piece, members: []const usize, mean: V3, axes: [3]V3, first: usize, second: usize, whole: bool) [3]V3 {
     var best_turn: f64 = 0;
     var best_area = std.math.inf(f64);
     const steps = 360;
-    for (0..steps) |step| {
-        const angle = std.math.pi * @as(f64, @floatFromInt(step)) / steps;
-        const turned = turnAxes(axes, first, second, angle);
-        var low: [2]f64 = @splat(std.math.inf(f64));
-        var high: [2]f64 = @splat(-std.math.inf(f64));
-        for (members) |member| for (pieces[member].triangles) |triangle| for (triangle.points) |point| {
-            const offset: V3 = .{ point[0] - mean[0], point[1] - mean[1], point[2] - mean[2] };
-            for ([2]usize{ first, second }, 0..) |axis, k| {
-                const along = dot(offset, turned[axis]);
-                low[k] = @min(low[k], along);
-                high[k] = @max(high[k], along);
-            }
-        };
-        const extent: [2]f64 = .{ high[0] - low[0], high[1] - low[1] };
-        if (extent[0] + 1e-9 < extent[1]) continue;
-        const area = extent[0] * extent[1];
+    const step_size = std.math.pi / @as(f64, steps);
+    for (0..if (whole) steps else 1) |step| {
+        const angle = step_size * @as(f64, @floatFromInt(step));
+        const area = areaTurned(pieces, members, mean, axes, first, second, angle) orelse continue;
         if (area < best_area * (1 - 1e-6)) {
             best_area = area;
             best_turn = angle;
         }
     }
-    return turnAxes(axes, first, second, best_turn);
+    var low = best_turn - step_size;
+    var high = best_turn + step_size;
+    const golden = 0.5 * (@sqrt(5.0) - 1);
+    for (0..30) |_| {
+        const left = high - golden * (high - low);
+        const right = low + golden * (high - low);
+        const left_area = areaTurned(pieces, members, mean, axes, first, second, left) orelse std.math.inf(f64);
+        const right_area = areaTurned(pieces, members, mean, axes, first, second, right) orelse std.math.inf(f64);
+        if (left_area < right_area) high = right else low = left;
+    }
+    const middle = 0.5 * (low + high);
+    const refined = areaTurned(pieces, members, mean, axes, first, second, middle) orelse std.math.inf(f64);
+    return turnAxes(axes, first, second, if (refined < best_area) middle else best_turn);
+}
+
+/// a área do retângulo em volta da peça no plano de dois eixos girados de `angle`; null: o lado de `first` não é o maior
+fn areaTurned(pieces: []const Piece, members: []const usize, mean: V3, axes: [3]V3, first: usize, second: usize, angle: f64) ?f64 {
+    const turned = turnAxes(axes, first, second, angle);
+    var low: [2]f64 = @splat(std.math.inf(f64));
+    var high: [2]f64 = @splat(-std.math.inf(f64));
+    for (members) |member| for (pieces[member].triangles) |triangle| for (triangle.points) |point| {
+        const offset: V3 = .{ point[0] - mean[0], point[1] - mean[1], point[2] - mean[2] };
+        for ([2]usize{ first, second }, 0..) |axis, k| {
+            const along = dot(offset, turned[axis]);
+            low[k] = @min(low[k], along);
+            high[k] = @max(high[k], along);
+        }
+    };
+    const extent: [2]f64 = .{ high[0] - low[0], high[1] - low[1] };
+    return if (extent[0] + 1e-9 < extent[1]) null else extent[0] * extent[1];
 }
 
 /// os eixos girados de `angle` no plano de `first` e `second` (`first` vai para `second`); o terceiro fica
@@ -313,106 +418,72 @@ fn turnAxes(axes: [3]V3, first: usize, second: usize, angle: f64) [3]V3 {
     return turned;
 }
 
-/// a forma de um conjunto de peças no referencial `frame`: uma grade de `slices` × 3 `slices` colunas no plano dos dois
-/// eixos mais compridos, cada coluna com a espessura que a peça tem ali (os pontos de cada triângulo, amostrado mais fino
-/// que a grade, caem na coluna deles). Assim o arqueamento de um perfil aparece, e dois painéis iguais empilhados
-/// encaixam um no outro. Colunas vizinhas quase iguais (até `join_tolerance` a mais) viram uma caixa só
+/// a forma de um conjunto de peças no referencial `frame`: colunas no plano dos dois eixos mais compridos, cada uma com
+/// as faixas de altura que a peça ocupa ali. As linhas da grade passam pelos vértices da peça quando eles são poucos
+/// (chapas: a forma sai exata), e na largura as colunas são mais estreitas onde a casca é mais inclinada (o bordo de
+/// ataque de um perfil), até `rise` de subida em cada uma; com vértices demais, são iguais: `slices` ao longo do eixo
+/// comprido e 6 `slices` na largura. Cada sólido fechado (`Triangle.part`) enche a coluna de onde
+/// começa até onde acaba, e o vão entre dois sólidos fica livre; de um corpo oco só a casca ocupa lugar. Colunas
+/// vizinhas quase iguais (até `join_tolerance` a mais) viram uma caixa só
 pub fn boxesOf(memory: std.mem.Allocator, pieces: []const Piece, members: []const usize, frame: Frame, slices: u32) ![]packing.Box {
-    var low: V3 = @splat(std.math.inf(f64));
-    var high: V3 = @splat(-std.math.inf(f64));
-    for (members) |member| for (pieces[member].triangles) |triangle| for (triangle.points) |point| {
-        const local = frame.toLocal(point);
-        for (0..3) |i| {
-            low[i] = @min(low[i], local[i]);
-            high[i] = @max(high[i], local[i]);
-        }
-    };
-    if (!(low[0] <= high[0])) return &.{};
-    // ao longo do eixo comprido, `slices` fatias; na largura (a corda de um painel), o triplo: é ali que o arqueamento
-    // do perfil muda a espessura
-    const count: usize = @max(slices, 1);
-    const columns: usize = 3 * count;
-    const step: [2]f64 = .{ (high[0] - low[0]) / @as(f64, @floatFromInt(count)), (high[1] - low[1]) / @as(f64, @floatFromInt(columns)) };
-    const cells = count * columns;
-    // as peças maciças: em cada coluna, de onde a casca começa até onde acaba
+    const rows = try gridLines(memory, pieces, members, frame, 0, @max(slices, 1));
+    const columns = try gridLines(memory, pieces, members, frame, 1, 6 * @max(slices, 1));
+    if (rows.len < 2 or columns.len < 2) return &.{};
+    const row_count = rows.len - 1;
+    const column_count = columns.len - 1;
+    const cells = row_count * column_count;
+    const bands = try memory.alloc(std.ArrayList([2]f64), cells);
+    @memset(bands, .empty);
+    // de onde até onde vai o sólido da vez em cada coluna
     const bottom = try memory.alloc(f64, cells);
     const top = try memory.alloc(f64, cells);
     @memset(bottom, std.math.inf(f64));
     @memset(top, -std.math.inf(f64));
-    // as ocas: em cada coluna, as fatias da altura por onde a casca (com a parede) passa; o vão entre elas fica livre
-    var hollow = false;
-    for (members) |member| hollow = hollow or pieces[member].wall > 0;
-    const bin_count = 128;
-    const bin_size = @max(high[2] - low[2], 1e-6) / bin_count;
-    const occupied: []u128 = try memory.alloc(u128, if (hollow) cells else 0);
-    @memset(occupied, 0);
-    const finest = @max(@min(step[0], step[1]), 1e-4);
-    for (members) |member| for (pieces[member].triangles) |triangle| {
-        const wall = pieces[member].wall;
-        var corners: [3]V3 = undefined;
-        for (triangle.points, &corners) |point, *corner| corner.* = frame.toLocal(point);
-        // as tampas das pontas (normal ao longo do eixo comprido) ficam de fora: a casca dos lados já dá a seção ali, e
-        // uma tampa de perfil arqueado triangulada em leque sai para fora do contorno e engorda a coluna inteira
-        const edge_one: V3 = .{ corners[1][0] - corners[0][0], corners[1][1] - corners[0][1], corners[1][2] - corners[0][2] };
-        const edge_two: V3 = .{ corners[2][0] - corners[0][0], corners[2][1] - corners[0][1], corners[2][2] - corners[0][2] };
-        const normal: V3 = .{ edge_one[1] * edge_two[2] - edge_one[2] * edge_two[1], edge_one[2] * edge_two[0] - edge_one[0] * edge_two[2], edge_one[0] * edge_two[1] - edge_one[1] * edge_two[0] };
-        const normal_length = @sqrt(dot(normal, normal));
-        if (normal_length > 0 and @abs(normal[0]) > 0.95 * normal_length) continue;
-        var longest: f64 = 0;
-        for (0..3) |k| {
-            const next = corners[(k + 1) % 3];
-            longest = @max(longest, @sqrt((next[0] - corners[k][0]) * (next[0] - corners[k][0]) + (next[1] - corners[k][1]) * (next[1] - corners[k][1])));
-        }
-        const divisions: usize = @intFromFloat(std.math.clamp(@ceil(2 * longest / finest), 1, 64));
-        for (0..divisions + 1) |a| for (0..divisions + 1 - a) |b| {
-            const u = @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(divisions));
-            const v = @as(f64, @floatFromInt(b)) / @as(f64, @floatFromInt(divisions));
-            const w = 1 - u - v;
-            var sample: V3 = undefined;
-            for (0..3) |i| sample[i] = w * corners[0][i] + u * corners[1][i] + v * corners[2][i];
-            const cell = cellOf(sample[0], low[0], step[0], count) * columns + cellOf(sample[1], low[1], step[1], columns);
-            if (wall > 0) {
-                occupied[cell] |= binRange(sample[2] - wall, sample[2] + wall, low[2], bin_size, bin_count);
-            } else {
-                bottom[cell] = @min(bottom[cell], sample[2]);
-                top[cell] = @max(top[cell], sample[2]);
+    var touched: std.ArrayList(usize) = .empty;
+    for (members) |member| {
+        const piece = pieces[member];
+        for (piece.triangles, 0..) |triangle, index| {
+            var corners: [3]V3 = undefined;
+            for (triangle.points, &corners) |point, *corner| corner.* = frame.toLocal(point);
+            // as tampas das pontas (normal ao longo do eixo comprido) ficam de fora: a casca dos lados já dá a seção ali,
+            // e uma tampa de perfil arqueado triangulada em leque sai para fora do contorno e engorda a coluna inteira
+            const normal = triangleNormal(corners);
+            const normal_length = @sqrt(dot(normal, normal));
+            if (piece.wall > 0 or normal_length == 0 or @abs(normal[0]) <= 0.95 * normal_length) {
+                const row_range = linesTouched(rows, corners, 0);
+                const column_range = linesTouched(columns, corners, 1);
+                for (row_range[0]..row_range[1]) |row| for (column_range[0]..column_range[1]) |column| {
+                    const height = heightOver(corners, .{ rows[row], rows[row + 1] }, .{ columns[column], columns[column + 1] }) orelse continue;
+                    const cell = row * column_count + column;
+                    if (piece.wall > 0) {
+                        try bands[cell].append(memory, .{ height[0] - piece.wall, height[1] + piece.wall });
+                        continue;
+                    }
+                    if (bottom[cell] > top[cell]) try touched.append(memory, cell);
+                    bottom[cell] = @min(bottom[cell], height[0]);
+                    top[cell] = @max(top[cell], height[1]);
+                };
             }
-        };
-    };
-    // as faixas ocupadas de cada coluna: uma só na peça maciça; na oca, cada trecho seguido de fatias ocupadas
-    const bands = try memory.alloc([]const [2]f64, cells);
-    for (bands, 0..) |*band, cell| {
-        const solid = bottom[cell] <= top[cell];
-        if (!hollow) {
-            band.* = if (solid) try memory.dupe([2]f64, &.{.{ bottom[cell], top[cell] }}) else &.{};
-            continue;
-        }
-        var mask = occupied[cell];
-        if (solid) mask |= binRange(bottom[cell], top[cell], low[2], bin_size, bin_count);
-        var list: std.ArrayList([2]f64) = .empty;
-        var bin: usize = 0;
-        while (bin < bin_count) {
-            if (mask & (@as(u128, 1) << @intCast(bin)) == 0) {
-                bin += 1;
-                continue;
+            if (index + 1 < piece.triangles.len and piece.triangles[index + 1].part == triangle.part) continue;
+            for (touched.items) |cell| { // o sólido acabou: as faixas dele entram nas colunas
+                try bands[cell].append(memory, .{ bottom[cell], top[cell] });
+                bottom[cell] = std.math.inf(f64);
+                top[cell] = -std.math.inf(f64);
             }
-            const start = bin;
-            while (bin < bin_count and mask & (@as(u128, 1) << @intCast(bin)) != 0) bin += 1;
-            try list.append(memory, .{ low[2] + bin_size * @as(f64, @floatFromInt(start)), low[2] + bin_size * @as(f64, @floatFromInt(bin)) });
+            touched.clearRetainingCapacity();
         }
-        band.* = list.items;
     }
+    for (bands) |*band| joinBands(band);
     // as colunas, juntando ao longo do eixo mais comprido as faixas que têm a mesma espessura
     var boxes: std.ArrayList(packing.Box) = .empty;
     var open: std.ArrayList(struct { box: packing.Box, row: usize }) = .empty;
-    for (0..columns) |column| {
+    for (0..column_count) |column| {
         open.clearRetainingCapacity();
-        for (0..count) |row| {
-            const cell = row * columns + column;
-            for (bands[cell]) |band| {
+        for (0..row_count) |row| {
+            for (bands[row * column_count + column].items) |band| {
                 const box: packing.Box = .{
-                    .low = .{ low[0] + step[0] * @as(f64, @floatFromInt(row)), low[1] + step[1] * @as(f64, @floatFromInt(column)), band[0] },
-                    .size = .{ step[0], step[1], band[1] - band[0] },
+                    .low = .{ rows[row], columns[column], band[0] },
+                    .size = .{ rows[row + 1] - rows[row], columns[column + 1] - columns[column], band[1] - band[0] },
                 };
                 for (open.items) |*current| {
                     if (current.row + 1 != row) continue;
@@ -453,8 +524,115 @@ pub fn boxesOf(memory: std.mem.Allocator, pieces: []const Piece, members: []cons
     return merged.items;
 }
 
+/// até quantas linhas a grade segue os vértices da peça
+const max_vertex_lines = 64;
+/// quanto a casca pode subir dentro de uma coluna (m) e a coluna mais estreita que vale a pena (m)
+const rise = 0.5e-3;
+const narrowest = 0.5e-3;
+/// dois vértices a menos disto (m) um do outro são o mesmo; um toque menor que isto na borda de uma coluna não conta
+const touch = 2.0e-5;
+
+/// as linhas da grade ao longo de um eixo: pelos vértices, com os vãos divididos até `uniform` partes do comprimento, ou
+/// `uniform` partes iguais quando os vértices são muitos
+fn gridLines(memory: std.mem.Allocator, pieces: []const Piece, members: []const usize, frame: Frame, axis: usize, uniform: usize) ![]f64 {
+    var values: std.ArrayList(f64) = .empty;
+    for (members) |member| for (pieces[member].triangles) |triangle| for (triangle.points) |point| try values.append(memory, frame.toLocal(point)[axis]);
+    if (values.items.len == 0) return &.{};
+    std.mem.sort(f64, values.items, {}, std.sort.asc(f64));
+    var kept: usize = 1;
+    for (values.items[1..]) |value| {
+        if (value - values.items[kept - 1] < touch) continue;
+        values.items[kept] = value;
+        kept += 1;
+    }
+    const low = values.items[0];
+    const high = @max(values.items[values.items.len - 1], low + touch);
+    const largest = (high - low) / @as(f64, @floatFromInt(uniform));
+    var lines: std.ArrayList(f64) = .empty;
+    try lines.append(memory, low);
+    if (kept < 2 or kept > max_vertex_lines) {
+        try divide(memory, &lines, low, high, uniform);
+        return lines.items;
+    }
+    const vertices = values.items[0..kept];
+    const slopes = try memory.alloc(f64, kept - 1); // a maior inclinação da casca em cada vão (altura por largura)
+    @memset(slopes, 0);
+    if (axis == 1) for (members) |member| for (pieces[member].triangles) |triangle| {
+        var corners: [3]V3 = undefined;
+        for (triangle.points, &corners) |point, *corner| corner.* = frame.toLocal(point);
+        const normal = triangleNormal(corners);
+        if (@abs(normal[2]) <= 1e-3 * @sqrt(dot(normal, normal))) continue; // uma parede em pé não tem altura a dividir
+        const slope = @abs(normal[1] / normal[2]);
+        const range = linesTouched(vertices, corners, axis);
+        for (slopes[range[0]..range[1]]) |*steepest| steepest.* = @max(steepest.*, slope);
+    };
+    for (vertices[0 .. kept - 1], vertices[1..kept], slopes) |from, to, slope| {
+        const width = to - from;
+        const by_height = @min(width * slope / rise, width / narrowest);
+        try divide(memory, &lines, from, to, @intFromFloat(@ceil(@max(width / largest, by_height) - 1e-9)));
+    }
+    return lines.items;
+}
+
+/// `parts` linhas igualmente espaçadas depois de `from`, a última em `to`
+fn divide(memory: std.mem.Allocator, lines: *std.ArrayList(f64), from: f64, to: f64, parts: usize) !void {
+    const count = @max(parts, 1);
+    for (1..count + 1) |k| try lines.append(memory, from + (to - from) * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(count)));
+}
+
+/// as faixas da grade (da primeira até antes da última) que um triângulo pode tocar
+fn linesTouched(lines: []const f64, corners: [3]V3, axis: usize) [2]usize {
+    const low = @min(corners[0][axis], corners[1][axis], corners[2][axis]);
+    const high = @max(corners[0][axis], corners[1][axis], corners[2][axis]);
+    var first: usize = 0;
+    while (first + 2 < lines.len and lines[first + 1] < low) first += 1;
+    var last = first + 1;
+    while (last + 1 < lines.len and lines[last] < high) last += 1;
+    return .{ first, last };
+}
+
+/// de que altura até que altura um triângulo passa sobre o retângulo da coluna: o triângulo cortado nos quatro lados
+/// dele (Sutherland e Hodgman 1974); null: não passa
+fn heightOver(corners: [3]V3, along: [2]f64, across: [2]f64) ?[2]f64 {
+    var polygon: Polygon = .{};
+    for (corners) |corner| polygon.push(corner);
+    for ([2][2]f64{ along, across }, 0..) |range, axis| {
+        const margin = @min(touch, 0.25 * (range[1] - range[0]));
+        var direction: V3 = @splat(0);
+        direction[axis] = 1;
+        const plan: Cutting = .{ .bounds = &.{}, .origin = @splat(0), .direction = direction };
+        polygon = polygon.keep(plan, range[0] + margin, true);
+        polygon = polygon.keep(plan, range[1] - margin, false);
+        if (polygon.count == 0) return null;
+    }
+    var height: [2]f64 = .{ std.math.inf(f64), -std.math.inf(f64) };
+    for (polygon.points[0..polygon.count]) |point| height = .{ @min(height[0], point[2]), @max(height[1], point[2]) };
+    return height;
+}
+
+/// junta as faixas de uma coluna que se tocam ou se cruzam
+fn joinBands(band: *std.ArrayList([2]f64)) void {
+    if (band.items.len < 2) return;
+    std.mem.sort([2]f64, band.items, {}, struct {
+        fn lower(_: void, one: [2]f64, other: [2]f64) bool {
+            return one[0] < other[0];
+        }
+    }.lower);
+    var kept: usize = 1;
+    for (band.items[1..]) |next| {
+        const last = &band.items[kept - 1];
+        if (next[0] <= last[1] + 1e-4) {
+            last[1] = @max(last[1], next[1]);
+        } else {
+            band.items[kept] = next;
+            kept += 1;
+        }
+    }
+    band.items.len = kept;
+}
+
 /// quanto uma caixa pode engordar para virar uma só com a vizinha (m): juntar só cresce a forma, nunca a corta
-const join_tolerance = 1.0e-3;
+const join_tolerance = 0.3e-3;
 
 /// a faixa (de baixo, espessura) de duas colunas juntas, se nenhuma das duas engorda mais que `join_tolerance`
 fn joinedThickness(first: packing.Box, second: packing.Box) ?[2]f64 {
@@ -463,22 +641,6 @@ fn joinedThickness(first: packing.Box, second: packing.Box) ?[2]f64 {
     if (thickness - first.size[2] > join_tolerance or thickness - second.size[2] > join_tolerance) return null;
     return .{ bottom, thickness };
 }
-
-/// as fatias da altura (de `bin_size`, a partir de `start`) que a faixa de `from` a `to` toca, numa máscara de bits
-fn binRange(from: f64, to: f64, start: f64, bin_size: f64, bin_count: usize) u128 {
-    const first = cellOf(from, start, bin_size, bin_count);
-    const last = cellOf(to, start, bin_size, bin_count);
-    var mask: u128 = 0;
-    for (first..last + 1) |bin| mask |= @as(u128, 1) << @intCast(bin);
-    return mask;
-}
-
-fn cellOf(value: f64, start: f64, step: f64, count: usize) usize {
-    if (step <= 0) return 0;
-    const index = @floor((value - start) / step);
-    return @intFromFloat(std.math.clamp(index, 0, @as(f64, @floatFromInt(count - 1))));
-}
-
 
 /// os grupos rígidos: as peças ligadas por uniões fixas (`model.Joint`, pelos nomes) viram um grupo só, pela
 /// união-busca. Com `all_removable`, cada peça é um grupo. Devolve o grupo de cada peça (0, 1, 2... na ordem das peças)

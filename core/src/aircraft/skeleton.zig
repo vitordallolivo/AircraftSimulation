@@ -367,6 +367,64 @@ fn bodyMesh(a: std.mem.Allocator, body: model.Fuselage) !Mesh {
     return loft(a, rings, true);
 }
 
+/// as chapas de um corpo aberto (`Fuselage.plates`), cada uma em prismas: o contorno e as janelas são cortados em faixas
+/// nos vértices deles, e em cada faixa o cheio fica entre as arestas tomadas duas a duas (a regra par-ímpar de um
+/// polígono), então as janelas ficam abertas
+fn platePieces(b: *Builder, body: model.Fuselage, component: []const u8) Error!void {
+    for (body.plates, 0..) |plate, k| {
+        var cuts: std.ArrayList(f64) = .empty;
+        for (plate.outline) |point| try cuts.append(b.a, point[0]);
+        for (plate.windows) |window| for (window) |point| try cuts.append(b.a, point[0]);
+        std.mem.sort(f64, cuts.items, {}, std.sort.asc(f64));
+        var prism: usize = 0;
+        for (cuts.items[0 .. cuts.items.len - 1], cuts.items[1..]) |from, to| {
+            if (to - from < 1e-6) continue;
+            var edges: std.ArrayList([2]f64) = .empty; // a altura de cada aresta no começo e no fim da faixa
+            try crossings(b.a, plate.outline, from, to, &edges);
+            for (plate.windows) |window| try crossings(b.a, window, from, to, &edges);
+            std.mem.sort([2]f64, edges.items, {}, struct {
+                fn lower(_: void, one: [2]f64, other: [2]f64) bool {
+                    return one[0] + one[1] < other[0] + other[1];
+                }
+            }.lower);
+            var pair: usize = 0;
+            while (pair + 1 < edges.items.len) : (pair += 2) {
+                const low = edges.items[pair];
+                const high = edges.items[pair + 1];
+                if (high[0] + high[1] - low[0] - low[1] < 1e-7) continue;
+                const outline = [4][2]f64{ .{ from, low[0] }, .{ to, low[1] }, .{ to, high[1] }, .{ from, high[0] } };
+                var rings: [2][]V3 = undefined;
+                for (&rings, [2]f64{ -0.5, 0.5 }) |*side, half| {
+                    side.* = try b.a.alloc(V3, 4);
+                    for (side.*, outline) |*point, flat| point.* = platePoint(body, plate, flat, plate.offset + half * plate.thickness);
+                }
+                try b.add(try b.fmt("{s}/chapa {d}.{d}", .{ body.name, k + 1, prism + 1 }), component, .fuselage, try loft(b.a, &.{ rings[0], rings[1] }, true), .fixed);
+                prism += 1;
+            }
+        }
+    }
+}
+
+/// as arestas de um contorno fechado que atravessam a faixa de `from` a `to`, pela altura delas nas duas pontas
+fn crossings(a: std.mem.Allocator, outline: []const [2]f64, from: f64, to: f64, edges: *std.ArrayList([2]f64)) !void {
+    for (outline, 0..) |start, i| {
+        const end = outline[(i + 1) % outline.len];
+        if (@min(start[0], end[0]) > from + 1e-9 or @max(start[0], end[0]) < to - 1e-9) continue;
+        const slope = (end[1] - start[1]) / (end[0] - start[0]);
+        try edges.append(a, .{ start[1] + slope * (from - start[0]), start[1] + slope * (to - start[0]) });
+    }
+}
+
+/// um ponto do plano da chapa, afastado de `offset`, no referencial do avião
+fn platePoint(body: model.Fuselage, plate: model.Plate, flat: [2]f64, offset: f64) V3 {
+    const local: V3 = switch (plate.face) { // distância do nariz, y, z
+        .lateral => .{ flat[0], offset, flat[1] },
+        .deitada => .{ flat[0], flat[1], offset },
+        .frontal => .{ offset, flat[0], flat[1] },
+    };
+    return .{ body.x_nose - local[0], body.y + local[1], body.z + local[2] };
+}
+
 fn cylinder(a: std.mem.Allocator, p0: V3, p1: V3, radius: f64, n: usize) !Mesh {
     const ax = v3.unit(v3.sub(p1, p0), .{ 0, 0, 1 });
     const t = v3.unit(if (@abs(ax[2]) < 0.9) v3.cross(ax, .{ 0, 0, 1 }) else v3.cross(ax, .{ 0, 1, 0 }), .{ 1, 0, 0 });
@@ -469,19 +527,24 @@ fn consider(best: *V3, best_distance: *f64, point: V3, candidate: V3) void {
     }
 }
 
+/// a distância da hélice à frente do motor (m)
+const motor_gap = 0.01;
+
 /// a traseira do motor (a parede de fogo): de onde o suporte sai até a peça
 pub fn motorBack(unit: model.Propulsion) V3 {
     const axis = thrustAxis(unit.tilt, unit.toe);
     const side: f64 = if (unit.x < 0) 1.0 else -1.0;
-    return v3.add(.{ unit.x, unit.y, unit.z }, v3.scale(axis, side * 0.12));
+    return v3.add(.{ unit.x, unit.y, unit.z }, v3.scale(axis, side * (motor_gap + unit.motor.length)));
 }
 
 fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
     const a = b.a;
-    if (ac.fuselage.enabled) try b.add(ac.fuselage.name, "fuselage", .fuselage, try bodyMesh(a, ac.fuselage), .fixed);
-    for (ac.bodies, 0..) |body, i| if (body.enabled) {
-        try b.add(body.name, try b.fmt("body:{d}", .{i}), .fuselage, try bodyMesh(a, body), .fixed);
-    };
+    for (0..ac.bodyCount()) |index| {
+        const body = ac.bodyAt(index);
+        if (!body.enabled) continue;
+        const component = if (index == 0) "fuselage" else try b.fmt("body:{d}", .{index - 1});
+        if (body.plates.len > 0) try platePieces(b, body, component) else try b.add(body.name, component, .fuselage, try bodyMesh(a, body), .fixed);
+    }
     for (ac.compartments, 0..) |compartment, i| if (compartment.enabled) {
         try b.add(compartment.name, try b.fmt("compartment:{d}", .{i}), .payload, try box(a, .{ compartment.x, compartment.y, compartment.z }, .{ compartment.length, compartment.width, compartment.height }), .fixed);
     };
@@ -499,7 +562,7 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
         const back = motorBack(u);
         const base = attachPoint(ac, u.mount, back);
         if (v3.norm(v3.sub(base, back)) > 0.005) try b.add(try b.fmt("{s}/pescoço", .{u.name}), comp, .boom, try cylinder(a, back, base, 0.012, 12), .fixed);
-        try b.add(try b.fmt("{s}/motor", .{u.name}), comp, .motor, try cylinder(a, v3.add(p, v3.scale(e, k * 0.12)), v3.add(p, v3.scale(e, k * 0.01)), 0.035, 16), .fixed);
+        try b.add(try b.fmt("{s}/motor", .{u.name}), comp, .motor, try cylinder(a, v3.add(p, v3.scale(e, k * (motor_gap + u.motor.length))), v3.add(p, v3.scale(e, k * motor_gap)), 0.5 * u.motor.diameter, 16), .fixed);
         try b.add(try b.fmt("{s}/disco", .{u.name}), comp, .propdisk, try cylinder(a, p, v3.add(p, v3.scale(e, 0.004)), D / 2, 32), .fixed);
         const t = v3.unit(v3.cross(e, .{ 0, 0, 1 }), .{ 0, 1, 0 });
         const w = v3.cross(e, t);
@@ -528,7 +591,7 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
         const wheel = placed.wheel;
         const diameter = if (wheel.diameter > 0) wheel.diameter else 0.06;
         const center: V3 = .{ wheel.x, wheel.y, wheel.z - diameter / 2 }; // z da roda é o ponto que toca o chão
-        try b.add(try b.fmt("trem/{d}/roda", .{j}), "gear", .wheel, try cylinder(a, v3.add(center, .{ 0, -0.0125, 0 }), v3.add(center, .{ 0, 0.0125, 0 }), diameter / 2, 16), .fixed);
+        try b.add(try b.fmt("trem/{d}/roda", .{j}), "gear", .wheel, try cylinder(a, v3.add(center, .{ 0, -0.5 * wheel.width, 0 }), v3.add(center, .{ 0, 0.5 * wheel.width, 0 }), diameter / 2, 16), .fixed);
         try b.add(try b.fmt("trem/{d}/perna", .{j}), "gear", .strut, try cylinder(a, center, wheelMount(ac, wheel), 0.006, 8), .fixed);
     }
 }

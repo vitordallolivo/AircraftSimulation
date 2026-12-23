@@ -4,6 +4,8 @@
 const std = @import("std");
 const rl = @import("raylib");
 const ui_kit = @import("ui");
+const checks_kit = ui_kit.checks;
+const organizer_findings = @import("organizer").arrange;
 const theme = ui_kit.theme;
 const widgets = ui_kit.widgets;
 const view3d = ui_kit.view3d;
@@ -98,6 +100,8 @@ pub const Screen = struct {
     drag_lock: DragLock = .screen, // por onde a peça arrastada anda: no plano da tela ou só num eixo
     box_cut: BoxCut = .none, // o corte da vista da caixa: nenhum ou um plano normal a x, y ou z
     box_cut_at: f64 = 0.5, // onde fica o plano do corte, de 0 a 1 da caixa
+    box_label_text: [3][32]u8 = undefined, // as medidas da caixa escritas na vista
+    box_findings: checks_kit.ChecksPanel = .{}, // o diagnóstico da caixa (a linha escolhida)
     restore_open: bool = false, // o menu do "Restaurar" aberto: como foi aberto ou um modelo padrão
     assembly_angle: ViewAngle = .free, // a vista da Montagem: 3D livre ou lateral, superior e frontal em escala
     assembly_editor: ?AssemblyEditor = null, // a lista de componentes e o editor da peça escolhida
@@ -1398,6 +1402,11 @@ pub const Screen = struct {
                 for (std.enums.values(DragLock)) |lock| if (std.mem.eql(u8, lock.caption(), step[8..])) {
                     screen.drag_lock = lock;
                 };
+            } else if (std.mem.startsWith(u8, step, "camera=")) { // camera=azimute elevação (graus) [aproximação], como o arraste e a roda deixam
+                var words = std.mem.tokenizeScalar(u8, step[7..], ' ');
+                screen.assembly_view.azimuth = std.fmt.parseFloat(f32, words.next() orelse continue) catch continue;
+                screen.assembly_view.elevation = std.math.clamp(std.fmt.parseFloat(f32, words.next() orelse "22") catch 22, -85, 85);
+                screen.assembly_view.zoom = std.fmt.parseFloat(f32, words.next() orelse "1") catch 1;
             } else if (std.mem.startsWith(u8, step, "corte=")) { // corte=x 0.4: o corte da vista da caixa e onde fica o plano
                 var words = std.mem.tokenizeScalar(u8, step[6..], ' ');
                 const which = words.next() orelse continue;
@@ -2632,6 +2641,8 @@ pub const Screen = struct {
             _ = widgets.card(ui, card_rect, title);
             screen.assembly_view.blit(ui, area);
             if (opened.box) |*shown| theme.text(ui.fonts.bold, shown.message, area.x + 10, area.y + 8, 16, if (shown.fits) theme.colors.ink else theme.colors.failure);
+            if (opened.boxPending()) theme.text(ui.fonts.bold, "Arrumando a caixa…", area.x + 10, area.y + 8, 16, theme.colors.ink);
+            if (opened.box) |*shown| screen.drawBoxFindings(ui, area, shown.findings);
             screen.drawAssemblyButtons(ui, card_rect, area, title, phone);
             return;
         };
@@ -2698,9 +2709,28 @@ pub const Screen = struct {
     }
 
     /// a caixa de transporte no 3D: a caixa em arame e as peças arrumadas dentro (as que não couberam, ao lado)
+    /// o diagnóstico da caixa no canto de baixo da vista: a ocupação e cada peça de fora, com o que fazer
+    fn drawBoxFindings(screen: *Screen, ui: *widgets.Ui, area: rl.Rectangle, findings: []const organizer_findings.Finding) void {
+        if (findings.len == 0) return;
+        var list: [checks_kit.max_checks]checks_kit.Check = undefined;
+        const count = @min(findings.len, list.len);
+        for (findings[0..count], list[0..count]) |finding, *check| check.* = .{
+            .status = if (finding.failed) .falha else .info,
+            .item = finding.item,
+            .value = finding.value,
+            .criterion = finding.criterion,
+            .why = finding.why,
+            .fix = finding.fix,
+        };
+        const height = checks_kit.ChecksPanel.height(count);
+        const width = @min(area.width - 20, 620);
+        const rect: rl.Rectangle = .{ .x = area.x + 10, .y = area.y + area.height - height - 58, .width = width, .height = height };
+        screen.box_findings.draw(ui, rect, list[0..count]);
+    }
+
     fn drawBoxView(screen: *Screen, ui: *widgets.Ui, area: rl.Rectangle, opened: *assembly_mod.Assembly) void {
         _ = ui;
-        const shown = opened.boxView(std.heap.page_allocator) orelse return;
+        const shown = opened.boxView(std.heap.page_allocator, io()) orelse return;
         const middle: [3]f64 = .{ 0.5 * (shown.low[0] + shown.high[0]), 0.5 * (shown.low[1] + shown.high[1]), 0.5 * (shown.low[2] + shown.high[2]) };
         var diagonal: f64 = 0;
         for (0..3) |i| diagonal += (shown.high[i] - shown.low[i]) * (shown.high[i] - shown.low[i]);
@@ -2745,7 +2775,8 @@ pub const Screen = struct {
             for (0..4) |k| view3d.segment(square[k], square[(k + 1) % 4], theme.colors.ink);
         }
         // as medidas da caixa e o nome de cada peça
-        var buffers: [3][32]u8 = undefined;
+        // os textos ficam na tela: a vista só desenha os nomes depois, no `blit`
+        const buffers = &screen.box_label_text;
         screen.assembly_view.label(.{ 0.5 * length, 0, 0 }, widgets.format(&buffers[0], "{d:.0} mm", .{1000 * length}), box_color);
         screen.assembly_view.label(.{ length, 0.5 * width, 0 }, widgets.format(&buffers[1], "{d:.0} mm", .{1000 * width}), box_color);
         screen.assembly_view.label(.{ length, width, 0.5 * height }, widgets.format(&buffers[2], "{d:.0} mm", .{-1000 * height}), box_color);
