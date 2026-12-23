@@ -3,6 +3,7 @@
 //!   aviões      …/aerodrive/avioes/<avião>-<hash>.aerocfg (o que cada avião lembra)
 //!   voos        $AERODRIVE_VOOS, ou ~/aerodrive_voos (gravações: vídeo + dados)
 //!   meus aviões $AEROSIM_PROJETOS, ou ~/aerosim_aeronaves (os da GUI)
+//!   projetos    a pasta dos projetos da equipe (`project_folder.defaultBase`; quem resolve é o `main`)
 //!   exemplos    ../data/aircraft e data/aircraft (rodando de aerodrive/ ou da raiz)
 //! No navegador os caminhos são fixos (`browser`): o que o jogo grava fica em /aerodrive (guardado no
 //! IndexedDB) e os exemplos vêm no pacote, em /data/aircraft.
@@ -14,6 +15,7 @@ pub const Paths = struct {
     planes: []const u8, // configurações por avião (ao lado do config: …/aerodrive/avioes)
     recordings: []const u8,
     mine: []const u8,
+    projects: ?[]const u8 = null, // os projetos da equipe, uma pasta por projeto (não há no navegador nem na foto)
     examples: [2][]const u8 = .{ "../data/aircraft", "data/aircraft" },
 };
 

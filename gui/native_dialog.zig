@@ -144,6 +144,9 @@ pub const Dialog = struct {
     }
 };
 
+/// o PowerShell escreve na página de código do Windows, e um caminho com acento ("Área de Trabalho") chegava trocado
+const utf8_output = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; ";
+
 /// a linha de comando do programa número `which` deste sistema, ou nulo quando acabaram
 fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, scratch: *[4][std.fs.max_path_bytes + 256]u8) ?[]const []const u8 {
     const title = dialog.title[0..dialog.title_len];
@@ -154,7 +157,7 @@ fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, 
         .windows => {
             if (which > 0) return null;
             if (dialog.choosing_folder) {
-                const script = std.fmt.bufPrint(&scratch[0], "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; " ++
+                const script = std.fmt.bufPrint(&scratch[0], utf8_output ++ "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; " ++
                     "$d.Description = '{s}'; $d.SelectedPath = '{s}'; $d.ShowNewFolderButton = $true; " ++
                     "if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.SelectedPath) }} else {{ exit 1 }}", .{ quoteless(title), quoteless(start) }) catch return null;
                 for ([_][]const u8{ "powershell", "-NoProfile", "-STA", "-Command", script }) |argument| {
@@ -170,7 +173,7 @@ fn commandLine(dialog: *const Dialog, which: usize, arguments: *[12][]const u8, 
             // o filtro do Windows separa as extensões com ";"
             const listed = scratch[1][0..filter.len];
             for (filter, listed) |char, *out| out.* = if (char == ' ') ';' else char;
-            const script = std.fmt.bufPrint(&scratch[0], "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.{s}; " ++
+            const script = std.fmt.bufPrint(&scratch[0], utf8_output ++ "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.{s}; " ++
                 "$d.Title = '{s}'; $d.InitialDirectory = '{s}'; $d.FileName = '{s}'; $d.Filter = '{s}|{s}'; " ++
                 "if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.FileName) }} else {{ exit 1 }}", .{
                 kind, quoteless(title), quoteless(folder), quoteless(name), filter, listed,

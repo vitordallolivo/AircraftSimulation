@@ -681,11 +681,11 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `aerodrive/src/app/app.zig` — O jogo inteiro: o que as telas dividem (fontes, widgets, configurações, o avião carregado, som,
   tipos `Id:57`, `Next:59`, `Plane:68`, `Screens:87`, `App:103`
 - `aerodrive/src/app/library.zig` — Biblioteca de aviões: os `.aero` (e os `.json` antigos) das pastas de exemplos e de "meus aviões" (os salvos pela
-  tipos `Group:19`, `Entry:31`, `Library:39`
-  fn `scan:54`, `fingerprint:92`, `safeFileName:130`, `entryName:151`
+  tipos `Group:20`, `Entry:34`, `Library:42`
+  fn `readAircraft:57`, `scan:68`, `fingerprint:107`, `safeFileName:166`, `entryName:187`
 - `aerodrive/src/app/paths.zig` — Onde ficam as coisas no disco, a partir das variáveis de ambiente:
-  tipos `Paths:12`
-  fn `resolve:31`
+  tipos `Paths:13`
+  fn `resolve:33`
 - `aerodrive/src/app/plane_settings.zig` — Configurações de cada avião, lembradas por arquivo: a sessão (chão/mesa, pouso, quem pilota,
   tipos `PlaneSettings:14`
 - `aerodrive/src/app/settings.zig` — Configurações do jogador, guardadas entre uma vez e outra: avião escolhido, sessão (cenário,
@@ -758,8 +758,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerodrive/src/screens/**
 
 - `aerodrive/src/screens/aircraft_menu.zig` — Aeronave: escolher o arquivo (exemplos e "meus aviões" da GUI) — o modelo 3D troca na hora —,
-  tipos `AircraftMenu:25`
-  fn `compass:160`
+  tipos `AircraftMenu:26`
+  fn `compass:175`
 - `aerodrive/src/screens/camera_menu.zig` — Câmera: distância e altura da perseguição (em envergaduras), campo de visão e a câmera
   tipos `CameraMenu:21`
 - `aerodrive/src/screens/control_menu.zig` — Controle avançado (dentro de Teclado e controle), em duas abas:

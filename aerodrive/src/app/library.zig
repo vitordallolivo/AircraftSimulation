@@ -1,11 +1,12 @@
 //! Biblioteca de aviões: os `.aero` (e os `.json` antigos) das pastas de exemplos e de "meus aviões" (os salvos pela
-//! GUI), em ordem de nome. Pasta que não existe é pulada. Arquivos que são o MESMO avião e só
+//! GUI), em ordem de nome, e os projetos da equipe (uma pasta por projeto, com o avião salvo na variante aberta). Pasta que não existe é pulada. Arquivos que são o MESMO avião e só
 //! mudam o campo (decola da mesa, pousa na plataforma — escolhas do menu Voar) aparecem uma vez.
 const std = @import("std");
 const storage = @import("storage.zig");
 const fz = @import("aircraft").fuzz;
 const aero_file = @import("aircraft").aero_file;
 const aircraft = @import("aircraft").aircraft;
+const project_folder = @import("aircraft").project_folder;
 
 /// as extensões de avião que a biblioteca mostra (o `.json` é o formato antigo)
 const extensions = [_][]const u8{ aero_file.extension, ".json" };
@@ -19,18 +20,20 @@ fn aircraftExtension(file: []const u8) ?[]const u8 {
 pub const Group = enum {
     examples,
     mine,
+    projects,
 
     pub fn label(g: Group) [:0]const u8 {
         return switch (g) {
             .examples => "Exemplos",
             .mine => "Meus aviões",
+            .projects => "Projetos",
         };
     }
 };
 
 pub const Entry = struct {
-    name: [:0]const u8, // nome do arquivo sem a extensão, com _ virando espaço
-    path: []const u8,
+    name: [:0]const u8, // nome do arquivo sem a extensão, com _ virando espaço (ou o nome do projeto)
+    path: []const u8, // o arquivo, ou a pasta do projeto (`readAircraft` lê os dois)
     group: Group,
 };
 
@@ -50,8 +53,19 @@ pub const Library = struct {
     }
 };
 
-/// procura nas pastas (a primeira pasta de exemplos que existir e a de "meus aviões")
-pub fn scan(files: storage.Storage, gpa: std.mem.Allocator, examples: []const []const u8, mine: []const u8) !Library {
+/// os bytes do avião de `path`: o arquivo, ou o `.aero` montado a partir da pasta de um projeto da equipe
+pub fn readAircraft(files: storage.Storage, io: std.Io, gpa: std.mem.Allocator, path: []const u8, max_bytes: usize) ![]u8 {
+    if (aircraftExtension(path) == null) {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const memory = arena.allocator();
+        if (project_folder.toAero(memory, io, path, try aero_file.isoNow(memory, io))) |bytes| return gpa.dupe(u8, bytes) else |_| {}
+    }
+    return files.read(gpa, path, max_bytes);
+}
+
+/// procura nas pastas (a primeira pasta de exemplos que existir, a de "meus aviões" e a dos projetos da equipe)
+pub fn scan(files: storage.Storage, io: std.Io, gpa: std.mem.Allocator, examples: []const []const u8, mine: []const u8, projects: ?[]const u8) !Library {
     var lib: Library = .{ .arena = .init(gpa) };
     errdefer lib.deinit();
     const a = lib.arena.allocator();
@@ -84,6 +98,7 @@ pub fn scan(files: storage.Storage, gpa: std.mem.Allocator, examples: []const []
             try prints.append(a, fp);
         }
     }
+    if (projects) |folder| try addProjects(files, io, a, &keep, folder);
     lib.entries = keep.items;
     return lib;
 }
@@ -118,11 +133,32 @@ fn addDir(files: storage.Storage, a: std.mem.Allocator, list: *std.ArrayList(Ent
         const name = entryName(a, e.name) catch continue orelse continue;
         try list.append(a, .{ .name = name, .path = try std.fs.path.join(a, &.{ dir_path, e.name }), .group = g });
     }
-    std.mem.sort(Entry, list.items[start..], {}, struct {
-        fn lt(_: void, x: Entry, y: Entry) bool {
-            return std.ascii.lessThanIgnoreCase(x.name, y.name);
+    sortByName(list.items[start..]);
+}
+
+/// os projetos de `base` que já têm avião
+fn addProjects(files: storage.Storage, io: std.Io, a: std.mem.Allocator, list: *std.ArrayList(Entry), base: []const u8) !void {
+    var listing = files.list(a, base) catch |err| return if (err == error.OutOfMemory) err else {};
+    defer listing.deinit();
+    const start = list.items.len;
+    for (listing.entries) |folder| {
+        if (list.items.len >= max_entries) break;
+        if (folder.kind != .folder) continue;
+        const root = try std.fs.path.join(a, &.{ base, folder.name });
+        const marker = project_folder.openMarker(a, io, root) catch continue;
+        if (!project_folder.hasAircraft(io, root)) continue;
+        const name = if (marker.nome.len > 0) marker.nome else folder.name;
+        try list.append(a, .{ .name = try a.dupeZ(u8, name), .path = root, .group = .projects });
+    }
+    sortByName(list.items[start..]);
+}
+
+fn sortByName(entries: []Entry) void {
+    std.mem.sort(Entry, entries, {}, struct {
+        fn before(_: void, first: Entry, second: Entry) bool {
+            return std.ascii.lessThanIgnoreCase(first.name, second.name);
         }
-    }.lt);
+    }.before);
 }
 
 /// nome de arquivo para guardar um avião que veio de fora: só o nome (sem pastas), letras, números, espaço, ponto,
@@ -162,7 +198,7 @@ const testing = std.testing;
 
 test "acha os exemplos do repositório em ordem" {
     var disk: storage.DiskStorage = .{ .io = testing.io };
-    var lib = try scan(disk.storage(), testing.allocator, &.{ "../data/aircraft", "data/aircraft" }, "/nao/existe");
+    var lib = try scan(disk.storage(), testing.io, testing.allocator, &.{ "../data/aircraft", "data/aircraft" }, "/nao/existe", null);
     defer lib.deinit();
     try testing.expect(lib.entries.len >= 3);
     for (lib.entries[1..], lib.entries[0 .. lib.entries.len - 1]) |b, a| try testing.expect(!std.ascii.lessThanIgnoreCase(b.name, a.name));
@@ -170,6 +206,29 @@ test "acha os exemplos do repositório em ordem" {
     // "decola da mesa, pousa na plataforma" é o Convencional: aparece uma vez só
     try testing.expect(lib.find("../data/aircraft/Convencional_original.aero") != null);
     try testing.expect(lib.find("../data/aircraft/Convencional_decola_da_mesa_pousa_na_plataforma.aero") == null);
+}
+
+test "os projetos da equipe aparecem na lista e abrem pela pasta" {
+    var temporary = testing.tmpDir(.{ .iterate = true });
+    defer temporary.cleanup();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const base = try temporary.dir.realPathFileAlloc(testing.io, ".", memory);
+    const root = try std.fs.path.join(memory, &.{ base, "micro" });
+    _ = try project_folder.fromAero(memory, testing.io, try project_folder.startingAero(memory, testing.io, "Avião da equipe"), root, .{ .id = "1", .nome = "Avião da equipe" });
+    try temporary.dir.createDirPath(testing.io, "sem_aviao"); // uma pasta qualquer não vira projeto
+    var disk: storage.DiskStorage = .{ .io = testing.io };
+    var lib = try scan(disk.storage(), testing.io, testing.allocator, &.{}, "/nao/existe", base);
+    defer lib.deinit();
+    try testing.expectEqual(@as(usize, 1), lib.entries.len);
+    try testing.expectEqualStrings("Avião da equipe", lib.entries[0].name);
+    try testing.expectEqual(Group.projects, lib.entries[0].group);
+    const bytes = try readAircraft(disk.storage(), testing.io, testing.allocator, lib.entries[0].path, 1 << 20);
+    defer testing.allocator.free(bytes);
+    var diagnosis: aircraft.Diag = .{};
+    var loaded = try aircraft.parse(testing.allocator, bytes, &diagnosis);
+    loaded.deinit();
 }
 
 test "impressão digital ignora nome e campo" {

@@ -112,6 +112,10 @@ fn nativeMain(init: std.process.Init) !void {
     };
     var paths = try paths_mod.resolve(arena, init.environ_map);
     const shot = args.shot != null;
+    if (!shot) system.process_io = init.io; // a janela de arquivo do sistema
+    const project_folder = @import("aircraft").project_folder;
+    const env = init.environ_map;
+    paths.projects = project_folder.defaultBase(arena, init.io, env.get("USERPROFILE") orelse env.get("HOME"), env.get(project_folder.folder_env)) catch null;
     if (shot) { // não lê nem grava configurações
         paths.config = "/dev/null/aerodrive-sem-config";
         paths.planes = "/dev/null/aerodrive-sem-avioes";

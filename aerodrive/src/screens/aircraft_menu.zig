@@ -4,8 +4,8 @@
 //!
 //! "Abrir arquivo do computador...": no navegador abre o seletor de arquivo da página (o .aero
 //! chega pelo `sys/browser.zig` e vai para a biblioteca guardada no navegador) e "Exportar"
-//! baixa o arquivo do avião aberto; no nativo o item explica que basta arrastar o .aero para a
-//! janela (o arquivo arrastado abre direto, sem diálogo de sistema).
+//! baixa o arquivo do avião aberto; no nativo abre a janela de arquivo do sistema
+//! (`gui/native_dialog.zig`). Arrastar o .aero para a janela também abre.
 const std = @import("std");
 const rl = @import("raylib");
 const display = @import("../ui/display.zig");
@@ -16,6 +16,7 @@ const widgets = @import("../ui/widgets.zig");
 const Showcase = @import("../ui/showcase.zig").Showcase;
 const platform = @import("../sys/platform.zig");
 const browser = @import("../sys/browser.zig");
+const native_dialog = @import("ui").native_dialog;
 
 const App = app_mod.App;
 const Next = app_mod.Next;
@@ -25,9 +26,10 @@ const RowKind = union(enum) { header: library.Group, entry: usize };
 pub const AircraftMenu = struct {
     show: Showcase = .{},
     list: widgets.ScrollList = .{},
-    rows: [library.max_entries + 2]RowKind = undefined,
+    rows: [library.max_entries + 3]RowKind = undefined,
     n_rows: usize = 0,
     app: ?*App = null,
+    dialog: native_dialog.Dialog = .{}, // a janela de arquivo do sistema
 
     pub fn enter(m: *AircraftMenu, app: *App) void {
         m.app = app;
@@ -75,6 +77,12 @@ pub const AircraftMenu = struct {
         };
     }
 
+    /// a janela de arquivo do sistema, na pasta do avião aberto; falso se não dá
+    fn openDialog(m: *AircraftMenu, app: *App) bool {
+        const folder = if (app.plane) |plane| std.fs.path.dirname(plane.path) orelse "." else app.paths.mine;
+        return m.dialog.begin("Abrir avião", folder, &.{ ".aero", ".json" }, "", false);
+    }
+
     pub fn frame(m: *AircraftMenu, app: *App, dt: f64) Next {
         m.app = app;
         const W: f32 = @floatFromInt(display.width());
@@ -93,8 +101,13 @@ pub const AircraftMenu = struct {
         };
         var files_column: widgets.Column = .{ .x = area.x, .y = area.y + area.height + 6, .w = lw, .gap = 6 };
         if (app.ui.menuItem(files_column.next(40), "Abrir arquivo do computador...", null)) {
-            if (platform.in_browser) browser.openFilePicker() else app.note("arraste o arquivo .aero para esta janela", .{});
+            if (platform.in_browser) browser.openFilePicker() else if (!m.openDialog(app)) app.note(drag_hint, .{});
         }
+        if (m.dialog.finished()) |answer| switch (answer) {
+            .chosen => if (app.loadPlane(m.dialog.path())) m.planeChanged(app),
+            .failed => app.note(drag_hint, .{}), // o sistema não tem janela de arquivo
+            else => {},
+        };
         if (platform.in_browser and app.ui.menuItem(files_column.next(40), "Exportar o avião", null)) exportPlane(app);
         if (rl.isFileDropped()) openDropped(app, m);
         if (app.message()) |text| {
@@ -134,6 +147,8 @@ pub const AircraftMenu = struct {
         return if (app.ui.back()) .back else .stay;
     }
 };
+
+const drag_hint = "arraste o arquivo .aero para esta janela";
 
 /// o primeiro avião (.aero, ou o .json antigo) arrastado para a janela abre direto do lugar onde está (nativo)
 fn openDropped(app: *App, m: *AircraftMenu) void {

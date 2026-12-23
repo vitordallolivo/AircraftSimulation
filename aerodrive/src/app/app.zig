@@ -156,7 +156,7 @@ pub const App = struct {
             .paths = paths,
             .files = files,
             .plane_files = .{ .files = files, .root = paths.planes },
-            .lib = library.scan(files, gpa, &paths.examples, paths.mine) catch .{ .arena = .init(gpa) },
+            .lib = library.scan(files, io, gpa, &paths.examples, paths.mine, paths.projects) catch .{ .arena = .init(gpa) },
             .audio = Player.init(),
         };
         app.fonts = .{ .shared = app.chart.fonts };
@@ -295,7 +295,7 @@ pub const App = struct {
 
     /// lê as pastas de aviões de novo e avisa as telas (`libraryChanged`)
     pub fn rescanLibrary(app: *App) void {
-        const lib = library.scan(app.files, app.gpa, &app.paths.examples, app.paths.mine) catch return;
+        const lib = library.scan(app.files, app.io, app.gpa, &app.paths.examples, app.paths.mine, app.paths.projects) catch return;
         app.lib.deinit();
         app.lib = lib;
         inline for (@typeInfo(Screens).@"struct".fields) |f| {
@@ -306,7 +306,7 @@ pub const App = struct {
     /// o .json do avião aberto, como está guardado (o chamador libera com `gpa`)
     pub fn planeBytes(app: *App) ?[]u8 {
         const p = app.plane orelse return null;
-        return app.files.read(app.gpa, p.path, max_plane_bytes) catch null;
+        return library.readAircraft(app.files, app.io, app.gpa, p.path, max_plane_bytes) catch null;
     }
 
     fn failPlane(app: *App, diag: *const model.Diag) bool {
@@ -332,7 +332,7 @@ pub const App = struct {
     }
 
     fn readPlane(app: *App, path: []const u8, diag: *model.Diag) !Plane {
-        const bytes = app.files.read(app.gpa, path, max_plane_bytes) catch |e| {
+        const bytes = library.readAircraft(app.files, app.io, app.gpa, path, max_plane_bytes) catch |e| {
             diag.set("não consegui abrir '{s}' ({s})", .{ path, @errorName(e) });
             return error.Open;
         };

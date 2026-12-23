@@ -42,6 +42,9 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - A tela dos Projetos não para mais enquanto o git trabalha. Antes, abrir um projeto ou mudar algo na equipe travava a janela por alguns segundos; agora dá para continuar mexendo, e o topo mostra "trabalhando…". Abrir um projeto também ficou mais rápido.
 - Os painéis dos Projetos aumentam e diminuem arrastando a divisa entre eles, e o tamanho fica guardado neste PC.
 - Clicar num membro da equipe mostra o link e o QR code do convite dele a qualquer hora, e a janela tem o "Excluir". Antes, o convite só aparecia logo depois de enviado.
+- No AeroDrive, "Abrir arquivo do computador…" abre a janela de arquivos do sistema. Antes, só mostrava um aviso para arrastar o arquivo.
+- Os projetos da equipe aparecem na lista de aviões do AeroDrive, com o avião salvo na variante aberta. Antes, ele só via os exemplos e a pasta de aviões soltos.
+- No Windows, escolher um arquivo numa pasta com acento no nome ("Área de Trabalho") podia não abrir; agora abre.
 - As áreas do projeto ganharam Elétrica (com SW e HW), Modelagem e Marketing, também nos projetos que já existem, e as tarefas, as reuniões e as pessoas podem escolher qualquer área ou subárea do projeto. Antes, só as cinco das análises.
 - O histórico do projeto não diz mais quem entrou na equipe nem o nome das tarefas, das reuniões e das pessoas: diz só "Equipe" ou "Cronograma". O que já foi enviado continua como está.
 - Corrigido: nos Projetos, um botão escondido atrás da lista de variantes trocava para o modo escuro, e o texto das caixas sumia. Agora há um botão à vista, na tela inicial e no topo dos Projetos, e no modo escuro a tela inicial e os Projetos ficam escuros por inteiro, e as curvas dos gráficos têm as mesmas cores do modo claro.
