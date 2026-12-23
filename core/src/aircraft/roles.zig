@@ -488,9 +488,24 @@ test "papéis: área, subárea, duas áreas, geral e capitão" {
     try std.testing.expectEqual(1, (try missing(memory, rules, &.{}, &.{}, &.{"gestao/historias.zon.cifrado"})).len);
     // ida e volta do arquivo, o nome da variante e apagar a área de cima
     const back = try parse(memory, try toZon(memory, rules));
-    try std.testing.expectEqualStrings("aerodinamica/perfis", try branchFolder(memory, back, 5));
-    try std.testing.expectEqual(5, areaOfVariant(memory, back, "aerodinamica/perfis/leve").?);
-    try std.testing.expectEqualStrings("", (try without(memory, back, 0)).areas[4].pai);
+    const airfoil_area = back.areas.len - 1;
+    try std.testing.expectEqualStrings("aerodinamica/perfis", try branchFolder(memory, back, airfoil_area));
+    try std.testing.expectEqual(airfoil_area, areaOfVariant(memory, back, "aerodinamica/perfis/leve").?);
+    try std.testing.expectEqualStrings("", (try without(memory, back, 0)).areas[airfoil_area - 1].pai);
+}
+
+test "projeto de antes ganha Elétrica, SW, HW, Modelagem e Marketing uma vez só, e a apagada não volta" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const old = try parse(memory, ".{ .capitaes = .{\"vitor\"}, .areas = .{ .{ .nome = \"Cargas\" }, .{ .nome = \"Marketing\", .membros = .{\"ana\"} } } }");
+    const now = try completed(memory, old);
+    try std.testing.expectEqual(6, now.areas.len); // a Marketing que já existia fica como estava
+    try std.testing.expectEqualStrings("ana", now.areas[areaNamed(now, "Marketing").?].membros[0]);
+    try std.testing.expectEqualStrings("Elétrica", now.areas[areaNamed(now, "SW").?].pai);
+    const removed = try without(memory, now, now.areas.len - 1);
+    const saved = try parse(memory, try toZon(memory, removed));
+    try std.testing.expectEqual(5, (try completed(memory, saved)).areas.len);
 }
 
 test "a assinatura do commit sai e volta no mesmo lugar, e a aprovação vale só para o commit dela" {
