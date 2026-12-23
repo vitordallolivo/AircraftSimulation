@@ -163,7 +163,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
-  fn `importAero:1822`, `slugOf:1836`, `createProject:1855`, `commitChanges:1874`, `importAsVariant:1891`, `branchFromHere:1908`, `findGit:1934`, `keyOf:1941`, `ownerKeyMatches:1953`
+  fn `importAero:1833`, `slugOf:1847`, `createProject:1866`, `commitChanges:1885`, `importAsVariant:1902`, `branchFromHere:1919`, `findGit:1945`, `keyOf:1952`, `ownerKeyMatches:1964`
 - `core/src/aircraft/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
   tipos `WebRepo:223`
   fn `request:32`, `forget:79`, `copyEntryCode:85`, `askEntry:94`, `unlock:101`, `openProgram:160`, `save:166`, `account:187`, `takeMessage:192`, `openPage:200`, `readFile:205`, `blobSha:468`

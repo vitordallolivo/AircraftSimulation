@@ -779,8 +779,14 @@ pub const GitProcess = struct {
 
     /// "Nova variante a partir de…": `base` é uma variante, a principal ou um commit
     pub fn createFrom(git: *GitProcess, name: []const u8, base: []const u8) Error!void {
-        if (!std.mem.eql(u8, base, "HEAD")) try git.keepWork("Salvo antes da variante nova");
-        _ = try git.run(&.{ "switch", "-q", "--no-track", "-c", try git.branchName(name), try git.resolve(base) });
+        const branch = try git.branchName(name);
+        if (std.mem.eql(u8, base, "HEAD")) {
+            _ = try git.run(&.{ "switch", "-q", "--no-track", "-c", branch });
+            return;
+        }
+        const from = try git.resolve(base);
+        try git.keepWork("Salvo antes da variante nova");
+        _ = try git.run(&.{ "switch", "-q", "--discard-changes", "--no-track", "-c", branch, from });
     }
 
     /// os arquivos que mudam de `before` para `after`
@@ -1464,7 +1470,8 @@ pub const GitProcess = struct {
         const branch = try git.branchName(name);
         if (std.mem.eql(u8, branch, try git.currentName())) return;
         try git.keepWork("Salvo antes de trocar de variante");
-        _ = try git.run(&.{ "switch", "-q", branch });
+        // já está tudo guardado: um arquivo que o git ainda vê como mudado (o fim de linha do Windows, a data) não segura
+        _ = try git.run(&.{ "switch", "-q", "--discard-changes", branch });
     }
 
     /// guarda na variante aberta, com o commit `message`, o que está na pasta e ainda não foi versionado: trocar de
@@ -1472,7 +1479,10 @@ pub const GitProcess = struct {
     /// data volta ao que era
     pub fn keepWork(git: *GitProcess, message: []const u8) Error!void {
         if ((try git.runAllowingFailure(&.{ "rev-parse", "-q", "--verify", "MERGE_HEAD" })).ok) return git.fail("termine a junção antes");
-        const changed = (try git.versioning().status()).changed;
+        // pelo `add`, e não pelo `status`, que esconde os arquivos regravados iguais com outro tamanho
+        try git.ensureCipher();
+        _ = try git.run(&.{ "add", "-A", "--", "." });
+        const changed = try git.linesOf(&.{ "diff", "--cached", "--name-only", "--no-renames", "-z" });
         if (changed.len == 0) return;
         for (changed) |path| {
             if (!std.mem.endsWith(u8, path, aero_manifest_suffix)) return deliver(git, message, &.{});
@@ -1489,7 +1499,8 @@ pub const GitProcess = struct {
     fn openBranch(git: *GitProcess, branch: []const u8) Error!void {
         if ((try git.runAllowingFailure(&.{ "switch", "-q", branch })).ok) return;
         try git.keepWork("Salvo antes de trocar de variante");
-        _ = try git.run(&.{ "switch", "-q", branch });
+        // já está tudo guardado: um arquivo que o git ainda vê como mudado (o fim de linha do Windows, a data) não segura
+        _ = try git.run(&.{ "switch", "-q", "--discard-changes", branch });
     }
 
     fn conflicts(git: *GitProcess) Error![]const []const u8 {
@@ -2057,6 +2068,18 @@ test "projeto novo com avião, salvar no histórico e importar .aero numa varian
     try std.testing.expectEqualStrings("// asa maior\n", try std.Io.Dir.cwd().readFileAlloc(io, first, memory, .limited(project_folder.max_file_size)));
     try git.versioning().switchTo("main");
     try std.testing.expectEqual(@as(usize, 0), (try git.versioning().status()).changed.len);
+    // como no Windows: o git troca os fins de linha, e o programa regrava os arquivos sem isso
+    _ = try git.run(&.{ "config", "core.autocrlf", "true" });
+    try git.versioning().switchTo("asa");
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = first, .data = "// asa maior\n" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = manifest, .data = "// só a data\n// de novo\n" });
+    const steps = (try git.linesOf(&.{ "rev-list", variant_prefix ++ "asa", "--" })).len;
+    try git.versioning().switchTo("main");
+    try std.testing.expectEqualStrings("main", project_folder.currentBranch(memory, io, root).?);
+    try std.testing.expectEqual(steps, (try git.linesOf(&.{ "rev-list", variant_prefix ++ "asa", "--" })).len);
+    _ = try git.run(&.{ "config", "core.autocrlf", "false" });
+    try git.openBranch("variante/asa");
+    try git.openBranch("main");
     // o .aero importado vira a variante com o nome do arquivo, aberta, com o avião dele
     const other = try std.fs.path.join(memory, &.{ base, "Outro avião.aero" });
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = other, .data = try project_folder.startingAero(memory, io, "Outro") });
