@@ -1343,10 +1343,33 @@ pub const GitProcess = struct {
             std.Io.Dir.cwd().access(git.io, marker, .{}) catch return git.fail("a pasta do projeto não tem o histórico (.git)");
         }
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(git.memory, &.{ git.program, "-C", git.root, "-c", "core.quotepath=false" });
+        // os fins de linha ficam como o programa grava (o git do Windows os troca e vê arquivo igual como mudado), e uma
+        // leitura não trava a pasta para quem está gravando
+        try argv.appendSlice(git.memory, &.{ git.program, "--no-optional-locks", "-C", git.root, "-c", "core.quotepath=false", "-c", "core.autocrlf=input", "-c", "core.safecrlf=false", "-c", "core.longpaths=true" });
         try argv.appendSlice(git.memory, arguments);
+        // outro git mexendo na mesma pasta (o aerosim aberto junto): espera a vez
+        var attempt: usize = 0;
+        while (true) : (attempt += 1) {
+            const outcome = try git.execute(argv.items, arguments[0]);
+            if (outcome.ok or attempt >= 10 or std.mem.indexOf(u8, git.failure, "index.lock") == null) return outcome;
+            if (!try git.dropOldLock()) std.Io.sleep(git.io, .fromMilliseconds(300), .awake) catch {};
+        }
+    }
+
+    /// apaga a trava que um git interrompido deixou em `.git/index.lock` (com ela, nada mais grava no projeto). Só a
+    /// que é mais velha que qualquer comando daqui pode durar
+    fn dropOldLock(git: *GitProcess) Error!bool {
+        const path = try std.fs.path.join(git.memory, &.{ git.root, ".git", "index.lock" });
+        const stat = std.Io.Dir.cwd().statFile(git.io, path, .{}) catch return false;
+        const age = std.Io.Timestamp.now(git.io, .real).toSeconds() - stat.mtime.toSeconds();
+        if (age < 5 * 60) return false;
+        std.Io.Dir.cwd().deleteFile(git.io, path) catch return false;
+        return true;
+    }
+
+    fn execute(git: *GitProcess, argv: []const []const u8, command: []const u8) Error!Outcome {
         const result = std.process.run(git.memory, git.io, .{
-            .argv = argv.items,
+            .argv = argv,
             .stdout_limit = .limited(64 << 20),
             .stderr_limit = .limited(1 << 20),
             .timeout = .{ .duration = .{ .raw = .fromSeconds(git.timeout_seconds), .clock = .awake } },
@@ -1362,11 +1385,23 @@ pub const GitProcess = struct {
         };
         if (!ok) {
             // alguns erros saem na saída comum ("nothing to commit"); sem texto nenhum, fica o comando
-            const said = std.mem.trim(u8, result.stderr, " \r\n");
+            const said = reasonOf(std.mem.trim(u8, result.stderr, " \r\n"));
             const other = std.mem.trim(u8, result.stdout, " \r\n");
-            git.failure = if (said.len > 0) said else if (other.len > 0) other else try std.fmt.allocPrint(git.memory, "o git parou em {s}", .{arguments[0]});
+            git.failure = if (said.len > 0) said else if (other.len > 0) other else try std.fmt.allocPrint(git.memory, "o git parou em {s}", .{command});
         }
         return .{ .ok = ok, .output = result.stdout };
+    }
+
+    /// a mensagem do git a partir do erro: os avisos ("warning: ...") que vêm antes não são o motivo
+    fn reasonOf(said: []const u8) []const u8 {
+        var at: usize = 0;
+        while (at < said.len) {
+            const end = std.mem.indexOfScalarPos(u8, said, at, '\n') orelse said.len;
+            const line = said[at..end];
+            if (!std.mem.startsWith(u8, line, "warning:") and !std.mem.startsWith(u8, line, "hint:")) return said[at..];
+            at = end + 1;
+        }
+        return said;
     }
 
     fn self(context: *anyopaque) *GitProcess {
@@ -1416,11 +1451,8 @@ pub const GitProcess = struct {
         if (paths.len == 0) try arguments.append(git.memory, ".") else try arguments.appendSlice(git.memory, paths);
         try git.ensureCipher();
         _ = try git.run(arguments.items);
-        try git.ensureProjectAuthor();
         // o conteúdo já estava gravado (ex.: a tentativa anterior gravou e só o envio falhou): não há o que entregar
-        if ((try git.runAllowingFailure(&.{ "diff", "--cached", "--quiet" })).ok) return;
-        try git.leavePrincipal();
-        _ = try git.run(&.{ "commit", "-q", "-m", message });
+        try git.commitAdded(message);
     }
 
     fn variants(context: *anyopaque) Error![]const Variant {
@@ -1470,8 +1502,7 @@ pub const GitProcess = struct {
         const branch = try git.branchName(name);
         if (std.mem.eql(u8, branch, try git.currentName())) return;
         try git.keepWork("Salvo antes de trocar de variante");
-        // já está tudo guardado: um arquivo que o git ainda vê como mudado (o fim de linha do Windows, a data) não segura
-        _ = try git.run(&.{ "switch", "-q", "--discard-changes", branch });
+        try git.openKept(branch);
     }
 
     /// guarda na variante aberta, com o commit `message`, o que está na pasta e ainda não foi versionado: trocar de
@@ -1481,17 +1512,44 @@ pub const GitProcess = struct {
         if ((try git.runAllowingFailure(&.{ "rev-parse", "-q", "--verify", "MERGE_HEAD" })).ok) return git.fail("termine a junção antes");
         // pelo `add`, e não pelo `status`, que esconde os arquivos regravados iguais com outro tamanho
         try git.ensureCipher();
-        _ = try git.run(&.{ "add", "-A", "--", "." });
+        if (!(try git.runAllowingFailure(&.{ "add", "-A", "--", "." })).ok) try git.addWhatOpens();
         const changed = try git.linesOf(&.{ "diff", "--cached", "--name-only", "--no-renames", "-z" });
         if (changed.len == 0) return;
         for (changed) |path| {
-            if (!std.mem.endsWith(u8, path, aero_manifest_suffix)) return deliver(git, message, &.{});
+            if (!std.mem.endsWith(u8, path, aero_manifest_suffix)) return git.commitAdded(message);
         }
         var manifests: std.ArrayList([]const u8) = .empty;
         try manifests.appendSlice(git.memory, &.{ "checkout", "-q", "HEAD", "--" });
         try manifests.appendSlice(git.memory, changed);
         // o manifesto que a variante ainda não tinha não volta ao que era: entra no commit
-        if (!(try git.runAllowingFailure(manifests.items)).ok) try deliver(git, message, &.{});
+        if (!(try git.runAllowingFailure(manifests.items)).ok) {
+            _ = try git.run(&.{ "add", "--", "." });
+            try git.commitAdded(message);
+        }
+    }
+
+    /// um arquivo novo que não abre (outro programa ainda grava nele) não segura a troca: fica na pasta, e o resto
+    /// entra. Um que o projeto já guarda e não abre é erro
+    fn addWhatOpens(git: *GitProcess) Error!void {
+        _ = try git.run(&.{ "add", "-u", "--", "." });
+        for (try git.linesOf(&.{ "ls-files", "--others", "--exclude-standard", "-z" })) |path| _ = try git.runAllowingFailure(&.{ "add", "--", path });
+    }
+
+    fn commitAdded(git: *GitProcess, message: []const u8) Error!void {
+        try git.ensureProjectAuthor();
+        if ((try git.runAllowingFailure(&.{ "diff", "--cached", "--quiet" })).ok) return;
+        try git.leavePrincipal();
+        _ = try git.run(&.{ "commit", "-q", "-m", message });
+    }
+
+    /// depois do `keepWork`: abre `branch` mesmo com arquivos que o git ainda vê como mudados (já estão guardados). Um
+    /// arquivo que ficou de fora e existe do outro lado não é apagado
+    fn openKept(git: *GitProcess, branch: []const u8) Error!void {
+        for (try git.linesOf(&.{ "ls-files", "--others", "--exclude-standard", "-z" })) |path| {
+            const there = try git.runAllowingFailure(&.{ "cat-file", "-e", try std.fmt.allocPrint(git.memory, "{s}:{s}", .{ try git.resolve(branch), path }) });
+            if (there.ok) return git.fail(try std.fmt.allocPrint(git.memory, "{s} está aberto em outro programa: feche e tente de novo", .{path}));
+        }
+        _ = try git.run(&.{ "switch", "-q", "--discard-changes", branch });
     }
 
     /// abre `branch` levando junto o que ainda não foi versionado (quem chama volta logo depois); se o que mudou for dos
@@ -1499,8 +1557,7 @@ pub const GitProcess = struct {
     fn openBranch(git: *GitProcess, branch: []const u8) Error!void {
         if ((try git.runAllowingFailure(&.{ "switch", "-q", branch })).ok) return;
         try git.keepWork("Salvo antes de trocar de variante");
-        // já está tudo guardado: um arquivo que o git ainda vê como mudado (o fim de linha do Windows, a data) não segura
-        _ = try git.run(&.{ "switch", "-q", "--discard-changes", branch });
+        try git.openKept(branch);
     }
 
     fn conflicts(git: *GitProcess) Error![]const []const u8 {
@@ -2077,8 +2134,26 @@ test "projeto novo com avião, salvar no histórico e importar .aero numa varian
     try git.versioning().switchTo("main");
     try std.testing.expectEqualStrings("main", project_folder.currentBranch(memory, io, root).?);
     try std.testing.expectEqual(steps, (try git.linesOf(&.{ "rev-list", variant_prefix ++ "asa", "--" })).len);
-    _ = try git.run(&.{ "config", "core.autocrlf", "false" });
+    // um git interrompido deixou a trava há tempos: a troca a tira
+    const lock = try std.fmt.allocPrint(memory, "{s}/.git/index.lock", .{root});
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = lock, .data = "" });
+    var held = try std.Io.Dir.cwd().openFile(io, lock, .{ .mode = .read_write });
+    try held.setTimestamps(io, .{ .modify_timestamp = .{ .new = .fromNanoseconds(std.time.ns_per_s) } });
+    held.close(io);
     try git.openBranch("variante/asa");
+    // um arquivo novo que não abre fica na pasta e não segura a troca
+    for ([_][2][]const u8{ .{ "filter.preso.clean", "false" }, .{ "filter.preso.required", "true" } }) |pair| _ = try git.run(&.{ "config", pair[0], pair[1] });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(memory, "{s}/.git/info/attributes", .{root}), .data = "*.preso filter=preso\n" });
+    const stuck = try std.fmt.allocPrint(memory, "{s}/aeroopt/rodada.preso", .{root});
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = stuck, .data = "gravando" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = first, .data = "// asa enorme\n" });
+    try git.versioning().switchTo("main");
+    try std.testing.expectEqualStrings("main", project_folder.currentBranch(memory, io, root).?);
+    try std.Io.Dir.cwd().access(io, stuck, .{});
+    try std.Io.Dir.cwd().deleteFile(io, stuck);
+    try git.versioning().switchTo("asa");
+    try std.testing.expectEqualStrings("// asa enorme\n", try std.Io.Dir.cwd().readFileAlloc(io, first, memory, .limited(project_folder.max_file_size)));
+    try std.testing.expectEqualStrings("error: x", GitProcess.reasonOf("warning: a\nerror: x"));
     try git.openBranch("main");
     // o .aero importado vira a variante com o nome do arquivo, aberta, com o avião dele
     const other = try std.fs.path.join(memory, &.{ base, "Outro avião.aero" });
