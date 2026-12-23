@@ -142,6 +142,13 @@ pub fn build(b: *std.Build) void {
         },
     });
     _ = b.addModule("platform", .{ .root_source_file = b.path("src/platform/root.zig"), .target = target, .optimize = optimize });
+    // a capacidade "organizer": as peças do avião arrumadas (a caixa de transporte)
+    _ = b.addModule("organizer", .{
+        .root_source_file = b.path("src/organizer/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "aerosim", .module = zmod }, .{ .name = "aircraft_model", .module = aircraft_mod } },
+    });
     b.installArtifact(lib);
 
     // documentação (o autodoc do Zig): src/aerosim.zig reexporta todas as pastas (o autodoc toma como raiz o arquivo com o nome do módulo)

@@ -30,6 +30,7 @@ pub fn build(b: *std.Build) void {
     const manager = core_package.module("analysis");
     const data_sources = core_package.module("document");
     const design = core_package.module("design");
+    const organizer = core_package.module("organizer"); // a caixa de transporte (as peças arrumadas)
     const data_tests = b.addRunArtifact(b.addTest(.{ .root_module = data_sources }));
     data_tests.setCwd(b.path("."));
 
@@ -72,6 +73,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "design", .module = design },
             .{ .name = "document", .module = data_sources },
             .{ .name = "build_info", .module = info },
+            .{ .name = "organizer", .module = organizer },
             .{ .name = "raylib", .module = raylib },
             .{ .name = "raygui", .module = raygui },
             .{ .name = "ui", .module = ui },
@@ -92,6 +94,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&design_tests.step);
     const simulation_tests = b.addRunArtifact(b.addTest(.{ .root_module = simulation }));
     test_step.dependOn(&simulation_tests.step);
+    // a caixa de transporte (-Dfiltro também vale aqui)
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = organizer, .filters = if (filter) |text| &.{text} else &.{} })).step);
     // o catálogo e os modelos padrão estão na capacidade "aircraft"
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = aircraft_model })).step);
     test_step.dependOn(&data_tests.step);
@@ -128,6 +132,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "design", .module = design },
             .{ .name = "document", .module = data_sources },
             .{ .name = "build_info", .module = info },
+            .{ .name = "organizer", .module = organizer },
             .{ .name = "platform", .module = core_package.module("platform") }, // achar a tela inicial (Projetos da equipe)
         },
     });

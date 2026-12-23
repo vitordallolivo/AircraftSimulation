@@ -655,23 +655,25 @@ test "decolagem: a avaliação e as duas buscas batem com o Python" {
     _ = try params_mod.setup(&loaded.ac, calibrated, &diagnosis);
     var takeoffs = try Takeoffs.init(memory, &loaded.ac, calibrated.p.ap, 60, 1, 0.01, &diagnosis);
     try testing.expectEqualStrings("profundor", takeoffs.control.?);
-    // os números do Python (`takeoff_opt.evaluate`, Convencional_original, x_warning 60 m, z_warning 1 m)
+    // os números do Python (`takeoff_opt.evaluate`, Convencional_original, x_warning 60 m, z_warning 1 m), refeitos sem
+    // o patim de cauda (o triciclo ficou só com as três rodas em 2026-12-23): sem o patim a cauda desce mais na rotação.
+    // A decolagem livre não rotaciona e ficou igual ao Python
     const pulled = try takeoffs.evaluate(10, -20, null);
-    try testing.expectApproxEqAbs(@as(f64, 61.306718343799844), pulled.takeoff_point, 1e-6);
-    try testing.expectApproxEqAbs(@as(f64, 0.021769336353349905), pulled.lowest, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 61.31287961241162), pulled.takeoff_point, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 0.022008319544586596), pulled.lowest, 1e-9);
     try testing.expect(!pulled.ok and pulled.status == .completed);
-    try testing.expectApproxEqAbs(@as(f64, 42.75867475264957), pulled.events.nLO, 1e-6);
-    try testing.expectApproxEqAbs(@as(f64, 0.8998902241990436), pulled.events.ratio_to, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 42.603946970367296), pulled.events.nLO, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 0.9139055951791321), pulled.events.ratio_to, 1e-9);
     const free = try takeoffs.evaluate(null, 0, null);
     try testing.expectApproxEqAbs(@as(f64, 93.5311820182738), free.takeoff_point, 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 72.45684329289597), free.events.nLO, 1e-6);
 
     const grid = try optimize(&takeoffs, .grid, 0);
     try testing.expectEqual(@as(usize, 15), grid.tried.len);
-    try testing.expectApproxEqAbs(@as(f64, 33.58612463677029), grid.best.position, 1e-6);
-    try testing.expectApproxEqAbs(@as(f64, 54.22954161785073), grid.best.takeoff_point, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 33.0252144471497), grid.best.position, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 53.328112958395295), grid.best.takeoff_point, 1e-6);
     const halves = try optimize(&takeoffs, .bisection, 0);
     try testing.expectEqual(@as(usize, 9), halves.tried.len);
     try testing.expectApproxEqAbs(@as(f64, 30.0), halves.best.position, 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 55.70498728742467), halves.best.takeoff_point, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 54.36760256164399), halves.best.takeoff_point, 1e-6);
 }

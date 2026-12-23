@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:33`, `Part:43`, `Stamp:46`, `Loaded:51`, `Document:149`
   fn `looksLike:71`, `isoNow:76`, `createdOf:87`, `write:95`, `writeDocument:102`, `rewrite:122`, `manifestText:135`, `parseManifest:140`, `readDocument:152`, `canonicalJson:192`, `read:197`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `BodyStation:126`, `BodySection:129`, `Fuselage:135`, `Compartment:230`, `Boom:251`, `Propeller:280`, `Motor:281`, `Battery:282`, `ThrustPoly:293`, `Propulsion:306`, `GearLeg:327`, `Wheel:332`, `WheelKind:345`, `PlacedWheel:348`, `Gear:354`, `Tank:403`, `Payload:423`, `PointMass:438`, `Mass:439`, `Environment:450`, `Takeoff:469`, `NamedValue:471`, `AeroTableData:475`, `SimSettings:484`, `Autopilot:486`, `Leg:531`, `MissionEvent:544`, `Mission:545`, `Ballast:555`, `Airfield:556`, `Modifier:574`, `Performance:589`, `Aircraft:600`, `limits:649`, `Diag:681`, `Loaded:695`
-  fn `mixedAirfoils:16`, `kindGains:54`, `parse:705`, `validate:766`, `semispan:875`, `sortedSections:882`, `sectionAt:894`, `tailOnBoom:907`, `mountPoint:925`, `applyMounts:959`
+  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `BodyStation:129`, `BodySection:132`, `Fuselage:138`, `Compartment:238`, `Boom:259`, `Propeller:288`, `Motor:289`, `Battery:290`, `ThrustPoly:301`, `Propulsion:314`, `GearLeg:335`, `Wheel:340`, `WheelKind:353`, `PlacedWheel:356`, `Gear:362`, `Tank:411`, `Payload:431`, `PointMass:446`, `Mass:447`, `Environment:458`, `Takeoff:477`, `NamedValue:479`, `AeroTableData:483`, `SimSettings:492`, `Autopilot:494`, `Leg:539`, `MissionEvent:552`, `Mission:553`, `Ballast:563`, `Airfield:564`, `Modifier:582`, `Performance:597`, `JointKind:609`, `Joint:612`, `Transport:615`, `Aircraft:632`, `limits:683`, `Diag:717`, `Loaded:731`
+  fn `mixedAirfoils:16`, `kindGains:54`, `parse:741`, `validate:802`, `semispan:933`, `sortedSections:940`, `sectionAt:952`, `tailOnBoom:965`, `mountPoint:983`, `applyMounts:1017`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -189,7 +189,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Refs:28`, `Flight:41`, `BatteryRow:751`
   fn `stageColor:23`, `value:60`, `column:66`, `byStage:110`, `stageSpans:126`, `eventStars:155`, `trajectory:193`, `terrainProfile:233`, `timeSeries:264`, `cgSeries:396`, `takeoffWindow:438`, `takeoffAngles:541`, `takeoffTime:562`, `landingWindow:595`, `groundClearance:626`, `lapesWindow:648`, `aircraftGlyphs:704`, `batteryByStage:763`
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
-  fn `label:306`, `unit:311`, `help:316`, `choices:321`
+  fn `label:316`, `unit:321`, `help:326`, `choices:331`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
   tipos `Event:34`, `WheelReactions:42`, `SpanLoad:67`, `Listener:93`, `Store:100`, `MaterialKind:298`, `Material:311`, `Materials:336`, `Shape:384`, `Support:399`, `Component:415`, `Components:473`
   fn `save:262`, `restore:272`, `cellNumber:518`, `fromLabel:523`, `labels:529`
@@ -451,6 +451,19 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Layout:17`, `Archive:55`
 - `core/src/optim/types.zig` — Tipos do aeroopt no núcleo: o programa de pilha que calcula a nota de um candidato. O Python traduz o
   tipos `Op:12`, `Tier:65`, `Program:72`
+
+**core/src/organizer/**
+
+- `core/src/organizer/arrange.zig` — O avião na caixa de transporte: tira as peças (`pieces`), junta as que têm união fixa em grupos rígidos, dá a cada
+  tipos `Group:19`, `Arrangement:22`, `Report:54`
+  fn `attempt:60`, `arrange:102`
+- `core/src/organizer/packing.zig` — A arrumação de peças numa caixa (empacotamento 3D). Cada peça é uma lista de caixas retas no referencial dela; ela
+  tipos `Box:15`, `Item:31`, `Rules:35`, `Placement:38`, `Report:41`, `Rotation:46`, `Outcome:139`
+  fn `rotatePoint:67`, `rotatedBounds:84`, `placePoint:99`, `check:120`, `decode:245`, `volumeOrder:358`, `pack:375`
+- `core/src/organizer/pieces.zig` — As peças do avião desmontado, tiradas das malhas da Montagem (`skeleton`): cada superfície e cada corpo, inteiros
+  tipos `Triangle:18`, `Piece:22`, `Frame:25`
+  fn `collect:69`, `frameOf:221`, `boxesOf:320`, `groupsOf:485`
+- `core/src/organizer/root.zig` — A capacidade "organizer": pega as peças do avião e as arruma. Fica fora do avião (`aircraft`), que só guarda o que
 
 **core/src/physics/**
 
@@ -844,8 +857,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/**
 
 - `aerosim/gui/assembly.zig` — O avião da Montagem: lê o `.json` pela capacidade "aircraft" do núcleo (`core/src/aircraft`, a mesma que o simulador
-  tipos `Assembly:24`, `Balance:71`
-  fn `balance:81`, `loadAircraft:93`, `loadAircraftText:101`, `readAircraftText:110`, `load:132`, `fromBytes:140`, `fillAirfoilFiles:158`, `parseDat:193`, `findExample:225`
+  tipos `Assembly:25`, `Balance:82`, `BoxView:296`, `BoxLabel:314`
+  fn `balance:92`, `loadAircraft:104`, `loadAircraftText:112`, `readAircraftText:121`, `load:143`, `fromBytes:151`, `fillAirfoilFiles:169`, `parseDat:204`, `findExample:236`, `buildBox:321`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
   tipos `Kind:39`, `shared:44`, `Page:401`
@@ -1146,6 +1159,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/math/README.md`
 - `core/src/modifiers/README.md`
 - `core/src/optim/README.md`
+- `core/src/organizer/README.md`
 - `core/src/physics/README.md`
 - `core/src/room/README.md`
 - `core/src/sim/README.md`

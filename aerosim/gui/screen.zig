@@ -96,6 +96,8 @@ pub const Screen = struct {
     assembly_tab: usize = 0,
     assembly_drag: ?PieceDrag = null, // a peça sendo arrastada no 3D
     drag_lock: DragLock = .screen, // por onde a peça arrastada anda: no plano da tela ou só num eixo
+    box_cut: BoxCut = .none, // o corte da vista da caixa: nenhum ou um plano normal a x, y ou z
+    box_cut_at: f64 = 0.5, // onde fica o plano do corte, de 0 a 1 da caixa
     restore_open: bool = false, // o menu do "Restaurar" aberto: como foi aberto ou um modelo padrão
     assembly_angle: ViewAngle = .free, // a vista da Montagem: 3D livre ou lateral, superior e frontal em escala
     assembly_editor: ?AssemblyEditor = null, // a lista de componentes e o editor da peça escolhida
@@ -1396,6 +1398,13 @@ pub const Screen = struct {
                 for (std.enums.values(DragLock)) |lock| if (std.mem.eql(u8, lock.caption(), step[8..])) {
                     screen.drag_lock = lock;
                 };
+            } else if (std.mem.startsWith(u8, step, "corte=")) { // corte=x 0.4: o corte da vista da caixa e onde fica o plano
+                var words = std.mem.tokenizeScalar(u8, step[6..], ' ');
+                const which = words.next() orelse continue;
+                for (std.enums.values(BoxCut)) |cut| if (std.mem.eql(u8, cut.caption()["corte ".len * @intFromBool(cut != .none) ..], which)) {
+                    screen.box_cut = cut;
+                };
+                screen.box_cut_at = std.math.clamp(std.fmt.parseFloat(f64, words.next() orelse "0.5") catch 0.5, 0, 1);
             } else if (std.mem.eql(u8, step, "menu restaurar")) {
                 screen.restore_open = true;
             } else if (std.mem.eql(u8, step, "Restaurar")) {
@@ -2600,8 +2609,9 @@ pub const Screen = struct {
         const title_end = card_rect.x + 16 + ui_kit.tex.width(ui.fonts.regular, title, 16) + 12;
         const right = card_rect.x + card_rect.width - 8;
         // as vistas encolhem até 64 px quando o cartão é estreito
-        const view_width: f32 = std.math.clamp((right - title_end) / 4 - 6, 64, 86);
-        const views_x = right - 4 * (view_width + 6) + 6;
+        const view_count: f32 = @floatFromInt(std.enums.values(ViewAngle).len);
+        const view_width: f32 = std.math.clamp((right - title_end) / view_count - 6, 64, 86);
+        const views_x = right - view_count * (view_width + 6) + 6;
         const actions_width: f32 = 2 * (110 + 6) + 12;
         return .{ .views_x = views_x, .view_width = view_width, .one_row = views_x - actions_width >= title_end };
     }
@@ -2612,10 +2622,19 @@ pub const Screen = struct {
         const area = cardInside(card_rect);
         screen.dragPiece(ui, area);
         screen.assembly_view.handleInput(ui, area);
-        if (screen.assembly_view.dragging) screen.assembly_angle = .free;
+        if (screen.assembly_view.dragging and screen.assembly_angle != .box) screen.assembly_angle = .free;
         screen.assembly_angle.aim(&screen.assembly_view);
         var title_buffer: [160]u8 = undefined;
         var title: [:0]const u8 = "Montagem: nenhum avião aberto (arraste um .aero para a janela)";
+        if (screen.assembly_angle == .box) if (screen.assembly) |*opened| {
+            title = widgets.format(&title_buffer, "Montagem", .{});
+            screen.drawBoxView(ui, area, opened);
+            _ = widgets.card(ui, card_rect, title);
+            screen.assembly_view.blit(ui, area);
+            if (opened.box) |*shown| theme.text(ui.fonts.bold, shown.message, area.x + 10, area.y + 8, 16, if (shown.fits) theme.colors.ink else theme.colors.failure);
+            screen.drawAssemblyButtons(ui, card_rect, area, title, phone);
+            return;
+        };
         if (screen.assembly) |*opened| {
             const plane = &opened.mesh;
             // o nome do avião está no resumo; o título curto deixa lugar para os botões
@@ -2662,7 +2681,7 @@ pub const Screen = struct {
                 .side => .{ 0, 2 },
                 .top => .{ 0, 1 },
                 .front => .{ 1, 2 },
-                .free => null,
+                .free, .box => null,
             };
             if (axes) |shown| {
                 const cg = assembly_mod.balance(&opened.loaded.ac).cg;
@@ -2675,27 +2694,126 @@ pub const Screen = struct {
                 theme.text(ui.fonts.bold, text, area.x + 10, if (phone) area.y + area.height - 64 else area.y + 8, if (phone) 14 else 16, theme.hex(0xd62728));
             }
         }
+        screen.drawAssemblyButtons(ui, card_rect, area, title, phone);
+    }
+
+    /// a caixa de transporte no 3D: a caixa em arame e as peças arrumadas dentro (as que não couberam, ao lado)
+    fn drawBoxView(screen: *Screen, ui: *widgets.Ui, area: rl.Rectangle, opened: *assembly_mod.Assembly) void {
+        _ = ui;
+        const shown = opened.boxView(std.heap.page_allocator) orelse return;
+        const middle: [3]f64 = .{ 0.5 * (shown.low[0] + shown.high[0]), 0.5 * (shown.low[1] + shown.high[1]), 0.5 * (shown.low[2] + shown.high[2]) };
+        var diagonal: f64 = 0;
+        for (0..3) |i| diagonal += (shown.high[i] - shown.low[i]) * (shown.high[i] - shown.low[i]);
+        const size = @max(@sqrt(diagonal), 0.2);
+        if (!screen.assembly_view.begin(area, middle, 1.8 * size)) return;
+        defer screen.assembly_view.end();
+        view3d.floor(.{ middle[0], middle[1], 0 }, 0.001, 1.3 * size, 0.05);
+        const length = shown.container[0];
+        const width = shown.container[1];
+        const height = -shown.container[2];
+        // o corte: só o que fica antes do plano (na altura, o que fica embaixo dele), e a linha onde o plano corta
+        const cut_axis = screen.box_cut.axis();
+        const plane: f64 = if (cut_axis) |axis| switch (axis) {
+            0 => screen.box_cut_at * length,
+            1 => screen.box_cut_at * width,
+            else => screen.box_cut_at * height,
+        } else 0;
+        const keep_below = if (cut_axis) |axis| axis != 2 else true;
+        for (shown.triangles) |triangle| {
+            const axis = cut_axis orelse {
+                view3d.triangle(triangle.a, triangle.b, triangle.c, triangle.color);
+                continue;
+            };
+            drawClipped(triangle, axis, plane, keep_below);
+        }
+        const box_color = if (shown.fits) theme.colors.accent else theme.colors.failure;
+        const corners = [8][3]f64{ .{ 0, 0, 0 }, .{ length, 0, 0 }, .{ length, width, 0 }, .{ 0, width, 0 }, .{ 0, 0, height }, .{ length, 0, height }, .{ length, width, height }, .{ 0, width, height } };
+        const edges = [12][2]usize{ .{ 0, 1 }, .{ 1, 2 }, .{ 2, 3 }, .{ 3, 0 }, .{ 4, 5 }, .{ 5, 6 }, .{ 6, 7 }, .{ 7, 4 }, .{ 0, 4 }, .{ 1, 5 }, .{ 2, 6 }, .{ 3, 7 } };
+        for (edges) |edge| view3d.segment(corners[edge[0]], corners[edge[1]], box_color);
+        // o plano do corte, em contorno
+        if (cut_axis) |axis| {
+            var square: [4][3]f64 = undefined;
+            for (&square, 0..) |*corner, k| {
+                const first = k == 1 or k == 2;
+                const second = k >= 2;
+                corner.* = switch (axis) {
+                    0 => .{ plane, if (first) width else 0, if (second) height else 0 },
+                    1 => .{ if (first) length else 0, plane, if (second) height else 0 },
+                    else => .{ if (first) length else 0, if (second) width else 0, plane },
+                };
+            }
+            for (0..4) |k| view3d.segment(square[k], square[(k + 1) % 4], theme.colors.ink);
+        }
+        // as medidas da caixa e o nome de cada peça
+        var buffers: [3][32]u8 = undefined;
+        screen.assembly_view.label(.{ 0.5 * length, 0, 0 }, widgets.format(&buffers[0], "{d:.0} mm", .{1000 * length}), box_color);
+        screen.assembly_view.label(.{ length, 0.5 * width, 0 }, widgets.format(&buffers[1], "{d:.0} mm", .{1000 * width}), box_color);
+        screen.assembly_view.label(.{ length, width, 0.5 * height }, widgets.format(&buffers[2], "{d:.0} mm", .{-1000 * height}), box_color);
+        for (shown.labels) |piece| {
+            if (cut_axis) |axis| {
+                const coordinate = piece.at[axis];
+                if (if (keep_below) coordinate > plane else coordinate < plane) continue;
+            }
+            screen.assembly_view.label(piece.at, piece.name, theme.colors.ink);
+        }
+    }
+
+    /// desenha o pedaço do triângulo que fica de um lado do plano `coordenada[axis] = plane` (o recorte de Sutherland
+    /// e Hodgman), e a borda dele sobre o plano em traço escuro
+    fn drawClipped(triangle: assembly_mod.Triangle, axis: usize, plane: f64, keep_below: bool) void {
+        const corners = [3]view3d.Body{ triangle.a, triangle.b, triangle.c };
+        var kept: [4]view3d.Body = undefined;
+        var count: usize = 0;
+        var on_plane: [2]view3d.Body = undefined;
+        var crossings: usize = 0;
+        for (0..3) |k| {
+            const current = corners[k];
+            const next = corners[(k + 1) % 3];
+            const current_side = if (keep_below) plane - current[axis] else current[axis] - plane;
+            const next_side = if (keep_below) plane - next[axis] else next[axis] - plane;
+            if (current_side >= 0) {
+                kept[count] = current;
+                count += 1;
+            }
+            if ((current_side >= 0) != (next_side >= 0)) {
+                const t = current_side / (current_side - next_side);
+                const crossing: view3d.Body = .{ current[0] + t * (next[0] - current[0]), current[1] + t * (next[1] - current[1]), current[2] + t * (next[2] - current[2]) };
+                kept[count] = crossing;
+                count += 1;
+                if (crossings < 2) on_plane[crossings] = crossing;
+                crossings += 1;
+            }
+        }
+        if (count >= 3) view3d.triangle(kept[0], kept[1], kept[2], triangle.color);
+        if (count == 4) view3d.triangle(kept[0], kept[2], kept[3], triangle.color);
+        if (crossings == 2) view3d.segment(on_plane[0], on_plane[1], theme.colors.ink);
+    }
+
+    /// os botões em cima do 3D da Montagem: as vistas, o Restaurar, o Acertar o CG e a trava do arraste
+    fn drawAssemblyButtons(screen: *Screen, ui: *widgets.Ui, card_rect: rl.Rectangle, area: rl.Rectangle, title: [:0]const u8, phone: bool) void {
         // "Restaurar" e "Acertar o CG", antes dos botões das vistas
         var restore_at: ?rl.Vector2 = null;
         const bar = topBar(ui, card_rect, title);
         // no celular: as vistas e as duas ações numa grade de três no alto do 3D, a trava do arraste numa de quatro
         // embaixo
         if (phone) {
-            var captions: [6][:0]const u8 = undefined;
+            const view_count = std.enums.values(ViewAngle).len;
+            var captions: [view_count + 2][:0]const u8 = undefined;
             for (std.enums.values(ViewAngle), 0..) |angle, k| captions[k] = angle.caption();
-            captions[4] = "Restaurar";
-            captions[5] = "Acertar o CG";
+            captions[view_count] = "Restaurar";
+            captions[view_count + 1] = "Acertar o CG";
             var used: f32 = 0;
             const grid_x = area.x + 6;
             const grid_y = area.y + 6;
             const grid_width = area.width - 12;
-            const pressed = if (screen.assembly != null) ui_kit.menus.buttonGrid(ui, grid_x, grid_y, grid_width, &captions, 3, &used) else ui_kit.menus.buttonGrid(ui, grid_x, grid_y, grid_width, captions[0..4], 4, &used);
+            const pressed = if (screen.assembly != null) ui_kit.menus.buttonGrid(ui, grid_x, grid_y, grid_width, &captions, 3, &used) else ui_kit.menus.buttonGrid(ui, grid_x, grid_y, grid_width, captions[0..view_count], view_count, &used);
             const cell_width = (grid_width - 2 * 6) / 3;
             for (std.enums.values(ViewAngle), 0..) |angle, k| if (screen.assembly_angle == angle and screen.assembly != null) {
-                rl.drawRectangleLinesEx(.{ .x = grid_x + @as(f32, @floatFromInt(k % 3)) * (cell_width + 6), .y = grid_y + @as(f32, @floatFromInt(k / 3)) * (used / 2), .width = cell_width, .height = used / 2 - 6 }, 2, theme.colors.accent);
+                const rows: f32 = @floatFromInt((captions.len + 2) / 3);
+                rl.drawRectangleLinesEx(.{ .x = grid_x + @as(f32, @floatFromInt(k % 3)) * (cell_width + 6), .y = grid_y + @as(f32, @floatFromInt(k / 3)) * (used / rows), .width = cell_width, .height = used / rows - 6 }, 2, theme.colors.accent);
             };
             if (pressed) |index| {
-                if (index < 4) screen.assembly_angle = std.enums.values(ViewAngle)[index] else if (index == 4) screen.restore_open = !screen.restore_open else screen.fitCg();
+                if (index < view_count) screen.assembly_angle = std.enums.values(ViewAngle)[index] else if (index == view_count) screen.restore_open = !screen.restore_open else screen.fitCg();
             }
             if (screen.restore_open) restore_at = .{ .x = area.x + 6, .y = grid_y + used };
             if (screen.assembly != null) {
@@ -2724,8 +2842,37 @@ pub const Screen = struct {
             if (screen.assembly_angle == angle) rl.drawRectangleLinesEx(button, 2, theme.colors.accent);
         }
         if (!phone) theme.text(ui.fonts.regular, std.mem.sliceTo(&screen.assembly_note, 0), area.x + 6, area.y + area.height - 18, 12, theme.colors.muted);
-        // a trava do arraste, no canto de baixo à direita do 3D
-        if (screen.assembly != null and !phone) {
+        // na vista da caixa, o corte (nenhum, x, y ou z) e onde fica o plano, no canto de baixo à direita do 3D
+        if (screen.assembly != null and !phone and screen.assembly_angle == .box) {
+            const cut_width: f32 = 78;
+            const cuts = std.enums.values(BoxCut);
+            const step_width: f32 = 34;
+            const row_x = area.x + area.width - @as(f32, @floatFromInt(cuts.len)) * (cut_width + 4) - 2 * (step_width + 4) - 4;
+            const row_y = area.y + area.height - 58;
+            theme.text(ui.fonts.regular, "corte:", row_x - 48, row_y + 6, 13, theme.colors.muted);
+            for (cuts, 0..) |cut, k| {
+                const button: rl.Rectangle = .{ .x = row_x + @as(f32, @floatFromInt(k)) * (cut_width + 4), .y = row_y, .width = cut_width, .height = 26 };
+                if (ui_kit.dialogs.button(ui, button, cut.caption())) screen.box_cut = cut;
+                if (screen.box_cut == cut) rl.drawRectangleLinesEx(button, 2, theme.colors.accent);
+            }
+            const steps_x = row_x + @as(f32, @floatFromInt(cuts.len)) * (cut_width + 4);
+            for ([_][:0]const u8{ "−", "+" }, 0..) |caption, k| {
+                const button: rl.Rectangle = .{ .x = steps_x + @as(f32, @floatFromInt(k)) * (step_width + 4), .y = row_y, .width = step_width, .height = 26 };
+                if (ui_kit.dialogs.button(ui, button, caption)) screen.box_cut_at = std.math.clamp(screen.box_cut_at + (if (k == 0) @as(f64, -0.05) else 0.05), 0, 1);
+            }
+            if (screen.box_cut != .none) if (screen.assembly.?.box) |*shown| {
+                const axis = screen.box_cut.axis().?;
+                var buffer: [48]u8 = undefined;
+                const names = [3][]const u8{ "x", "y", "z" };
+                const text = widgets.format(&buffer, "{s} = {d:.0} mm", .{ names[axis], 1000 * screen.box_cut_at * shown.container[axis] });
+                theme.text(ui.fonts.regular, text, row_x - 48, row_y - 20, 13, theme.colors.ink);
+            };
+            // a roda com o Shift move o plano
+            if (screen.box_cut != .none and ui.hovering(area) and rl.isKeyDown(.left_shift) and ui.wheel != 0) {
+                screen.box_cut_at = std.math.clamp(screen.box_cut_at + 0.02 * @as(f64, ui.wheel), 0, 1);
+                ui.wheel = 0;
+            }
+        } else if (screen.assembly != null and !phone) { // a trava do arraste, no canto de baixo à direita do 3D
             const lock_width: f32 = 96;
             const locks = std.enums.values(DragLock);
             const row_x = area.x + area.width - @as(f32, @floatFromInt(locks.len)) * (lock_width + 4) - 4;
@@ -2950,6 +3097,34 @@ const DragLock = enum {
     }
 };
 
+/// o corte da vista da caixa: o plano normal a um eixo da caixa, mostrando o que fica antes dele (na altura, embaixo)
+const BoxCut = enum {
+    none,
+    x,
+    y,
+    z,
+
+    /// o texto do botão
+    fn caption(cut: BoxCut) [:0]const u8 {
+        return switch (cut) {
+            .none => "sem corte",
+            .x => "corte x",
+            .y => "corte y",
+            .z => "corte z",
+        };
+    }
+
+    /// o eixo normal ao plano (nulo: sem corte)
+    fn axis(cut: BoxCut) ?usize {
+        return switch (cut) {
+            .none => null,
+            .x => 0,
+            .y => 1,
+            .z => 2,
+        };
+    }
+};
+
 /// a barra dos aviões abertos na Montagem
 const fleet_buttons = [_][:0]const u8{ "Anterior", "Próximo", "+ Variante", "Fechar" };
 /// quantos aviões ficam abertos ao mesmo tempo
@@ -3100,6 +3275,7 @@ const ViewAngle = enum {
     side, // de lado (do −y): x e z
     top, // de cima: x e y
     front, // de frente: y e z
+    box, // a caixa de transporte: as peças arrumadas nela (3D livre)
 
     fn caption(angle: ViewAngle) [:0]const u8 {
         return switch (angle) {
@@ -3107,12 +3283,13 @@ const ViewAngle = enum {
             .side => "Lateral",
             .top => "Superior",
             .front => "Frontal",
+            .box => "Caixa",
         };
     }
 
     /// põe a câmera na direção da vista (azimute e elevação de `View.begin`)
     fn aim(angle: ViewAngle, view: *view3d.View) void {
-        if (angle == .free) {
+        if (angle == .free or angle == .box) {
             if (view.orthographic) {
                 view.orthographic = false;
                 view.azimuth = -130;
@@ -3125,7 +3302,7 @@ const ViewAngle = enum {
             .side => .{ 90, 0 },
             .top => .{ 180, 89.9 }, // quase a pino: a câmera de cima com o nariz para cima na tela
             .front => .{ 0, 0 },
-            .free => unreachable,
+            .free, .box => unreachable,
         };
         view.azimuth = direction[0];
         view.elevation = direction[1];
@@ -3189,7 +3366,7 @@ fn drawCgDimensions(view: *view3d.View, angle: ViewAngle, cg: [3]f64, size: f64)
         .side => .{ 0, 2 },
         .top => .{ 0, 1 },
         .front => .{ 1, 2 },
-        .free => return,
+        .free, .box => return,
     };
     var corner = origin;
     corner[axes[0]] = cg[axes[0]];

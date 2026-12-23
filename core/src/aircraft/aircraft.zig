@@ -119,6 +119,9 @@ pub const Surface = struct {
     mass: f64 = 0,
     /// onde a raiz fica presa (`mount` da GUI): "" ou "solta", "tubo:i", "ponta:j", "ponta_dir:j", "ponta_esq:j"
     mount: []const u8 = "",
+    /// onde a superfície se corta para o transporte (m ao longo da envergadura, a partir da raiz; numa simétrica, dos
+    /// dois lados, e 0 corta no meio). Sem cortes, ela viaja inteira
+    cuts: []const f64 = &.{},
 };
 
 /// uma estação de um corpo: a seção a `x` metros do nariz para trás, de `width` × `height` com cantos de raio `corner`
@@ -148,6 +151,11 @@ pub const Fuselage = struct {
     aero_point: ?[3]f64 = null,
     mass: f64 = 0,
     stations: []const BodyStation = &.{},
+    /// onde o corpo se corta para o transporte (m a partir do nariz). Sem cortes, ele viaja inteiro
+    cuts: []const f64 = &.{},
+    /// a parede do corpo no transporte (m): 0, ele é maciço; maior, ele é oco (uma gaiola, uma carenagem) e cabe peça
+    /// dentro dele na caixa
+    hollow_wall: f64 = 0,
 
     /// o comprimento do corpo: o da última estação, ou `length` sem estações
     pub fn totalLength(body: Fuselage) f64 {
@@ -597,12 +605,38 @@ pub const Performance = struct {
     ceiling_min: f64 = 500.0,
 };
 
+/// o que uma união entre duas peças faz no transporte: fixa (as duas viajam juntas, como uma peça só) ou desmontável
+pub const JointKind = enum { fixed, removable };
+
+/// uma união entre duas peças do transporte, pelos nomes que a arrumação dá a elas (`organizer.pieces`)
+pub const Joint = struct { first: []const u8 = "", second: []const u8 = "", kind: JointKind = .fixed };
+
+/// a caixa de transporte e as regras da arrumação (`organizer`)
+pub const Transport = struct {
+    /// as medidas internas da caixa (m); 0 numa direção = sem limite nela (a arrumação devolve a caixa que usou)
+    length: f64 = 0,
+    width: f64 = 0,
+    height: f64 = 0,
+    /// a folga entre as peças e entre elas e as paredes (m)
+    clearance: f64 = 0,
+    /// tudo desmontável: as uniões fixas não valem
+    all_removable: bool = false,
+    /// em quantas fatias cada peça vira caixas (mais fatias: a forma mais justa, a conta mais lenta)
+    slices: u32 = 6,
+    /// o genético que melhora a ordem e as orientações (0 gerações = só a arrumação rápida)
+    generations: u32 = 30,
+    population: u32 = 24,
+    seed: u32 = 1,
+};
+
 pub const Aircraft = struct {
     name: []const u8 = "aeronave",
     surfaces: []const Surface = &.{},
     fuselage: Fuselage = .{},
     bodies: []const Fuselage = &.{}, // os outros corpos (pods, naceles, segunda fuselagem)
     compartments: []const Compartment = &.{},
+    joints: []const Joint = &.{}, // as uniões fixas entre as peças no transporte (sem nenhuma: tudo desmontável)
+    transport: Transport = .{},
     boom: Boom = .{}, // formato antigo (um tubo)
     booms: []const Boom = &.{}, // formato novo (quantos quiser)
     propulsion: []const Propulsion = &.{},
@@ -657,6 +691,8 @@ pub const limits = struct {
     pub const bodies = 8;
     pub const stations = 32;
     pub const compartments = 16;
+    pub const cuts = 16;
+    pub const joints = 64;
     pub const size = 50.0; // m: qualquer coordenada/medida acima disto é arquivo estragado
 };
 
@@ -832,6 +868,28 @@ pub fn validate(ac: *const Aircraft, diag: *Diag) Error!void {
         }
     }
     try count(diag, "compartimentos", ac.compartments.len, limits.compartments);
+    try count(diag, "uniões", ac.joints.len, limits.joints);
+    inline for (.{ "length", "width", "height", "clearance" }) |field| {
+        try num(diag, "caixa de transporte", field, @field(ac.transport, field));
+        if (@field(ac.transport, field) < 0) {
+            diag.set("caixa de transporte: '{s}' não pode ser negativo", .{field});
+            return error.NotPositive;
+        }
+    }
+    for (ac.surfaces) |surface| {
+        try count(diag, surface.name, surface.cuts.len, limits.cuts);
+        for (surface.cuts) |cut| try num(diag, surface.name, "cuts", cut);
+    }
+    for (0..ac.bodyCount()) |index| {
+        const body = ac.bodyAt(index);
+        try count(diag, body.name, body.cuts.len, limits.cuts);
+        for (body.cuts) |cut| try num(diag, body.name, "cuts", cut);
+        try num(diag, body.name, "hollow_wall", body.hollow_wall);
+        if (body.hollow_wall < 0) {
+            diag.set("{s}: a parede do corpo oco não pode ser negativa", .{body.name});
+            return error.NotPositive;
+        }
+    }
     for (ac.compartments) |compartment| {
         if (!compartment.enabled) continue;
         inline for (.{ "x", "y", "z" }) |n| try num(diag, compartment.name, n, @field(compartment, n));

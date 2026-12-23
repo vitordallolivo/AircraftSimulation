@@ -11,6 +11,7 @@ const aircraft_mesh = @import("ui").aircraft_mesh;
 const undo = @import("ui").undo;
 const design = @import("design");
 const data_sources = @import("document");
+const organizer = @import("organizer");
 
 const model = aircraft_model.aircraft;
 const skeleton = aircraft_model.skeleton;
@@ -34,9 +35,17 @@ pub const Assembly = struct {
     history: undo.History = .{}, // os textos de antes de cada mudança (o Ctrl+Z da Montagem)
     variant: bool = false, // uma variante (as mudanças ficam nela); falso: o avião montado, que a primeira mudança não toca
     shared_dirty: bool = false, // a sala gravou folhas na árvore: falta ler o avião de novo (`Screen.refreshShared`)
+    box: ?BoxView = null, // a caixa de transporte, montada na primeira vez que a vista "Caixa" abre
+
+    /// a caixa de transporte deste avião (arrumada uma vez; uma edição refaz)
+    pub fn boxView(assembly: *Assembly, gpa: std.mem.Allocator) ?*const BoxView {
+        if (assembly.box == null) assembly.box = buildBox(gpa, &assembly.loaded.ac) catch return null;
+        return &assembly.box.?;
+    }
 
     /// libera tudo
     pub fn deinit(assembly: *Assembly) void {
+        if (assembly.box) |*shown| shown.deinit();
         assembly.history.clear();
         assembly.mesh.deinit();
         assembly.loaded.deinit();
@@ -58,6 +67,8 @@ pub const Assembly = struct {
         const source = try allocator.dupe(u8, bytes);
         const path = try allocator.dupe(u8, assembly.path);
         assembly.mesh.deinit();
+        if (assembly.box) |*shown| shown.deinit();
+        assembly.box = null;
         assembly.loaded.deinit();
         assembly.loaded = loaded;
         assembly.mesh = mesh;
@@ -277,4 +288,98 @@ test "a análise lê o avião editado na Montagem, sem salvar: o texto da tela v
     var again = try loadAircraft(gpa, std.testing.io, path, &diagnosis);
     defer again.deinit();
     try std.testing.expectApproxEqAbs(balance(&saved.ac).empty_mass, balance(&again.ac).empty_mass, 1e-12);
+}
+
+/// a caixa de transporte pronta para o 3D: as peças arrumadas (`organizer.arrange`) em triângulos no referencial do
+/// corpo (z para baixo; a caixa vai de z = 0 a z = −altura), as que não couberam ao lado da caixa, as medidas e a linha
+/// do que deu
+pub const BoxView = struct {
+    arena: std.heap.ArenaAllocator,
+    triangles: []Triangle,
+    container: [3]f64,
+    used: [3]f64,
+    fits: bool,
+    message: [:0]const u8,
+    labels: []const BoxLabel = &.{}, // o nome de cada peça, no centro dela
+    low: view3d.Body = .{ 0, 0, 0 }, // o que a vista tem que mostrar: a caixa e as peças que ficaram ao lado
+    high: view3d.Body = .{ 0, 0, 0 },
+
+    /// libera tudo
+    pub fn deinit(view: *BoxView) void {
+        view.arena.deinit();
+    }
+};
+
+/// o nome de uma peça na vista da caixa
+pub const BoxLabel = struct { name: [:0]const u8, at: view3d.Body };
+
+fn boxPoint(point: [3]f64) view3d.Body {
+    return .{ point[0], point[1], -point[2] };
+}
+
+/// arruma o avião na caixa e vira os triângulos das peças para a vista
+pub fn buildBox(gpa: std.mem.Allocator, ac: *const model.Aircraft) !BoxView {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    errdefer arena.deinit();
+    const memory = arena.allocator();
+    var diagnosis: model.Diag = .{};
+    var report: organizer.arrange.Report = .{};
+    var arrangement = organizer.arrange.attempt(gpa, ac, &diagnosis, &report) catch |err| {
+        defer if (report.group) |name| gpa.free(name);
+        const message: [:0]const u8 = switch (err) {
+            error.ItemTooBig => try std.fmt.allocPrintSentinel(memory, "Não cabe: {s} é maior que a caixa", .{report.group orelse "uma peça"}, 0),
+            error.VolumeTooBig => "Não cabe: as peças passam do volume da caixa",
+            else => try std.fmt.allocPrintSentinel(memory, "Não deu para arrumar ({s})", .{@errorName(err)}, 0),
+        };
+        return .{ .arena = arena, .triangles = &.{}, .container = .{ ac.transport.length, ac.transport.width, ac.transport.height }, .used = .{ 0, 0, 0 }, .fits = false, .message = message };
+    };
+    defer arrangement.deinit();
+    var triangles: std.ArrayList(Triangle) = .empty;
+    var labels: std.ArrayList(BoxLabel) = .empty;
+    var low: view3d.Body = .{ 0, 0, -arrangement.container[2] };
+    var high: view3d.Body = .{ arrangement.container[0], arrangement.container[1], 0 };
+    // as que não couberam ficam deitadas ao lado da caixa, uma depois da outra
+    var aside: f64 = arrangement.container[1] + 0.05;
+    for (arrangement.groups, 0..) |group, index| {
+        const placement = arrangement.placements[index] orelse blk: {
+            const bounds = organizer.packing.rotatedBounds(group.item, 0);
+            const spot: organizer.packing.Placement = .{ .rotation = 0, .position = .{ 0, aside, 0 } };
+            aside += bounds.size[1] + 0.03;
+            break :blk spot;
+        };
+        var piece_low: view3d.Body = @splat(std.math.inf(f64));
+        var piece_high: view3d.Body = @splat(-std.math.inf(f64));
+        for (group.members) |member| for (arrangement.pieces[member].triangles) |triangle| {
+            var points: [3]view3d.Body = undefined;
+            for (triangle.points, &points) |point, *out| {
+                out.* = boxPoint(organizer.packing.placePoint(group.item, placement, group.frame.toLocal(point)));
+                for (0..3) |i| {
+                    piece_low[i] = @min(piece_low[i], out.*[i]);
+                    piece_high[i] = @max(piece_high[i], out.*[i]);
+                }
+            }
+            const rgba = skeleton.rgba(triangle.color);
+            const color: rl.Color = .{ .r = @intFromFloat(rgba[0] * 255), .g = @intFromFloat(rgba[1] * 255), .b = @intFromFloat(rgba[2] * 255), .a = 255 };
+            try triangles.append(memory, .{ .a = points[0], .b = points[1], .c = points[2], .color = view3d.shaded(points[0], points[1], points[2], color) });
+        };
+        if (!(piece_low[0] <= piece_high[0])) continue;
+        for (0..3) |i| {
+            low[i] = @min(low[i], piece_low[i]);
+            high[i] = @max(high[i], piece_high[i]);
+        }
+        try labels.append(memory, .{ .name = try memory.dupeZ(u8, group.name), .at = .{ 0.5 * (piece_low[0] + piece_high[0]), 0.5 * (piece_low[1] + piece_high[1]), 0.5 * (piece_low[2] + piece_high[2]) } });
+    }
+    const fits = arrangement.unplaced.len == 0;
+    const message: [:0]const u8 = if (fits) blk: {
+        const box_volume = arrangement.container[0] * arrangement.container[1] * arrangement.container[2];
+        break :blk try std.fmt.allocPrintSentinel(memory, "Caixa {d:.0} × {d:.0} × {d:.0} mm ({d:.1} L), peças {d:.1} L", .{ 1000 * arrangement.container[0], 1000 * arrangement.container[1], 1000 * arrangement.container[2], 1000 * box_volume, 1000 * arrangement.piecesVolume() }, 0);
+    } else blk: {
+        var names: std.ArrayList(u8) = .empty;
+        for (arrangement.unplaced, 0..) |index, k| {
+            if (k > 0) try names.appendSlice(memory, ", ");
+            try names.appendSlice(memory, arrangement.groups[index].name);
+        }
+        break :blk try std.fmt.allocPrintSentinel(memory, "Não cabe: {s}", .{names.items}, 0);
+    };
+    return .{ .arena = arena, .triangles = triangles.items, .container = arrangement.container, .used = arrangement.used, .fits = fits, .message = message, .labels = labels.items, .low = low, .high = high };
 }

@@ -2385,15 +2385,16 @@ test "Missão: a decolagem otimizada e a missão inteira no Convencional_origina
         try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"mode\": \"missão\"}"));
         while (!try registered.advance(&run)) {}
         const state: *RunState = @ptrCast(@alignCast(run.state.?));
-        // o mesmo acionamento que a busca do Python acha (`takeoff_opt.optimize`, grade)
-        try testing.expectApproxEqAbs(@as(f64, 33.58612463677029), state.best.?.position, 1e-6);
+        // o acionamento que a busca acha (`takeoff_opt.optimize`, grade); os números do Python foram refeitos sem o patim
+        // de cauda (o triciclo ficou só com as três rodas em 2026-12-23)
+        try testing.expectApproxEqAbs(@as(f64, 33.0252144471497), state.best.?.position, 1e-6);
         try testing.expect(state.log.items.len > 100);
         // os números da Missão do Python no mesmo avião (`SimulationManager.run("mission", ...)`): o fim do voo e
         // o impacto da carga LAPES depois da busca do ponto de soltura
         const events = state.flight.r.ev;
-        try testing.expectApproxEqAbs(@as(f64, 163.88), events.tend, 1e-6);
-        try testing.expectApproxEqAbs(@as(f64, -0.33374210025409823), events.pk_n, 1e-6);
-        try testing.expectApproxEqAbs(@as(f64, 16.424624153425704), events.nStop, 1e-6);
+        try testing.expectApproxEqAbs(@as(f64, 163.84000000041826), events.tend, 1e-6);
+        try testing.expectApproxEqAbs(@as(f64, -0.33691277807263614), events.pk_n, 1e-6);
+        try testing.expectApproxEqAbs(@as(f64, 16.419148442396295), events.nStop, 1e-6);
         var written: std.Io.Writer.Allocating = .init(gpa);
         defer written.deinit();
         try registered.result(&run, &written.writer);
