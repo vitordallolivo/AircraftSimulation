@@ -2,8 +2,24 @@
 
 Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 
-## v0.3.5 (na `0.3_dev`, em andamento)
+## v0.3.4 (na `0.3_dev`, em andamento)
 
+- O projeto da equipe ganhou papéis. O capitão cria áreas e subáreas e diz quem participa e quem revisa em cada uma; uma pessoa pode estar em várias. Antes, qualquer um mudava a principal; agora, num projeto com papéis, quem não pode mudar uma área salva normalmente e a mudança vai para uma variante, sem perder nada.
+- Juntar uma variante na principal virou um pedido, na nova aba "Pedidos": quem revisa vê o avião da principal e o do pedido sobrepostos, os gráficos que mudaram (a principal tracejada, o pedido cheio) e a lista de campos, e aprova, pede mudança ou recusa, e o pedido entra na principal quando todas as áreas mexidas aprovaram. Cada aprovação é assinada pela chave do PC. Se alguém mudar a principal por fora do programa, os outros PCs não aceitam a mudança e avisam quem foi e o que mudou.
+- O projeto inteiro vai cifrado para o git: o avião, as variantes, as rodadas e o Time. Só quem é da equipe abre, e no PC de cada um a pasta continua aberta. O que foi enviado antes da cifra continua legível no histórico. Todos precisam atualizar o programa antes de mexer num projeto cifrado.
+- Antes, o e-mail de quem salvava ia junto de cada mudança, e o GitHub recusava o envio de quem tem o e-mail privado; agora vai um endereço que não é de ninguém, e as mudanças ainda não enviadas são refeitas sem o e-mail.
+- Convidar ficou de um clique: a pessoa copia o "código de entrada" nas Configurações, o dono cola no "Convidar…", e ela já entra com acesso. Quem não tem conta no GitHub baixa e envia o projeto por SSH, com a chave do próprio PC.
+- Antes não dava para tirar ninguém da equipe; agora o cartão da pessoa edita e exclui, e quem sai perde o acesso ao que vier depois.
+- O Time dos Projetos (Histórias, Cronograma, Equipe e Reuniões) fica dentro do programa, com sprints, um quadro de arrastar e janelas para criar, editar e excluir cada item.
+- Cada pessoa entra com a própria conta do Google: as reuniões vão para a agenda com o Meet e os convites, a janela sugere horários livres, e a equipe pode ter uma agenda só do projeto. A conta do Google fica só no PC.
+- O aerosim trabalha num projeto só, o da equipe, que já nasce com um avião. Salvar pergunta o que mudou e guarda no histórico, e "Importar .aero…" traz um avião para uma variante nova. O aeroopt abre o mesmo projeto e grava as rodadas dentro dele.
+- O botão "Entregar…" saiu das análises: salvar com mudanças já entrega o resultado das áreas que rodaram.
+- O aerosim abre sempre sem nada aberto e pergunta por onde começar. Antes ele reabria o último avião, e as etapas do Dimensionamento gravavam por cima dele sem a pessoa perceber.
+- A Visão do projeto mostra o avião em 3D com a lista das peças; clicar numa peça mostra os números dela e as entregas das áreas que trabalham com ela. Os quatro aviões de exemplo vêm com as análises rodadas e duas variantes cada.
+- A tela inicial ganhou o desenho de planta, com os projetos do PC à vista, e "Configurações" para entrar e sair do GitHub e do Google. Entrar no GitHub mostra um código e abre o navegador, sem criar token à mão, e enviar um projeto pergunta onde criar e se é privado.
+- Avisos de atualização: a tela inicial avisa quando sai uma versão nova e quando um projeto da equipe tem mudanças no servidor, com o botão para trazê-las.
+- No navegador, os Projetos da equipe abrem, criam projetos e importam `.aero` com a conta do GitHub, ou pelo endereço de quem hospeda na rede local. Projetos cifrados, pedidos, papéis e o Time ficam só no programa instalado, e a página avisa quando o projeto é cifrado. O aerosim guarda o trabalho na página e oferece continuar de onde parou.
+- Correções: colar um código de entrada vazio fechava o programa; a lista de versões dava "SyntaxError"; as janelas de nome fechavam no mesmo clique que as abria; quem criava o projeto não conseguia convidar; no modo escuro, o texto dos avisos não aparecia.
 - A fuselagem pode ter a forma de verdade. Antes, ela era sempre um charuto pelo comprimento, pela largura e pela altura; agora, na Montagem, ela ganha estações (como as seções da asa), cada uma com largura, altura, raio do canto e altura do centro, e a gaiola quase quadrada da Micro fica do jeito que é. O avião pode ter outros corpos além da fuselagem (pods, naceles), compartimentos de carga, eletrônica ou o que for dentro de um corpo ou de uma asa, e o motor se prende a uma peça escolhida (um corpo, a asa ou um tubo): o suporte sai da traseira do motor até ela, e um motor alto ganha um pescoço comprido. As massas pontuais dizem em qual compartimento estão. Aviões antigos abrem e voam iguais.
 - O trem de pouso tem as três rodas independentes. Antes, as duas rodas principais eram um par simétrico e a perna da roda da frente ia até uma altura fixa, às vezes solta no ar; agora cada roda tem posição, diâmetro, mola, amortecedor, massa e a peça onde a perna se prende, e a perna é desenhada até ela. O arranjo é triciclo (uma na frente, duas atrás) ou convencional (duas na frente, uma atrás). O patim de cauda do triciclo saiu: um triciclo antigo que o tinha ligado não o tem mais na simulação.
 - No navegador, um projeto da equipe no GitHub abre direto no aerosim e no aeroopt, com a conta em que a pessoa já entrou nos Projetos. Antes, era preciso exportar o `.aero` e abrir o arquivo; agora, "Salvar" no aerosim pergunta o que mudou e guarda na variante aberta. Se outra pessoa salvou no meio tempo, ou se a principal só muda por pedido, a mudança vai para uma variante nova, e nada se perde.
@@ -34,25 +50,6 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - As listas, as tabelas e os gráficos dos Projetos ganharam barra de rolagem. Antes, só a roda do mouse andava, e a lista comprida de variantes ou de pedidos era cortada.
 - O modo claro ou escuro virou uma chave "Claro | Escuro", com o modo atual marcado, igual em todos os programas. Antes, o botão dizia o modo para onde ia e parecia trocado; e mudar num programa aberto não mudava no outro.
 - O topo dos Projetos só mostra a variante aberta; antes era um botão com uma lista. A troca fica na aba Variantes.
-
-## v0.3.4 (na `0.3_dev`, fechada em 2026-12-22)
-
-- O projeto da equipe ganhou papéis. O capitão cria áreas e subáreas e diz quem participa e quem revisa em cada uma; uma pessoa pode estar em várias. Antes, qualquer um mudava a principal; agora, num projeto com papéis, quem não pode mudar uma área salva normalmente e a mudança vai para uma variante, sem perder nada.
-- Juntar uma variante na principal virou um pedido, na nova aba "Pedidos": quem revisa vê o avião da principal e o do pedido sobrepostos, os gráficos que mudaram (a principal tracejada, o pedido cheio) e a lista de campos, e aprova, pede mudança ou recusa, e o pedido entra na principal quando todas as áreas mexidas aprovaram. Cada aprovação é assinada pela chave do PC. Se alguém mudar a principal por fora do programa, os outros PCs não aceitam a mudança e avisam quem foi e o que mudou.
-- O projeto inteiro vai cifrado para o git: o avião, as variantes, as rodadas e o Time. Só quem é da equipe abre, e no PC de cada um a pasta continua aberta. O que foi enviado antes da cifra continua legível no histórico. Todos precisam atualizar o programa antes de mexer num projeto cifrado.
-- Antes, o e-mail de quem salvava ia junto de cada mudança, e o GitHub recusava o envio de quem tem o e-mail privado; agora vai um endereço que não é de ninguém, e as mudanças ainda não enviadas são refeitas sem o e-mail.
-- Convidar ficou de um clique: a pessoa copia o "código de entrada" nas Configurações, o dono cola no "Convidar…", e ela já entra com acesso. Quem não tem conta no GitHub baixa e envia o projeto por SSH, com a chave do próprio PC.
-- Antes não dava para tirar ninguém da equipe; agora o cartão da pessoa edita e exclui, e quem sai perde o acesso ao que vier depois.
-- O Time dos Projetos (Histórias, Cronograma, Equipe e Reuniões) fica dentro do programa, com sprints, um quadro de arrastar e janelas para criar, editar e excluir cada item.
-- Cada pessoa entra com a própria conta do Google: as reuniões vão para a agenda com o Meet e os convites, a janela sugere horários livres, e a equipe pode ter uma agenda só do projeto. A conta do Google fica só no PC.
-- O aerosim trabalha num projeto só, o da equipe, que já nasce com um avião. Salvar pergunta o que mudou e guarda no histórico, e "Importar .aero…" traz um avião para uma variante nova. O aeroopt abre o mesmo projeto e grava as rodadas dentro dele.
-- O botão "Entregar…" saiu das análises: salvar com mudanças já entrega o resultado das áreas que rodaram.
-- O aerosim abre sempre sem nada aberto e pergunta por onde começar. Antes ele reabria o último avião, e as etapas do Dimensionamento gravavam por cima dele sem a pessoa perceber.
-- A Visão do projeto mostra o avião em 3D com a lista das peças; clicar numa peça mostra os números dela e as entregas das áreas que trabalham com ela. Os quatro aviões de exemplo vêm com as análises rodadas e duas variantes cada.
-- A tela inicial ganhou o desenho de planta, com os projetos do PC à vista, e "Configurações" para entrar e sair do GitHub e do Google. Entrar no GitHub mostra um código e abre o navegador, sem criar token à mão, e enviar um projeto pergunta onde criar e se é privado.
-- Avisos de atualização: a tela inicial avisa quando sai uma versão nova e quando um projeto da equipe tem mudanças no servidor, com o botão para trazê-las.
-- No navegador, os Projetos da equipe abrem, criam projetos e importam `.aero` com a conta do GitHub, ou pelo endereço de quem hospeda na rede local. Projetos cifrados, pedidos, papéis e o Time ficam só no programa instalado, e a página avisa quando o projeto é cifrado. O aerosim guarda o trabalho na página e oferece continuar de onde parou.
-- Correções: colar um código de entrada vazio fechava o programa; a lista de versões dava "SyntaxError"; as janelas de nome fechavam no mesmo clique que as abria; quem criava o projeto não conseguia convidar; no modo escuro, o texto dos avisos não aparecia.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

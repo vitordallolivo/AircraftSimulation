@@ -59,7 +59,7 @@ Uma tarefa nunca depende de um andar acima do dela.
 ## Versões
 
 - A `main` está em `v0.3.0` (PR de 2026-11-19; antes, `v0.2.4` em 2026-10-30).
-- A `0.3_dev` fechou a `0.3.1` em 2026-11-20, a `0.3.2` em 2026-12-07, a `0.3.3` em 2026-12-20 e a `0.3.4` em 2026-12-22; o que vier agora entra na **`0.3.5`**.
+- A `0.3_dev` fechou a `0.3.1` em 2026-11-20, a `0.3.2` em 2026-12-07 e a `0.3.3` em 2026-12-20. A `0.3.4` não saiu (o PR 45 foi fechado sem merge) e continua aberta: o que vier agora entra nela.
 - Lançar é dar merge do PR na `main`: o Actions lê a última versão fechada no `CHANGELOG.md` e, se a tag ainda não existe, cria a tag e o Release que a tela Versões lê.
 - Cada tarefa mesclada sobe só o último número (`0.3.1`, `0.3.2`…). A lista inteira feita vira `0.4.0`. A `1.0` tem
   meta própria (abaixo), sem data: nada vira release sem o dono testar cada componente.
