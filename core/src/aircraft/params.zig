@@ -365,10 +365,10 @@ fn halfGyration(s: *const model.Surface) ?f64 {
 }
 
 pub fn dryMass(ac: *const Aircraft) DryMass {
-    var items: [64]Point = undefined;
+    var items: [128]Point = undefined;
     var n: usize = 0;
     const push = struct {
-        fn f(it: *[64]Point, k: *usize, m: f64, r: V3) void {
+        fn f(it: *[128]Point, k: *usize, m: f64, r: V3) void {
             if (k.* < it.len) {
                 it[k.*] = .{ .m = m, .r = r };
                 k.* += 1;
@@ -397,9 +397,16 @@ pub fn dryMass(ac: *const Aircraft) DryMass {
                 push(&items, &n, 0.5 * s.mass, .{ x, -ry, pos.z });
             } else push(&items, &n, s.mass, .{ x, s.y, pos.z });
         };
-        const f = ac.fuselage;
-        if (f.enabled and f.mass > 0) push(&items, &n, f.mass, .{ f.x_nose - 0.45 * f.length, 0, f.z });
+        for (0..ac.bodyCount()) |index| {
+            const body = ac.bodyAt(index);
+            if (body.enabled and body.mass > 0) push(&items, &n, body.mass, body.massPoint());
+        }
         for (ac.allBooms()) |b| if (b.enabled and b.mass > 0) push(&items, &n, b.mass, b.middle());
+        for (ac.gear.wheels) |wheel| if (wheel.mass > 0) push(&items, &n, wheel.mass, .{ wheel.x, wheel.y, wheel.z - wheel.diameter / 2 });
+        for (ac.propulsion) |unit| if (unit.enabled and unit.neck_mass > 0) {
+            const back = sk.motorBack(unit);
+            push(&items, &n, unit.neck_mass, v3.scale(v3.add(back, sk.attachPoint(ac, unit.mount, back)), 0.5));
+        };
     }
     const m0 = mm.base_mass;
     const cg0: V3 = mm.base_cg;
@@ -462,6 +469,17 @@ pub fn fill(ac: *const Aircraft, params: *types.Params, diag: *model.Diag) Error
     params.fus_Cnb = if (fuselage.enabled) fuselage.Cnb else 0;
     params.fus_CYb = if (fuselage.enabled) fuselage.CYb else 0;
     params.fus_r = fuselage.aero_point orelse .{ fuselage.x_nose - 0.4 * fuselage.length, 0, fuselage.z };
+    // os outros corpos (pods, naceles): os coeficientes somam aos da fuselagem e entram no ponto dela; sem a
+    // fuselagem principal, no ponto do primeiro corpo ligado (aproximação: um ponto só para todos os corpos)
+    var main_point = fuselage.enabled;
+    for (ac.bodies) |body| if (body.enabled) {
+        params.fus_CDS += body.CDS;
+        params.fus_Cma += body.Cma;
+        params.fus_Cnb += body.Cnb;
+        params.fus_CYb += body.CYb;
+        if (!main_point) params.fus_r = body.aeroPoint();
+        main_point = true;
+    };
 
     const downwash = try wingDownwash(ac);
     const out: Panels = .{ .params = params, .diag = diag };
@@ -527,25 +545,20 @@ pub fn fill(ac: *const Aircraft, params: *types.Params, diag: *model.Diag) Error
     }
 
     const gear = ac.gear;
-    var legs: [model.limits.gear_legs]sk.Leg = undefined;
-    const leg_count = sk.gearLegs(gear, &legs);
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    const leg_count = gear.placed(&wheels);
     if (leg_count > limits.max_gear) {
         diag.set("trem: {d} pernas (máximo {d})", .{ leg_count, limits.max_gear });
         return error.TooMany;
     }
-    const custom = std.mem.eql(u8, gear.layout, "custom");
-    for (legs[0..leg_count], 0..) |leg, i| {
-        // pernas padrão: 0 bequilha, 1-2 principais, 3 patim (igual a LandingGear.legs)
-        const kind: types.GearKind, const stiffness: f64, const damping: f64 = if (custom) .{
-            if (std.mem.eql(u8, gear.custom[i].kind, "steer")) types.GearKind.steer else if (std.mem.eql(u8, gear.custom[i].kind, "skid")) types.GearKind.skid else types.GearKind.main,
-            gear.custom[i].k,
-            gear.custom[i].c,
-        } else switch (i) {
-            0 => .{ types.GearKind.steer, gear.steer_k, gear.steer_c },
-            1, 2 => .{ types.GearKind.main, gear.main_k, gear.main_c },
-            else => .{ types.GearKind.skid, gear.skid_k, gear.skid_c },
+    for (wheels[0..leg_count], 0..) |placed, i| {
+        const wheel = placed.wheel;
+        const kind: types.GearKind = switch (placed.kind) {
+            .steer => .steer,
+            .main => .main,
+            .skid => .skid,
         };
-        params.gear[i] = .{ .r = .{ leg.x, leg.y, leg.z }, .k = stiffness, .c = damping, .kind = kind };
+        params.gear[i] = .{ .r = .{ wheel.x, wheel.y, wheel.z }, .k = wheel.k, .c = wheel.c, .kind = kind };
     }
     params.n_gear = @intCast(leg_count);
 

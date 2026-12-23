@@ -96,12 +96,12 @@ pub const Session = struct {
 
 /// a roda mais para trás (x mínimo, no corpo) e a maior bitola do trem
 pub fn gearExtent(g: *const model.Gear) struct { x_min: f64, track: f64 } {
-    var x_min: f64 = @min(g.main_x, g.steer_x);
-    if (g.tail_skid) x_min = @min(x_min, g.skid_x);
-    var track: f64 = g.main_track;
-    for (g.custom) |c| {
-        x_min = @min(x_min, c.x);
-        track = @max(track, 2 * @abs(c.y));
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    var x_min: f64 = 0;
+    var track: f64 = 0;
+    for (wheels[0..g.placed(&wheels)]) |placed| {
+        x_min = @min(x_min, placed.wheel.x);
+        track = @max(track, 2 * @abs(placed.wheel.y));
     }
     if (!std.math.isFinite(x_min) or x_min < -50) x_min = 0;
     if (!std.math.isFinite(track) or track > 50 or track < 0) track = 0;

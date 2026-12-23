@@ -142,6 +142,7 @@ O programa de projeto: abas, etapas do projeto, análises e validação.
 | T35 | Importar dados medidos (ensaio, voo) e comparar com a simulação | Análise | — | — | Não iniciado |
 | T40 | V-n refinado com dados de voo | Análise | T35 | — | Não iniciado |
 | T41 | Etapas desatualizadas: cada etapa guarda a assinatura do modelo e, se algo antes dela mudou, fica marcada | Análise | — | — | Não iniciado |
+| T126 | Fuselagem genérica e caixa de transporte: corpos com estações (gaiola, fuselado, pods), compartimentos dentro de corpos ou asas, pescoço do motor; depois a caixa de transporte com as peças desmontadas (partições da asa, corpos, tubos do EH/EV e do trem, EH, EV, hélice) | Análise | — | alta | Em andamento (corpos, estações, compartimentos, motor preso a uma peça e trem com três rodas independentes na Montagem e no 3D; falta a caixa de transporte com as uniões entre peças, em `core/src/organizer`) |
 
 ### GUI
 

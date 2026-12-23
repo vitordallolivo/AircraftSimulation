@@ -332,23 +332,39 @@ fn devicePieces(b: *Builder, ac: *const Aircraft, s: *const Surface, index: usiz
     }
 }
 
-fn ellipsoid(a: std.mem.Allocator, x_nose: f64, length: f64, width: f64, height: f64, z: f64) !Mesh {
+/// a malha de um corpo: anéis ao longo do comprimento, cada um a seção de `Fuselage.sectionAt` (retângulo de cantos
+/// arredondados, 4 cantos de 6 pontos). Com estações, um anel em cada estação e mais os do meio, para as curvas
+fn bodyMesh(a: std.mem.Allocator, body: model.Fuselage) !Mesh {
     const n_len = 24;
-    const n_ring = 20;
-    var rings: [n_len + 1][]const V3 = undefined;
-    for (&rings, 0..) |*r, i| {
-        const f = @as(f64, @floatFromInt(i)) / n_len;
-        var prof = if (f < 0.3) @sin(std.math.pi * @min(f / 0.3, 1.0) / 2) else 1.0 - 0.75 * std.math.pow(f64, (f - 0.3) / 0.7, 1.5);
-        prof = @max(prof, 0.02);
-        const x = x_nose - f * length;
-        const rr = try a.alloc(V3, n_ring);
-        for (rr, 0..) |*q, k| {
-            const t = 2 * std.math.pi * @as(f64, @floatFromInt(k)) / n_ring;
-            q.* = .{ x, 0.5 * width * prof * @cos(t), z + 0.5 * height * prof * @sin(t) };
-        }
-        r.* = rr;
+    const corner_points = 6;
+    const length = body.totalLength();
+    var distances: std.ArrayList(f64) = .empty;
+    for (0..n_len + 1) |i| try distances.append(a, length * @as(f64, @floatFromInt(i)) / n_len);
+    for (body.stations) |station| try distances.append(a, std.math.clamp(station.x, 0, length));
+    std.mem.sort(f64, distances.items, {}, std.sort.asc(f64));
+    var kept: usize = 0; // sem anéis repetidos (a estação que cai num anel do meio)
+    for (distances.items) |distance| {
+        if (kept > 0 and distance - distances.items[kept - 1] < 1e-6) continue;
+        distances.items[kept] = distance;
+        kept += 1;
     }
-    return loft(a, &rings, true);
+    const rings = try a.alloc([]const V3, kept);
+    for (rings, distances.items[0..kept]) |*body_ring, distance| {
+        const section = body.sectionAt(distance);
+        const x = body.x_nose - distance;
+        const half_width = 0.5 * @max(section.width, 1e-4);
+        const half_height = 0.5 * @max(section.height, 1e-4);
+        const radius = @min(section.corner, @min(half_width, half_height));
+        const points = try a.alloc(V3, 4 * corner_points);
+        // os quatro cantos no sentido do ângulo: +y +z, −y +z, −y −z, +y −z
+        const centers = [4][2]f64{ .{ half_width - radius, half_height - radius }, .{ radius - half_width, half_height - radius }, .{ radius - half_width, radius - half_height }, .{ half_width - radius, radius - half_height } };
+        for (centers, 0..) |center, corner| for (0..corner_points) |k| {
+            const angle = 0.5 * std.math.pi * (@as(f64, @floatFromInt(corner)) + @as(f64, @floatFromInt(k)) / (corner_points - 1));
+            points[corner * corner_points + k] = .{ x, body.y + center[0] + radius * @cos(angle), body.z + section.z + center[1] + radius * @sin(angle) };
+        };
+        body_ring.* = points;
+    }
+    return loft(a, rings, true);
 }
 
 fn cylinder(a: std.mem.Allocator, p0: V3, p1: V3, radius: f64, n: usize) !Mesh {
@@ -385,27 +401,90 @@ pub fn thrustAxis(tilt_deg: f64, toe_deg: f64) V3 {
 
 pub const Leg = struct { x: f64, y: f64, z: f64 };
 
-/// pernas do trem pelo tipo (igual a `LandingGear.legs`); devolve quantas
+/// os pontos de contato das rodas do trem (`Gear.placed`); devolve quantos
 pub fn gearLegs(g: model.Gear, out: *[model.limits.gear_legs]Leg) usize {
-    if (std.mem.eql(u8, g.layout, "custom")) {
-        const n = @min(g.custom.len, out.len);
-        for (g.custom[0..n], out[0..n]) |q, *o| o.* = .{ .x = q.x, .y = q.y, .z = q.z };
-        return n;
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    const n = g.placed(&wheels);
+    for (wheels[0..n], out[0..n]) |placed, *leg| leg.* = .{ .x = placed.wheel.x, .y = placed.wheel.y, .z = placed.wheel.z };
+    return n;
+}
+
+/// onde a perna de uma roda se prende: o ponto da peça `mount` (corpo, superfície ou tubo, pelo nome) mais perto do
+/// centro da roda; sem nome, a peça mais perto (`attachPoint`). Num corpo, a perna vai até a lateral dele (as rodas de
+/// fora ficam com a perna inclinada, como as de verdade)
+pub fn wheelMount(ac: *const Aircraft, wheel: model.Wheel) V3 {
+    return attachPoint(ac, wheel.mount, .{ wheel.x, wheel.y, wheel.z - 0.5 * wheel.diameter });
+}
+
+/// o ponto de uma peça (corpo, superfície ou tubo) mais perto de `point`: a peça pelo nome, ou, com `name` vazio,
+/// a mais perto de todas (sem as empenagens). Os corpos contam a seção na altura de x; as superfícies, a corda da raiz ao longo da
+/// envergadura (sem flecha nem diedro); os tubos, o segmento. Sem peça nenhuma, o próprio ponto
+pub fn attachPoint(ac: *const Aircraft, name: []const u8, point: V3) V3 {
+    var best = point;
+    var best_distance = std.math.inf(f64);
+    const named = name.len > 0;
+    for (0..ac.bodyCount()) |index| {
+        const body = ac.bodyAt(index);
+        if (!body.enabled or (named and !std.mem.eql(u8, body.name, name))) continue;
+        const length = body.totalLength();
+        const distance = std.math.clamp(body.x_nose - point[0], 0, length);
+        const section = body.sectionAt(distance);
+        const center = body.z + section.z;
+        consider(&best, &best_distance, point, .{
+            body.x_nose - distance,
+            body.y + std.math.clamp(point[1] - body.y, -0.5 * section.width, 0.5 * section.width),
+            std.math.clamp(point[2], center - 0.5 * section.height, center + 0.5 * section.height),
+        });
     }
-    out[0] = .{ .x = g.steer_x, .y = 0, .z = g.steer_z };
-    out[1] = .{ .x = g.main_x, .y = -g.main_track / 2, .z = g.main_z };
-    out[2] = .{ .x = g.main_x, .y = g.main_track / 2, .z = g.main_z };
-    if (std.mem.eql(u8, g.layout, "tricycle") and g.tail_skid) {
-        out[3] = .{ .x = g.skid_x, .y = 0, .z = g.skid_z };
-        return 4;
+    for (ac.allBooms()) |boom| {
+        if (!boom.enabled or (named and !std.mem.eql(u8, boom.name, name))) continue;
+        const start = boom.start();
+        const along = v3.sub(boom.end(), start);
+        const length_squared = v3.dot(along, along);
+        const t = if (length_squared > 0) std.math.clamp(v3.dot(v3.sub(point, start), along) / length_squared, 0, 1) else 0;
+        consider(&best, &best_distance, point, v3.add(start, v3.scale(along, t)));
     }
-    return 3;
+    for (ac.surfaces) |surface| {
+        if (!surface.enabled or surface.sections.len == 0 or (named and !std.mem.eql(u8, surface.name, name))) continue;
+        // sozinho, nada se prende numa empenagem: ela é fina e o motor (ou a roda) a torceria
+        if (!named and !std.mem.eql(u8, surface.role, "wing")) continue;
+        const leading = surface.x - surface.sections[0].x_offset;
+        const chord = surface.sections[0].chord;
+        const span = surface.sections[surface.sections.len - 1].y;
+        const along_chord = std.math.clamp(point[0], leading - chord, leading);
+        consider(&best, &best_distance, point, if (surface.vertical)
+            .{ along_chord, surface.y, std.math.clamp(point[2], surface.z - span, surface.z) }
+        else
+            .{ along_chord, std.math.clamp(point[1], surface.y - (if (surface.symmetric) span else 0), surface.y + span), surface.z });
+    }
+    return best;
+}
+
+fn consider(best: *V3, best_distance: *f64, point: V3, candidate: V3) void {
+    const offset = v3.sub(candidate, point);
+    const distance = v3.dot(offset, offset);
+    if (distance < best_distance.*) {
+        best.* = candidate;
+        best_distance.* = distance;
+    }
+}
+
+/// a traseira do motor (a parede de fogo): de onde o suporte sai até a peça
+pub fn motorBack(unit: model.Propulsion) V3 {
+    const axis = thrustAxis(unit.tilt, unit.toe);
+    const side: f64 = if (unit.x < 0) 1.0 else -1.0;
+    return v3.add(.{ unit.x, unit.y, unit.z }, v3.scale(axis, side * 0.12));
 }
 
 fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
     const a = b.a;
-    const f = ac.fuselage;
-    if (f.enabled) try b.add("fuselagem", "fuselage", .fuselage, try ellipsoid(a, f.x_nose, f.length, f.width, f.height, f.z), .fixed);
+    if (ac.fuselage.enabled) try b.add(ac.fuselage.name, "fuselage", .fuselage, try bodyMesh(a, ac.fuselage), .fixed);
+    for (ac.bodies, 0..) |body, i| if (body.enabled) {
+        try b.add(body.name, try b.fmt("body:{d}", .{i}), .fuselage, try bodyMesh(a, body), .fixed);
+    };
+    for (ac.compartments, 0..) |compartment, i| if (compartment.enabled) {
+        try b.add(compartment.name, try b.fmt("compartment:{d}", .{i}), .payload, try box(a, .{ compartment.x, compartment.y, compartment.z }, .{ compartment.length, compartment.width, compartment.height }), .fixed);
+    };
     for (ac.allBooms()) |bm| if (bm.enabled) {
         try b.add(bm.name, "boom", .boom, try cylinder(a, bm.start(), bm.end(), bm.diameter / 2, 16), .fixed);
     };
@@ -417,6 +496,9 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
         const D = u.propeller.D;
         const k: f64 = if (u.x < 0) 1.0 else -1.0; // propulsora: motor à frente da hélice; tratora: atrás
         const comp = try b.fmt("prop:{d}", .{i});
+        const back = motorBack(u);
+        const base = attachPoint(ac, u.mount, back);
+        if (v3.norm(v3.sub(base, back)) > 0.005) try b.add(try b.fmt("{s}/pescoço", .{u.name}), comp, .boom, try cylinder(a, back, base, 0.012, 12), .fixed);
         try b.add(try b.fmt("{s}/motor", .{u.name}), comp, .motor, try cylinder(a, v3.add(p, v3.scale(e, k * 0.12)), v3.add(p, v3.scale(e, k * 0.01)), 0.035, 16), .fixed);
         try b.add(try b.fmt("{s}/disco", .{u.name}), comp, .propdisk, try cylinder(a, p, v3.add(p, v3.scale(e, 0.004)), D / 2, 32), .fixed);
         const t = v3.unit(v3.cross(e, .{ 0, 0, 1 }), .{ 0, 1, 0 });
@@ -441,10 +523,13 @@ fn bodyPieces(b: *Builder, ac: *const Aircraft) Error!void {
         const sz = std.math.clamp(std.math.cbrt(B.mass / 7800.0) * 1.6, 0.03, 0.12); // cubo de aço com a massa
         try b.add("lastro", "ballast", .ballast, try box(a, .{ B.x, B.y, B.z }, .{ sz, sz, sz }), .fixed);
     }
-    var legs: [model.limits.gear_legs]Leg = undefined;
-    for (legs[0..gearLegs(ac.gear, &legs)], 0..) |g, j| {
-        try b.add(try b.fmt("trem/{d}/roda", .{j}), "gear", .wheel, try box(a, .{ g.x, g.y, g.z }, .{ 0.06, 0.025, 0.06 }), .fixed);
-        try b.add(try b.fmt("trem/{d}/perna", .{j}), "gear", .strut, try cylinder(a, .{ g.x, g.y, 0 }, .{ g.x, g.y, g.z }, 0.006, 8), .fixed);
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    for (wheels[0..ac.gear.placed(&wheels)], 0..) |placed, j| {
+        const wheel = placed.wheel;
+        const diameter = if (wheel.diameter > 0) wheel.diameter else 0.06;
+        const center: V3 = .{ wheel.x, wheel.y, wheel.z - diameter / 2 }; // z da roda é o ponto que toca o chão
+        try b.add(try b.fmt("trem/{d}/roda", .{j}), "gear", .wheel, try cylinder(a, v3.add(center, .{ 0, -0.0125, 0 }), v3.add(center, .{ 0, 0.0125, 0 }), diameter / 2, 16), .fixed);
+        try b.add(try b.fmt("trem/{d}/perna", .{j}), "gear", .strut, try cylinder(a, center, wheelMount(ac, wheel), 0.006, 8), .fixed);
     }
 }
 

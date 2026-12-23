@@ -409,7 +409,7 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
         const x_nose_wheel = if (field(params, "x_tdn") > 0) x_target + field(params, "x_tdn") else x_nose - 0.10;
         const pitch = field(params, "ground_pitch");
         const z_nose_wheel = if (pitch <= 0) gear_z else gear_z + (x_nose_wheel - (x_target - x_main_offset)) * @tan(std.math.degreesToRadians(pitch));
-        plane.gear = .{ .layout = "tricycle", .main_x = x_target - x_main_offset, .main_track = rule(project, "track"), .main_z = gear_z, .steer_x = x_nose_wheel, .steer_z = z_nose_wheel, .tail_skid = boom != null, .skid_x = if (boom_end) |end| end[0] else -1, .skid_z = if (boom_end) |end| end[2] else 0, .mu_roll = roll };
+        plane.gear = .{ .layout = "tricycle", .main_x = x_target - x_main_offset, .main_track = rule(project, "track"), .main_z = gear_z, .steer_x = x_nose_wheel, .steer_z = z_nose_wheel, .tail_skid = false, .mu_roll = roll };
     } else {
         plane.gear = .{ .layout = "conventional", .main_x = x_target + (if (field(params, "x_tdp") > 0) field(params, "x_tdp") else 0.10), .main_track = rule(project, "track"), .main_z = gear_z, .steer_x = if (boom_end) |end| end[0] else x_target - 0.6, .steer_z = (if (boom_end) |end| end[2] else 0) + 0.05 + lift_gear, .steer_k = 1500, .steer_c = 40, .tail_skid = false, .mu_roll = roll };
     }

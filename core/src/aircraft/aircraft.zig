@@ -121,9 +121,22 @@ pub const Surface = struct {
     mount: []const u8 = "",
 };
 
+/// uma estação de um corpo: a seção a `x` metros do nariz para trás, de `width` × `height` com cantos de raio `corner`
+/// (0: retângulo; metade do lado menor: as pontas redondas) e o centro `z` metros abaixo do eixo do corpo
+pub const BodyStation = struct { x: f64 = 0, width: f64 = 0.15, height: f64 = 0.15, corner: f64 = 0.02, z: f64 = 0 };
+
+/// a seção de um corpo num ponto do comprimento (largura, altura, raio do canto e o z do centro, em relação ao corpo)
+pub const BodySection = struct { width: f64, height: f64, corner: f64, z: f64 };
+
+/// um corpo: a fuselagem principal (`Aircraft.fuselage`) ou outro (`Aircraft.bodies`: pod, nacele, segunda fuselagem).
+/// A forma vem das estações (`stations`), como as seções da asa; sem estações, é o corpo de sempre: `length`,
+/// `width` e `height`, crescendo no nariz e afinando até a cauda. A aerodinâmica é por coeficientes (área de arrasto,
+/// C_mα, C_nβ, C_Yβ), iguais com ou sem estações; a massa fica no meio do corpo (45 % do comprimento).
 pub const Fuselage = struct {
+    name: []const u8 = "fuselagem",
     enabled: bool = false,
     x_nose: f64 = 0.6,
+    y: f64 = 0,
     length: f64 = 1.2,
     width: f64 = 0.15,
     height: f64 = 0.15,
@@ -134,7 +147,104 @@ pub const Fuselage = struct {
     CYb: f64 = -0.15,
     aero_point: ?[3]f64 = null,
     mass: f64 = 0,
+    stations: []const BodyStation = &.{},
+
+    /// o comprimento do corpo: o da última estação, ou `length` sem estações
+    pub fn totalLength(body: Fuselage) f64 {
+        var longest: f64 = 0;
+        for (body.stations) |station| longest = @max(longest, station.x);
+        return if (body.stations.len >= 2) longest else body.length;
+    }
+
+    /// a seção a `distance` metros do nariz: entre duas estações, interpolada em linha reta; sem estações, a elipse do
+    /// corpo de sempre (o tamanho cresce num quarto de seno até 30 % do comprimento e afina até 25 % na cauda)
+    pub fn sectionAt(body: Fuselage, distance: f64) BodySection {
+        if (body.stations.len < 2) {
+            const fraction = if (body.length > 0) distance / body.length else 0;
+            var scale = if (fraction < 0.3) @sin(std.math.pi * @min(fraction / 0.3, 1.0) / 2) else 1.0 - 0.75 * std.math.pow(f64, (fraction - 0.3) / 0.7, 1.5);
+            scale = @max(scale, 0.02);
+            const width = scale * body.width;
+            const height = scale * body.height;
+            return .{ .width = width, .height = height, .corner = 0.5 * @min(width, height), .z = 0 };
+        }
+        var before = body.stations[0];
+        var after = body.stations[body.stations.len - 1];
+        for (body.stations) |station| {
+            if (station.x <= distance and station.x >= before.x) before = station;
+            if (station.x >= distance and station.x <= after.x) after = station;
+        }
+        const span = after.x - before.x;
+        const t = if (span > 0) std.math.clamp((distance - before.x) / span, 0, 1) else 0;
+        const width = std.math.lerp(before.width, after.width, t);
+        const height = std.math.lerp(before.height, after.height, t);
+        return .{
+            .width = width,
+            .height = height,
+            .corner = std.math.clamp(std.math.lerp(before.corner, after.corner, t), 0, 0.5 * @min(width, height)),
+            .z = std.math.lerp(before.z, after.z, t),
+        };
+    }
+
+    /// a área de uma seção: retângulo de cantos arredondados, w·h − (4 − π)·r² (geometria)
+    pub fn sectionArea(section: BodySection) f64 {
+        return section.width * section.height - (4 - std.math.pi) * section.corner * section.corner;
+    }
+
+    /// o perímetro de uma seção: retângulo de cantos arredondados, 2·(w + h) − (8 − 2π)·r (geometria)
+    pub fn sectionPerimeter(section: BodySection) f64 {
+        return 2 * (section.width + section.height) - (8 - 2 * std.math.pi) * section.corner;
+    }
+
+    /// o volume do corpo (m³): a área das seções somada ao longo do comprimento (ponto médio, 200 fatias)
+    pub fn volume(body: Fuselage) f64 {
+        return body.alongLength(sectionArea);
+    }
+
+    /// a área molhada (m²): o perímetro das seções somado ao longo do comprimento (sem a inclinação das paredes)
+    pub fn wettedArea(body: Fuselage) f64 {
+        return body.alongLength(sectionPerimeter);
+    }
+
+    /// onde a massa do corpo fica (45 % do comprimento atrás do nariz, no eixo)
+    pub fn massPoint(body: Fuselage) [3]f64 {
+        return .{ body.x_nose - 0.45 * body.totalLength(), body.y, body.z };
+    }
+
+    /// o ponto em que entram as forças do corpo (`aero_point`, ou 40 % do comprimento)
+    pub fn aeroPoint(body: Fuselage) [3]f64 {
+        return body.aero_point orelse .{ body.x_nose - 0.4 * body.totalLength(), body.y, body.z };
+    }
+
+    fn alongLength(body: Fuselage, comptime ofSection: fn (BodySection) f64) f64 {
+        const slices = 200;
+        const length = body.totalLength();
+        var total: f64 = 0;
+        for (0..slices) |i| total += ofSection(body.sectionAt((@as(f64, @floatFromInt(i)) + 0.5) / slices * length));
+        return total * length / slices;
+    }
 };
+
+/// um compartimento: o espaço dentro de um corpo ou de uma superfície (`host`, o nome da peça) onde fica a carga, a
+/// eletrônica, o motor... (`kind` é livre). É uma caixa de centro (x, y, z) e medidas `length` × `width` × `height`; as
+/// massas pontuais dizem em qual compartimento estão (`PointMass.place`)
+pub const Compartment = struct {
+    name: []const u8 = "compartimento",
+    kind: []const u8 = "carga",
+    host: []const u8 = "",
+    enabled: bool = true,
+    x: f64 = 0,
+    y: f64 = 0,
+    z: f64 = 0,
+    length: f64 = 0.2,
+    width: f64 = 0.1,
+    height: f64 = 0.08,
+
+    /// o volume da caixa (m³)
+    pub fn volume(compartment: Compartment) f64 {
+        return compartment.length * compartment.width * compartment.height;
+    }
+};
+
 /// tubo: sai de (x_start, y, z) para trás, com inclinação (pitch, + ponta de trás sobe) e abertura
 /// (yaw, + ponta de trás para +y). `boom` (um só, com attach_tail) é o formato antigo; `booms` o novo,
 /// em que a GUI já grava as superfícies na posição em que ficam presas.
@@ -209,8 +319,38 @@ pub const Propulsion = struct {
     propeller: Propeller = .{},
     battery: Battery = .{},
     enabled: bool = true,
+    /// onde o motor se prende: o nome de um corpo, de uma superfície ou de um tubo; "" = a peça mais perto. O suporte
+    /// (o pescoço) sai da traseira do motor até essa peça, e um motor longe de tudo ganha um pescoço comprido
+    mount: []const u8 = "",
+    neck_mass: f64 = 0,
 };
 pub const GearLeg = struct { kind: []const u8 = "main", x: f64 = 0, y: f64 = 0, z: f64 = 0.2, k: f64 = 4000, c: f64 = 120 };
+
+/// uma roda do trem: o ponto de contato com o chão (x, y, z), a mola e o amortecedor da perna, o diâmetro e a massa
+/// da roda e onde a perna se prende (`mount`: o nome de um corpo, de uma superfície ou de um tubo; "" = a peça que
+/// estiver em cima dela)
+pub const Wheel = struct {
+    x: f64 = 0,
+    y: f64 = 0,
+    z: f64 = 0.2,
+    k: f64 = 4000,
+    c: f64 = 120,
+    diameter: f64 = 0.06,
+    mass: f64 = 0,
+    mount: []const u8 = "",
+};
+
+/// o papel de uma roda no chão: a que esterça (a da frente no triciclo, a de trás no convencional), as principais e
+/// o patim (só nas pernas livres, `custom`)
+pub const WheelKind = enum { steer, main, skid };
+
+/// uma roda com o papel dela
+pub const PlacedWheel = struct { kind: WheelKind, wheel: Wheel };
+
+/// o trem de pouso. São dois arranjos: triciclo (uma roda na frente, duas atrás) e convencional (duas na frente, uma
+/// atrás). Cada roda tem posição própria em `wheels`, na ordem [a sozinha, a esquerda, a direita]; sem `wheels`, as
+/// posições de sempre (a sozinha em `steer_*`, as outras duas em `main_*`, simétricas pela bitola). `custom` são as
+/// pernas livres que as análises montam por dentro. O patim (`tail_skid`, `skid_*`) dos arquivos antigos é ignorado.
 pub const Gear = struct {
     layout: []const u8 = "tricycle",
     main_x: f64 = -0.05,
@@ -229,11 +369,36 @@ pub const Gear = struct {
     skid_k: f64 = 6000,
     skid_c: f64 = 150,
     custom: []const GearLeg = &.{},
+    wheels: []const Wheel = &.{},
     mu_roll: f64 = 0.04,
     mu_lat: f64 = 0.6,
     mu_brake: f64 = 1.0,
     mu_skid: f64 = 0.35,
     mu_landing: f64 = 0.4,
+
+    /// as três rodas na ordem [a sozinha, a esquerda, a direita]: as de `wheels` ou as posições de sempre
+    pub fn threeWheels(gear: Gear) [3]Wheel {
+        if (gear.wheels.len >= 3) return gear.wheels[0..3].*;
+        return .{
+            .{ .x = gear.steer_x, .y = 0, .z = gear.steer_z, .k = gear.steer_k, .c = gear.steer_c },
+            .{ .x = gear.main_x, .y = -gear.main_track / 2, .z = gear.main_z, .k = gear.main_k, .c = gear.main_c },
+            .{ .x = gear.main_x, .y = gear.main_track / 2, .z = gear.main_z, .k = gear.main_k, .c = gear.main_c },
+        };
+    }
+
+    /// as rodas com o papel de cada uma (as pernas livres, ou as três do arranjo); devolve quantas
+    pub fn placed(gear: Gear, out: *[limits.gear_legs]PlacedWheel) usize {
+        if (std.mem.eql(u8, gear.layout, "custom")) {
+            const n = @min(gear.custom.len, out.len);
+            for (gear.custom[0..n], out[0..n]) |leg, *wheel| wheel.* = .{
+                .kind = std.meta.stringToEnum(WheelKind, leg.kind) orelse .main,
+                .wheel = .{ .x = leg.x, .y = leg.y, .z = leg.z, .k = leg.k, .c = leg.c },
+            };
+            return n;
+        }
+        for (gear.threeWheels(), 0..) |wheel, i| out[i] = .{ .kind = if (i == 0) .steer else .main, .wheel = wheel };
+        return 3;
+    }
 };
 pub const Tank = struct {
     name: []const u8 = "tanque",
@@ -269,7 +434,8 @@ pub const Payload = struct {
     target_e: f64 = 0,
     aim: bool = true, // a Missão procura onde soltar para a carga cair no alvo
 };
-pub const PointMass = struct { name: []const u8 = "", mass: f64 = 0.1, x: f64 = 0, y: f64 = 0, z: f64 = 0 };
+/// uma massa pontual; `place` é o nome do compartimento em que ela fica ("" = solta)
+pub const PointMass = struct { name: []const u8 = "", mass: f64 = 0.1, x: f64 = 0, y: f64 = 0, z: f64 = 0, place: []const u8 = "" };
 pub const Mass = struct {
     base_mass: f64 = 8.39,
     base_cg: [3]f64 = .{ 0, 0, 0 },
@@ -435,6 +601,8 @@ pub const Aircraft = struct {
     name: []const u8 = "aeronave",
     surfaces: []const Surface = &.{},
     fuselage: Fuselage = .{},
+    bodies: []const Fuselage = &.{}, // os outros corpos (pods, naceles, segunda fuselagem)
+    compartments: []const Compartment = &.{},
     boom: Boom = .{}, // formato antigo (um tubo)
     booms: []const Boom = &.{}, // formato novo (quantos quiser)
     propulsion: []const Propulsion = &.{},
@@ -465,6 +633,16 @@ pub const Aircraft = struct {
         if (ac.booms.len > 0) return ac.booms;
         return @as(*const [1]Boom, &ac.boom);
     }
+
+    /// quantos corpos o avião descreve: a fuselagem principal (ligada ou não) e os outros
+    pub fn bodyCount(ac: *const Aircraft) usize {
+        return 1 + ac.bodies.len;
+    }
+
+    /// o corpo `index`: 0 é a fuselagem principal, os seguintes são `bodies`
+    pub fn bodyAt(ac: *const Aircraft, index: usize) Fuselage {
+        return if (index == 0) ac.fuselage else ac.bodies[index - 1];
+    }
 };
 
 // ------------------------------------------------------------------ limites e erros
@@ -476,6 +654,9 @@ pub const limits = struct {
     pub const props = 8;
     pub const tanks = 8;
     pub const gear_legs = 16;
+    pub const bodies = 8;
+    pub const stations = 32;
+    pub const compartments = 16;
     pub const size = 50.0; // m: qualquer coordenada/medida acima disto é arquivo estragado
 };
 
@@ -635,6 +816,27 @@ pub fn validate(ac: *const Aircraft, diag: *Diag) Error!void {
         inline for (.{ "x_nose", "z" }) |n| try num(diag, "fuselagem", n, @field(f, n));
         inline for (.{ "length", "width", "height" }) |n| try pos(diag, "fuselagem", n, @field(f, n));
     }
+    try count(diag, "corpos", ac.bodies.len, limits.bodies);
+    for (0..ac.bodyCount()) |index| {
+        const body = ac.bodyAt(index);
+        if (!body.enabled) continue;
+        try count(diag, body.name, body.stations.len, limits.stations);
+        inline for (.{ "x_nose", "y", "z" }) |n| try num(diag, body.name, n, @field(body, n));
+        for (body.stations) |station| {
+            inline for (.{ "x", "z", "corner" }) |n| try num(diag, body.name, n, @field(station, n));
+            inline for (.{ "width", "height" }) |n| try pos(diag, body.name, n, @field(station, n));
+        }
+        if (body.stations.len == 1) {
+            diag.set("{s}: precisa de pelo menos 2 estações (nariz e cauda)", .{body.name});
+            return error.TooFewSections;
+        }
+    }
+    try count(diag, "compartimentos", ac.compartments.len, limits.compartments);
+    for (ac.compartments) |compartment| {
+        if (!compartment.enabled) continue;
+        inline for (.{ "x", "y", "z" }) |n| try num(diag, compartment.name, n, @field(compartment, n));
+        inline for (.{ "length", "width", "height" }) |n| try pos(diag, compartment.name, n, @field(compartment, n));
+    }
     for (ac.allBooms()) |b| if (b.enabled) {
         inline for (.{ "x_start", "y", "z", "pitch", "yaw" }) |n| try num(diag, "tubo", n, @field(b, n));
         inline for (.{ "length", "diameter" }) |n| try pos(diag, "tubo", n, @field(b, n));
@@ -644,6 +846,7 @@ pub fn validate(ac: *const Aircraft, diag: *Diag) Error!void {
         if (!u.enabled) continue;
         inline for (.{ "x", "y", "z", "tilt", "toe" }) |n| try num(diag, u.name, n, @field(u, n));
         try pos(diag, u.name, "propeller.D", u.propeller.D);
+        try num(diag, u.name, "neck_mass", u.neck_mass);
     }
     try count(diag, "tanques", ac.tanks.len, limits.tanks);
     for (ac.tanks) |t| {

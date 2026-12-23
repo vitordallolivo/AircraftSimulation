@@ -1076,17 +1076,12 @@ fn refsOf(aircraft: *const Aircraft, info: params_mod.Info, x_warning: f64, z_wa
         .load_limit = aircraft.performance.load_factor,
     };
     // θ em que a cauda toca o chão: a reta das rodas principais até o patim
-    const gear = aircraft.gear;
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
     var main: ?[2]f64 = null;
     var skid: ?[2]f64 = null;
-    if (std.mem.eql(u8, gear.layout, "custom")) {
-        for (gear.custom) |leg| {
-            if (main == null and std.mem.eql(u8, leg.kind, "main")) main = .{ leg.x, leg.z };
-            if (skid == null and std.mem.eql(u8, leg.kind, "skid")) skid = .{ leg.x, leg.z };
-        }
-    } else {
-        main = .{ gear.main_x, gear.main_z };
-        if (std.mem.eql(u8, gear.layout, "tricycle") and gear.tail_skid) skid = .{ gear.skid_x, gear.skid_z };
+    for (wheels[0..aircraft.gear.placed(&wheels)]) |placed| {
+        if (main == null and placed.kind == .main) main = .{ placed.wheel.x, placed.wheel.z };
+        if (skid == null and placed.kind == .skid) skid = .{ placed.wheel.x, placed.wheel.z };
     }
     if (main != null and skid != null and main.?[0] > skid.?[0]) refs.tail_angle_deg = std.math.atan2(main.?[1] - skid.?[1], main.?[0] - skid.?[0]) * deg;
     return refs;

@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:33`, `Part:43`, `Stamp:46`, `Loaded:51`, `Document:149`
   fn `looksLike:71`, `isoNow:76`, `createdOf:87`, `write:95`, `writeDocument:102`, `rewrite:122`, `manifestText:135`, `parseManifest:140`, `readDocument:152`, `canonicalJson:192`, `read:197`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `Fuselage:124`, `Boom:141`, `Propeller:170`, `Motor:171`, `Battery:172`, `ThrustPoly:183`, `Propulsion:196`, `GearLeg:213`, `Gear:214`, `Tank:238`, `Payload:258`, `PointMass:272`, `Mass:273`, `Environment:284`, `Takeoff:303`, `NamedValue:305`, `AeroTableData:309`, `SimSettings:318`, `Autopilot:320`, `Leg:365`, `MissionEvent:378`, `Mission:379`, `Ballast:389`, `Airfield:390`, `Modifier:408`, `Performance:423`, `Aircraft:434`, `limits:471`, `Diag:500`, `Loaded:514`
-  fn `mixedAirfoils:16`, `kindGains:54`, `parse:524`, `validate:585`, `semispan:672`, `sortedSections:679`, `sectionAt:691`, `tailOnBoom:704`, `mountPoint:722`, `applyMounts:756`
+  tipos `Section:13`, `Control:21`, `Device:64`, `Airfoil:81`, `Surface:92`, `BodyStation:126`, `BodySection:129`, `Fuselage:135`, `Compartment:230`, `Boom:251`, `Propeller:280`, `Motor:281`, `Battery:282`, `ThrustPoly:293`, `Propulsion:306`, `GearLeg:327`, `Wheel:332`, `WheelKind:345`, `PlacedWheel:348`, `Gear:354`, `Tank:403`, `Payload:423`, `PointMass:438`, `Mass:439`, `Environment:450`, `Takeoff:469`, `NamedValue:471`, `AeroTableData:475`, `SimSettings:484`, `Autopilot:486`, `Leg:531`, `MissionEvent:544`, `Mission:545`, `Ballast:555`, `Airfield:556`, `Modifier:574`, `Performance:589`, `Aircraft:600`, `limits:649`, `Diag:681`, `Loaded:695`
+  fn `mixedAirfoils:16`, `kindGains:54`, `parse:705`, `validate:766`, `semispan:875`, `sortedSections:882`, `sectionAt:894`, `tailOnBoom:907`, `mountPoint:925`, `applyMounts:959`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -138,7 +138,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `fill:39`, `groundSettings:66`
 - `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
   tipos `Info:33`, `Coeffs:102`, `DryMass:340`
-  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:437`, `setup:592`, `setupWith:598`, `calibrate:611`, `staticCharacteristics:636`, `fillAeroTable:852`
+  fn `area:50`, `span:60`, `mac:65`, `macLeadingEdge:70`, `firstSurface:80`, `references:86`, `props2d:108`, `coeffs:164`, `wingDownwash:186`, `dryMass:367`, `fill:444`, `setup:605`, `setupWith:611`, `calibrate:624`, `staticCharacteristics:649`, `fillAeroTable:865`
 - `core/src/aircraft/project_folder.zig` — A pasta do projeto da equipe: o projeto como um repositório git (braço Projetos), no mesmo formato que a linha de
   tipos `Marker:46`, `File:56`, `Stage:59`
   fn `readMarker:62`, `markerText:75`, `splitProject:96`, `joinProject:137`, `safePath:152`, `partsToFiles:161`, `filesToParts:183`, `openMarker:229`, `readFiles:239`, `writeFiles:274`, `toAero:285`, `fromAero:310`, `startingAero:337`, `currentBranch:347`, `hasAircraft:359`, `defaultBase:371`, `newId:383`, `rootOfWorking:395`, `projectRoot:406`, `openWorking:414`, `saveWorking:439`, `replaceAircraft:447`
@@ -147,8 +147,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `completed:66`, `defaults:79`, `parse:90`, `toZon:95`, `has:108`, `isCaptain:114`, `areaNamed:119`, `depth:125`, `isMember:146`, `hasReviewer:151`, `placeOf:172`, `missing:205`, `touched:225`, `problem:240`, `renamed:252`, `without:264`, `withPerson:278`, `withoutPerson:291`, `toggled:298`, `slug:306`, `branchFolder:322`, `areaOfVariant:330`, `parseObject:357`, `withSignature:384`, `signerOf:396`, `approversIn:408`, `parseRequest:457`
 - `core/src/aircraft/root.zig` — A capacidade "aircraft": o avião como o usuário descreve e tudo o que sai dele sem desenhar nada.
 - `core/src/aircraft/skeleton.zig` — Esqueleto da aeronave: as peças que se desenham, cada uma com o seu *driver* (como se move).
-  tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:386`
-  fn `rgba:30`, `controlMix:94`, `build:124`, `stations:141`, `controlAt:171`, `frame:180`, `thrustAxis:380`, `gearLegs:389`
+  tipos `Color:27`, `Mesh:51`, `Driver:56`, `Piece:64`, `Skeleton:72`, `Station:138`, `Leg:402`
+  fn `rgba:30`, `controlMix:94`, `build:124`, `stations:141`, `controlAt:171`, `frame:180`, `thrustAxis:396`, `gearLegs:405`, `wheelMount:415`, `attachPoint:422`, `motorBack:473`
 - `core/src/aircraft/ssh_signature.zig` — A assinatura das entregas sem depender do `ssh-keygen`: a chave Ed25519 do PC (no formato do OpenSSH, a mesma
   tipos `Key:29`, `Parsed:137`, `Outcome:213`
   fn `publicBlob:89`, `fingerprint:97`, `sign:120`, `parse:140`, `verify:160`, `principalsOf:182`, `run:216`
@@ -189,7 +189,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Refs:28`, `Flight:41`, `BatteryRow:751`
   fn `stageColor:23`, `value:60`, `column:66`, `byStage:110`, `stageSpans:126`, `eventStars:155`, `trajectory:193`, `terrainProfile:233`, `timeSeries:264`, `cgSeries:396`, `takeoffWindow:438`, `takeoffAngles:541`, `takeoffTime:562`, `landingWindow:595`, `groundClearance:626`, `lapesWindow:648`, `aircraftGlyphs:704`, `batteryByStage:763`
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
-  fn `label:295`, `unit:300`, `help:305`, `choices:310`
+  fn `label:306`, `unit:311`, `help:316`, `choices:321`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
   tipos `Event:34`, `WheelReactions:42`, `SpanLoad:67`, `Listener:93`, `Store:100`, `MaterialKind:298`, `Material:311`, `Materials:336`, `Shape:384`, `Support:399`, `Component:415`, `Components:473`
   fn `save:262`, `restore:272`, `cellNumber:518`, `fromLabel:523`, `labels:529`
@@ -864,8 +864,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/tabs/**
 
 - `aerosim/gui/tabs/config_tab.zig` — O painel da Montagem, o par de `info_html` (`config_tab.py`): tudo o que dá para saber da configuração sem
-  tipos `Row:20`, `Section:22`, `Panel:25`, `Part:321`, `Component:324`, `FieldKind:433`, `Spec:436`, `EditableList:716`, `Layout:719`, `NewPart:977`
-  fn `panel:49`, `components:345`, `specs:535`, `placeMounted:698`, `layout:736`, `addItem:828`, `removeItem:843`, `apply:882`, `add:1028`, `remove:1087`, `importPart:1140`, `componentOf:1158`, `moveBy:1169`, `setWind:1194`, `rename:1201`, `serialize:1207`
+  tipos `Row:20`, `Section:22`, `Panel:25`, `Part:315`, `Component:318`, `FieldKind:429`, `Spec:432`, `EditableList:770`, `Layout:773`, `NewPart:1107`
+  fn `panel:49`, `components:339`, `specs:547`, `placeMounted:752`, `layout:790`, `addItem:945`, `removeItem:967`, `apply:1008`, `add:1160`, `remove:1225`, `importPart:1278`, `componentOf:1296`, `moveBy:1307`, `setWind:1334`, `rename:1341`, `serialize:1347`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)

@@ -199,14 +199,8 @@ fn gearRows(builder: *Builder, aircraft: *const Aircraft, cg: [3]f64, warnings: 
     const memory = builder.memory;
     const Leg = struct { kind: []const u8, x: f64, y: f64, z: f64 };
     var legs: std.ArrayList(Leg) = .empty;
-    if (std.mem.eql(u8, gear.layout, "custom")) {
-        for (gear.custom) |leg| try legs.append(memory, .{ .kind = leg.kind, .x = leg.x, .y = leg.y, .z = leg.z });
-    } else {
-        try legs.append(memory, .{ .kind = "steer", .x = gear.steer_x, .y = 0, .z = gear.steer_z });
-        try legs.append(memory, .{ .kind = "main", .x = gear.main_x, .y = -gear.main_track / 2, .z = gear.main_z });
-        try legs.append(memory, .{ .kind = "main", .x = gear.main_x, .y = gear.main_track / 2, .z = gear.main_z });
-        if (std.mem.eql(u8, gear.layout, "tricycle") and gear.tail_skid) try legs.append(memory, .{ .kind = "skid", .x = gear.skid_x, .y = 0, .z = gear.skid_z });
-    }
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    for (wheels[0..gear.placed(&wheels)]) |placed| try legs.append(memory, .{ .kind = @tagName(placed.kind), .x = placed.wheel.x, .y = placed.wheel.y, .z = placed.wheel.z });
     var main_legs: std.ArrayList(Leg) = .empty;
     var steer: ?Leg = null;
     var skid: ?Leg = null;
@@ -318,7 +312,7 @@ fn withoutDigits(text: []const u8, buffer: *[256]u8) []const u8 {
 const form_meta = manager.form_meta;
 
 /// o tipo de peça da lista (`_fill_list`): as peças do avião e, depois, os dados que não são geometria
-pub const Part = enum { surface, prop, tank, fuselage, boom, payload, ballast, gear, modifiers, airfield, mass, environment, performance, takeoff, autopilot, sim, numerics, mission };
+pub const Part = enum { surface, prop, tank, fuselage, body, compartment, boom, payload, ballast, gear, modifiers, airfield, mass, environment, performance, takeoff, autopilot, sim, numerics, mission };
 
 /// uma linha da lista de componentes: a peça, qual delas (nas listas) e o texto
 pub const Component = struct { part: Part, index: usize = 0, label: []const u8 };
@@ -365,7 +359,9 @@ pub fn components(memory: std.mem.Allocator, aircraft: *const Aircraft) ![]Compo
     }
     for (aircraft.propulsion, 0..) |unit, i| try list.append(memory, .{ .part = .prop, .index = i, .label = unit.name });
     for (aircraft.tanks, 0..) |tank, i| try list.append(memory, .{ .part = .tank, .index = i, .label = tank.name });
-    try list.append(memory, .{ .part = .fuselage, .label = try std.fmt.allocPrint(memory, "fuselagem{s}", .{off(aircraft.fuselage.enabled)}) });
+    try list.append(memory, .{ .part = .fuselage, .label = try std.fmt.allocPrint(memory, "{s}{s}", .{ aircraft.fuselage.name, off(aircraft.fuselage.enabled) }) });
+    for (aircraft.bodies, 0..) |body, i| try list.append(memory, .{ .part = .body, .index = i, .label = try std.fmt.allocPrint(memory, "{s}{s}", .{ body.name, off(body.enabled) }) });
+    for (aircraft.compartments, 0..) |compartment, i| try list.append(memory, .{ .part = .compartment, .index = i, .label = try std.fmt.allocPrint(memory, "{s} ({s}){s}", .{ compartment.name, compartment.kind, off(compartment.enabled) }) });
     for (listedBooms(aircraft), 0..) |boom, i| try list.append(memory, .{ .part = .boom, .index = i, .label = try std.fmt.allocPrint(memory, "{s}{s}", .{ boom.name, off(boom.enabled) }) });
     try list.append(memory, .{ .part = .payload, .label = try std.fmt.allocPrint(memory, "LAPES: carga e soltura{s}", .{off(aircraft.payload.enabled)}) });
     const ballast = aircraft.ballast;
@@ -455,7 +451,8 @@ fn excluded(part: Part) []const []const u8 {
         .surface => &.{ "sections", "controls", "airfoil", "devices", "group" },
         .prop => &.{ "motor", "propeller", "battery" },
         .takeoff => &.{ "VR", "de0", "rate_de", "rate_thr" },
-        .gear => &.{"custom"},
+        // as rodas têm o bloco delas (`wheelBlocks`); os campos de antes (o par simétrico e o patim) ficam fora
+        .gear => &.{ "custom", "wheels", "main_x", "main_track", "main_z", "main_k", "main_c", "steer_x", "steer_z", "steer_k", "steer_c", "tail_skid", "skid_x", "skid_z", "skid_k", "skid_c" },
         .mass => &.{"items"},
         .mission => &.{ "legs", "events" },
         .environment => &.{"rho"},
@@ -469,7 +466,7 @@ fn contains(list: []const []const u8, name: []const u8) bool {
 }
 
 /// os campos de um valor de struct, pela ordem dos campos (a mesma da dataclass): número, número opcional, inteiro,
-/// marcador e texto (escolha quando `form_meta` tem as opções); listas e structs dentro ficam de fora (editores
+/// marcador, texto (escolha quando `form_meta` tem as opções) e enum (escolha entre os nomes); listas e structs dentro ficam de fora (editores
 /// próprios), como em `forms.specs`
 fn fieldsOf(memory: std.mem.Allocator, list: *std.ArrayList(Spec), value: anytype, exclude: []const []const u8) !void {
     return itemFieldsOf(memory, list, value, exclude, .{ .name = "", .label = "", .kind = .number }, null);
@@ -524,7 +521,22 @@ fn itemFieldsOf(memory: std.mem.Allocator, list: *std.ArrayList(Spec), value: an
                     }
                     break :blk true;
                 },
-                else => false,
+                else => switch (@typeInfo(field.type)) {
+                    // um enum vira a escolha entre os nomes dele (é assim que o JSON grava)
+                    .@"enum" => |info| blk: {
+                        const names = comptime names: {
+                            var tags: [info.fields.len][]const u8 = undefined;
+                            for (info.fields, 0..) |tag, i| tags[i] = tag.name;
+                            const fixed = tags;
+                            break :names &fixed;
+                        };
+                        spec.kind = .choice;
+                        spec.text = @tagName(current);
+                        spec.choices = names;
+                        break :blk true;
+                    },
+                    else => false,
+                },
             };
             if (known) try list.append(memory, spec);
         }
@@ -540,6 +552,8 @@ pub fn specs(memory: std.mem.Allocator, aircraft: *const Aircraft, component: Co
         .prop => try fieldsOf(memory, &list, aircraft.propulsion[component.index], exclude),
         .tank => try fieldsOf(memory, &list, aircraft.tanks[component.index], exclude),
         .boom => try fieldsOf(memory, &list, listedBooms(aircraft)[component.index], exclude),
+        .body => try fieldsOf(memory, &list, aircraft.bodies[component.index], exclude),
+        .compartment => try fieldsOf(memory, &list, aircraft.compartments[component.index], exclude),
         .modifiers => {
             const defaults = [_]model.Modifier{.{}};
             const list_of = aircraft.modifiers orelse &defaults;
@@ -572,6 +586,25 @@ pub fn specs(memory: std.mem.Allocator, aircraft: *const Aircraft, component: Co
         }
         try list.append(memory, .{ .name = linked_field, .label = "ligada a", .kind = .choice, .text = current, .choices = options.items, .help = "asas ligadas formam um conjunto só: a área de referência é a soma, a CMA é a média pela área e a margem estática se mede nela. A linha sustentadora e o VLM já calculam a interferência entre elas" });
     }
+    // o motor: a peça onde o suporte se prende
+    if (component.part == .prop) for (list.items) |*spec| if (std.mem.eql(u8, spec.name, "mount")) {
+        spec.kind = .choice;
+        spec.label = "preso em";
+        if (spec.text.len == 0) spec.text = motor_mount_auto;
+        spec.choices = try withCurrent(memory, try pieceChoices(memory, aircraft, motor_mount_auto), spec.text);
+    };
+    // o compartimento: o tipo (lista aberta: o que não está nela fica como opção) e em que peça ele está
+    if (component.part == .compartment) for (list.items) |*spec| {
+        if (std.mem.eql(u8, spec.name, "kind")) {
+            spec.kind = .choice;
+            spec.choices = try withCurrent(memory, &form_meta.compartment_kinds, spec.text);
+        }
+        if (std.mem.eql(u8, spec.name, "host")) {
+            spec.kind = .choice;
+            spec.choices = try hostChoices(memory, aircraft);
+            if (spec.text.len == 0) spec.text = "solto";
+        }
+    };
     // a altitude-densidade é o número que se edita (o ρ sai dela ao gravar); o arquivo antigo, sem ela, a tira do ρ
     if (component.part == .environment) for (list.items) |*spec| if (std.mem.eql(u8, spec.name, "density_altitude")) {
         spec.kind = .number;
@@ -579,6 +612,27 @@ pub fn specs(memory: std.mem.Allocator, aircraft: *const Aircraft, component: Co
         spec.number = aircraft.environment.densityAltitude();
     };
     return list.items;
+}
+
+/// as opções da lista mais o valor atual, se ele não está nela
+fn withCurrent(memory: std.mem.Allocator, options: []const []const u8, current: []const u8) ![]const []const u8 {
+    if (current.len == 0 or contains(options, current)) return options;
+    const widened = try memory.alloc([]const u8, options.len + 1);
+    @memcpy(widened[0..options.len], options);
+    widened[options.len] = current;
+    return widened;
+}
+
+/// onde um compartimento pode estar: solto, num corpo (pelo nome) ou numa superfície (pelo nome)
+fn hostChoices(memory: std.mem.Allocator, aircraft: *const Aircraft) ![]const []const u8 {
+    var options: std.ArrayList([]const u8) = .empty;
+    try options.append(memory, "solto");
+    for (0..aircraft.bodyCount()) |index| {
+        const body = aircraft.bodyAt(index);
+        if (body.enabled) try options.append(memory, body.name);
+    }
+    for (aircraft.surfaces) |surface| if (surface.enabled) try options.append(memory, surface.name);
+    return options.items;
 }
 
 /// os campos da soltura da LAPES: não são chaves da carga, são o evento "drop" do percurso que eles escrevem
@@ -798,9 +852,24 @@ pub fn layout(memory: std.mem.Allocator, aircraft: *const Aircraft, component: C
             try fields.append(memory, .{ .name = drop_leg, .label = "perna", .kind = .choice, .choices = legs.items, .text = legs.items[leg_index], .group = group });
             try fields.append(memory, .{ .name = drop_distance, .label = "distância na perna", .unit = "m", .kind = .number, .number = if (drop) |event| event.s else 0, .group = group });
         },
+        .fuselage => try listBlocks(memory, &fields, &groups, &lists, aircraft.fuselage.stations, "stations", "estação", &.{}, null),
+        .body => try listBlocks(memory, &fields, &groups, &lists, aircraft.bodies[component.index].stations, "stations", "estação", &.{}, null),
         .gear => if (std.mem.eql(u8, aircraft.gear.layout, "custom"))
-            try listBlocks(memory, &fields, &groups, &lists, aircraft.gear.custom, "custom", "perna", &.{}, &form_meta.gear_kinds),
-        .mass => try listBlocks(memory, &fields, &groups, &lists, aircraft.mass.items, "items", "massa pontual", &.{}, null),
+            try listBlocks(memory, &fields, &groups, &lists, aircraft.gear.custom, "custom", "perna", &.{}, &form_meta.gear_kinds)
+        else
+            try wheelBlocks(memory, &fields, &groups, aircraft),
+        .mass => {
+            try listBlocks(memory, &fields, &groups, &lists, aircraft.mass.items, "items", "massa pontual", &.{}, null);
+            // em qual compartimento a massa fica (solta ou o nome de um deles)
+            var places: std.ArrayList([]const u8) = .empty;
+            try places.append(memory, "solta");
+            for (aircraft.compartments) |compartment| try places.append(memory, compartment.name);
+            for (fields.items) |*spec| if (std.mem.eql(u8, spec.container, "items") and std.mem.eql(u8, spec.name, "place")) {
+                spec.kind = .choice;
+                if (spec.text.len == 0) spec.text = "solta";
+                spec.choices = try withCurrent(memory, places.items, spec.text);
+            };
+        },
         .mission => try listBlocks(memory, &fields, &groups, &lists, aircraft.mission.events, "events", "evento", &.{}, &form_meta.event_kinds),
         // o refino numérico: um bloco por solver. O rótulo de cada campo vem como "solver: o que é"
         .numerics => for (fields.items) |*field| {
@@ -823,6 +892,54 @@ fn itemList(memory: std.mem.Allocator, document: *std.json.Value, component: Com
     return &entry.value_ptr.array;
 }
 
+/// as três rodas do trem, cada uma no bloco dela, com o nome pelo arranjo (triciclo: a da frente e as duas de trás;
+/// convencional: as duas da frente e a de trás) e onde a perna se prende
+fn wheelBlocks(memory: std.mem.Allocator, fields: *std.ArrayList(Spec), groups: *std.ArrayList([]const u8), aircraft: *const Aircraft) !void {
+    const tricycle = std.mem.eql(u8, aircraft.gear.layout, "tricycle");
+    const titles: [3][]const u8 = if (tricycle) .{ "roda da frente", "roda de trás, esquerda", "roda de trás, direita" } else .{ "roda de trás", "roda da frente, esquerda", "roda da frente, direita" };
+    const mounts = try pieceChoices(memory, aircraft, wheel_mount_auto);
+    for (aircraft.gear.threeWheels(), titles, 0..) |wheel, title, i| {
+        try groups.append(memory, title);
+        const start = fields.items.len;
+        try itemFieldsOf(memory, fields, wheel, &.{}, .{ .name = "", .label = "", .kind = .number, .container = "wheels", .target = i, .group = groups.items.len - 1 }, null);
+        for (fields.items[start..]) |*spec| if (std.mem.eql(u8, spec.name, "mount")) {
+            spec.kind = .choice;
+            spec.label = "perna presa em";
+            if (spec.text.len == 0) spec.text = wheel_mount_auto;
+            spec.choices = try withCurrent(memory, mounts, spec.text);
+        };
+    }
+}
+
+/// a escolha "a peça em cima da roda" (no arquivo, o nome vazio)
+const wheel_mount_auto = "a peça em cima";
+/// a escolha "a peça mais perto do motor" (no arquivo, o nome vazio)
+const motor_mount_auto = "a peça mais perto";
+
+/// as peças onde algo se prende (uma roda, um motor): a escolha automática primeiro, depois os corpos, as
+/// superfícies e os tubos, pelo nome
+fn pieceChoices(memory: std.mem.Allocator, aircraft: *const Aircraft, automatic: []const u8) ![]const []const u8 {
+    var options: std.ArrayList([]const u8) = .empty;
+    try options.append(memory, automatic);
+    for (0..aircraft.bodyCount()) |index| {
+        const body = aircraft.bodyAt(index);
+        if (body.enabled) try options.append(memory, body.name);
+    }
+    for (aircraft.surfaces) |surface| if (surface.enabled) try options.append(memory, surface.name);
+    for (aircraft.allBooms()) |boom| if (boom.enabled) try options.append(memory, boom.name);
+    return options.items;
+}
+
+/// as três rodas no arquivo: o trem antigo (sem a lista) ganha a lista com as posições de sempre antes de um campo
+/// de roda ser gravado nela
+fn ensureWheels(memory: std.mem.Allocator, gear_node: *std.json.ObjectMap) !void {
+    if (gear_node.get("wheels")) |found| if (found == .array and found.array.items.len >= 3) return;
+    const parsed = try std.json.parseFromValueLeaky(model.Gear, memory, .{ .object = gear_node.* }, .{ .ignore_unknown_fields = true });
+    var list = std.json.Array.init(memory);
+    for (parsed.threeWheels()) |wheel| try list.append(try literal(memory, "{{\"x\":{d},\"y\":{d},\"z\":{d},\"k\":{d},\"c\":{d},\"diameter\":{d},\"mass\":{d},\"mount\":\"\"}}", .{ wheel.x, wheel.y, wheel.z, wheel.k, wheel.c, wheel.diameter, wheel.mass }));
+    try gear_node.put(memory, "wheels", .{ .array = list });
+}
+
 /// "+" de uma lista: um item novo, cópia do último (a seção nova 0,2 m além dele, para as seções não coincidirem);
 /// a lista vazia ganha um item com os valores padrão
 pub fn addItem(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *const Aircraft, component: Component, key: []const u8) !void {
@@ -833,9 +950,16 @@ pub fn addItem(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *
         const height = @round(1000 * 0.1 * @max(span, 0.5)) / 1000;
         return items.append(try literal(memory, "{{\"kind\":\"winglet\",\"height\":{d},\"enabled\":false}}", .{height}));
     }
+    if (std.mem.eql(u8, key, "stations") and items.items.len == 0) { // a caixa do corpo: nariz, meio e cauda menor
+        const body = if (component.part == .body) aircraft.bodies[component.index] else aircraft.fuselage;
+        const shape = [_][3]f64{ .{ 0, 0.7, 0.7 }, .{ 0.15, 1, 1 }, .{ 0.7, 1, 1 }, .{ 1, 0.5, 0.5 } };
+        for (shape) |station| try items.append(try literal(memory, "{{\"x\":{d},\"width\":{d},\"height\":{d},\"corner\":0.01,\"z\":0}}", .{ station[0] * body.length, station[1] * body.width, station[2] * body.height }));
+        return;
+    }
     if (items.items.len == 0 or items.items[items.items.len - 1] != .object) return items.append(.{ .object = .empty });
     var copy = try clone(memory, items.items[items.items.len - 1]);
     if (std.mem.eql(u8, key, "sections")) try copy.object.put(memory, "y", .{ .float = numberOf(copy.object, "y") + 0.2 });
+    if (std.mem.eql(u8, key, "stations")) try copy.object.put(memory, "x", .{ .float = numberOf(copy.object, "x") + 0.1 });
     try items.append(copy);
 }
 
@@ -861,6 +985,8 @@ fn partNode(memory: std.mem.Allocator, document: *std.json.Value, component: Com
         .surface => "surfaces",
         .prop => "propulsion",
         .tank => "tanks",
+        .body => "bodies",
+        .compartment => "compartments",
         .boom => if (node.get("booms")) |found| (if (found == .array and found.array.items.len > 0) "booms" else null) else null,
         else => null,
     };
@@ -883,6 +1009,10 @@ pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, component: Co
     if (component.part == .modifiers) return applyModifiers(memory, document, fields);
     const part_node = try partNode(memory, document, component);
     if (component.part == .payload) try applyDrop(memory, document, fields);
+    if (component.part == .gear) for (fields) |spec| if (std.mem.eql(u8, spec.container, "wheels")) {
+        try ensureWheels(memory, part_node);
+        break;
+    };
     for (fields) |spec| {
         if (std.mem.startsWith(u8, spec.name, "soltura: ")) continue;
         if (component.part == .surface and std.mem.eql(u8, spec.name, linked_field)) {
@@ -899,7 +1029,7 @@ pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, component: Co
             .optional_number => if (spec.automatic) .null else .{ .float = spec.number },
             .integer => .{ .integer = @intFromFloat(@round(spec.number)) },
             .toggle => .{ .bool = spec.checked },
-            .choice, .text => .{ .string = try memory.dupe(u8, spec.text) },
+            .choice, .text => .{ .string = if (std.mem.eql(u8, spec.name, "mount") and (std.mem.eql(u8, spec.text, wheel_mount_auto) or std.mem.eql(u8, spec.text, motor_mount_auto))) "" else try memory.dupe(u8, spec.text) },
         };
         try node.put(memory, spec.name, value);
         if (component.part == .environment and std.mem.eql(u8, spec.name, "density_altitude"))
@@ -974,7 +1104,7 @@ fn applyModifiers(memory: std.mem.Allocator, document: *std.json.Value, fields: 
 }
 
 /// as peças que os botões "+" criam (`_add_wing`, `_add_tail`, `_add_motor`, `_add_boom`, `_add_tank`)
-pub const NewPart = enum { wing, htail, vtail, motor, boom, tank };
+pub const NewPart = enum { wing, htail, vtail, motor, boom, tank, body, compartment };
 
 /// a lista do arquivo onde mora cada tipo de peça que se acrescenta ou remove
 fn listKey(part: Part) ?[]const u8 {
@@ -983,6 +1113,8 @@ fn listKey(part: Part) ?[]const u8 {
         .prop => "propulsion",
         .tank => "tanks",
         .boom => "booms",
+        .body => "bodies",
+        .compartment => "compartments",
         else => null,
     };
 }
@@ -1031,6 +1163,8 @@ pub fn add(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *cons
         .motor => "propulsion",
         .boom => "booms",
         .tank => "tanks",
+        .body => "bodies",
+        .compartment => "compartments",
     };
     const items = try listNode(memory, document, key);
     const count = items.items.len;
@@ -1041,6 +1175,8 @@ pub fn add(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *cons
         .wing => value = try literal(memory, "{{\"name\":\"asa {d}\",\"role\":\"wing\",\"x\":0.1,\"z\":-0.1,\"incidence\":2.0,\"sections\":[{{\"y\":0.0,\"chord\":0.3}},{{\"y\":1.0,\"chord\":0.3}}],\"controls\":[{{\"kind\":\"aileron\",\"span_start\":0.6,\"span_end\":0.95,\"chord_frac\":0.25}}]}}", .{count}),
         .htail => value = try literal(memory, "{{\"name\":\"EH\",\"role\":\"htail\",\"x\":{d},\"sections\":[{{\"y\":0.0,\"chord\":0.2}},{{\"y\":0.4,\"chord\":0.2}}],\"incidence\":-1.0,\"airfoil\":{{\"name\":\"NACA 0012\"}},\"controls\":[{{\"kind\":\"elevator\",\"span_start\":0.0,\"span_end\":1.0,\"chord_frac\":0.35}}],\"eta\":0.9,\"downwash\":true}}", .{tail_x}),
         .vtail => value = try literal(memory, "{{\"name\":\"EV\",\"role\":\"vtail\",\"x\":{d},\"sections\":[{{\"y\":0.0,\"chord\":0.22}},{{\"y\":0.3,\"chord\":0.22}}],\"symmetric\":false,\"vertical\":true,\"airfoil\":{{\"name\":\"NACA 0012\"}},\"controls\":[{{\"kind\":\"rudder\",\"span_start\":0.0,\"span_end\":1.0,\"chord_frac\":0.35}}],\"eta\":0.9}}", .{tail_x}),
+        .body => value = try literal(memory, "{{\"name\":\"corpo {d}\",\"enabled\":true,\"x_nose\":0.3,\"y\":0.4,\"z\":0.0,\"length\":0.5,\"width\":0.1,\"height\":0.1,\"CDS\":0.01,\"Cma\":0.0,\"Cnb\":0.0,\"CYb\":0.0}}", .{count + 2}),
+        .compartment => value = try literal(memory, "{{\"name\":\"compartimento {d}\",\"kind\":\"carga\",\"host\":\"{s}\",\"x\":{d},\"y\":0.0,\"z\":{d},\"length\":0.2,\"width\":0.1,\"height\":0.08}}", .{ count + 1, aircraft.fuselage.name, aircraft.fuselage.x_nose - 0.3 * aircraft.fuselage.length, aircraft.fuselage.z }),
         .tank => value = try literal(memory, "{{\"name\":\"tanque {d}\",\"x\":0.05,\"y\":0.0,\"z\":0.0,\"side\":0.1,\"volume\":2.0,\"height\":0.08}}", .{count + 1}),
         .motor => {
             // a cópia do último motor (motor, hélice e bateria iguais), do outro lado e girando ao contrário
@@ -1073,6 +1209,8 @@ pub fn add(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *cons
         .motor => .prop,
         .boom => .boom,
         .tank => .tank,
+        .body => .body,
+        .compartment => .compartment,
     }, .index = count, .label = "" };
 }
 
@@ -1092,7 +1230,7 @@ pub fn remove(memory: std.mem.Allocator, document: *std.json.Value, component: C
             try object.put(memory, "enabled", .{ .bool = false });
             return true;
         },
-        .surface, .prop, .tank, .boom => {},
+        .surface, .prop, .tank, .boom, .body, .compartment => {},
         else => return false,
     }
     if (component.part == .boom and node.get("booms") == null) { // o tubo único do formato antigo: desliga
@@ -1177,6 +1315,8 @@ pub fn moveBy(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *c
         .payload => .{ .{ aircraft.payload.x, aircraft.payload.y, aircraft.payload.z }, .{ "x", "y", "z" } },
         .ballast => .{ .{ aircraft.ballast.x, aircraft.ballast.y, aircraft.ballast.z }, .{ "x", "y", "z" } },
         .fuselage => .{ .{ aircraft.fuselage.x_nose, 0, aircraft.fuselage.z }, .{ "x_nose", null, "z" } },
+        .body => .{ .{ aircraft.bodies[component.index].x_nose, aircraft.bodies[component.index].y, aircraft.bodies[component.index].z }, .{ "x_nose", "y", "z" } },
+        .compartment => .{ .{ aircraft.compartments[component.index].x, aircraft.compartments[component.index].y, aircraft.compartments[component.index].z }, .{ "x", "y", "z" } },
         .boom => blk: {
             const listed = listedBooms(aircraft);
             if (component.index >= listed.len) return false;

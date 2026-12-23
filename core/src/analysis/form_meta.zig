@@ -44,6 +44,12 @@ const labels = std.StaticStringMap([]const u8).initComptime([_]Pair{
     .{ "x_nose", "nariz x" },
     .{ "length", "comprimento" },
     .{ "width", "largura" },
+    .{ "corner", "raio do canto" },
+    .{ "diameter", "diâmetro" },
+    .{ "stations", "estações" },
+    .{ "host", "dentro de" },
+    .{ "place", "compartimento" },
+    .{ "neck_mass", "pescoço: massa" },
     .{ "x_start", "início x" },
     .{ "diameter", "diâmetro" },
     .{ "pitch", "inclinação" },
@@ -118,6 +124,8 @@ const units = std.StaticStringMap([]const u8).initComptime([_]Pair{
     .{ "x_start", "m" },
     .{ "length", "m" },
     .{ "width", "m" },
+    .{ "corner", "m" },
+    .{ "neck_mass", "kg" },
     .{ "height", "m" },
     .{ "diameter", "m" },
     .{ "dihedral", "°" },
@@ -188,6 +196,7 @@ const units = std.StaticStringMap([]const u8).initComptime([_]Pair{
 });
 
 const helps = std.StaticStringMap([]const u8).initComptime([_]Pair{
+    .{ "corner", "0 = canto vivo; metade do lado menor = redondo" },
     .{ "deflection_up", "até onde o bordo de fuga sobe; vazio: sem limite na simulação, e o AeroDrive usa o estol da superfície" },
     .{ "deflection_down", "até onde o bordo de fuga desce; vazio: sem limite na simulação, e o AeroDrive usa o estol da superfície" },
     .{ "x_warning", "comprimento de pista: tem de passar do z_warning antes desta distância" },
@@ -275,7 +284,7 @@ const helps = std.StaticStringMap([]const u8).initComptime([_]Pair{
 
 const choice_lists = std.StaticStringMap([]const []const u8).initComptime([_]Options{
     .{ "role", &.{ "wing", "htail", "vtail" } },
-    .{ "layout", &.{ "tricycle", "conventional", "custom" } },
+    .{ "layout", &.{ "tricycle", "conventional" } },
     .{ "shape", &.{ "square", "cylinder" } },
     .{ "takeoff_from", &.{ "chão", "mesa" } },
     .{ "landing_on", &.{ "chão", "plataforma" } },
@@ -290,6 +299,8 @@ pub const poly_variables = [_][]const u8{ "none", "V", "throttle", "h", "rho", "
 /// os modelos de tração de um motor: o motor e a hélice do catálogo ou o polinômio de um conjunto medido
 pub const thrust_models = [_][]const u8{ "motor", "poly" };
 pub const event_kinds = [_][]const u8{ "drop", "gust" };
+/// os tipos de compartimento sugeridos (o usuário pode escrever outro)
+pub const compartment_kinds = [_][]const u8{ "carga", "eletrônica", "bateria", "motor", "trem", "outro" };
 
 /// o rótulo do campo (o próprio nome se não há)
 pub fn label(name: []const u8) []const u8 {
@@ -316,6 +327,6 @@ test "os rótulos e as unidades são os do Python" {
     try std.testing.expectEqualStrings("°", unit("dihedral"));
     try std.testing.expectEqualStrings("m", unit("table_height"));
     try std.testing.expectEqualStrings("CLa", label("CLa"));
-    try std.testing.expectEqual(@as(usize, 3), choices("layout").?.len);
+    try std.testing.expectEqual(@as(usize, 2), choices("layout").?.len);
     try std.testing.expect(choices("kind") == null);
 }

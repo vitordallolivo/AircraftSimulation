@@ -124,8 +124,12 @@ pub fn dimensions(memory: std.mem.Allocator, aircraft: *const Aircraft, center: 
     const tricycle = std.mem.eql(u8, gear.layout, "tricycle");
     // sem trem não há chão
     var ground: ?f64 = null;
+    const wheels = gear.threeWheels(); // [a sozinha, a esquerda, a direita]
+    const main_x = 0.5 * (wheels[1].x + wheels[2].x);
+    const main_z = 0.5 * (wheels[1].z + wheels[2].z);
+    const track = @abs(wheels[2].y - wheels[1].y);
     if (!custom) {
-        ground = gear.main_z;
+        ground = @max(main_z, wheels[0].z);
     } else for (gear.custom) |leg| {
         ground = if (ground) |lowest| @max(lowest, leg.z) else leg.z;
     }
@@ -172,19 +176,18 @@ pub fn dimensions(memory: std.mem.Allocator, aircraft: *const Aircraft, center: 
     }
 
     if (!custom) {
-        try rows.append(memory, .{ .group = "trem", .item = "TDP (trem principal)", .delta = .{ gear.main_x - center[0], gear.main_track / 2, gear.main_z - center[2] }, .value = center[0] - gear.main_x, .note = "x_TDP: do CG ao trem principal, + = atrás do CG" });
+        try rows.append(memory, .{ .group = "trem", .item = if (tricycle) "TDP (trem principal)" else "rodas da frente", .delta = .{ main_x - center[0], track / 2, main_z - center[2] }, .value = center[0] - main_x, .note = "x_TDP: do CG às duas rodas, + = atrás do CG" });
         try rows.append(memory, .{
             .group = "trem",
             .item = if (tricycle) "TDN (bequilha)" else "roda de cauda",
-            .delta = .{ gear.steer_x - center[0], 0, gear.steer_z - center[2] },
-            .value = if (tricycle) gear.steer_x - center[0] else center[0] - gear.steer_x,
+            .delta = relative(.{ wheels[0].x, wheels[0].y, wheels[0].z }, center),
+            .value = if (tricycle) wheels[0].x - center[0] else center[0] - wheels[0].x,
             .note = if (tricycle) "x_TDN: do CG à bequilha, + = à frente" else "do CG à roda de cauda, + = atrás",
         });
-        try rows.append(memory, .{ .group = "trem", .item = "bitola", .value = gear.main_track, .note = "entre as rodas principais" });
+        try rows.append(memory, .{ .group = "trem", .item = "bitola", .value = track, .note = "entre as duas rodas" });
         if (cg_height) |height| if (height > 0) {
-            try rows.append(memory, .{ .group = "trem", .item = "ângulo de tombamento", .value = std.math.radiansToDegrees(std.math.atan2(center[0] - gear.main_x, height)), .note = "atan(x_TDP / altura do CG), °: ~15° é o usual" });
+            try rows.append(memory, .{ .group = "trem", .item = "ângulo de tombamento", .value = std.math.radiansToDegrees(std.math.atan2(center[0] - main_x, height)), .note = "atan(x_TDP / altura do CG), °: ~15° é o usual" });
         };
-        if (tricycle and gear.tail_skid) try rows.append(memory, .{ .group = "trem", .item = "sapata de cauda", .delta = .{ gear.skid_x - center[0], 0, gear.skid_z - center[2] }, .value = heightOf(ground, gear.skid_z), .note = "valor: altura ao chão" });
     } else for (gear.custom, 0..) |leg, k| {
         try rows.append(memory, .{ .group = "trem", .item = try std.fmt.allocPrint(memory, "perna {d} ({s})", .{ k + 1, leg.kind }), .delta = relative(.{ leg.x, leg.y, leg.z }, center) });
     }
