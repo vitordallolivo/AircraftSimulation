@@ -276,7 +276,16 @@ pub const Screen = struct {
         theme.text(ui.fonts.bold, "AIRCRAFTSIMULATION", left, frame.y + 20, 22, blueprint.ink);
         var link_x = right;
         for (links) |link| {
-            const caption: [:0]const u8 = if (link.action != .color_mode) link.caption else if (theme.mode == .dark) "MODO CLARO" else "MODO ESCURO";
+            if (link.action == .color_mode) {
+                const normal_colors = theme.colors;
+                theme.colors = blueprint.palette();
+                const chosen = widgets.modeSwitch(ui, link_x, frame.y + 18, 30);
+                theme.colors = normal_colors;
+                if (chosen) |mode| if (!screen.blocked()) ui.setMode(mode, true);
+                link_x -= widgets.mode_switch_width + 28;
+                continue;
+            }
+            const caption = link.caption;
             const link_width = theme.textWidth(mono, caption, 13);
             link_x -= link_width;
             const rect: rl.Rectangle = .{ .x = link_x - 8, .y = frame.y + 12, .width = link_width + 16, .height = 40 };
@@ -284,7 +293,7 @@ pub const Screen = struct {
             if (hovered) blueprint.rule(link_x, link_x + link_width, frame.y + 44, blueprint.ink);
             theme.text(mono, caption, link_x, frame.y + 26, 13, if (hovered) blueprint.ink else blueprint.muted);
             if (!screen.blocked() and ui.clickedIn(rect)) {
-                if (link.action == .color_mode) ui.setMode(if (theme.mode == .dark) .light else .dark, true) else screen.activate(link.action);
+                screen.activate(link.action);
             }
             link_x -= 28;
         }

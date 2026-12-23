@@ -124,7 +124,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `detect:64`, `controlLimit:98`, `stallLimit:146`, `focus:164`
 - `core/src/aircraft/field_merge.zig` — A junção campo a campo de dois ZON (o "Juntar" do braço Projetos): quando o git acusa conflito num arquivo do
   tipos `Conflict:17`, `Result:27`, `Change:121`
-  fn `mergeText:30`, `merge3:35`, `same:78`, `diffText:125`, `choose:157`, `toZon:175`, `valueText:180`
+  fn `mergeText:30`, `merge3:35`, `same:78`, `diffText:125`, `diffJson:133`, `choose:166`, `toZon:184`, `valueText:189`
 - `core/src/aircraft/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:56`, `checkScaled:65`
@@ -163,7 +163,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `add:8`, `sub:11`, `scale:14`, `mul:17`, `dot:20`, `cross:23`, `norm:26`, `finite:29`, `unit:34`, `apply:43`, `matmul:47`, `axisAngle:56`, `bodyToNed:71`
 - `core/src/aircraft/versioning.zig` — O versionamento do projeto da equipe (braço Projetos): entregar, variantes, atualizar, enviar, juntar e o
   tipos `Signature:41`, `Variant:73`, `Commit:92`, `Status:105`, `MergeResult:116`, `FileMerge:120`, `Side:123`, `Versioning:126`, `None:249`, `GitProcess:331`
-  fn `importAero:1792`, `slugOf:1806`, `createProject:1825`, `commitChanges:1844`, `importAsVariant:1861`, `branchFromHere:1878`, `findGit:1904`, `keyOf:1911`, `ownerKeyMatches:1923`
+  fn `importAero:1822`, `slugOf:1836`, `createProject:1855`, `commitChanges:1874`, `importAsVariant:1891`, `branchFromHere:1908`, `findGit:1934`, `keyOf:1941`, `ownerKeyMatches:1953`
 - `core/src/aircraft/web_github.zig` — O versionamento dos Projetos no navegador: sem git, o projeto vem do GitHub pela página (`gui/web/github.js`,
   tipos `WebRepo:223`
   fn `request:32`, `forget:79`, `copyEntryCode:85`, `askEntry:94`, `unlock:101`, `openProgram:160`, `save:166`, `account:187`, `takeMessage:192`, `openPage:200`, `readFile:205`, `blobSha:468`
@@ -999,8 +999,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **teams_project/**
 
 - `teams_project/comparison.zig` — O mesmo avião em até quatro variantes, uma por cima da outra: as três vistas, os gráficos das entregas, os números
-  tipos `Tab:24`, `Side:27`, `Column:30`, `Row:36`, `Options:39`, `Comparison:85`
-  fn `drawRow:407`, `sideColor:419`, `readCsv:586`, `overlay:620`
+  tipos `Tab:25`, `Side:28`, `Column:31`, `Row:37`, `Options:40`, `Comparison:88`
+  fn `drawRow:471`, `sideColor:483`, `readCsv:667`, `overlay:701`
 - `teams_project/plan_form.zig` — A janela de preencher o Time: tarefa, reunião, prazo, convite, história e sprint, nova ou aberta para editar (com
   tipos `Kind:18`, `Result:22`, `Form:43`
 - `teams_project/plan_tabs.zig` — As abas do Time (Histórias, Cronograma, Equipe, Reuniões) e a Otimização do painel do projeto. Só desenham o que
@@ -1012,8 +1012,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `teams_project/projects_screen.zig` — A aba "Projetos" da tela inicial: os projetos da equipe (pastas com a marca `aircraftsim.zon`, cada uma um
   tipos `ProgramRequest:285`, `View:332`
 - `teams_project/roles_tabs.zig` — Os papéis (o cartão da aba Equipe), os pedidos de junção (a aba Pedidos) e as janelas deles: as pessoas de uma área e
-  tipos `Request:21`, `State:41`, `VariantForm:357`
-  fn `treeOrder:102`, `drawRoles:118`, `drawPeople:205`, `drawRequests:268`
+  tipos `Request:21`, `State:41`, `VariantForm:358`
+  fn `treeOrder:103`, `drawRoles:119`, `drawPeople:204`, `drawRequests:267`
 - `teams_project/team_overview.zig` — O que o braço "Projetos" mostra de um projeto da equipe, tirado da pasta e do histórico: a situação de cada área,
   tipos `AreaState:23`, `AreaSummary:42`, `MassRow:51`, `Overview:54`, `EvolutionPoint:190`, `Lane:253`, `Node:256`, `Graph:259`
   fn `aircraftOf:75`, `deliveriesAt:84`, `areaStates:104`, `massSheet:125`, `massByArea:149`, `load:163`, `lineOf:206`, `commitOf:224`, `evolution:231`, `emptyMass:246`, `lanes:273`
@@ -1065,7 +1065,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Range:45`
   fn `fieldText:7`, `numberText:12`, `niceStep:28`, `decimalsFor:38`, `significant:95`
 - `gui/panes.zig` — Painéis que a pessoa aumenta e diminui: um retângulo vira dois, com uma divisa de arrastar no meio, e o tamanho
-  tipos `Fixed:20`, `Pane:23`
+  tipos `Fixed:20`, `Pane:23`, `ScrollBar:103`
 - `gui/phone.zig` — O jeito celular das telas: quando a janela é estreita (um celular em pé), a tela troca as abas de cima pela
   tipos `Symbol:76`, `Mark:89`, `Chips:265`, `Level:326`, `Sheet:342`
   fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
@@ -1110,8 +1110,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:17`, `View:100`
   fn `kindColor:20`, `colorByName:35`, `fieldColor:57`, `fraction:75`, `liftColor:80`, `toWorld:85`, `toBody:247`, `shaded:271`, `triangle:279`, `gradientTriangle:289`, `litTriangle:301`, `quad:307`, `segment:324`, `arrow:329`, `floor:341`, `bodyAxes:353`
 - `gui/widgets.zig` — Os pedaços comuns das telas, no desenho do AeroDrive: o contexto de desenho (fontes, logo, mouse), o cabeçalho
-  tipos `Ui:65`, `Splitter:361`, `HeightGrip:394`, `Status:772`
-  fn `restoreDisplayScale:244`, `paragraph:258`, `paragraphHeight:263`, `fitted:336`, `caretToEnd:349`, `replaceOnType:441`, `helpMark:466`, `checkBox:475`, `disclosure:491`, `glow:536`, `rounded:546`, `roundedLines:551`, `header:557`, `programName:580`, `clock:597`, `shimmer:603`, `shimmerName:612`, `switchMark:661`, `modeButton:672`, `tabBar:684`, `primaryButton:726`, `progressBar:737`, `card:748`, `labeledCard:756`, `statusColor:762`, `tableRow:775`, `clipboardText:783`, `format:788`, `qrSide:807`, `qrCode:814`
+  tipos `Ui:65`, `Splitter:367`, `HeightGrip:400`, `Status:797`
+  fn `restoreDisplayScale:250`, `paragraph:264`, `paragraphHeight:269`, `fitted:342`, `caretToEnd:355`, `replaceOnType:447`, `helpMark:472`, `checkBox:481`, `disclosure:497`, `glow:542`, `rounded:552`, `roundedLines:557`, `header:563`, `programName:586`, `clock:603`, `shimmer:609`, `shimmerName:618`, `switchMark:667`, `modeButton:678`, `modeSwitch:686`, `tabBar:709`, `primaryButton:751`, `progressBar:762`, `card:773`, `labeledCard:781`, `statusColor:787`, `tableRow:800`, `clipboardText:808`, `format:813`, `qrSide:832`, `qrCode:839`
 
 
 ## Ferramentas (`tools/`)

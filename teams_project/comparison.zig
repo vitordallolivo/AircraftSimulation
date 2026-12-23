@@ -11,6 +11,7 @@ const widgets = ui_kit.widgets;
 const theme = ui_kit.theme;
 const plot = ui_kit.plot;
 const jobs = ui_kit.jobs;
+const panes = ui_kit.panes;
 const aircraft_mesh = ui_kit.aircraft_mesh;
 const delivery = aircraft_model.delivery;
 const versioning = aircraft_model.versioning;
@@ -30,7 +31,7 @@ pub const Side = struct { name: []const u8, commit: []const u8, branch: []const 
 pub const Column = struct { name: []const u8, xs: []const f64, ys: []const f64 };
 
 /// um gráfico das entregas, com as curvas de cada lado
-const Graph = struct { title: [:0]const u8, x_label: [:0]const u8, y_label: [:0]const u8, series: []const plot.Series };
+const Graph = struct { area: delivery.Area, title: [:0]const u8, x_label: [:0]const u8, y_label: [:0]const u8, series: []const plot.Series };
 
 /// uma linha da tabela: o nome e o valor em cada lado
 pub const Row = struct { name: []const u8, cells: [max_sides][]const u8 = @splat("—"), changed: bool = false };
@@ -66,7 +67,9 @@ const Data = struct {
     /// as áreas em dia no primeiro lado que ficam desatualizadas no segundo
     outdated: []const []const u8 = &.{},
     lines: [max_sides][]const team.EvolutionPoint = @splat(&.{}),
-    graphs: []const Graph = &.{},
+    /// os gráficos já lidos são os primeiros `graph_count` (a thread vai pondo os outros)
+    graphs: []Graph = &.{},
+    graph_count: std.atomic.Value(usize) = .init(0),
 
     fn destroy(data: *Data) void {
         for (&data.meshes) |*mesh| if (mesh.*) |*found| found.deinit();
@@ -88,7 +91,11 @@ pub const Comparison = struct {
     /// a comparação pedida enquanto a thread ainda lia a de antes
     next: ?*Data = null,
     tab: usize = @intFromEnum(Tab.plane),
-    scroll: f32 = 0,
+    scroll: panes.ScrollBar = .{},
+    /// os lados que a pessoa apagou na legenda
+    hidden: [max_sides]bool = @splat(false),
+    /// a área dos gráficos na tela (nula: a primeira que tem algum)
+    area: ?delivery.Area = null,
     /// as silhuetas de cada lado em cada vista
     silhouettes: [max_sides][3]?rl.RenderTexture2D = @splat(@splat(null)),
 
@@ -140,9 +147,15 @@ pub const Comparison = struct {
         const data = view.next orelse return;
         view.next = null;
         view.dropSilhouettes();
+        // um lado que virou outra variante volta a aparecer
+        for (&view.hidden, 0..) |*hidden, index| {
+            const before = if (view.shown) |old| (if (index < old.sides.len) old.sides[index].name else "") else "";
+            const now = if (index < data.sides.len) data.sides[index].name else "";
+            if (!std.mem.eql(u8, before, now)) hidden.* = false;
+        }
         if (view.shown) |old| old.destroy();
         view.shown = data;
-        view.scroll = 0;
+        view.scroll.offset = 0;
         _ = view.job.start(read, .{data});
         _ = jobs.synchronous and view.job.finished();
     }
@@ -192,7 +205,7 @@ pub const Comparison = struct {
         const all = [_][:0]const u8{ "Avião", "Números", "Gráficos", "Valores" };
         const some = [_][:0]const u8{ "Avião", "Gráficos", "Valores" };
         var chosen = if (!with_evolution and view.tab > 0) view.tab - 1 else view.tab;
-        if (widgets.tabBar(ui, rect, if (with_evolution) &all else &some, &chosen, 15)) view.scroll = 0;
+        if (widgets.tabBar(ui, rect, if (with_evolution) &all else &some, &chosen, 15)) view.scroll.offset = 0;
         view.tab = if (!with_evolution and chosen > 0) chosen + 1 else chosen;
     }
 
@@ -244,7 +257,7 @@ pub const Comparison = struct {
         }
     }
 
-    /// o nome de cada lado, com a cor dele
+    /// o nome de cada lado, com a cor dele: um clique apaga ou mostra o lado
     fn drawLegend(view: *Comparison, ui: *widgets.Ui, rect: rl.Rectangle) void {
         const data = view.shown orelse return;
         var x = rect.x;
@@ -253,10 +266,18 @@ pub const Comparison = struct {
             const name = widgets.format(&cell, "{s}", .{side.name});
             const width = theme.textWidth(ui.fonts.regular, name, 14);
             if (x + 20 + width > rect.x + rect.width) break;
-            rl.drawRectangleRec(.{ .x = x, .y = rect.y + 1, .width = 14, .height = 14 }, sideColor(index));
-            theme.text(ui.fonts.regular, name, x + 20, rect.y, 14, theme.colors.ink);
+            view.legendMark(ui, .{ .x = x - 4, .y = rect.y - 3, .width = width + 28, .height = 22 }, index);
+            theme.text(ui.fonts.regular, name, x + 20, rect.y, 14, if (view.hidden[index]) theme.colors.muted else theme.colors.ink);
             x += 40 + width;
         }
+    }
+
+    /// o quadrado da cor do lado `index` (vazado se está apagado); um clique em `area` apaga ou mostra
+    fn legendMark(view: *Comparison, ui: *widgets.Ui, area: rl.Rectangle, index: usize) void {
+        if (!panes.frozen and ui.hovering(area)) widgets.rounded(area, 5, theme.colors.hover);
+        const mark: rl.Rectangle = .{ .x = area.x + 4, .y = area.y + (area.height - 14) / 2, .width = 14, .height = 14 };
+        if (view.hidden[index]) rl.drawRectangleLinesEx(mark, 1.5, sideColor(index)) else rl.drawRectangleRec(mark, sideColor(index));
+        if (!panes.frozen and ui.clickedIn(area)) view.hidden[index] = !view.hidden[index];
     }
 
     fn drawSilhouettes(view: *Comparison, data: *Data, projection: Projection, box: rl.Rectangle, scale: f64, low: [3]f64, high: [3]f64) void {
@@ -264,6 +285,7 @@ pub const Comparison = struct {
         const height: i32 = @intFromFloat(@max(box.height * theme.display_scale, 0));
         if (width < 8 or height < 8) return;
         for (&data.meshes, 0..) |*mesh, index| {
+            if (view.hidden[index]) continue;
             const found = if (mesh.*) |*item| item else continue;
             const slot = &view.silhouettes[index][@intFromEnum(projection)];
             if (slot.*) |texture| if (texture.texture.width != width or texture.texture.height != height) {
@@ -294,8 +316,9 @@ pub const Comparison = struct {
     }
 
     /// a massa e os números das entregas ao longo dos commits de cada variante
-    fn drawNumbers(view: *Comparison, ui: *widgets.Ui, rect: rl.Rectangle) void {
-        const data = view.ready(.lines) orelse return note(ui, rect, "lendo…");
+    fn drawNumbers(view: *Comparison, ui: *widgets.Ui, whole: rl.Rectangle) void {
+        const data = view.ready(.lines) orelse return note(ui, whole, "lendo…");
+        const rect = view.belowLegend(ui, whole);
         const charts = [_]struct { title: [:0]const u8, label: [:0]const u8, keyword: ?[]const u8 }{
             .{ .title = "Massa vazia", .label = "massa (kg)", .keyword = null },
             .{ .title = "Margem estática", .label = "margem", .keyword = "margem" },
@@ -314,6 +337,7 @@ pub const Comparison = struct {
             var series: [max_sides]plot.Series = undefined;
             var count: usize = 0;
             for (data.sides, 0..) |side, index| {
+                if (view.hidden[index]) continue;
                 const points = data.lines[index];
                 var xs: std.ArrayList(f64) = .empty;
                 var ys: std.ArrayList(f64) = .empty;
@@ -344,61 +368,101 @@ pub const Comparison = struct {
         }
     }
 
-    /// os gráficos das entregas, em duas colunas
-    fn drawGraphs(view: *Comparison, ui: *widgets.Ui, rect: rl.Rectangle) void {
-        const data = view.ready(.all) orelse return note(ui, rect, "lendo…");
-        if (data.graphs.len == 0) return note(ui, rect, if (data.options.only_changed) "nenhum gráfico mudou" else "sem gráficos");
+    /// a legenda no alto de `rect`; devolve o que sobra embaixo
+    fn belowLegend(view: *Comparison, ui: *widgets.Ui, rect: rl.Rectangle) rl.Rectangle {
+        view.drawLegend(ui, .{ .x = rect.x + 6, .y = rect.y + 7, .width = rect.width - 12, .height = 16 });
+        return .{ .x = rect.x, .y = rect.y + 32, .width = rect.width, .height = rect.height - 32 };
+    }
+
+    /// os gráficos das entregas, uma aba por área do aerosim, em duas colunas
+    fn drawGraphs(view: *Comparison, ui: *widgets.Ui, whole: rl.Rectangle) void {
+        const data = view.ready(.lines) orelse return note(ui, whole, "lendo…");
+        const reading = !data.reached(.all);
+        const graphs = data.graphs[0..data.graph_count.load(.acquire)];
+        if (graphs.len == 0) return if (reading) note(ui, whole, "lendo…") else note(ui, whole, if (data.options.only_changed) "nenhum gráfico mudou" else "sem gráficos");
+        const areas = comptime std.enums.values(delivery.Area);
+        const captions = comptime blk: {
+            var out: [areas.len][:0]const u8 = undefined;
+            for (&out, areas) |*caption, area| caption.* = area.label() ++ "";
+            break :blk out;
+        };
+        var chosen: usize = @intFromEnum(view.area orelse graphs[0].area);
+        if (widgets.tabBar(ui, .{ .x = whole.x, .y = whole.y, .width = whole.width, .height = 36 }, &captions, &chosen, 14)) {
+            view.area = @enumFromInt(chosen);
+            view.scroll.offset = 0;
+        }
+        const area: delivery.Area = @enumFromInt(chosen);
+        const rect = view.belowLegend(ui, .{ .x = whole.x, .y = whole.y + 38, .width = whole.width, .height = whole.height - 38 });
+        var frame_buffer: [1 << 15]u8 = undefined;
+        var frame: std.heap.FixedBufferAllocator = .init(&frame_buffer);
+        var total: usize = 0;
+        for (graphs) |graph| total += @intFromBool(graph.area == area);
+        if (total == 0) return note(ui, rect, if (reading) "lendo…" else if (data.options.only_changed) "nenhum gráfico mudou" else "sem gráficos");
         const columns: usize = if (rect.width > 760) 2 else 1;
         const gap: f32 = 12;
-        const width = (rect.width - gap * @as(f32, @floatFromInt(columns - 1))) / @as(f32, @floatFromInt(columns));
         const height: f32 = std.math.clamp(rect.height - gap, 260, 340);
-        const lines = std.math.divCeil(usize, data.graphs.len, columns) catch unreachable;
-        const content = @as(f32, @floatFromInt(lines)) * (height + gap);
-        view.scrollBy(ui, rect, content);
-        ui.pushClip(rect);
+        const lines = std.math.divCeil(usize, total, columns) catch unreachable;
+        const room = view.scroll.update(ui, rect, @as(f32, @floatFromInt(lines)) * (height + gap) - gap);
+        const width = (room.width - gap * @as(f32, @floatFromInt(columns - 1))) / @as(f32, @floatFromInt(columns));
+        ui.pushClip(room);
         defer ui.popClip();
-        for (data.graphs, 0..) |graph, index| {
-            const x = rect.x + @as(f32, @floatFromInt(index % columns)) * (width + gap);
-            const y = rect.y + @as(f32, @floatFromInt(index / columns)) * (height + gap) - view.scroll;
-            if (y + height < rect.y or y > rect.y + rect.height) continue;
-            plot.lines(ui, .{ .x = x, .y = y, .width = width, .height = height }, .{ .title = graph.title, .x_label = graph.x_label, .y_label = graph.y_label }, graph.series);
+        var place: usize = 0;
+        for (graphs) |graph| {
+            if (graph.area != area) continue;
+            defer place += 1;
+            const x = room.x + @as(f32, @floatFromInt(place % columns)) * (width + gap);
+            const y = room.y + @as(f32, @floatFromInt(place / columns)) * (height + gap) - view.scroll.offset;
+            if (y + height < room.y or y > room.y + room.height) continue;
+            frame.reset();
+            const shown = frame.allocator().alloc(plot.Series, graph.series.len) catch continue;
+            var count: usize = 0;
+            for (graph.series) |series| {
+                // a curva igual em todos os lados não é de nenhum: fica
+                if (series.color_index) |side| if (side < data.sides.len and view.hidden[side]) continue;
+                shown[count] = series;
+                count += 1;
+            }
+            const box: rl.Rectangle = .{ .x = x, .y = y, .width = width, .height = height };
+            if (count == 0) _ = widgets.card(ui, box, graph.title) else plot.lines(ui, box, .{ .title = graph.title, .x_label = graph.x_label, .y_label = graph.y_label }, shown[0..count]);
         }
     }
 
-    fn scrollBy(view: *Comparison, ui: *widgets.Ui, rect: rl.Rectangle, content: f32) void {
-        if (ui.hovering(rect)) view.scroll -= ui.wheel * 60;
-        view.scroll = std.math.clamp(view.scroll, 0, @max(0, content - rect.height));
-    }
-
-    /// a tabela: os números e os campos que mudam, uma coluna por lado
+    /// a tabela com o que muda: os números e os campos, uma coluna por lado
     pub fn drawValues(view: *Comparison, ui: *widgets.Ui, rect: rl.Rectangle) void {
         const data = view.ready(.plane) orelse return note(ui, rect, "lendo…");
         const row_height: f32 = 24;
-        const total: f32 = @floatFromInt(data.numbers.len + data.fields.len + 1);
-        const name_width = @min(rect.width * 0.4, 420);
-        const step = (rect.width - name_width) / @as(f32, @floatFromInt(@max(data.sides.len, 1)));
-        const head: rl.Rectangle = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = row_height };
-        rl.drawRectangleRec(head, theme.colors.panel);
+        var total: usize = data.fields.len;
+        for (data.numbers) |row| total += @intFromBool(row.changed);
+        if (total == 0) return note(ui, rect, "nada mudou");
+        const body = view.scroll.update(ui, .{ .x = rect.x, .y = rect.y + row_height + 4, .width = rect.width, .height = rect.height - row_height - 4 }, @as(f32, @floatFromInt(total)) * row_height + 10);
+        const name_width = @min(body.width * 0.4, 420);
+        const step = (body.width - name_width) / @as(f32, @floatFromInt(@max(data.sides.len, 1)));
         var cell: [220:0]u8 = undefined;
         var fitted: [220]u8 = undefined;
         for (data.sides, 0..) |side, index| {
-            const x = rect.x + name_width + step * @as(f32, @floatFromInt(index));
-            rl.drawRectangleRec(.{ .x = x, .y = rect.y + 6, .width = 12, .height = 12 }, sideColor(index));
-            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{side.name}), 14, step - 24, &fitted), x + 18, rect.y + 4, 14, theme.colors.ink);
+            const x = body.x + name_width + step * @as(f32, @floatFromInt(index));
+            view.legendMark(ui, .{ .x = x - 4, .y = rect.y, .width = step - 2, .height = row_height }, index);
+            theme.text(ui.fonts.regular, widgets.fitted(ui.fonts.regular, widgets.format(&cell, "{s}", .{side.name}), 14, step - 28, &fitted), x + 20, rect.y + 4, 14, if (view.hidden[index]) theme.colors.muted else theme.colors.ink);
         }
-        const body: rl.Rectangle = .{ .x = rect.x, .y = rect.y + row_height + 4, .width = rect.width, .height = rect.height - row_height - 4 };
-        view.scrollBy(ui, body, total * row_height + 10);
         ui.pushClip(body);
         defer ui.popClip();
-        var y = body.y - view.scroll;
+        var y = body.y - view.scroll.offset;
         for ([2][]const Row{ data.numbers, data.fields }) |list| {
+            const start = y;
             for (list) |row| {
+                if (!row.changed) continue;
                 defer y += row_height;
                 if (y + row_height < body.y or y > body.y + body.height) continue;
-                drawRow(ui, row, data.sides.len, rect.x, y, name_width, step);
+                var visible = row;
+                for (visible.cells[0..data.sides.len], view.hidden[0..data.sides.len]) |*value, hidden| if (hidden) {
+                    value.* = "";
+                };
+                drawRow(ui, visible, data.sides.len, body.x, y, name_width, step);
             }
-            if (list.len > 0) rl.drawLineEx(.{ .x = rect.x, .y = y + 2 }, .{ .x = rect.x + rect.width, .y = y + 2 }, 1, theme.colors.line);
-            y += 8;
+            if (y > start and list.ptr == data.numbers.ptr and data.fields.len > 0) {
+                rl.drawLineEx(.{ .x = body.x, .y = y + 2 }, .{ .x = body.x + body.width, .y = y + 2 }, 1, theme.colors.line);
+                y += 8;
+            }
         }
     }
 };
@@ -468,7 +532,7 @@ fn readAll(data: *Data) !void {
         data.meshes[index] = aircraft_mesh.buildMesh(std.heap.page_allocator, &found.plane, &diagnosis) catch null;
     }
     data.numbers = try numberRows(memory, masses[0..count], deliveries[0..count]);
-    data.fields = try fieldRows(memory, texts[0..count]);
+    data.fields = try fieldRows(memory, texts[0..count], jsons[0..count]);
     if (count == 2) data.outdated = outdatedAreas(memory, deliveries[0..2].*, jsons[0..2].*) catch &.{};
     data.stage.store(.plane, .release);
     if (data.options.history.len > 0) for (sides, 0..) |side, index| {
@@ -477,8 +541,12 @@ fn readAll(data: *Data) !void {
     };
     data.stage.store(.lines, .release);
     if (!data.options.graphs) return;
-    var graphs: std.ArrayList(Graph) = .empty;
-    for (std.enums.values(delivery.Area)) |area| for (try curveNames(memory, area, deliveries[0..count])) |name| {
+    const areas = comptime std.enums.values(delivery.Area);
+    var most: usize = 0;
+    for (areas) |area| most += (try curveNames(memory, area, deliveries[0..count])).len;
+    data.graphs = try memory.alloc(Graph, most);
+    var done: usize = 0;
+    for (areas) |area| for (try curveNames(memory, area, deliveries[0..count])) |name| {
         if (data.cancel.load(.acquire)) return;
         const path = try std.fmt.allocPrint(memory, "{s}/{s}", .{ project_folder.aerosim_folder, try delivery.curvePartName(memory, area, name) });
         var columns: [max_sides][]const Column = @splat(&.{});
@@ -488,14 +556,16 @@ fn readAll(data: *Data) !void {
         const words = for (deliveries[0..count]) |list| {
             if (delivery.find(list, area)) |item| if (item.graph(name)) |found| break found;
         } else delivery.Graph{ .nome = name };
-        try graphs.append(memory, .{
+        data.graphs[done] = .{
+            .area = area,
             .title = if (words.titulo.len > 0) try memory.dupeZ(u8, words.titulo) else try plainTitle(memory, name),
             .x_label = try memory.dupeZ(u8, words.x),
             .y_label = try memory.dupeZ(u8, words.y),
             .series = series,
-        });
+        };
+        done += 1;
+        data.graph_count.store(done, .release);
     };
-    data.graphs = graphs.items;
 }
 
 /// os gráficos que a área entregou em algum dos lados. A polar em CSV fica de fora quando a área tem os gráficos dela
@@ -535,9 +605,14 @@ fn numberRows(memory: std.mem.Allocator, masses: []const ?f64, deliveries: []con
         };
         row.cells[index] = try numberText(memory, entry.value);
     };
-    for (out.items) |*row| for (row.cells[1..@max(masses.len, 1)]) |cell| {
-        row.changed = row.changed or !std.mem.eql(u8, cell, row.cells[0]);
-    };
+    // o número que um lado não tem (a análise não rodou nele) não é mudança
+    for (out.items) |*row| {
+        var reference: ?[]const u8 = null;
+        for (row.cells[0..masses.len]) |cell| {
+            if (std.mem.eql(u8, cell, "—")) continue;
+            if (reference) |known| row.changed = row.changed or !std.mem.eql(u8, cell, known) else reference = cell;
+        }
+    }
     return out.items;
 }
 
@@ -547,10 +622,10 @@ fn numberText(memory: std.mem.Allocator, value: f64) ![]const u8 {
 }
 
 /// os campos do avião que algum lado tem diferente do primeiro
-fn fieldRows(memory: std.mem.Allocator, texts: []const []const u8) ![]const Row {
+fn fieldRows(memory: std.mem.Allocator, texts: []const []const u8, planes: []const []const u8) ![]const Row {
     var out: std.ArrayList(Row) = .empty;
     if (texts.len < 2) return &.{};
-    for (texts[1..], 1..) |text, index| for (field_merge.diffText(memory, texts[0], text) catch &.{}) |change| {
+    for (texts[1..], 1..) |text, index| for (changesOf(memory, .{ texts[0], text }, .{ planes[0], planes[index] })) |change| {
         const row = for (out.items) |*known| {
             if (std.mem.eql(u8, known.name, change.path)) break known;
         } else blk: {
@@ -562,6 +637,12 @@ fn fieldRows(memory: std.mem.Allocator, texts: []const []const u8) ![]const Row 
         row.cells[index] = field_merge.valueText(memory, change.after) catch "?";
     };
     return out.items;
+}
+
+/// o que muda entre os dois aviões lidos; se algum não abre, entre os textos dos arquivos
+fn changesOf(memory: std.mem.Allocator, texts: [2][]const u8, planes: [2][]const u8) []const field_merge.Change {
+    if (planes[0].len > 0 and planes[1].len > 0) if (field_merge.diffJson(memory, planes[0], planes[1])) |changes| return changes else |_| {};
+    return field_merge.diffText(memory, texts[0], texts[1]) catch &.{};
 }
 
 /// as áreas com a entrega em dia no primeiro lado que ficam desatualizadas no segundo

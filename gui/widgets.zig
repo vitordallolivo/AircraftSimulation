@@ -92,6 +92,7 @@ pub const Ui = struct {
     press_point: rl.Vector2 = .{ .x = 0, .y = 0 }, // onde desceu
     drag_delta: rl.Vector2 = .{ .x = 0, .y = 0 }, // quanto o dedo andou neste quadro
     dragging: bool = false, // desde que desceu, o dedo andou mais que a folga do toque
+    focused: bool = true, // a janela estava na frente no quadro passado
     drag_used: bool = false, // uma área já usou o arraste deste quadro (a de dentro primeiro)
     swipe: f32 = 0, // ao soltar um arraste mais de lado que de pé: quanto andou na horizontal
 
@@ -114,7 +115,8 @@ pub const Ui = struct {
     pub fn restoreMode(ui: *Ui) void {
         var buffer: [16]u8 = undefined;
         const saved = system.loadSetting("tema", &buffer) orelse return;
-        ui.setMode(std.meta.stringToEnum(theme.Mode, saved) orelse return, false);
+        const mode = std.meta.stringToEnum(theme.Mode, saved) orelse return;
+        if (mode != theme.mode) ui.setMode(mode, false);
     }
 
     /// troca o fator de pixels da tela por pixel do desenho (`theme.display_scale`, o `devicePixelRatio` no
@@ -135,6 +137,10 @@ pub const Ui = struct {
     /// lê o mouse (ou o dedo) no começo do quadro
     pub fn beginFrame(ui: *Ui) void {
         quick_clicks.update();
+        // o modo é um só para todos os programas: quem volta para a frente pega o que foi escolhido no outro
+        const focused = system.in_browser or rl.isWindowFocused();
+        if (focused and !ui.focused) ui.restoreMode();
+        ui.focused = focused;
         const mouse = rl.getMousePosition();
         const finger: ?pointer_mod.Point = if (system.in_browser and rl.getTouchPointCount() > 0) point: {
             const touched = rl.getTouchPosition(0); // em pixels da tela; o mouse já vem nas medidas do desenho
@@ -670,13 +676,32 @@ pub var show_mode_button: bool = true;
 
 /// o botão do modo das cores, encostado à direita de `right`: troca entre o claro e o escuro e grava a escolha
 pub fn modeButton(ui: *Ui, right: f32, y: f32, height: f32) void {
-    const caption: [:0]const u8 = if (theme.mode == .dark) "Modo claro" else "Modo escuro";
-    const width = theme.textWidth(ui.fonts.regular, caption, 14) + 24;
-    const rect: rl.Rectangle = .{ .x = right - width, .y = y, .width = width, .height = height };
-    rounded(rect, 7, if (ui.hovering(rect)) theme.colors.hover else theme.colors.field);
+    if (modeSwitch(ui, right, y, height)) |chosen| ui.setMode(chosen, true);
+}
+
+/// a largura do `modeSwitch`
+pub const mode_switch_width: f32 = 132;
+
+/// "Claro | Escuro", encostado à direita de `right`, com o modo de agora marcado; devolve o outro se foi clicado
+pub fn modeSwitch(ui: *Ui, right: f32, y: f32, height: f32) ?theme.Mode {
+    const half = mode_switch_width / 2;
+    const rect: rl.Rectangle = .{ .x = right - mode_switch_width, .y = y, .width = mode_switch_width, .height = height };
+    rounded(rect, 7, theme.colors.field);
+    var chosen: ?theme.Mode = null;
+    for ([_]theme.Mode{ .light, .dark }, [_][:0]const u8{ "Claro", "Escuro" }, 0..) |mode, caption, index| {
+        const part: rl.Rectangle = .{ .x = rect.x + half * @as(f32, @floatFromInt(index)), .y = y, .width = half, .height = height };
+        const active = theme.mode == mode;
+        if (active) rounded(part, 7, theme.colors.accent) else if (ui.hovering(part)) rounded(part, 7, theme.colors.hover);
+        const color = if (!active) theme.colors.ink else if (luminance(theme.colors.accent) > 0.55) theme.hex(0x10202e) else theme.hex(0xffffff);
+        theme.text(ui.fonts.regular, caption, part.x + (half - theme.textWidth(ui.fonts.regular, caption, 14)) / 2, y + (height - 14) / 2, 14, color);
+        if (!active and ui.clickedIn(part)) chosen = mode;
+    }
     roundedLines(rect, 7, theme.colors.line);
-    theme.text(ui.fonts.regular, caption, rect.x + 12, rect.y + (height - 14) / 2, 14, theme.colors.ink);
-    if (ui.clickedIn(rect)) ui.setMode(if (theme.mode == .dark) .light else .dark, true);
+    return chosen;
+}
+
+fn luminance(color: rl.Color) f32 {
+    return (0.299 * @as(f32, @floatFromInt(color.r)) + 0.587 * @as(f32, @floatFromInt(color.g)) + 0.114 * @as(f32, @floatFromInt(color.b))) / 255;
 }
 
 /// barra de abas: a ativa fica no fundo azul claro, com o texto e um traço embaixo em azul; devolve verdadeiro se

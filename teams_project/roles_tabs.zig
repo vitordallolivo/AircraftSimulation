@@ -47,7 +47,8 @@ pub const State = struct {
     /// a lista de assinantes da principal, como está gravada
     signers: []const u8 = "",
     selected_area: ?usize = null,
-    scroll: f32 = 0,
+    scroll: panes.ScrollBar = .{},
+    requests_scroll: panes.ScrollBar = .{},
     // a janela das pessoas (as marcas seguem `names`)
     people: ?People = null,
     member_on: [64]bool = @splat(false),
@@ -130,23 +131,21 @@ pub fn drawRoles(ui: *widgets.Ui, area: rl.Rectangle, state: *State, captain: bo
     const names = memory.alloc([]const u8, order.len) catch return .none;
     for (names, order) |*name, index| name.* = rules.areas[index].nome;
     const footer: f32 = if (state.selected_area != null) 78 else 0;
-    const body: rl.Rectangle = .{ .x = inner.x, .y = inner.y + 4, .width = inner.width, .height = inner.height - footer - 4 };
     const content = row_height * @as(f32, @floatFromInt(order.len + 2));
-    if (ui.hovering(body)) state.scroll -= rl.getMouseWheelMove() * 40;
-    state.scroll = std.math.clamp(state.scroll, 0, @max(0, content - body.height));
+    const body = state.scroll.update(ui, .{ .x = inner.x, .y = inner.y + 4, .width = inner.width, .height = inner.height - footer - 4 }, content);
     ui.pushClip(body);
-    var y = body.y - state.scroll;
-    const text_width = inner.width - chip_width - 40;
+    var y = body.y - state.scroll.offset;
+    const text_width = body.width - chip_width - 40;
     // os capitães
-    const captains_row: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = row_height - 4 };
+    const captains_row: rl.Rectangle = .{ .x = body.x, .y = y, .width = body.width, .height = row_height - 4 };
     if (captain and ui.hovering(captains_row)) widgets.rounded(captains_row, 6, theme.colors.hover);
-    theme.text(ui.fonts.bold, "Capitães", inner.x + 26, y + 5, 15, theme.colors.ink);
-    theme.text(font, widgets.fitted(font, joined(&list_buffer, rules.capitaes), 13, text_width, &fitted), inner.x + 26, y + 24, 13, theme.colors.muted);
+    theme.text(ui.fonts.bold, "Capitães", body.x + 26, y + 5, 15, theme.colors.ink);
+    theme.text(font, widgets.fitted(font, joined(&list_buffer, rules.capitaes), 13, text_width, &fitted), body.x + 26, y + 24, 13, theme.colors.muted);
     if (captain and ui.clickedIn(captains_row)) state.openPeople(.captains);
     y += row_height;
     // o que não é de área nenhuma
-    theme.text(ui.fonts.bold, "Geral", inner.x + 26, y + 5, 15, theme.colors.ink);
-    if (modeChip(ui, .{ .x = inner.x + inner.width - chip_width - 8, .y = y + 9, .width = chip_width, .height = 24 }, rules.juntar_geral, captain)) {
+    theme.text(ui.fonts.bold, "Geral", body.x + 26, y + 5, 15, theme.colors.ink);
+    if (modeChip(ui, .{ .x = body.x + body.width - chip_width - 8, .y = y + 9, .width = chip_width, .height = 24 }, rules.juntar_geral, captain)) {
         var changed = rules;
         changed.juntar_geral = otherMode(rules.juntar_geral);
         request = .{ .save = changed };
@@ -155,8 +154,8 @@ pub fn drawRoles(ui: *widgets.Ui, area: rl.Rectangle, state: *State, captain: bo
     for (order) |index| {
         const item = rules.areas[index];
         const indent = 20 * @as(f32, @floatFromInt(@min(roles.depth(rules, index), 6)));
-        const row: rl.Rectangle = .{ .x = inner.x + indent, .y = y, .width = inner.width - indent, .height = row_height - 4 };
-        const chip: rl.Rectangle = .{ .x = inner.x + inner.width - chip_width - 8, .y = y + 9, .width = chip_width, .height = 24 };
+        const row: rl.Rectangle = .{ .x = body.x + indent, .y = y, .width = body.width - indent, .height = row_height - 4 };
+        const chip: rl.Rectangle = .{ .x = body.x + body.width - chip_width - 8, .y = y + 9, .width = chip_width, .height = 24 };
         if (state.selected_area == index) widgets.rounded(row, 6, theme.colors.selected) else if (ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
         rl.drawCircleV(.{ .x = row.x + 13, .y = y + 13 }, 5, plan_tabs.areaColor(plan_tabs.areaIndex(names, item.nome)));
         theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, item.nome, 15, text_width - indent, &fitted), row.x + 26, y + 5, 15, theme.colors.ink);
@@ -278,10 +277,11 @@ pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, comparis
     state.selected_request = @min(state.selected_request, state.pending.len - 1);
     var cell: [300:0]u8 = undefined;
     var fitted: [300]u8 = undefined;
-    var y = list.y + 4;
+    const rows = state.requests_scroll.update(ui, .{ .x = list.x, .y = list.y + 4, .width = list.width, .height = list.height - 4 }, 68 * @as(f32, @floatFromInt(state.pending.len)));
+    ui.pushClip(rows);
+    var y = rows.y - state.requests_scroll.offset;
     for (state.pending, 0..) |item, index| {
-        const row: rl.Rectangle = .{ .x = list.x, .y = y, .width = list.width, .height = 62 };
-        if (y + 62 > list.y + list.height) break;
+        const row: rl.Rectangle = .{ .x = rows.x, .y = y, .width = rows.width, .height = 62 };
         widgets.rounded(row, 7, if (index == state.selected_request) theme.colors.selected else if (ui.hovering(row)) theme.colors.hover else theme.colors.field);
         theme.text(ui.fonts.bold, widgets.fitted(ui.fonts.bold, item.data.titulo, 15, row.width - 24, &fitted), row.x + 12, y + 8, 15, theme.colors.ink);
         const note = widgets.format(&cell, "{s} · {s} · {s}", .{ item.data.quem, item.name, if (item.data.estado == .aberto and item.for_me) "espera você" else item.data.estado.label() });
@@ -289,6 +289,7 @@ pub fn drawRequests(ui: *widgets.Ui, area: rl.Rectangle, state: *State, comparis
         if (ui.clickedIn(row)) state.selected_request = index;
         y += 68;
     }
+    ui.popClip();
     const chosen = state.selected_request;
     const item = state.pending[chosen];
     var title: [240:0]u8 = undefined;

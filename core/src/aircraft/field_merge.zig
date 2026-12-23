@@ -128,6 +128,15 @@ pub fn diffText(memory: std.mem.Allocator, before: []const u8, after: []const u8
     return changes.items;
 }
 
+/// o mesmo, de dois textos JSON (o avião já lido, com os valores padrão escritos: um campo que só passou a existir no
+/// arquivo não é mudança)
+pub fn diffJson(memory: std.mem.Allocator, before: []const u8, after: []const u8) ![]const Change {
+    var changes: std.ArrayList(Change) = .empty;
+    const options: std.json.ParseOptions = .{ .allocate = .alloc_always };
+    try diffValue(memory, "", try std.json.parseFromSliceLeaky(Value, memory, before, options), try std.json.parseFromSliceLeaky(Value, memory, after, options), &changes);
+    return changes.items;
+}
+
 fn diffValue(memory: std.mem.Allocator, path: []const u8, before: ?Value, after: ?Value, changes: *std.ArrayList(Change)) error{OutOfMemory}!void {
     if (same(before, after)) return;
     if (isObject(before) and isObject(after)) {

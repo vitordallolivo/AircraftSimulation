@@ -278,7 +278,7 @@ const Merge = struct {
     into_principal: bool = true,
     /// o pedido que esta junção fecha (vazio: nenhum)
     request: []const u8 = "",
-    scroll: f32 = 0,
+    scroll: panes.ScrollBar = .{ .in_window = true },
 };
 
 /// um programa a abrir com a pasta de um projeto
@@ -409,11 +409,11 @@ pub const View = struct {
     menu_node: ?usize = null,
     menu_at: rl.Vector2 = .{ .x = 0, .y = 0 },
     show_archived: bool = false,
-    variant_menu: bool = false,
+    compared_scroll: panes.ScrollBar = .{},
     /// o botão do modo claro ou escuro foi clicado: troca no começo do próximo quadro (no meio de um, as cores da
     /// planta estão no lugar das do tema)
-    flip_mode: bool = false,
-    masses_scroll: f32 = 0,
+    next_mode: ?theme.Mode = null,
+    masses_scroll: panes.ScrollBar = .{},
     merge: ?Merge = null,
     /// o cronograma, a equipe e as rodadas do aeroopt (abas Cronograma, Otimização e Equipe)
     plan: plan_tabs.State = .{},
@@ -2225,7 +2225,7 @@ pub const View = struct {
     /// pedidos abertos
     fn loadRoles(view: *View) void {
         const old = view.team_roles;
-        view.team_roles = .{ .selected_area = old.selected_area, .selected_request = old.selected_request, .scroll = old.scroll };
+        view.team_roles = .{ .selected_area = old.selected_area, .selected_request = old.selected_request, .scroll = old.scroll, .requests_scroll = old.requests_scroll };
         const state = &view.team_roles;
         const overview = view.overview orelse return;
         const memory = view.arena.allocator();
@@ -2664,14 +2664,10 @@ pub const View = struct {
         const branch = if (status.branch.len > 0) status.branch else "—";
         var branch_buffer: [140:0]u8 = undefined;
         const branch_text = widgets.format(&branch_buffer, "variante: {s}", .{shortBranch(branch)});
-        const branch_width = theme.textWidth(ui.fonts.regular, branch_text, 14) + 64;
+        const branch_width = theme.textWidth(ui.fonts.regular, branch_text, 14);
         const branch_rect: rl.Rectangle = .{ .x = width - 14 - branch_width, .y = 10, .width = branch_width, .height = widgets.header_height - 20 };
-        _ = dialogs.button(ui, branch_rect, branch_text);
-        view.modeButton(ui, branch_rect.x - 10, modal);
-        const arrow_x = branch_rect.x + branch_rect.width - 18;
-        const arrow_y = branch_rect.y + branch_rect.height / 2;
-        rl.drawTriangle(.{ .x = arrow_x, .y = arrow_y - 3 }, .{ .x = arrow_x + 5, .y = arrow_y + 4 }, .{ .x = arrow_x + 10, .y = arrow_y - 3 }, theme.colors.accent);
-        if (ui.clickedIn(branch_rect) and !modal) view.variant_menu = !view.variant_menu;
+        theme.text(ui.fonts.regular, branch_text, branch_rect.x, branch_rect.y + (branch_rect.height - 14) / 2, 14, theme.colors.ink);
+        view.modeButton(ui, branch_rect.x - 20, modal);
 
         theme.colors = normal_colors;
         panes.frozen = modal;
@@ -2707,11 +2703,10 @@ pub const View = struct {
             .reunioes => view.answerPlan(plan_tabs.drawMeetings(ui, content, &view.plan, plan_tabs.today(view.io)), modal),
         }
         theme.text(ui.fonts.regular, std.mem.sliceTo(&view.message, 0), sides.second.x + 4, height - 30, 14, theme.colors.muted);
-        if (view.variant_menu) view.drawVariantMenu(ui, branch_rect, &overview);
         if (view.merge != null) view.drawMerge(ui, width, height);
         view.drawWindows(ui, width, height);
         if (!modal and rl.isKeyPressed(.escape)) {
-            if (view.menu_node != null) view.menu_node = null else if (view.variant_menu) view.variant_menu = false else {
+            if (view.menu_node != null) view.menu_node = null else {
                 view.open = false;
                 view.reloadList();
             }
@@ -2721,10 +2716,9 @@ pub const View = struct {
 
     /// o botão do modo claro ou escuro no alto, encostado em `right`
     fn modeButton(view: *View, ui: *widgets.Ui, right: f32, modal: bool) void {
-        const caption: [:0]const u8 = if (theme.mode == .dark) "Modo claro" else "Modo escuro";
-        const button_width = theme.textWidth(ui.fonts.regular, caption, 14) + 32;
-        const rect: rl.Rectangle = .{ .x = right - button_width, .y = 10, .width = button_width, .height = widgets.header_height - 20 };
-        if (dialogs.button(ui, rect, caption) and !modal) view.flip_mode = true;
+        if (widgets.modeSwitch(ui, right, 10, widgets.header_height - 20)) |mode| {
+            if (!modal) view.next_mode = mode;
+        }
     }
 
     /// o projeto que ainda está sendo lido
@@ -2741,33 +2735,6 @@ pub const View = struct {
             view.reloadList();
         }
         return false;
-    }
-
-    fn drawVariantMenu(view: *View, ui: *widgets.Ui, anchor: rl.Rectangle, overview: *const team.Overview) void {
-        const row_height: f32 = 30;
-        var count: usize = 0;
-        for (overview.variants) |variant| if (!variant.archived) {
-            count += 1;
-        };
-        const box: rl.Rectangle = .{ .x = anchor.x + anchor.width - 280, .y = anchor.y + anchor.height + 4, .width = 280, .height = row_height * @as(f32, @floatFromInt(count)) + 8 };
-        widgets.rounded(box, 8, theme.colors.field);
-        widgets.roundedLines(box, 8, theme.colors.line);
-        var y = box.y + 4;
-        for (overview.variants) |variant| {
-            if (variant.archived) continue;
-            const row: rl.Rectangle = .{ .x = box.x + 4, .y = y, .width = box.width - 8, .height = row_height };
-            if (ui.hovering(row)) widgets.rounded(row, 6, theme.colors.hover);
-            var cell: [140:0]u8 = undefined;
-            theme.text(ui.fonts.regular, widgets.format(&cell, "{s}{s}", .{ if (variant.current) "● " else "   ", variant.shortName() }), row.x + 10, row.y + 7, 15, theme.colors.ink);
-            if (ui.clickedIn(row)) {
-                view.variant_menu = false;
-                if (!variant.current) view.startJob(.switch_to, variant.name, "");
-                return;
-            }
-            y += row_height;
-        }
-        if (ui.clicked and !ui.hovering(box) and !ui.hovering(anchor)) view.variant_menu = false;
-        ui.click_taken = true;
     }
 
     // ------------------------------------------------------------------ Visão
@@ -3011,10 +2978,9 @@ pub const View = struct {
         for (headers, columns) |caption, fraction| theme.text(ui.fonts.regular, caption, inner.x + 6 + fraction * inner.width, inner.y + 4, 14, theme.colors.muted);
         var total: f64 = 0;
         for (overview.masses) |row| total += row.mass;
-        if (ui.hovering(inner)) view.masses_scroll = @max(0, view.masses_scroll - ui.wheel * 30);
-        const body: rl.Rectangle = .{ .x = inner.x, .y = inner.y + 28, .width = inner.width, .height = inner.height - 62 };
+        const body = view.masses_scroll.update(ui, .{ .x = inner.x, .y = inner.y + 28, .width = inner.width, .height = inner.height - 62 }, 24 * @as(f32, @floatFromInt(overview.masses.len)));
         ui.pushClip(body);
-        var y = body.y - view.masses_scroll;
+        var y = body.y - view.masses_scroll.offset;
         for (overview.masses) |row| {
             const percent = if (total > 0) 100 * row.mass / total else 0;
             const cells = [_][:0]const u8{
@@ -3068,7 +3034,7 @@ pub const View = struct {
         const halves = view.pane_variants.split(ui, area, 280, 500);
         const graph_card = halves.first;
         const inner = widgets.card(ui, graph_card, "Variantes");
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.variant_menu or view.variant_form.open;
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.variant_form.open;
         // os botões de cima
         var button_x = graph_card.x + graph_card.width - 12;
         const captions = [_][:0]const u8{ if (view.show_archived) "Esconder arquivadas" else "Mostrar arquivadas", "Importar .aero", "Nova variante" };
@@ -3238,7 +3204,7 @@ pub const View = struct {
         const here = std.mem.eql(u8, branch, overview.status.branch);
         const can_update = here and !in_browser and !std.mem.eql(u8, branch, versioning.principal);
         var bottom = rect.y + rect.height - 14 - 4 * (button_height + 10);
-        const modal = view.files.open or view.prompt.open or view.merge != null or view.menu_node != null or view.variant_menu or view.variant_form.open;
+        const modal = view.files.open or view.prompt.open or view.merge != null or view.menu_node != null or view.variant_form.open;
         if (widgets.primaryButton(ui, .{ .x = inner.x, .y = bottom, .width = inner.width, .height = button_height }, if (can_update) "Atualizar com a principal" else "Trocar para esta", !view.job.running()) and !modal)
             view.startJob(if (can_update) .update_variant else .switch_to, branch, "");
         bottom += button_height + 10;
@@ -3344,11 +3310,14 @@ pub const View = struct {
         }
         var cell: [200:0]u8 = undefined;
         var fitted: [200]u8 = undefined;
-        var y = list.y + 4;
+        var shown_count: f32 = 0;
+        for (overview.variants) |variant| shown_count += if (variant.archived) 0 else 1;
+        const body = view.compared_scroll.update(ui, .{ .x = list.x, .y = list.y + 4, .width = list.width, .height = list.height - 4 }, 34 * shown_count);
+        ui.pushClip(body);
+        var y = body.y - view.compared_scroll.offset;
         for (overview.variants) |variant| {
             if (variant.archived) continue;
-            if (y + 30 > list.y + list.height) break;
-            const row: rl.Rectangle = .{ .x = list.x, .y = y, .width = list.width, .height = 30 };
+            const row: rl.Rectangle = .{ .x = body.x, .y = y, .width = body.width, .height = 30 };
             const place: ?usize = for (sides[0..count], 0..) |side, index| {
                 if (std.mem.eql(u8, side.branch, variant.name)) break index;
             } else null;
@@ -3359,6 +3328,7 @@ pub const View = struct {
             if (ui.clickedIn(row)) view.toggleCompared(variant.name, count);
             y += 34;
         }
+        ui.popClip();
         const inner = widgets.card(ui, sides_area.second, "Evolução");
         if (count == 0) return;
         view.comparison_evolution.show(view.io, view.git_program, view.root, sides[0..count], .{ .history = overview.history });
@@ -3431,10 +3401,14 @@ pub const View = struct {
         theme.text(ui.fonts.regular, if (merge.into_principal) "principal" else "aqui", columns[2], y, 14, theme.colors.muted);
         theme.text(ui.fonts.regular, if (merge.into_principal) "variante" else "o que chegou", columns[3], y, 14, theme.colors.muted);
         y += 26;
-        const body: rl.Rectangle = .{ .x = inner.x, .y = y, .width = inner.width, .height = inner.height - (y - inner.y) - 60 };
-        if (ui.hovering(body)) merge.scroll = @max(0, merge.scroll - ui.wheel * 30);
+        var content: f32 = 0;
+        for (merge.files) |file| {
+            const rows = if (file.fields) |result| @max(result.conflicts.len, 1) else 1;
+            content += 30 + 26 * @as(f32, @floatFromInt(rows));
+        }
+        const body = merge.scroll.update(ui, .{ .x = inner.x, .y = y, .width = inner.width, .height = inner.height - (y - inner.y) - 60 }, content);
         ui.pushClip(body);
-        y -= merge.scroll;
+        y -= merge.scroll.offset;
         const memory = view.arena.allocator();
         var cell: [220:0]u8 = undefined;
         var fitted_buffer: [220]u8 = undefined;
@@ -3450,7 +3424,7 @@ pub const View = struct {
                         field_merge.valueText(memory, conflict.theirs) catch "?",
                     };
                     for (texts, 0..) |text, column| {
-                        const right = if (column + 1 < columns.len) columns[column + 1] else inner.x + inner.width;
+                        const right = if (column + 1 < columns.len) columns[column + 1] else body.x + body.width;
                         const cell_rect: rl.Rectangle = .{ .x = columns[column] - 4, .y = y - 3, .width = right - columns[column] - 4, .height = 24 };
                         const chosen = (column == 2 and !merge.choices[file_index][index]) or (column == 3 and merge.choices[file_index][index]);
                         if (chosen) widgets.rounded(cell_rect, 5, theme.colors.selected);
@@ -5299,8 +5273,8 @@ pub const View = struct {
             view.reloadList();
         }
         _ = view.frame_arena.reset(.retain_capacity);
-        if (view.flip_mode) ui.setMode(if (theme.mode == .dark) .light else .dark, true);
-        view.flip_mode = false;
+        if (view.next_mode) |mode| ui.setMode(mode, true);
+        view.next_mode = null;
         view.poll();
         if (view.open) return view.drawPanel(ui, width, height);
         return view.drawList(ui, width, height);

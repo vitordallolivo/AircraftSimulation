@@ -97,3 +97,49 @@ pub const Pane = struct {
         system.saveSetting(std.fmt.bufPrint(&name, "painel_{s}", .{pane.name}) catch return, std.fmt.bufPrint(&value, "{d}", .{@as(u16, @intFromFloat(@max(2, pane.size)))}) catch return);
     }
 };
+
+/// a barra de rolagem de uma lista: aparece quando o conteúdo não cabe, anda com a roda do mouse, com o arrasto e com o
+/// clique acima ou abaixo da alça
+pub const ScrollBar = struct {
+    /// quanto o conteúdo já subiu
+    offset: f32 = 0,
+    dragging: bool = false,
+    /// onde a alça foi pega, a partir do topo dela
+    held_at: f32 = 0,
+    /// a barra é da janela que está por cima (anda mesmo com o resto da tela parado)
+    in_window: bool = false,
+
+    /// o espaço que a barra ocupa à direita
+    pub const width: f32 = 16;
+
+    /// rola `area`, com `content` de altura dentro, e desenha a barra; devolve a área que sobra para o conteúdo
+    pub fn update(bar: *ScrollBar, ui: *widgets.Ui, area: rl.Rectangle, content: f32) rl.Rectangle {
+        const highest = @max(0, content - area.height);
+        if (highest == 0 or area.height < 40) {
+            bar.offset = 0;
+            bar.dragging = false;
+            return area;
+        }
+        const stopped = frozen and !bar.in_window;
+        if (!stopped and ui.hovering(area)) bar.offset -= ui.wheel * 60;
+        const track: rl.Rectangle = .{ .x = area.x + area.width - 10, .y = area.y, .width = 10, .height = area.height };
+        const handle_height = @max(28, area.height * area.height / content);
+        const travel = area.height - handle_height;
+        bar.offset = std.math.clamp(bar.offset, 0, highest);
+        const hovered = !stopped and !ui.click_taken and ui.hovering(track);
+        if (hovered and ui.clicked) {
+            const top = track.y + travel * bar.offset / highest;
+            const inside = ui.mouse.y >= top and ui.mouse.y <= top + handle_height;
+            bar.dragging = true;
+            bar.held_at = if (inside) ui.mouse.y - top else handle_height / 2;
+            ui.click_taken = true;
+        }
+        if (bar.dragging) {
+            if (rl.isMouseButtonDown(.left)) bar.offset = std.math.clamp((ui.mouse.y - bar.held_at - track.y) / travel * highest, 0, highest) else bar.dragging = false;
+        }
+        const active = hovered or bar.dragging;
+        widgets.rounded(track, 5, theme.colors.hover);
+        widgets.rounded(.{ .x = track.x + 1, .y = track.y + travel * bar.offset / highest, .width = 8, .height = handle_height }, 4, if (active) theme.colors.accent else theme.colors.muted);
+        return .{ .x = area.x, .y = area.y, .width = area.width - width, .height = area.height };
+    }
+};

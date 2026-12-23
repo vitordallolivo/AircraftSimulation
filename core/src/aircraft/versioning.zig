@@ -383,6 +383,7 @@ pub const GitProcess = struct {
         var git: GitProcess = .{ .io = io, .memory = memory, .root = folder, .program = program };
         _ = try git.run(&.{ "init", "-q", "-b", principal });
         _ = try git.run(&.{ "config", "core.symlinks", "false" });
+        _ = try git.run(&.{ "config", "core.autocrlf", "false" }); // o Windows não troca os fins de linha
         try git.ensureAuthor(marker.dono);
         _ = try git.run(&.{ "add", "-A" });
         _ = try git.run(&.{ "commit", "-q", "-m", message });
@@ -642,7 +643,7 @@ pub const GitProcess = struct {
         const valid = if (with_server) try git.checkPrincipal() else "";
         if (!std.mem.eql(u8, try git.currentName(), principal)) {
             try git.forwardPrincipal(valid);
-            _ = try git.run(&.{ "switch", "-q", principal });
+            try git.openBranch(principal);
         }
         if (valid.len == 0 or try git.contains(principal, valid)) return;
         try git.ensureProjectAuthor();
@@ -778,6 +779,7 @@ pub const GitProcess = struct {
 
     /// "Nova variante a partir de…": `base` é uma variante, a principal ou um commit
     pub fn createFrom(git: *GitProcess, name: []const u8, base: []const u8) Error!void {
+        if (!std.mem.eql(u8, base, "HEAD")) try git.keepWork("Salvo antes da variante nova");
         _ = try git.run(&.{ "switch", "-q", "--no-track", "-c", try git.branchName(name), try git.resolve(base) });
     }
 
@@ -806,7 +808,7 @@ pub const GitProcess = struct {
     /// estava aberta, para o `reopen`. Não vai ao servidor
     pub fn openPrincipal(git: *GitProcess) Error![]const u8 {
         const before = try git.currentName();
-        if (!std.mem.eql(u8, before, principal)) _ = try git.run(&.{ "switch", "-q", principal });
+        if (!std.mem.eql(u8, before, principal)) try git.openBranch(principal);
         return before;
     }
 
@@ -875,7 +877,7 @@ pub const GitProcess = struct {
     /// volta para a variante `before` depois do `openPrincipal`
     pub fn reopen(git: *GitProcess, before: []const u8) Error!void {
         if (before.len == 0 or std.mem.eql(u8, before, principal)) return;
-        _ = try git.run(&.{ "switch", "-q", before });
+        try git.openBranch(before);
     }
 
     // ------------------------------------------------------------------ os pedidos de junção
@@ -1035,7 +1037,7 @@ pub const GitProcess = struct {
         var arguments: std.ArrayList([]const u8) = .empty;
         try arguments.appendSlice(memory, &.{ "-c", "protocol.file.allow=user", "-c", "core.symlinks=false" });
         for (settings) |setting| try arguments.appendSlice(memory, &.{ "-c", setting });
-        try arguments.appendSlice(memory, &.{ "clone", "-q", "--no-recurse-submodules", "-c", "core.symlinks=false", "-c", "submodule.recurse=false", url, folder });
+        try arguments.appendSlice(memory, &.{ "clone", "-q", "--no-recurse-submodules", "-c", "core.symlinks=false", "-c", "core.autocrlf=false", "-c", "submodule.recurse=false", url, folder });
         _ = try git.run(arguments.items);
         _ = project_folder.openMarker(memory, io, folder) catch return error.NotProject;
     }
@@ -1459,7 +1461,35 @@ pub const GitProcess = struct {
 
     fn switchTo(context: *anyopaque, name: []const u8) Error!void {
         const git = self(context);
-        _ = try git.run(&.{ "switch", "-q", try git.branchName(name) });
+        const branch = try git.branchName(name);
+        if (std.mem.eql(u8, branch, try git.currentName())) return;
+        try git.keepWork("Salvo antes de trocar de variante");
+        _ = try git.run(&.{ "switch", "-q", branch });
+    }
+
+    /// guarda na variante aberta, com o commit `message`, o que está na pasta e ainda não foi versionado: trocar de
+    /// variante não perde nada, não leva o trabalho de uma para a outra e não para no meio. O manifesto que só trocou a
+    /// data volta ao que era
+    pub fn keepWork(git: *GitProcess, message: []const u8) Error!void {
+        if ((try git.runAllowingFailure(&.{ "rev-parse", "-q", "--verify", "MERGE_HEAD" })).ok) return git.fail("termine a junção antes");
+        const changed = (try git.versioning().status()).changed;
+        if (changed.len == 0) return;
+        for (changed) |path| {
+            if (!std.mem.endsWith(u8, path, aero_manifest_suffix)) return deliver(git, message, &.{});
+        }
+        var manifests: std.ArrayList([]const u8) = .empty;
+        try manifests.appendSlice(git.memory, &.{ "checkout", "-q", "HEAD", "--" });
+        try manifests.appendSlice(git.memory, changed);
+        // o manifesto que a variante ainda não tinha não volta ao que era: entra no commit
+        if (!(try git.runAllowingFailure(manifests.items)).ok) try deliver(git, message, &.{});
+    }
+
+    /// abre `branch` levando junto o que ainda não foi versionado (quem chama volta logo depois); se o que mudou for dos
+    /// mesmos arquivos, guarda antes na variante aberta
+    fn openBranch(git: *GitProcess, branch: []const u8) Error!void {
+        if ((try git.runAllowingFailure(&.{ "switch", "-q", branch })).ok) return;
+        try git.keepWork("Salvo antes de trocar de variante");
+        _ = try git.run(&.{ "switch", "-q", branch });
     }
 
     fn conflicts(git: *GitProcess) Error![]const []const u8 {
@@ -2010,6 +2040,23 @@ test "projeto novo com avião, salvar no histórico e importar .aero numa varian
     try std.testing.expect(!try commitChanges(memory, io, "git", root, "nada", &.{project_folder.aerosim_folder}));
     var git: GitProcess = .{ .io = io, .memory = memory, .root = root };
     _ = try git.run(&.{ "config", "commit.gpgsign", "false" });
+    // trocar de variante com a pasta mexida: o que mudou fica guardado na variante, e só a data do manifesto não conta
+    const first = try std.fmt.allocPrint(memory, "{s}/{s}/aviao.zon", .{ root, project_folder.aerosim_folder });
+    const manifest = try std.fmt.allocPrint(memory, "{s}/{s}/manifesto.zon", .{ root, project_folder.aerosim_folder });
+    const original = try std.Io.Dir.cwd().readFileAlloc(io, first, memory, .limited(project_folder.max_file_size));
+    try git.versioning().create("asa");
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = first, .data = "// asa\n" });
+    try git.versioning().deliver("asa", &.{});
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = first, .data = "// asa maior\n" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = manifest, .data = "// outra data\n" });
+    try git.versioning().switchTo("main");
+    try std.testing.expectEqualStrings("main", project_folder.currentBranch(memory, io, root).?);
+    try std.testing.expectEqualStrings(original, try std.Io.Dir.cwd().readFileAlloc(io, first, memory, .limited(project_folder.max_file_size)));
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = manifest, .data = "// só a data\n" });
+    try git.versioning().switchTo("asa");
+    try std.testing.expectEqualStrings("// asa maior\n", try std.Io.Dir.cwd().readFileAlloc(io, first, memory, .limited(project_folder.max_file_size)));
+    try git.versioning().switchTo("main");
+    try std.testing.expectEqual(@as(usize, 0), (try git.versioning().status()).changed.len);
     // o .aero importado vira a variante com o nome do arquivo, aberta, com o avião dele
     const other = try std.fs.path.join(memory, &.{ base, "Outro avião.aero" });
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = other, .data = try project_folder.startingAero(memory, io, "Outro") });
