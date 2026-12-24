@@ -488,8 +488,9 @@ fn drawBox(writer: *std.Io.Writer, left: f64, top: f64, scale: f64, vertical: us
 }
 
 /// o desenho de todos os `result.arrangements` (SVG), um quadro por arranjo em ordem de família, de lado em cima e de
-/// cima embaixo: o volume em cinza, os blocos na cor deles, o tubo em traço; no topo, a legenda (cor e nome)
-pub fn writeSvg(writer: *std.Io.Writer, blocks: []const model.Block, result: Result) !void {
+/// cima embaixo: o volume em cinza, os blocos na cor deles, o tubo em traço; no topo, a legenda (cor e nome). Com
+/// `captions` (um por arranjo), o quadro leva esse texto no lugar de "família N", e o título é `title`
+pub fn writeSvg(writer: *std.Io.Writer, blocks: []const model.Block, result: Result, title: []const u8, captions: []const []const u8) !void {
     const columns = 10;
     const cell_width = 180.0;
     const view_height = 80.0;
@@ -514,7 +515,9 @@ pub fn writeSvg(writer: *std.Io.Writer, blocks: []const model.Block, result: Res
     const rows = (result.arrangements.len + columns - 1) / columns;
     try writer.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" font-family=\"sans-serif\">\n", .{ columns * cell_width, header + @as(f64, @floatFromInt(rows)) * cell_height });
     try writer.writeAll("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n");
-    try writer.print("<text x=\"16\" y=\"30\" font-size=\"22\" font-weight=\"bold\">{d} arranjos, {d} famílias</text>\n", .{ result.arrangements.len, result.families.len });
+    if (title.len > 0) {
+        try writer.print("<text x=\"16\" y=\"30\" font-size=\"22\" font-weight=\"bold\">{s}</text>\n", .{title});
+    } else try writer.print("<text x=\"16\" y=\"30\" font-size=\"22\" font-weight=\"bold\">{d} arranjos, {d} famílias</text>\n", .{ result.arrangements.len, result.families.len });
     var legend_x: f64 = 16;
     for (blocks, 0..) |block, i| {
         try writer.print("<rect x=\"{d:.1}\" y=\"44\" width=\"14\" height=\"14\" fill=\"{s}\"/><text x=\"{d:.1}\" y=\"56\" font-size=\"14\">{s}</text>\n", .{ legend_x, blockColor(blocks, i), legend_x + 20, block.name });
@@ -524,12 +527,14 @@ pub fn writeSvg(writer: *std.Io.Writer, blocks: []const model.Block, result: Res
     legend_x += 90;
     try writer.print("<line x1=\"{d:.1}\" y1=\"51\" x2=\"{d:.1}\" y2=\"51\" stroke=\"#1a202c\" stroke-width=\"3\" stroke-dasharray=\"5 3\"/><text x=\"{d:.1}\" y=\"56\" font-size=\"14\">tubo</text>\n", .{ legend_x, legend_x + 16, legend_x + 22 });
     var slot: usize = 0;
-    for (0..result.families.len) |family| for (result.arrangements) |arrangement| {
+    for (0..result.families.len) |family| for (result.arrangements, 0..) |arrangement, index| {
         if (arrangement.family != family) continue;
         const origin_x = @as(f64, @floatFromInt(slot % columns)) * cell_width;
         const origin_y = header + @as(f64, @floatFromInt(slot / columns)) * cell_height;
         slot += 1;
-        try writer.print("<text x=\"{d:.1}\" y=\"{d:.1}\" font-size=\"12\" fill=\"#4a5568\">família {d}</text>\n", .{ origin_x + 10, origin_y + 16, family + 1 });
+        if (captions.len == result.arrangements.len) {
+            try writer.print("<text x=\"{d:.1}\" y=\"{d:.1}\" font-size=\"12\" fill=\"#4a5568\">{s}</text>\n", .{ origin_x + 10, origin_y + 16, captions[index] });
+        } else try writer.print("<text x=\"{d:.1}\" y=\"{d:.1}\" font-size=\"12\" fill=\"#4a5568\">família {d}</text>\n", .{ origin_x + 10, origin_y + 16, family + 1 });
         const left = origin_x + 15;
         // de lado: o topo (z = 0) no alto do quadro; de cima: o meio (y = 0) no meio do quadro de baixo
         for ([_]usize{ 2, 1 }, [_]f64{ origin_y + 26, origin_y + 30 + view_height + view_height / 2 }) |vertical, top| {
@@ -638,7 +643,7 @@ test "carga, elétrica (dentro ou fora, sempre junto do motor) e motor: sem sobr
     const directory = @import("test_options").plot_dir;
     if (directory.len > 0) {
         var out: std.Io.Writer.Allocating = .init(memory);
-        try writeSvg(&out.writer, &example_blocks, all);
+        try writeSvg(&out.writer, &example_blocks, all, "", &.{});
         try std.Io.Dir.cwd().createDirPath(testing.io, directory);
         const path = try std.fmt.allocPrint(memory, "{s}/arranjos_fuselagem.svg", .{directory});
         try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = path, .data = out.written() });

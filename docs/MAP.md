@@ -112,7 +112,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
 - `core/src/aircraft/arrangements.zig` — Todos os tipos de fuselagem que um conjunto de blocos permite. Não há lista de tipos: o gerador passa por todas as
   tipos `Placement:28`, `Arrangement:53`, `Result:64`, `Options:72`
-  fn `generate:260`, `writeSvg:492`
+  fn `generate:260`, `writeSvg:493`
 - `core/src/aircraft/catalog.zig` — Itens de catálogo em Zig (o par de `catalog.py`): motores, hélices e baterias que já vêm com o programa.
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
@@ -145,6 +145,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `autoRadius:13`, `segments:20`, `events:76`, `pads:92`
 - `core/src/aircraft/modifiers.zig` — Os modificadores do arquivo do avião -> os campos do núcleo (`Params.ground`, `Params.mods`), em Zig.
   fn `fill:39`, `groundSettings:66`
+- `core/src/aircraft/mold.zig` — A fuselagem por molde: uma família desenhada numa grade, sem medidas. Cada casa diz qual bloco fica ali (a carga, a
+  tipos `Cell:20`, `Anchor:30`, `Rules:40`, `Mold:52`, `ProblemKind:59`, `Problem:76`, `Built:79`
+  fn `build:98`, `describe:324`
 - `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
   tipos `Info:34`, `Coeffs:103`, `DryMass:341`
   fn `area:51`, `span:61`, `mac:66`, `macLeadingEdge:71`, `firstSurface:81`, `references:87`, `props2d:109`, `coeffs:165`, `wingDownwash:187`, `dryMass:368`, `fill:451`, `setup:612`, `setupWith:618`, `calibrate:631`, `staticCharacteristics:656`, `fillAeroTable:872`

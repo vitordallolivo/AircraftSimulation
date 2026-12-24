@@ -46,6 +46,7 @@ pub const follow = @import("follow.zig");
 /// a fuselagem livre: blocos, volumes retos e ligações, escritos no avião como corpos, compartimentos, massas e tubos
 pub const free_body = @import("free_body.zig");
 pub const arrangements = @import("arrangements.zig");
+pub const mold = @import("mold.zig");
 pub const features = @import("features.zig");
 pub const vec3 = @import("vec3.zig");
 pub const fuzz = @import("fuzz.zig");
@@ -78,6 +79,7 @@ test {
     _ = follow;
     _ = free_body;
     _ = arrangements;
+    _ = mold;
     _ = features;
     _ = vec3;
     _ = params;
