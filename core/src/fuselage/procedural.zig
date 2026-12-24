@@ -415,7 +415,8 @@ pub fn build(distances: Distances, rules: Rules, edits: []const Edit) Fuselage {
     // o trem: a roda do nariz na frente (da carga, do sótão ou da asa); as principais onde o nariz leva a fração
     // pedida do peso, fração = (x_CG − x_principal) / (x_nariz − x_principal)
     const nose_front = if (has_load) load.front else if (has_loft) loft.front else wing.le_x;
-    fuselage.nose_wheel_x = nose_front + rules.nose_wheel_ahead;
+    // sem fuselagem, a perna do nariz fica embaixo da asa, não na frente dela
+    fuselage.nose_wheel_x = if (has_load or has_loft) nose_front + rules.nose_wheel_ahead else nose_front - rules.nose_wheel_ahead;
     fuselage.main_wheels_x = (distances.cg_x - rules.nose_load * fuselage.nose_wheel_x) / (1 - rules.nose_load);
 
     if (has_load and has_loft and loft.front < load.front) fuselage.problems.insert(.motor_atras_da_carga);
