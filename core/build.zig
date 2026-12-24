@@ -96,11 +96,6 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "aerosim", .module = zmod }},
     });
     aircraft_mod.addImport("build_options", options_module);
-    // -Dgraficos=<pasta> também para os testes do avião (os desenhos dos arranjos da fuselagem)
-    const plot_dir = b.option([]const u8, "graficos", "pasta onde os testes gravam os gráficos em SVG (padrão: nenhum gráfico)") orelse "";
-    const aircraft_test_options = b.addOptions();
-    aircraft_test_options.addOption([]const u8, "plot_dir", plot_dir);
-    aircraft_mod.addOptions("test_options", aircraft_test_options);
 
     // ---- as capacidades acima do avião, que os programas só ligam (nenhum programa importa outro):
     //   contract  o contrato de uma análise (o que a tela pede e o que a análise recebe)
@@ -206,7 +201,7 @@ pub fn build(b: *std.Build) void {
     const test_opts = b.addOptions();
     test_opts.addOption([]const u8, "test_group", test_group);
     // -Dgraficos=<pasta>: os testes que desenham (`util/plot.zig`, `fromTest`) gravam os SVG ali
-    test_opts.addOption([]const u8, "plot_dir", plot_dir);
+    test_opts.addOption([]const u8, "plot_dir", b.option([]const u8, "graficos", "pasta onde os testes gravam os gráficos em SVG (padrão: nenhum gráfico)") orelse "");
     // -Darquivo=loads/vn.zig: compila e roda só os testes desse arquivo. O Zig não deixa um módulo importar acima da
     // pasta dele, então a raiz é uma cópia de src/ com um arquivo que importa o pedido
     const test_file = b.option([]const u8, "arquivo", "só os testes deste arquivo, relativo a src/ (ex.: loads/vn.zig)");
