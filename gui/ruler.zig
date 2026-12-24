@@ -1,4 +1,4 @@
-//! Uma régua: a faixa permitida e um ponto no valor de agora. Embaixo, a escala do eixo, a mesma escala em metros e a
+//! Uma régua: a faixa permitida, por onde o valor anda e um ponto no valor de agora. Embaixo, a escala do eixo, a mesma escala em metros e a
 //! legenda das cores.
 const std = @import("std");
 const rl = @import("raylib");
@@ -36,7 +36,7 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     };
     var low: f32 = std.math.inf(f32);
     var high: f32 = -std.math.inf(f32);
-    for ([_]f32{ ruler.allowed[0], ruler.allowed[1], current }) |value| if (std.math.isFinite(value)) {
+    for ([_]f32{ ruler.allowed[0], ruler.allowed[1], current, ruler.expected[0], ruler.expected[1] }) |value| if (std.math.isFinite(value)) {
         low = @min(low, value);
         high = @max(high, value);
     };
@@ -51,6 +51,12 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     const front = scale.at(ruler.allowed[0]);
     const aft = scale.at(ruler.allowed[1]);
     if (aft > front) rl.drawRectangleRec(.{ .x = front, .y = bar_y, .width = aft - front, .height = bar_height }, allowed);
+    // por onde o CG anda (o líquido balançando, a carga saindo): uma faixa mais escura no meio da barra
+    const moving = rl.colorAlpha(theme.colors.label, 0.45);
+    const ahead = scale.at(ruler.expected[0]);
+    const behind = scale.at(ruler.expected[1]);
+    const travels = std.math.isFinite(ahead) and std.math.isFinite(behind) and behind > ahead;
+    if (travels) rl.drawRectangleRec(.{ .x = ahead, .y = bar_y + 10, .width = behind - ahead, .height = bar_height - 20 }, moving);
     if (std.math.isFinite(current)) {
         const center: rl.Vector2 = .{ .x = scale.at(current), .y = bar_y + bar_height / 2 };
         rl.drawCircleV(center, 8, theme.colors.field);
@@ -84,6 +90,11 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
         rl.drawRectangleRec(.{ .x = legend_x, .y = legend_y + 2, .width = 16, .height = 12 }, band.color);
         theme.text(ui.fonts.regular, band.name, legend_x + 22, legend_y, 13, theme.colors.label);
         legend_x += 22 + theme.textWidth(ui.fonts.regular, band.name, 13) + 18;
+    }
+    if (travels) {
+        rl.drawRectangleRec(.{ .x = legend_x, .y = legend_y + 5, .width = 16, .height = 6 }, moving);
+        theme.text(ui.fonts.regular, "andar do CG", legend_x + 22, legend_y, 13, theme.colors.label);
+        legend_x += 22 + theme.textWidth(ui.fonts.regular, "andar do CG", 13) + 18;
     }
     if (std.math.isFinite(current)) {
         rl.drawCircleV(.{ .x = legend_x + 8, .y = legend_y + 8 }, 6, theme.colors.accent);
