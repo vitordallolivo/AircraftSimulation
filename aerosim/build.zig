@@ -18,7 +18,9 @@ pub fn build(b: *std.Build) void {
     // ---- o núcleo de física (core/) como módulo Zig, sempre otimizado
     // `-Dlento` passa para o núcleo: os testes lentos das análises (o MTOW da Missão, minutos)
     const slow = b.option(bool, "lento", "roda também os testes lentos das análises") orelse false;
-    const core_package = b.dependency("aerosim", .{ .target = target, .release = true, .lento = slow });
+    // `-Dgraficos=<pasta>` passa para o núcleo: os testes do avião gravam os desenhos ali
+    const plots = b.option([]const u8, "graficos", "pasta onde os testes do avião gravam os desenhos em SVG") orelse "";
+    const core_package = b.dependency("aerosim", .{ .target = target, .release = true, .lento = slow, .graficos = plots });
     const core = core_package.module("aerosim");
 
     // ---- a capacidade "aircraft" do núcleo (o formato do avião, as malhas das peças e o tradutor)

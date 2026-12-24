@@ -105,11 +105,14 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:33`, `Part:43`, `Stamp:46`, `Loaded:51`, `Document:149`
   fn `looksLike:71`, `isoNow:76`, `createdOf:87`, `write:95`, `writeDocument:102`, `rewrite:122`, `manifestText:135`, `parseManifest:140`, `readDocument:152`, `canonicalJson:192`, `read:197`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:65`, `Airfoil:82`, `Surface:93`, `BodyStation:131`, `BodySection:134`, `PlateFace:138`, `Plate:142`, `Fuselage:154`, `Compartment:260`, `Boom:284`, `Propeller:314`, `Motor:315`, `Battery:316`, `ThrustPoly:327`, `Propulsion:340`, `MotorDuty:369`, `GearLeg:370`, `Wheel:375`, `WheelKind:389`, `PlacedWheel:392`, `Gear:398`, `Tank:448`, `Payload:469`, `PointMass:485`, `Mass:486`, `Environment:497`, `Takeoff:516`, `NamedValue:518`, `AeroTableData:522`, `SimSettings:531`, `Autopilot:533`, `Leg:578`, `MissionEvent:591`, `Mission:592`, `Ballast:602`, `Airfield:603`, `Modifier:621`, `Performance:636`, `JointKind:648`, `Joint:651`, `Transport:654`, `BlockSide:679`, `Block:684`, `Volume:705`, `LinkKind:715`, `Link:718`, `Aircraft:727`, `limits:784`, `Diag:820`, `Loaded:834`
-  fn `mixedAirfoils:16`, `kindGains:55`, `parse:844`, `validate:915`, `semispan:1058`, `sortedSections:1065`, `sectionAt:1077`, `tailOnBoom:1090`, `mountPoint:1108`, `applyMounts:1142`
+  tipos `Section:13`, `Control:21`, `Device:65`, `Airfoil:82`, `Surface:93`, `BodyStation:131`, `BodySection:134`, `PlateFace:138`, `Plate:142`, `Fuselage:154`, `Compartment:260`, `Boom:284`, `Propeller:314`, `Motor:315`, `Battery:316`, `ThrustPoly:327`, `Propulsion:340`, `MotorDuty:369`, `GearLeg:370`, `Wheel:375`, `WheelKind:389`, `PlacedWheel:392`, `Gear:398`, `Tank:448`, `Payload:469`, `PointMass:485`, `Mass:486`, `Environment:497`, `Takeoff:516`, `NamedValue:518`, `AeroTableData:522`, `SimSettings:531`, `Autopilot:533`, `Leg:578`, `MissionEvent:591`, `Mission:592`, `Ballast:602`, `Airfield:603`, `Modifier:621`, `Performance:636`, `JointKind:648`, `Joint:651`, `Transport:654`, `BlockSide:679`, `Block:684`, `Volume:705`, `LinkKind:720`, `Link:723`, `Aircraft:732`, `limits:789`, `Diag:825`, `Loaded:839`
+  fn `mixedAirfoils:16`, `kindGains:55`, `parse:849`, `validate:920`, `semispan:1063`, `sortedSections:1070`, `sectionAt:1082`, `tailOnBoom:1095`, `mountPoint:1113`, `applyMounts:1147`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
+- `core/src/aircraft/arrangements.zig` — Todos os tipos de fuselagem que um conjunto de blocos permite. Não há lista de tipos: o gerador passa por todas as
+  tipos `Arrangement:22`, `Result:33`, `Options:41`
+  fn `generate:202`, `writeSideSvg:322`
 - `core/src/aircraft/catalog.zig` — Itens de catálogo em Zig (o par de `catalog.py`): motores, hélices e baterias que já vêm com o programa.
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
@@ -130,7 +133,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `of:33`, `moved:65`, `movedBodyCopy:106`, `motorMassPoints:119`, `repeatedMass:125`
 - `core/src/aircraft/free_body.zig` — A fuselagem livre: o avião descreve blocos (a carga, a elétrica num bloco só, o motor...), cada um numa posição ou
   tipos `Box:29`, `Placed:66`, `Problem:69`, `Built:76`
-  fn `place:97`, `boxDragArea:162`, `build:186`, `describe:319`
+  fn `place:97`, `boxDragArea:165`, `build:200`, `describe:341`
 - `core/src/aircraft/fuzz.zig` — Fuzzing dos módulos.
   tipos `Src:15`
   fn `check:56`, `checkScaled:65`
