@@ -729,6 +729,38 @@ pub const Link = struct {
     density: f64 = 0.06,
 };
 
+/// de onde vem o lugar (x, z) da fuselagem por molde: o nariz em (`anchor_x`, `anchor_z`), o motor no lugar do primeiro
+/// motor (de Desempenho) ou o CG dos blocos no CG de projeto (`design_cg`; sem ele, em `anchor_x`, `anchor_z`)
+pub const MoldAnchor = enum { nariz, motor, cg };
+
+/// as regras da fuselagem por molde (`mold_cells`); zero desliga a regra
+pub const MoldSettings = struct {
+    /// a altura mínima do eixo do motor acima do fundo da fuselagem (m): o raio da hélice mais a folga
+    motor_height: f64 = 0,
+    /// a distância máxima do centro da elétrica ao centro do motor (m): os cabos
+    electric_reach: f64 = 0,
+    /// a elétrica pode ficar do lado de fora
+    electric_outside: bool = true,
+    /// o líquido (sloshing) pode ficar do lado de fora
+    liquid_outside: bool = true,
+    /// a folga entre o bloco e a parede do volume (m)
+    clearance: f64 = 0.008,
+    anchor: MoldAnchor = .nariz,
+    anchor_x: f64 = 0,
+    anchor_z: f64 = 0,
+};
+
+/// uma casa do molde: o bloco (pelo nome), a coluna (0 = nariz) e a linha (0 = topo), e o volume (`inside`, "" = de fora).
+/// A carga despachável (`dispatch`) sai pela face `dispatch_face`, que tem que estar livre
+pub const MoldCell = struct {
+    block: []const u8 = "",
+    column: u8 = 0,
+    row: u8 = 0,
+    inside: []const u8 = "",
+    dispatch: bool = false,
+    dispatch_face: BlockSide = .embaixo,
+};
+
 pub const Aircraft = struct {
     name: []const u8 = "aeronave",
     surfaces: []const Surface = &.{},
@@ -767,6 +799,10 @@ pub const Aircraft = struct {
     volumes: []const Volume = &.{},
     links: []const Link = &.{},
     generated: []const []const u8 = &.{},
+    /// a fuselagem por molde: a família numa grade sem medidas; com casas, ela põe os blocos, os volumes e os tubos
+    /// (`mold.build`) antes da fuselagem livre. Vazio: os blocos ficam onde o usuário pôs
+    mold_cells: []const MoldCell = &.{},
+    mold: MoldSettings = .{},
 
     /// os tubos, dos dois formatos: `booms` (novo) ou o `boom` único (antigo)
     pub fn allBooms(ac: *const Aircraft) []const Boom {

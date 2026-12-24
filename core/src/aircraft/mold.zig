@@ -7,7 +7,7 @@
 //! As regras são explícitas e cada uma pode ficar desligada (zero ou vazio): a altura do eixo do motor acima do fundo da
 //! fuselagem (a hélice), a distância máxima da elétrica ao motor (os cabos), a face por onde a carga despachável sai
 //! (tem que estar livre) e os tipos de bloco que podem ficar do lado de fora (o motor, a elétrica, o líquido que
-//! balança). O lugar no avião vem de Desempenho: o x do motor ou o x do CG. O que não obedece sai na lista de
+//! balança). O lugar no avião (x e z) vem de Desempenho: o do motor ou o do CG. O que não obedece sai na lista de
 //! problemas, e o molde não é escondido nem mudado por conta própria, a não ser subir o motor até a altura pedida.
 //!
 //! O resultado é a descrição da fuselagem livre (`Aircraft.blocks`, `volumes`, `links`), a mesma que a Montagem lê.
@@ -16,45 +16,39 @@ const model = @import("aircraft.zig");
 const free_body = @import("free_body.zig");
 const arrangements = @import("arrangements.zig");
 
-/// uma casa da grade: o bloco (pelo nome, da lista de blocos), a coluna e a linha, e o volume onde fica ("" = de fora)
-pub const Cell = struct {
-    block: []const u8,
-    column: u8 = 0,
-    row: u8 = 0,
-    volume: []const u8 = "",
-    /// a carga despachável: a face por onde ela sai, que tem que estar livre (nulo = presa)
-    dispatch: ?model.BlockSide = null,
-};
+/// uma casa da grade (`Aircraft.mold_cells`)
+pub const Cell = model.MoldCell;
 
-/// de onde vem o x da fuselagem
+/// de onde vem o lugar da fuselagem: o ponto (x, z) do nariz, do centro do motor ou do CG dos blocos (m)
 pub const Anchor = union(enum) {
-    /// o nariz em x = 0
+    /// o nariz em x = 0, o topo em z = 0
     none,
-    /// o centro do motor neste x (m, de Desempenho)
-    motor_x: f64,
-    /// o CG dos blocos neste x (m)
-    cg_x: f64,
-};
-
-/// as regras do molde; zero ou vazio desliga a regra
-pub const Rules = struct {
-    /// a altura mínima do eixo do motor acima do fundo da fuselagem (m): o raio da hélice mais a folga
-    motor_height: f64 = 0,
-    /// a distância máxima do centro da elétrica ao centro do motor (m): o comprimento dos cabos
-    electric_reach: f64 = 0,
-    /// os tipos de bloco que podem ficar do lado de fora
-    outside_kinds: []const []const u8 = &.{ "motor", "elétrica", "líquido" },
-    /// a folga entre o bloco e a parede do volume (m)
-    clearance: f64 = 0.008,
+    /// o nariz e o topo neste (x, z)
+    nose: [2]f64,
+    /// o centro do primeiro motor neste (x, z), de Desempenho
+    motor: [2]f64,
+    /// o CG dos blocos neste (x, z)
+    cg: [2]f64,
 };
 
 /// um molde: o nome da família, as casas e as regras
 pub const Mold = struct {
     name: []const u8 = "",
     cells: []const Cell = &.{},
-    rules: Rules = .{},
+    settings: model.MoldSettings = .{},
     anchor: Anchor = .none,
 };
+
+/// o molde do avião: as casas e as regras dele, com o x pelo que Desempenho deu (o primeiro motor ou o CG de projeto)
+pub fn ofAircraft(ac: model.Aircraft) Mold {
+    const settings = ac.mold;
+    const anchor: Anchor = switch (settings.anchor) {
+        .nariz => .{ .nose = .{ settings.anchor_x, settings.anchor_z } },
+        .motor => if (ac.propulsion.len > 0) .{ .motor = .{ ac.propulsion[0].x, ac.propulsion[0].z } } else .{ .nose = .{ settings.anchor_x, settings.anchor_z } },
+        .cg => .{ .cg = if (ac.design_cg) |cg| .{ cg[0], cg[2] } else .{ settings.anchor_x, settings.anchor_z } },
+    };
+    return .{ .cells = ac.mold_cells, .settings = settings, .anchor = anchor };
+}
 
 pub const ProblemKind = enum {
     /// a casa cita um bloco que não existe
@@ -97,7 +91,7 @@ fn isKind(block: model.Block, kind: []const u8) bool {
 /// volume que não encosta em outro, sobe o motor até a altura pedida, põe tudo no x de Desempenho e confere as regras
 pub fn build(memory: std.mem.Allocator, mold: Mold, blocks: []const model.Block) !Built {
     var problems: std.ArrayList(Problem) = .empty;
-    const rules = mold.rules;
+    const rules = mold.settings;
     // as medidas da grade: cada coluna e cada linha do tamanho do maior bloco dela, mais as paredes do volume
     var columns: usize = 0;
     var rows: usize = 0;
@@ -116,7 +110,7 @@ pub fn build(memory: std.mem.Allocator, mold: Mold, blocks: []const model.Block)
             continue;
         };
         for (mold.cells[0..i]) |other| if (other.column == cell.column and other.row == cell.row) try problems.append(memory, .{ .kind = .casas_iguais, .block = cell.block });
-        const wall = if (cell.volume.len > 0) 2 * rules.clearance else 0;
+        const wall = if (cell.inside.len > 0) 2 * rules.clearance else 0;
         widths[cell.column] = @max(widths[cell.column], blocks[index].length + wall);
         heights[cell.row] = @max(heights[cell.row], blocks[index].height + wall);
         try used.append(memory, i);
@@ -142,21 +136,21 @@ pub fn build(memory: std.mem.Allocator, mold: Mold, blocks: []const model.Block)
     for (used.items, placed) |cell_index, *block| {
         const cell = mold.cells[cell_index];
         block.* = blocks[find(blocks, cell.block).?];
-        block.inside = cell.volume;
+        block.inside = cell.inside;
         block.beside = "";
         block.mirror = false;
-        const wall = if (cell.volume.len > 0) rules.clearance else 0;
+        const wall = if (cell.inside.len > 0) rules.clearance else 0;
         block.x = -(column_start[cell.column] + wall + block.length / 2);
         block.y = 0;
         block.z = row_start[cell.row] + heights[cell.row] / 2;
     }
     // os blocos de fora encostam no volume da casa vizinha: o motor e quem mais estiver fora vai para a face
     var volume_names: std.ArrayList([]const u8) = .empty;
-    for (mold.cells) |cell| if (cell.volume.len > 0) {
+    for (mold.cells) |cell| if (cell.inside.len > 0) {
         const known = for (volume_names.items) |name| {
-            if (std.mem.eql(u8, name, cell.volume)) break true;
+            if (std.mem.eql(u8, name, cell.inside)) break true;
         } else false;
-        if (!known) try volume_names.append(memory, cell.volume);
+        if (!known) try volume_names.append(memory, cell.inside);
     };
     const boxes = try memory.alloc(free_body.Box, volume_names.items.len);
     const volumes = try memory.alloc(model.Volume, volume_names.items.len);
@@ -166,9 +160,7 @@ pub fn build(memory: std.mem.Allocator, mold: Mold, blocks: []const model.Block)
     }
     for (placed) |*block| {
         if (block.inside.len > 0) continue;
-        const allowed = for (rules.outside_kinds) |kind| {
-            if (isKind(block.*, kind)) break true;
-        } else false;
+        const allowed = isKind(block.*, "motor") or (rules.electric_outside and isKind(block.*, "elétrica")) or (rules.liquid_outside and isKind(block.*, "líquido"));
         if (!allowed) try problems.append(memory, .{ .kind = .fora_sem_permissao, .block = block.name });
         snap(block, boxes);
     }
@@ -197,27 +189,35 @@ pub fn build(memory: std.mem.Allocator, mold: Mold, blocks: []const model.Block)
         if (std.math.isFinite(nearest) and nearest > rules.electric_reach) try problems.append(memory, .{ .kind = .eletrica_longe, .block = electric.name });
     };
     // a carga despachável: da caixa dela até fora da fuselagem pela face pedida, nada no caminho
-    for (used.items, placed) |cell_index, block| if (mold.cells[cell_index].dispatch) |face| {
-        if (blocked(block, face, placed, boxes)) try problems.append(memory, .{ .kind = .carga_presa, .block = block.name });
+    for (used.items, placed) |cell_index, block| if (mold.cells[cell_index].dispatch) {
+        if (blocked(block, mold.cells[cell_index].dispatch_face, placed, boxes)) try problems.append(memory, .{ .kind = .carga_presa, .block = block.name });
     };
-    // o x de Desempenho: tudo anda junto
-    const shift: f64 = switch (mold.anchor) {
-        .none => 0,
-        .motor_x => |target| for (placed) |block| {
-            if (isKind(block, "motor")) break target - block.x;
-        } else 0,
-        .cg_x => |target| cg: {
+    // o lugar de Desempenho, em x e em z: tudo anda junto
+    const shift: [2]f64 = switch (mold.anchor) {
+        .none => .{ 0, 0 },
+        .nose => |target| target,
+        .motor => |target| for (placed) |block| {
+            if (isKind(block, "motor")) break .{ target[0] - block.x, target[1] - block.z };
+        } else .{ 0, 0 },
+        .cg => |target| cg: {
             var mass: f64 = 0;
-            var moment: f64 = 0;
+            var moment = [2]f64{ 0, 0 };
             for (placed) |block| {
                 mass += block.mass;
-                moment += block.mass * block.x;
+                moment[0] += block.mass * block.x;
+                moment[1] += block.mass * block.z;
             }
-            break :cg if (mass > 0) target - moment / mass else 0;
+            break :cg if (mass > 0) .{ target[0] - moment[0] / mass, target[1] - moment[1] / mass } else .{ 0, 0 };
         },
     };
-    for (placed) |*block| block.x += shift;
-    for (boxes) |*box| box.center[0] += shift;
+    for (placed) |*block| {
+        block.x += shift[0];
+        block.z += shift[1];
+    }
+    for (boxes) |*box| {
+        box.center[0] += shift[0];
+        box.center[2] += shift[1];
+    }
     // nada solto: o volume que não encosta em nenhum ganha um tubo até o vizinho mais perto
     var links: std.ArrayList(model.Link) = .empty;
     for (boxes, 0..) |box, k| {
@@ -242,6 +242,28 @@ pub fn build(memory: std.mem.Allocator, mold: Mold, blocks: []const model.Block)
         if (!repeated) try links.append(memory, .{ .name = try std.fmt.allocPrint(memory, "tubo {d}", .{links.items.len + 1}), .from = volumes[k].name, .to = volumes[nearest].name, .kind = .tubo });
     }
     return .{ .blocks = placed, .volumes = volumes, .links = links.items, .boxes = boxes, .problems = problems.items };
+}
+
+/// o avião com a fuselagem do molde: os blocos das casas no lugar (os outros ficam como estão), os volumes do molde
+/// (o volume que o usuário já tem com o mesmo nome guarda a casca e o arrasto dele) e os tubos. Sem casas, o avião
+/// volta igual
+pub fn apply(memory: std.mem.Allocator, ac: model.Aircraft) !struct { aircraft: model.Aircraft, problems: []const Problem } {
+    if (ac.mold_cells.len == 0) return .{ .aircraft = ac, .problems = &.{} };
+    const built = try build(memory, ofAircraft(ac), ac.blocks);
+    var out = ac;
+    const blocks = try memory.dupe(model.Block, ac.blocks);
+    for (blocks) |*block| if (find(built.blocks, block.name)) |index| {
+        block.* = built.blocks[index];
+    };
+    const volumes = try memory.dupe(model.Volume, built.volumes);
+    for (volumes) |*volume| for (ac.volumes) |own| if (std.mem.eql(u8, own.name, volume.name)) {
+        volume.* = own;
+        volume.clearance = ac.mold.clearance;
+    };
+    out.blocks = blocks;
+    out.volumes = volumes;
+    out.links = built.links;
+    return .{ .aircraft = out, .problems = built.problems };
 }
 
 fn boxOf(block: model.Block) free_body.Box {
@@ -345,8 +367,8 @@ const example_blocks = [_]model.Block{
 /// o molde dos MDOs: carga embaixo, elétrica em cima dela num sótão, motor na frente do sótão
 const two_boxes: Mold = .{ .name = "duas caixas", .cells = &.{
     .{ .block = "motor", .column = 0, .row = 0 },
-    .{ .block = "elétrica", .column = 1, .row = 0, .volume = "sótão" },
-    .{ .block = "carga", .column = 1, .row = 1, .volume = "carga", .dispatch = .embaixo },
+    .{ .block = "elétrica", .column = 1, .row = 0, .inside = "sótão" },
+    .{ .block = "carga", .column = 1, .row = 1, .inside = "carga", .dispatch = true },
 } };
 
 test "molde de duas caixas: as medidas saem dos blocos e o motor encosta na frente do sótão" {
@@ -386,20 +408,20 @@ test "regras: motor baixo sobe até a altura, elétrica longe, carga presa e blo
     const memory = arena.allocator();
     // o motor sobe: eixo 0,15 m acima do fundo (0,08 + 0,045 + 4·0,008 = 0,157 m): fica 7 mm abaixo do topo, ainda na face
     var high = two_boxes;
-    high.rules.motor_height = 0.15;
+    high.settings.motor_height = 0.15;
     const raised = try build(memory, high, &example_blocks);
     try testing.expectEqual(0, raised.problems.len);
     try testing.expectApproxEqAbs(0.157 - 0.15, raised.blocks[0].z, 1e-12);
     // pedir 0,30 m tira o motor do sótão
-    high.rules.motor_height = 0.30;
+    high.settings.motor_height = 0.30;
     try testing.expectEqual(ProblemKind.motor_baixo, (try build(memory, high, &example_blocks)).problems[0].kind);
     // cabos de 0,05 m não chegam: a elétrica está a 0,113 m do motor (0,03 + 0,008 + 0,075)
     var reach = two_boxes;
-    reach.rules.electric_reach = 0.05;
+    reach.settings.electric_reach = 0.05;
     try testing.expectEqual(ProblemKind.eletrica_longe, (try build(memory, reach, &example_blocks)).problems[0].kind);
     // a carga que sai por cima bate no sótão
     var up = two_boxes;
-    up.cells = &.{ two_boxes.cells[0], two_boxes.cells[1], .{ .block = "carga", .column = 1, .row = 1, .volume = "carga", .dispatch = .@"em cima" } };
+    up.cells = &.{ two_boxes.cells[0], two_boxes.cells[1], .{ .block = "carga", .column = 1, .row = 1, .inside = "carga", .dispatch = true, .dispatch_face = .@"em cima" } };
     try testing.expectEqual(ProblemKind.carga_presa, (try build(memory, up, &example_blocks)).problems[0].kind);
     // a carga fora de um volume não pode
     var loose = two_boxes;
@@ -407,18 +429,21 @@ test "regras: motor baixo sobe até a altura, elétrica longe, carga presa e blo
     try testing.expectEqual(ProblemKind.fora_sem_permissao, (try build(memory, loose, &example_blocks)).problems[0].kind);
 }
 
-test "molde: o x vem de Desempenho, pelo motor ou pelo CG" {
+test "molde: o x e o z vêm de Desempenho, pelo motor ou pelo CG" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var at_motor = two_boxes;
-    at_motor.anchor = .{ .motor_x = 0.25 };
-    try testing.expectApproxEqAbs(0.25, (try build(arena.allocator(), at_motor, &example_blocks)).blocks[0].x, 1e-12);
+    at_motor.anchor = .{ .motor = .{ 0.25, 0.1 } };
+    const motor = (try build(arena.allocator(), at_motor, &example_blocks)).blocks[0];
+    try testing.expectApproxEqAbs(0.25, motor.x, 1e-12);
+    try testing.expectApproxEqAbs(0.1, motor.z, 1e-12);
     var at_cg = two_boxes;
-    at_cg.anchor = .{ .cg_x = -0.1 };
+    at_cg.anchor = .{ .cg = .{ -0.1, 0.02 } };
     const built = try build(arena.allocator(), at_cg, &example_blocks);
-    var moment: f64 = 0;
-    for (built.blocks) |block| moment += block.mass * block.x;
-    try testing.expectApproxEqAbs(-0.1, moment / 3.0, 1e-12);
+    var moment = [2]f64{ 0, 0 };
+    for (built.blocks) |block| moment = .{ moment[0] + block.mass * block.x, moment[1] + block.mass * block.z };
+    try testing.expectApproxEqAbs(-0.1, moment[0] / 3.0, 1e-12);
+    try testing.expectApproxEqAbs(0.02, moment[1] / 3.0, 1e-12);
 }
 
 test "molde com vão: uma coluna vazia separa os volumes e eles ganham um tubo" {
@@ -426,8 +451,8 @@ test "molde com vão: uma coluna vazia separa os volumes e eles ganham um tubo" 
     defer arena.deinit();
     const apart: Mold = .{ .cells = &.{
         .{ .block = "motor", .column = 0 },
-        .{ .block = "elétrica", .column = 1, .volume = "nariz" },
-        .{ .block = "carga", .column = 3, .volume = "carga" },
+        .{ .block = "elétrica", .column = 1, .inside = "nariz" },
+        .{ .block = "carga", .column = 3, .inside = "carga" },
     } };
     const built = try build(arena.allocator(), apart, &example_blocks);
     try testing.expectEqual(0, built.problems.len);
@@ -444,22 +469,22 @@ test "cinco moldes com a carga de 0,30 m e de 0,45 m: todos valem, e o desenho c
         two_boxes,
         .{ .name = "uma caixa", .cells = &.{
             .{ .block = "motor", .column = 0 },
-            .{ .block = "elétrica", .column = 1, .volume = "caixa" },
-            .{ .block = "carga", .column = 2, .volume = "caixa", .dispatch = .embaixo },
+            .{ .block = "elétrica", .column = 1, .inside = "caixa" },
+            .{ .block = "carga", .column = 2, .inside = "caixa", .dispatch = true },
         } },
         .{ .name = "nariz e carga", .cells = &.{
             .{ .block = "motor", .column = 0 },
-            .{ .block = "elétrica", .column = 1, .volume = "nariz" },
-            .{ .block = "carga", .column = 3, .volume = "carga", .dispatch = .embaixo },
+            .{ .block = "elétrica", .column = 1, .inside = "nariz" },
+            .{ .block = "carga", .column = 3, .inside = "carga", .dispatch = true },
         } },
         .{ .name = "motor atrás", .cells = &.{
-            .{ .block = "carga", .column = 0, .volume = "caixa", .dispatch = .embaixo },
-            .{ .block = "elétrica", .column = 1, .volume = "caixa" },
+            .{ .block = "carga", .column = 0, .inside = "caixa", .dispatch = true },
+            .{ .block = "elétrica", .column = 1, .inside = "caixa" },
             .{ .block = "motor", .column = 2 },
         } },
         .{ .name = "elétrica fora", .cells = &.{
             .{ .block = "motor", .column = 0 },
-            .{ .block = "carga", .column = 1, .volume = "caixa", .dispatch = .@"em cima" },
+            .{ .block = "carga", .column = 1, .inside = "caixa", .dispatch = true, .dispatch_face = .@"em cima" },
             .{ .block = "elétrica", .column = 1, .row = 1 },
         } },
     };
@@ -491,4 +516,34 @@ test "cinco moldes com a carga de 0,30 m e de 0,45 m: todos valem, e o desenho c
         const path = try std.fmt.allocPrint(memory, "{s}/moldes_fuselagem.svg", .{directory});
         try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = path, .data = out.written() });
     }
+}
+
+test "o molde do avião: x e z do motor vêm do primeiro motor de Desempenho, e o CG do CG de projeto" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const units = [_]model.Propulsion{.{ .name = "motor", .x = 0.2, .z = -0.04 }};
+    var ac: model.Aircraft = .{ .blocks = &example_blocks, .mold_cells = two_boxes.cells, .propulsion = &units, .mold = .{ .anchor = .motor } };
+    const motor = (try build(arena.allocator(), ofAircraft(ac), ac.blocks)).blocks[0];
+    try testing.expectApproxEqAbs(0.2, motor.x, 1e-12);
+    try testing.expectApproxEqAbs(-0.04, motor.z, 1e-12);
+    ac.mold.anchor = .cg;
+    ac.design_cg = .{ -0.05, 0, 0 };
+    const built = try build(arena.allocator(), ofAircraft(ac), ac.blocks);
+    var moment: f64 = 0;
+    for (built.blocks) |block| moment += block.mass * block.x;
+    try testing.expectApproxEqAbs(-0.05, moment / 3.0, 1e-12);
+}
+
+test "o avião com molde: os blocos vão para as casas e o volume do usuário guarda a casca" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const own = [_]model.Volume{.{ .name = "sótão", .wall_density = 2.5 }};
+    const ac: model.Aircraft = .{ .blocks = &example_blocks, .volumes = &own, .mold_cells = two_boxes.cells };
+    const molded = try apply(arena.allocator(), ac);
+    try testing.expectEqual(0, molded.problems.len);
+    try testing.expectEqual(2, molded.aircraft.volumes.len);
+    try testing.expectEqual(2.5, molded.aircraft.volumes[0].wall_density);
+    try testing.expectEqualStrings("carga", molded.aircraft.blocks[0].inside);
+    const body = try free_body.build(arena.allocator(), molded.aircraft);
+    try testing.expectEqual(null, body.problem);
 }

@@ -3160,7 +3160,7 @@ const AssemblyEditor = struct {
 };
 
 /// os botões embaixo da lista de componentes, na ordem do Python, mais o de trazer uma peça de outro arquivo
-const new_parts = [_]config_tab.NewPart{ .wing, .htail, .vtail, .motor, .boom, .tank, .body, .compartment, .block, .volume, .link };
+const new_parts = [_]config_tab.NewPart{ .wing, .htail, .vtail, .motor, .boom, .tank, .body, .compartment, .block, .volume, .link, .cell };
 /// por onde a peça arrastada no 3D anda (o "arraste:" do Python): no plano da tela ou só ao longo de um eixo
 const DragLock = enum {
     screen,
@@ -3227,7 +3227,7 @@ const max_fleet = 8;
 /// as variantes dentro do `.aero`: uma parte por variante, `variantes/01.zon`, `variantes/02.zon`...
 const variant_prefix = "variantes/";
 
-const part_buttons = [_][:0]const u8{ "+ Asa", "+ EH", "+ EV", "+ Motor", "+ Tubo", "+ Tanque", "+ Corpo", "+ Compartimento", "+ Bloco", "+ Volume", "+ Ligação", "Remover", "Trazer de outro" };
+const part_buttons = [_][:0]const u8{ "+ Asa", "+ EH", "+ EV", "+ Motor", "+ Tubo", "+ Tanque", "+ Corpo", "+ Compartimento", "+ Bloco", "+ Volume", "+ Ligação", "+ Casa", "Remover", "Trazer de outro" };
 
 /// o outro avião aberto para trazer uma peça dele: a árvore do arquivo e a lista das peças
 const ImportSource = struct {

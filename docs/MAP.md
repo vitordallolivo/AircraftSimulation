@@ -105,8 +105,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Manifest:33`, `Part:43`, `Stamp:46`, `Loaded:51`, `Document:149`
   fn `looksLike:71`, `isoNow:76`, `createdOf:87`, `write:95`, `writeDocument:102`, `rewrite:122`, `manifestText:135`, `parseManifest:140`, `readDocument:152`, `canonicalJson:192`, `read:197`
 - `core/src/aircraft/aircraft.zig` — Leitura do arquivo do avião salvo pela GUI (`data/aircraft/*.json`, "meus aviões").
-  tipos `Section:13`, `Control:21`, `Device:65`, `Airfoil:82`, `Surface:93`, `BodyStation:131`, `BodySection:134`, `PlateFace:138`, `Plate:142`, `Fuselage:154`, `Compartment:260`, `Boom:284`, `Propeller:314`, `Motor:315`, `Battery:316`, `ThrustPoly:327`, `Propulsion:340`, `MotorDuty:369`, `GearLeg:370`, `Wheel:375`, `WheelKind:389`, `PlacedWheel:392`, `Gear:398`, `Tank:448`, `Payload:469`, `PointMass:485`, `Mass:486`, `Environment:497`, `Takeoff:516`, `NamedValue:518`, `AeroTableData:522`, `SimSettings:531`, `Autopilot:533`, `Leg:578`, `MissionEvent:591`, `Mission:592`, `Ballast:602`, `Airfield:603`, `Modifier:621`, `Performance:636`, `JointKind:648`, `Joint:651`, `Transport:654`, `BlockSide:679`, `Block:684`, `Volume:705`, `LinkKind:720`, `Link:723`, `Aircraft:732`, `limits:789`, `Diag:825`, `Loaded:839`
-  fn `mixedAirfoils:16`, `kindGains:55`, `parse:849`, `validate:920`, `semispan:1063`, `sortedSections:1070`, `sectionAt:1082`, `tailOnBoom:1095`, `mountPoint:1113`, `applyMounts:1147`
+  tipos `Section:13`, `Control:21`, `Device:65`, `Airfoil:82`, `Surface:93`, `BodyStation:131`, `BodySection:134`, `PlateFace:138`, `Plate:142`, `Fuselage:154`, `Compartment:260`, `Boom:284`, `Propeller:314`, `Motor:315`, `Battery:316`, `ThrustPoly:327`, `Propulsion:340`, `MotorDuty:369`, `GearLeg:370`, `Wheel:375`, `WheelKind:389`, `PlacedWheel:392`, `Gear:398`, `Tank:448`, `Payload:469`, `PointMass:485`, `Mass:486`, `Environment:497`, `Takeoff:516`, `NamedValue:518`, `AeroTableData:522`, `SimSettings:531`, `Autopilot:533`, `Leg:578`, `MissionEvent:591`, `Mission:592`, `Ballast:602`, `Airfield:603`, `Modifier:621`, `Performance:636`, `JointKind:648`, `Joint:651`, `Transport:654`, `BlockSide:679`, `Block:684`, `Volume:705`, `LinkKind:720`, `Link:723`, `MoldAnchor:734`, `MoldSettings:737`, `MoldCell:755`, `Aircraft:764`, `limits:825`, `Diag:861`, `Loaded:875`
+  fn `mixedAirfoils:16`, `kindGains:55`, `parse:885`, `validate:956`, `semispan:1099`, `sortedSections:1106`, `sectionAt:1118`, `tailOnBoom:1131`, `mountPoint:1149`, `applyMounts:1183`
 - `core/src/aircraft/airfoil.zig` — Perfil 2D (x/c, y/c): NACA de 4 dígitos pelo nome ou as coordenadas do arquivo do avião.
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
@@ -146,8 +146,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/aircraft/modifiers.zig` — Os modificadores do arquivo do avião -> os campos do núcleo (`Params.ground`, `Params.mods`), em Zig.
   fn `fill:39`, `groundSettings:66`
 - `core/src/aircraft/mold.zig` — A fuselagem por molde: uma família desenhada numa grade, sem medidas. Cada casa diz qual bloco fica ali (a carga, a
-  tipos `Cell:20`, `Anchor:30`, `Rules:40`, `Mold:52`, `ProblemKind:59`, `Problem:76`, `Built:79`
-  fn `build:98`, `describe:324`
+  tipos `Anchor:23`, `Mold:35`, `ProblemKind:53`, `Problem:70`, `Built:73`
+  fn `ofAircraft:43`, `build:92`, `apply:250`, `describe:346`
 - `core/src/aircraft/params.zig` — Avião (arquivo da GUI) -> parâmetros do núcleo (`types.Params`), em Zig.
   tipos `Info:34`, `Coeffs:103`, `DryMass:341`
   fn `area:51`, `span:61`, `mac:66`, `macLeadingEdge:71`, `firstSurface:81`, `references:87`, `props2d:109`, `coeffs:165`, `wingDownwash:187`, `dryMass:368`, `fill:451`, `setup:612`, `setupWith:618`, `calibrate:631`, `staticCharacteristics:656`, `fillAeroTable:872`
@@ -201,7 +201,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Refs:28`, `Flight:41`, `BatteryRow:755`
   fn `stageColor:23`, `value:60`, `column:66`, `byStage:110`, `stageSpans:126`, `eventStars:155`, `trajectory:193`, `terrainProfile:233`, `timeSeries:264`, `cgSeries:400`, `takeoffWindow:442`, `takeoffAngles:545`, `takeoffTime:566`, `landingWindow:599`, `groundClearance:630`, `lapesWindow:652`, `aircraftGlyphs:708`, `batteryByStage:767`
 - `core/src/analysis/form_meta.zig` — Rótulo, unidade, dica e opções dos campos do avião por nome de campo: o par de `form_meta.py`, para os
-  fn `label:345`, `unit:350`, `help:355`, `choices:360`
+  fn `label:365`, `unit:370`, `help:375`, `choices:380`
 - `core/src/analysis/load_store.zig` — O que as abas de Cargas e de Estruturas dividem enquanto a tela vive: a lista de casos de carga (o buffer fixo de
   tipos `Event:34`, `WheelReactions:42`, `SpanLoad:67`, `Listener:93`, `Store:100`, `MaterialKind:298`, `Material:311`, `Materials:336`, `Shape:384`, `Support:399`, `Component:415`, `Components:473`
   fn `save:262`, `restore:272`, `cellNumber:518`, `fromLabel:523`, `labels:529`
@@ -894,8 +894,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 **aerosim/gui/tabs/**
 
 - `aerosim/gui/tabs/config_tab.zig` — O painel da Montagem, o par de `info_html` (`config_tab.py`): tudo o que dá para saber da configuração sem
-  tipos `Row:22`, `Section:24`, `Panel:27`, `Part:365`, `Component:368`, `FieldKind:482`, `Spec:485`, `EditableList:889`, `Layout:892`, `NewPart:1296`
-  fn `panel:59`, `components:389`, `specs:600`, `placeFreeBody:846`, `placeMounted:871`, `layout:909`, `addItem:1071`, `removeItem:1099`, `apply:1143`, `add:1352`, `remove:1437`, `importPart:1490`, `componentOf:1508`, `moveBy:1519`, `setWind:1548`, `rename:1555`, `serialize:1561`
+  tipos `Row:23`, `Section:25`, `Panel:28`, `Part:368`, `Component:371`, `FieldKind:487`, `Spec:490`, `EditableList:913`, `Layout:916`, `NewPart:1321`
+  fn `panel:60`, `components:392`, `specs:605`, `placeFreeBody:867`, `placeMounted:895`, `layout:933`, `addItem:1095`, `removeItem:1123`, `apply:1168`, `add:1378`, `remove:1484`, `importPart:1543`, `componentOf:1561`, `moveBy:1572`, `setWind:1601`, `rename:1608`, `serialize:1614`
 
 
 ## Zig · interface do aeroopt (`aeroopt`)
