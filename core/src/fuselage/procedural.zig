@@ -30,6 +30,10 @@ pub const Surface = struct {
     tip_chord: f64 = 0,
     /// y da raiz: EV dupla fora do meio
     y: f64 = 0,
+    /// quanto o bordo de ataque da ponta fica atrás do da raiz (enflechamento)
+    sweep_x: f64 = 0,
+    /// a superfície de comando no bordo de fuga (elevon, profundor), em fração da corda; 0 sem
+    control_fraction: f64 = 0,
 
     /// x do bordo de fuga da raiz
     pub fn trailingX(surface: Surface) f64 {
@@ -39,6 +43,15 @@ pub const Surface = struct {
     /// a corda da ponta, já trocando o 0 pela corda da raiz
     pub fn tipChord(surface: Surface) f64 {
         return if (surface.tip_chord > 0) surface.tip_chord else surface.chord;
+    }
+
+    /// o bordo de ataque e o de fuga a uma distância `y` do meio; null fora da envergadura
+    pub fn chordAt(surface: Surface, y: f64) ?[2]f64 {
+        if (surface.role == .ev or surface.span <= 0) return null;
+        const fraction = @abs(y) / (surface.span / 2);
+        if (fraction > 1 + 1e-9) return null;
+        const leading = surface.le_x - fraction * surface.sweep_x;
+        return .{ leading, leading - (surface.chord + fraction * (surface.tipChord() - surface.chord)) };
     }
 };
 
@@ -240,6 +253,8 @@ pub const Fuselage = struct {
     /// a altura do pescoço (0: sem pescoço)
     neck: f64,
     ground_z: f64,
+    /// onde as pernas do trem se prendem (o fundo da fuselagem, ou a asa)
+    gear_top_z: f64 = 0,
     nose_wheel_x: f64,
     main_wheels_x: f64,
     problems: std.EnumSet(Problem) = .initEmpty(),
@@ -394,6 +409,7 @@ pub fn build(distances: Distances, rules: Rules, edits: []const Edit) Fuselage {
     // o chão: a hélice não bate e há perna embaixo de tudo
     var lowest = bottom;
     for (fuselage.boxes[0..fuselage.box_count]) |item| lowest = @max(lowest, item.bottom);
+    fuselage.gear_top_z = lowest;
     fuselage.ground_z = @max(lowest + rules.leg_min, motor_z + radius + rules.propeller_clearance);
 
     // o trem: a roda do nariz na frente (da carga, do sótão ou da asa); as principais onde o nariz leva a fração
@@ -407,12 +423,17 @@ pub fn build(distances: Distances, rules: Rules, edits: []const Edit) Fuselage {
     const wings = countRole(distances.surfaces, .asa);
     if (wings == 1 and !(wing.trailingX() < distances.cg_x and distances.cg_x < wing.le_x)) fuselage.problems.insert(.cg_fora_da_asa);
     if (distances.motor_z < motor_z - 1e-9) fuselage.problems.insert(.motor_abaixo_do_pedido);
-    for (distances.surfaces) |surface| if (!touches(fuselage, surface, wing)) fuselage.problems.insert(.superficie_solta);
+    for (distances.surfaces) |surface| if (!touches(fuselage, distances.surfaces, surface, wing)) fuselage.problems.insert(.superficie_solta);
     return fuselage;
 }
 
 fn loftBackEdited(edits: []const Edit) bool {
     for (edits) |edit| if (edit.piece == .box and edit.piece.box == .@"sótão" and edit.back != null) return true;
+    return false;
+}
+
+fn anyControl(surfaces: []const Surface) bool {
+    for (surfaces) |surface| if (surface.control_fraction > 0) return true;
     return false;
 }
 
@@ -423,11 +444,18 @@ fn countRole(surfaces: []const Surface, role: SurfaceRole) usize {
 }
 
 /// se a raiz da superfície encosta numa peça (pela faixa de x): a asa principal sempre encosta, é nela que tudo se
-/// prende quando não há fuselagem
-fn touches(fuselage: Fuselage, surface: Surface, wing: Surface) bool {
+/// prende quando não há fuselagem; uma superfície fora do meio (EV na ponta) tem que ficar em cima de outra
+fn touches(fuselage: Fuselage, surfaces: []const Surface, surface: Surface, wing: Surface) bool {
     if (std.meta.eql(surface, wing)) return true;
     const front = surface.le_x;
     const back = surface.trailingX();
+    if (surface.y != 0) {
+        for (surfaces) |other| {
+            const chord = other.chordAt(surface.y) orelse continue;
+            if (back < chord[0] and front > chord[1]) return true;
+        }
+        return false;
+    }
     for (fuselage.boxes[0..fuselage.box_count]) |item| if (back <= item.front and front >= item.back) return true;
     for (fuselage.tubes[0..fuselage.tube_count]) |item| {
         const tube_front = @max(item.start[0], item.finish[0]) + item.diameter;
@@ -458,7 +486,7 @@ pub const Drawing = struct {
     wheel_diameter: f64 = 0.06,
 };
 
-const colors = .{ .carga = "#2b6cb0", .loft = "#dd8a1e", .plate = "#4a5568", .block = "#d53f8c", .tube = "#1a202c", .wing = "#2f855a", .htail = "#68d391", .vtail = "#805ad5", .canard = "#319795", .motor = "#c53030", .ground = "#718096" };
+const colors = .{ .carga = "#2b6cb0", .loft = "#dd8a1e", .plate = "#4a5568", .block = "#d53f8c", .tube = "#1a202c", .wing = "#2f855a", .htail = "#68d391", .vtail = "#805ad5", .canard = "#319795", .motor = "#c53030", .ground = "#718096", .leg = "#a0aec0", .control = "#0bc5ea" };
 
 fn surfaceColor(role: SurfaceRole) []const u8 {
     return switch (role) {
@@ -538,7 +566,13 @@ fn drawSurface(writer: *std.Io.Writer, view: View, surface: Surface) !void {
         return;
     }
     switch (view.vertical) {
-        1 => try view.polygon(writer, &.{ .{ le, -half, 0 }, .{ le, half, 0 }, .{ le - tip, half, 0 }, .{ root_back, 0, 0 }, .{ le - tip, -half, 0 } }, color, if (surface.role == .asa) 0.35 else 0.7),
+        1 => {
+            const tip_le = le - surface.sweep_x;
+            try view.polygon(writer, &.{ .{ le, 0, 0 }, .{ tip_le, half, 0 }, .{ tip_le - tip, half, 0 }, .{ root_back, 0, 0 }, .{ tip_le - tip, -half, 0 }, .{ tip_le, -half, 0 } }, color, if (surface.role == .asa) 0.35 else 0.7);
+            // o comando no bordo de fuga, de cada lado
+            const fraction = surface.control_fraction;
+            if (fraction > 0) for ([_]f64{ -1, 1 }) |side| try view.polygon(writer, &.{ .{ root_back + fraction * surface.chord, 0, 0 }, .{ tip_le - tip + fraction * tip, side * half, 0 }, .{ tip_le - tip, side * half, 0 }, .{ root_back, 0, 0 } }, colors.control, 0.8);
+        },
         else => if (view.horizontal == 0)
             try view.line(writer, .{ le, 0, surface.z }, .{ root_back, 0, surface.z }, color, if (surface.role == .asa) 7 else 5)
         else
@@ -574,9 +608,17 @@ fn drawView(writer: *std.Io.Writer, view: View, fuselage: Fuselage, distances: D
     }
     if (view.vertical == 2) {
         const wheel = drawing.wheel_diameter / 2;
+        // as pernas: de cada roda até onde o trem se prende; as principais abrem para os lados
+        const axle = fuselage.ground_z - wheel;
         if (view.horizontal == 0) {
-            for ([_]f64{ fuselage.nose_wheel_x, fuselage.main_wheels_x }) |x| try view.circle(writer, .{ x, 0, fuselage.ground_z - wheel }, wheel, "#1a202c", 1);
-        } else for ([_]f64{ -drawing.wheel_track / 2, 0, drawing.wheel_track / 2 }) |y| try view.circle(writer, .{ 0, y, fuselage.ground_z - wheel }, wheel, "#1a202c", 1);
+            for ([_]f64{ fuselage.nose_wheel_x, fuselage.main_wheels_x }) |x| {
+                try view.line(writer, .{ x, 0, axle }, .{ x, 0, fuselage.gear_top_z }, colors.leg, 4);
+                try view.circle(writer, .{ x, 0, axle }, wheel, "#1a202c", 1);
+            }
+        } else for ([_]f64{ -drawing.wheel_track / 2, 0, drawing.wheel_track / 2 }) |y| {
+            try view.line(writer, .{ 0, y, axle }, .{ 0, y * 0.15, fuselage.gear_top_z }, colors.leg, 4);
+            try view.circle(writer, .{ 0, y, axle }, wheel, "#1a202c", 1);
+        }
     }
 }
 
@@ -624,7 +666,9 @@ pub fn writeSvg(writer: *std.Io.Writer, fuselage: Fuselage, distances: Distances
         .{ .name = "EH", .color = colors.htail, .shown = countRole(distances.surfaces, .eh) > 0 },
         .{ .name = "EV", .color = colors.vtail, .shown = countRole(distances.surfaces, .ev) > 0 },
         .{ .name = "canard", .color = colors.canard, .shown = countRole(distances.surfaces, .canard) > 0 },
+        .{ .name = "comando", .color = colors.control, .shown = anyControl(distances.surfaces) },
         .{ .name = "motor", .color = colors.motor, .shown = true },
+        .{ .name = "trem", .color = colors.leg, .shown = true },
         .{ .name = "chão", .color = colors.ground, .shown = true },
     };
     for (entries) |entry| {
@@ -683,11 +727,9 @@ const bare: Distances = blk: {
     break :blk plane;
 };
 
-/// asa voadora: uma asa só, enflechada, com EV nas pontas
+/// asa voadora: uma asa só, enflechada, com elevon e sem EV
 const flying_surfaces = [_]Surface{
-    .{ .role = .asa, .le_x = 0.20, .chord = 0.45, .tip_chord = 0.18, .z = -0.06, .span = 1.6 },
-    .{ .role = .ev, .le_x = -0.05, .chord = 0.18, .tip_chord = 0.10, .z = -0.06, .span = 0.15, .y = 0.8 },
-    .{ .role = .ev, .le_x = -0.05, .chord = 0.18, .tip_chord = 0.10, .z = -0.06, .span = 0.15, .y = -0.8 },
+    .{ .role = .asa, .le_x = 0.20, .chord = 0.45, .tip_chord = 0.18, .z = -0.06, .span = 1.6, .sweep_x = 0.25, .control_fraction = 0.25 },
 };
 const flying: Distances = .{
     .surfaces = &flying_surfaces,
@@ -820,6 +862,13 @@ test "fuselagem procedural: asa voadora não tem cauda, e no tandem a cauda vai 
     const wing_only = build(flying, .{}, &.{});
     try testing.expectEqual(null, wing_only.tube(.cauda));
     try testing.expect(wing_only.problems.count() == 0);
+    // uma EV na ponta encosta na asa enflechada; sem o enflechamento, a ponta fica na frente dela e ela fica solta
+    var fins = [_]Surface{ flying_surfaces[0], .{ .role = .ev, .le_x = -0.05, .chord = 0.18, .z = -0.06, .span = 0.15, .y = 0.8 } };
+    var finned = flying;
+    finned.surfaces = &fins;
+    try testing.expect(!build(finned, .{}, &.{}).problems.contains(.superficie_solta));
+    fins[0].sweep_x = 0;
+    try testing.expect(build(finned, .{}, &.{}).problems.contains(.superficie_solta));
     const pair = build(tandem, .{}, &.{});
     // o sótão passa pela asa da frente; a cauda acaba 8,6 mm antes da EV, que fica na asa de trás, 20 mm abaixo dela
     try testing.expectApproxEqAbs(-0.08 - 0.0098, pair.box(.@"sótão").?.center()[1], 1e-12);
