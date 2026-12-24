@@ -78,7 +78,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Declaration:11`
   fn `require:18`, `has:33`
 - `core/src/lib.zig` — O núcleo como módulo Zig (para programas em Zig, como o aerodrive): os mesmos tipos e funções
-  tipos `structures:86`, `optim:98`
+  tipos `structures:88`, `optim:100`
 - `core/src/limits.zig` — Limites de compilação. Toda a memória do núcleo é estática e dimensionada aqui:
   tipos `Group:18`
   fn `groupIndex:30`
@@ -330,6 +330,12 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/document/sources.zig` — Os formatos antigos do avião e do catálogo (o par de `sources.py` e `flat.py`): o `.cfg` (INI legível, uma seção
   tipos `Format:35`
   fn `aircraftJson:57`, `isProgramWorkbook:71`, `catalogItems:298`
+
+**core/src/fuselage/**
+
+- `core/src/fuselage/procedural.zig` — A fuselagem procedural: a fuselagem sai das distâncias que o projeto já tem. Recebe onde estão a asa, o motor (de
+  tipos `Distances:12`, `TailKind:36`, `Rules:44`, `BoxPart:81`, `Box:84`, `TubePart:106`, `Tube:109`, `Problem:126`, `Fuselage:138`
+  fn `build:164`, `describe:233`
 
 **core/src/geometry/**
 

@@ -145,3 +145,10 @@ comptime {
         _ = @import("room/browser.zig");
     }
 }
+
+// fuselage: a fuselagem procedural, feita pelas distâncias do projeto
+comptime {
+    if (wanted("fuselage")) {
+        _ = @import("fuselage/procedural.zig");
+    }
+}

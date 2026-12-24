@@ -83,6 +83,8 @@ pub const state = @import("sim/state.zig");
 /// o monomotor convencional dos testes (preenche um `types.Params`), para os exemplos dos READMEs
 pub const test_aircraft = @import("sim/tests.zig").aircraft;
 /// estruturas: seção composta (EI, tensões e margens)
+/// a fuselagem procedural: carga, sótão, cauda, pescoço e trem pelas distâncias do projeto
+pub const fuselage = @import("fuselage/procedural.zig");
 pub const structures = struct {
     pub const section = @import("structures/section.zig");
     pub const buckling = @import("structures/buckling.zig");
