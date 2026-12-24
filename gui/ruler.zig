@@ -1,5 +1,5 @@
-//! Uma régua: a faixa permitida, a faixa em que se espera ficar e as marcas (o CG de agora, o ponto neutro...), com o
-//! valor escrito em cada uma. Embaixo, a escala do eixo e a mesma escala em metros.
+//! Uma régua: a faixa permitida, a faixa em que se espera ficar e as marcas (o CG de agora, o ponto neutro...), cada
+//! uma com a sua cor. Embaixo, a escala do eixo, a mesma escala em metros e a legenda das cores.
 const std = @import("std");
 const rl = @import("raylib");
 const theme = @import("theme.zig");
@@ -19,15 +19,16 @@ pub const Ruler = struct {
     marks: []const Mark,
 };
 
-const label_rows = 3;
-const label_height = 18;
+const legend_rows = 2;
+const legend_height = 18;
 const bar_height = 30;
 const max_labels = 16;
 
 /// a altura do cartão da régua
-pub const height: f32 = 34 + 8 + label_rows * label_height + 6 + bar_height + 44 + 14;
+pub const height: f32 = 34 + 8 + bar_height + 40 + legend_rows * legend_height + 10;
 
-/// a régua num cartão que ocupa `rect`
+/// a régua num cartão que ocupa `rect`: a barra com uma linha colorida por marca e, embaixo da escala, a legenda
+/// (a cor, o nome e o valor), como a de um gráfico
 pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     const inner = widgets.labeledCard(ui, rect, ruler.title);
     var low: f32 = std.math.inf(f32);
@@ -54,7 +55,7 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     const spare = 0.12 * (high - low);
     const scale: Scale = .{ .low = low - spare, .high = high + spare, .x = inner.x, .width = inner.width };
 
-    const bar_y = inner.y + label_rows * label_height + 6;
+    const bar_y = inner.y + 4;
     const failure = theme.colors.failure;
     const ok = theme.colors.ok;
     rl.drawRectangleRec(.{ .x = inner.x, .y = bar_y, .width = inner.width, .height = bar_height }, .{ .r = failure.r, .g = failure.g, .b = failure.b, .a = 40 });
@@ -63,28 +64,24 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     if (aft > front) rl.drawRectangleRec(.{ .x = front, .y = bar_y, .width = aft - front, .height = bar_height }, .{ .r = ok.r, .g = ok.g, .b = ok.b, .a = 90 });
     const ahead = scale.at(ruler.expected[0]);
     const behind = scale.at(ruler.expected[1]);
-    if (behind > ahead) rl.drawRectangleRec(.{ .x = ahead, .y = bar_y + 9, .width = behind - ahead, .height = bar_height - 18 }, theme.colors.accent);
+    if (behind > ahead) rl.drawRectangleRec(.{ .x = ahead, .y = bar_y + 11, .width = behind - ahead, .height = bar_height - 22 }, rl.colorAlpha(theme.colors.label, 0.35));
 
-    // os nomes em cima, cada um na primeira linha em que cabe sem encostar no vizinho
+    // uma linha por marca, cada uma com a cor dela; a principal mais grossa por cima
     std.mem.sort(Mark, labels[0..count], {}, before);
-    var taken = [_]f32{inner.x - 1} ** label_rows;
-    for (labels[0..count]) |mark| {
-        if (!std.math.isFinite(mark.value)) continue;
-        const x = scale.at(mark.value);
-        const color = if (mark.main) theme.colors.accent else theme.colors.label;
-        const font = if (mark.main) ui.fonts.bold else ui.fonts.regular;
-        var buffer: [96]u8 = undefined;
-        const text = widgets.format(&buffer, "{s} {d:.3}", .{ mark.name, mark.value });
-        const wide = theme.textWidth(font, text, 13);
-        const left = std.math.clamp(x - wide / 2, inner.x, @max(inner.x, inner.x + inner.width - wide));
-        var row: usize = 0;
-        while (row + 1 < label_rows and left < taken[row]) row += 1;
-        taken[row] = left + wide + 10;
-        const y = bar_y - 6 - label_height * @as(f32, @floatFromInt(row + 1));
-        theme.text(font, text, left, y, 13, color);
-        const thick: f32 = if (mark.main) 3 else 1.5;
-        rl.drawLineEx(.{ .x = x, .y = y + label_height - 2 }, .{ .x = x, .y = bar_y + bar_height + 3 }, thick, color);
+    var colors: [max_labels]rl.Color = undefined;
+    var next_color: usize = 0;
+    for (labels[0..count], 0..) |mark, k| {
+        const limit = std.mem.startsWith(u8, mark.name, "limite");
+        colors[k] = if (mark.main) theme.colors.accent else if (limit) theme.colors.ok else blk: {
+            defer next_color += 1;
+            break :blk mark_colors[next_color % mark_colors.len];
+        };
     }
+    for (0..2) |pass| for (labels[0..count], colors[0..count]) |mark, color| {
+        if (!std.math.isFinite(mark.value) or mark.main != (pass == 1)) continue;
+        const x = scale.at(mark.value);
+        rl.drawLineEx(.{ .x = x, .y = bar_y - 3 }, .{ .x = x, .y = bar_y + bar_height + 3 }, if (mark.main) 4 else 2.5, color);
+    };
 
     // a escala: a unidade do eixo e, embaixo, os metros
     const spacing = niceStep((scale.high - scale.low) / 10);
@@ -99,13 +96,35 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
         theme.text(ui.fonts.regular, text, x - theme.textWidth(ui.fonts.regular, text, 12) / 2, below + 2, 12, theme.colors.muted);
         if (ruler.length > 0) {
             const length = widgets.format(&buffer, "{d:.3}", .{value * ruler.length});
-            theme.text(ui.fonts.regular, length, x - theme.textWidth(ui.fonts.regular, length, 12) / 2, below + 20, 12, theme.colors.muted);
+            theme.text(ui.fonts.regular, length, x - theme.textWidth(ui.fonts.regular, length, 12) / 2, below + 18, 12, theme.colors.muted);
         }
     }
     const right = inner.x + inner.width;
     theme.text(ui.fonts.regular, ruler.unit, right - theme.textWidth(ui.fonts.regular, ruler.unit, 12), below + 2, 12, theme.colors.muted);
-    if (ruler.length > 0) theme.text(ui.fonts.regular, "m", right - theme.textWidth(ui.fonts.regular, "m", 12), below + 20, 12, theme.colors.muted);
+    if (ruler.length > 0) theme.text(ui.fonts.regular, "m", right - theme.textWidth(ui.fonts.regular, "m", 12), below + 18, 12, theme.colors.muted);
+
+    // a legenda: um traço da cor, o nome e o valor, um ao lado do outro
+    var legend_x = inner.x;
+    var legend_y = below + 38;
+    for (labels[0..count], colors[0..count]) |mark, color| {
+        if (!std.math.isFinite(mark.value)) continue;
+        var buffer: [96]u8 = undefined;
+        const text = widgets.format(&buffer, "{s} {d:.3}", .{ mark.name, mark.value });
+        const font = if (mark.main) ui.fonts.bold else ui.fonts.regular;
+        const wide = 22 + theme.textWidth(font, text, 13) + 18;
+        if (legend_x + wide > right and legend_x > inner.x) {
+            legend_x = inner.x;
+            legend_y += legend_height;
+        }
+        rl.drawLineEx(.{ .x = legend_x, .y = legend_y + 8 }, .{ .x = legend_x + 16, .y = legend_y + 8 }, if (mark.main) 4 else 3, color);
+        theme.text(font, text, legend_x + 22, legend_y, 13, theme.colors.label);
+        legend_x += wide;
+    }
 }
+
+/// as cores das marcas que não são o CG de agora nem os limites (a paleta de categorias dos gráficos, sem o azul e o
+/// verde, que já são o CG e a faixa)
+const mark_colors = [_]rl.Color{ theme.hex(0xd62728), theme.hex(0xff7f0e), theme.hex(0x9467bd), theme.hex(0x8c564b), theme.hex(0xe377c2), theme.hex(0x17becf), theme.hex(0x7f7f7f) };
 
 const Scale = struct {
     low: f32,
