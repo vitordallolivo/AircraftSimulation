@@ -2498,7 +2498,12 @@ pub const Screen = struct {
         const list_height = screen.drawAssemblySide(ui, rect, side_width) orelse return;
         if (screen.assembly_panel) |*shown| shown.draw(ui, &screen.assembly_scroll, .{ .x = rect.x + 12, .y = rect.y + 12 + list_height, .width = side_width - 6, .height = rect.height - 24 - list_height });
         if (editor_width > 0) screen.drawAssemblyEditor(ui, .{ .x = rect.x + rect.width - 12 - editor_width + 6, .y = rect.y + 12, .width = editor_width - 6, .height = rect.height - 24 });
-        const card_rect: rl.Rectangle = .{ .x = rect.x + 12 + side_width, .y = rect.y + 12, .width = rect.width - 24 - side_width - editor_width, .height = rect.height - 24 };
+        var card_rect: rl.Rectangle = .{ .x = rect.x + 12 + side_width, .y = rect.y + 12, .width = rect.width - 24 - side_width - editor_width, .height = rect.height - 24 };
+        // embaixo do 3D, a régua do CG (na vista da caixa o avião está desmontado: não há CG para mostrar)
+        if (screen.assembly_panel) |shown| if (shown.ruler) |ruler| if (screen.assembly_angle != .box) {
+            card_rect.height -= ui_kit.ruler.height + 10;
+            ui_kit.ruler.draw(ui, .{ .x = card_rect.x, .y = card_rect.y + card_rect.height + 10, .width = card_rect.width, .height = ui_kit.ruler.height }, ruler);
+        };
         screen.drawAssemblyView(ui, card_rect, false);
     }
 
@@ -2685,9 +2690,12 @@ pub const Screen = struct {
                 // o CG e as cotas por cima das peças (sem o teste de profundidade), para se verem atrás da asa
                 rl.gl.rlDrawRenderBatchActive();
                 rl.gl.rlDisableDepthTest();
-                drawBalance(&screen.assembly_view, weights, plane.low[2], size);
+                drawBalance(&screen.assembly_view, weights, if (screen.assembly_panel) |shown| shown.place.ratio else null, plane.low[2], size);
                 drawWind(&screen.assembly_view, opened.loaded.ac.environment, middle, plane.low[2], size);
-                if (screen.assembly_panel) |shown| drawNeutralPoint(&screen.assembly_view, shown.neutral_x, size);
+                if (screen.assembly_panel) |shown| {
+                    drawNeutralPoint(&screen.assembly_view, shown.neutral_x, size);
+                    if (shown.allowed_x) |range| drawCenterRange(range, weights.cg, size);
+                }
                 if (screen.assembly_angle != .free) drawCgDimensions(&screen.assembly_view, screen.assembly_angle, weights.cg, size);
                 rl.gl.rlDrawRenderBatchActive();
                 rl.gl.rlEnableDepthTest();
@@ -2705,23 +2713,26 @@ pub const Screen = struct {
                 drawCgSymbol(at, 7);
                 theme.text(ui.fonts.bold, "CG", at.x + 12, at.y - 8, 14, theme.hex(0xd62728));
             }
-            // numa vista em escala, as coordenadas do CG que ela mostra, a partir da referência (0, 0, 0)
+            // numa vista em escala, o CG nos dois eixos que ela mostra: x do bordo de ataque da CMA, z do chão
             const axes: ?[2]usize = switch (screen.assembly_angle) {
                 .side => .{ 0, 2 },
                 .top => .{ 0, 1 },
                 .front => .{ 1, 2 },
                 .free, .box => null,
             };
-            if (axes) |shown| {
+            if (axes) |shown| if (screen.assembly_panel) |panel| {
                 const cg = assembly_mod.balance(&opened.loaded.ac).cg;
-                const names = [3][]const u8{ "x", "y", "z" };
-                var buffer: [160]u8 = undefined;
-                const text = if (phone)
-                    widgets.format(&buffer, "{s}_CG = {d:.3} m   {s}_CG = {d:.3} m", .{ names[shown[0]], cg[shown[0]], names[shown[1]], cg[shown[1]] })
-                else
-                    widgets.format(&buffer, "{s}_CG = {d:.3} m     {s}_CG = {d:.3} m     (a partir da referência, a cruz cinza)", .{ names[shown[0]], cg[shown[0]], names[shown[1]], cg[shown[1]] });
+                var buffer: [200]u8 = undefined;
+                var pieces: [2][96]u8 = undefined;
+                var texts: [2][]const u8 = .{ "", "" };
+                for (shown, &pieces, &texts) |axis, *piece, *text| text.* = switch (axis) {
+                    0 => if (phone) widgets.format(piece, "x_CG = {d:.3}", .{panel.place.ratio}) else widgets.format(piece, "x_CG = {d:.3} ({d:.4} m do bordo de ataque)", .{ panel.place.ratio, panel.place.distance }),
+                    1 => widgets.format(piece, "y_CG = {d:.3} m", .{cg[1]}),
+                    else => if (panel.place.height) |height| (if (phone) widgets.format(piece, "z_CG = {d:.3} m", .{height}) else widgets.format(piece, "z_CG = {d:.4} m do chão", .{height})) else "",
+                };
+                const text = widgets.format(&buffer, "{s}     {s}", .{ texts[0], texts[1] });
                 theme.text(ui.fonts.bold, text, area.x + 10, if (phone) area.y + area.height - 64 else area.y + 8, if (phone) 14 else 16, theme.hex(0xd62728));
-            }
+            };
         }
         screen.drawAssemblyButtons(ui, card_rect, area, title, phone);
     }
@@ -3308,8 +3319,8 @@ fn io() std.Io {
 }
 
 /// o CG na Montagem: uma cruz nos três eixos e uma haste até acima do avião com o rótulo (com a carga; o vazio em
-/// cinza quando é outro ponto)
-fn drawBalance(view: *view3d.View, weights: assembly_mod.Balance, top: f64, size: f64) void {
+/// cinza quando é outro ponto); `ratio` é o x_CG como razão da CMA
+fn drawBalance(view: *view3d.View, weights: assembly_mod.Balance, ratio: ?f64, top: f64, size: f64) void {
     const loaded_color = theme.hex(0xd62728);
     const empty_color = theme.colors.muted;
     const arm = 0.04 * size;
@@ -3320,7 +3331,7 @@ fn drawBalance(view: *view3d.View, weights: assembly_mod.Balance, top: f64, size
     }
     cross(weights.cg, arm, loaded_color);
     view3d.segment(weights.cg, .{ weights.cg[0], weights.cg[1], top - 0.1 * size }, loaded_color);
-    view.label(.{ weights.cg[0], weights.cg[1], top - 0.1 * size }, widgets.format(&loaded_label, "CG  x = {d:.3} m  ({d:.2} kg)", .{ weights.cg[0], weights.mass }), loaded_color);
+    view.label(.{ weights.cg[0], weights.cg[1], top - 0.1 * size }, if (ratio) |place| widgets.format(&loaded_label, "x_CG = {d:.3}  ({d:.2} kg)", .{ place, weights.mass }) else widgets.format(&loaded_label, "CG  ({d:.2} kg)", .{weights.mass}), loaded_color);
 }
 
 /// de onde se olha a Montagem: o 3D livre (arrastar gira) ou uma vista em escala, sem perspectiva, para ler o CG
@@ -3381,6 +3392,15 @@ fn drawNeutralPoint(view: *view3d.View, neutral_x: f64, size: f64) void {
     view3d.segment(.{ neutral_x, 0, -half }, .{ neutral_x, 0, half }, color);
     view3d.segment(.{ neutral_x + 0.004 * size, 0, -half }, .{ neutral_x + 0.004 * size, 0, half }, color);
     view.label(.{ neutral_x, 0, -half - 0.02 * size }, "PN", color);
+}
+
+/// a faixa em que o CG pode ficar: uma barra verde na altura do CG, com um traço em cada limite
+fn drawCenterRange(range: [2]f64, cg: [3]f64, size: f64) void {
+    if (!std.math.isFinite(range[0]) or !std.math.isFinite(range[1]) or range[0] <= range[1]) return;
+    const color = theme.colors.ok;
+    const tick = 0.03 * size;
+    for ([_]f64{ -0.002, 0, 0.002 }) |shift| view3d.segment(.{ range[0], cg[1], cg[2] + shift * size }, .{ range[1], cg[1], cg[2] + shift * size }, color);
+    for (range) |x| view3d.segment(.{ x, cg[1], cg[2] - tick }, .{ x, cg[1], cg[2] + tick }, color);
 }
 
 fn drawWind(view: *view3d.View, environment: aircraft_model.aircraft.Environment, center: [3]f64, top: f64, size: f64) void {
@@ -3458,6 +3478,9 @@ const AssemblyPanel = struct {
     tables: []const []const []const ui_kit.plot.Cell,
     warnings: []const []const u8,
     neutral_x: f64, // o ponto neutro (o traço verde no 3D, como o `set_markers` do Python)
+    ruler: ?ui_kit.ruler.Ruler = null, // onde o CG pode ficar, embaixo do 3D
+    allowed_x: ?[2]f64 = null, // a mesma faixa, desenhada na asa
+    place: config_tab.Panel.Place, // onde o CG está
 
     fn build(aircraft: *const aircraft_model.aircraft.Aircraft) !AssemblyPanel {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -3477,7 +3500,21 @@ const AssemblyPanel = struct {
             }
             table.* = rows;
         }
-        return .{ .arena = arena, .name = try memory.dupeZ(u8, panel.name), .summary = panel.summary, .titles = titles, .tables = tables, .warnings = panel.warnings, .neutral_x = panel.neutral_x };
+        return .{ .arena = arena, .name = try memory.dupeZ(u8, panel.name), .summary = panel.summary, .titles = titles, .tables = tables, .warnings = panel.warnings, .neutral_x = panel.neutral_x, .ruler = if (panel.ruler) |found| try rulerOf(memory, found) else null, .allowed_x = panel.allowed_x, .place = panel.place };
+    }
+
+    /// a régua do núcleo no formato da tela
+    fn rulerOf(memory: std.mem.Allocator, found: manager.Ruler) !ui_kit.ruler.Ruler {
+        const marks = try memory.alloc(ui_kit.ruler.Mark, found.marks.len);
+        for (found.marks, marks) |mark, *shown| shown.* = .{ .name = try memory.dupeZ(u8, mark.name), .value = @floatCast(mark.value), .main = mark.main };
+        return .{
+            .title = try memory.dupeZ(u8, found.title),
+            .unit = try memory.dupeZ(u8, found.unit),
+            .allowed = .{ @floatCast(found.allowed[0]), @floatCast(found.allowed[1]) },
+            .expected = .{ @floatCast(found.expected[0]), @floatCast(found.expected[1]) },
+            .length = @floatCast(found.length),
+            .marks = marks,
+        };
     }
 
     fn deinit(shown: *AssemblyPanel) void {

@@ -11,7 +11,7 @@ pub fn main(init: std.process.Init) !void {
     defer arena.deinit();
     const wanted = [_]struct { stage: []const u8, keys: []const []const u8 }{
         .{ .stage = "asa", .keys = &.{ "b, S, AR", "C_L,max, α de estol (°)", "V de estol (massa estimada)" } },
-        .{ .stage = "empenagem", .keys = &.{ "ponto neutro (% CMA)", "faixa do CG (% CMA)" } },
+        .{ .stage = "empenagem", .keys = &.{ "ponto neutro (razão da CMA)", "faixa do x_CG (razão da CMA)" } },
         .{ .stage = "motores", .keys = &.{ "PV (vazio), CP (carga paga), total (kg)", "corrida de decolagem (m)", "MTOW pela pista (kg); CP possível = MTOW − PV (kg)" } },
     };
     for (wanted) |item| {

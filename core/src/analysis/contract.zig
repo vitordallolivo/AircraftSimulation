@@ -877,6 +877,29 @@ pub const StagePage = struct {
     alerts: []const []const u8 = &.{},
 };
 
+/// as tabelas de leitura, uma atrás da outra (o miolo da lista `tables`)
+fn writeTables(out: *Writer, tables: []const Table) !void {
+    for (tables, 0..) |table, k| {
+        if (k > 0) try out.writeAll(", ");
+        try out.print("{{\"title\": {f}, \"headers\": [", .{str(table.title)});
+        for (table.headers, 0..) |header, i| {
+            if (i > 0) try out.writeAll(", ");
+            try out.print("{f}", .{str(header)});
+        }
+        try out.writeAll("], \"rows\": [");
+        for (table.rows, 0..) |row, r| {
+            if (r > 0) try out.writeAll(", ");
+            try out.writeAll("[");
+            for (row, 0..) |cell, c| {
+                if (c > 0) try out.writeAll(", ");
+                try out.print("{f}", .{str(cell)});
+            }
+            try out.writeAll("]");
+        }
+        try out.writeAll("]}");
+    }
+}
+
 /// a página da etapa em JSON, no formato que a tela lê
 pub fn writeStagePage(out: *Writer, page: StagePage) !void {
     try out.print("{{\"title\": {f}, \"help\": {f}, \"keep_label\": {f}, \"kept_title\": {f}, \"requirements\": {f}, \"project\": {f}, \"project_named\": {}, \"message\": {f}, \"open\": {f}, \"go\": {f}, \"reload\": {f}, \"params\": [", .{ str(page.title), str(page.help), str(page.keep_label), str(page.kept_title), str(page.requirements), str(page.project), page.project_named, str(page.message), str(page.open), str(page.go), str(page.reload) });
@@ -902,25 +925,7 @@ pub fn writeStagePage(out: *Writer, page: StagePage) !void {
         try writeGrid(out, grid);
     }
     try out.writeAll("], \"tables\": [");
-    for (page.tables, 0..) |table, k| {
-        if (k > 0) try out.writeAll(", ");
-        try out.print("{{\"title\": {f}, \"headers\": [", .{str(table.title)});
-        for (table.headers, 0..) |header, i| {
-            if (i > 0) try out.writeAll(", ");
-            try out.print("{f}", .{str(header)});
-        }
-        try out.writeAll("], \"rows\": [");
-        for (table.rows, 0..) |row, r| {
-            if (r > 0) try out.writeAll(", ");
-            try out.writeAll("[");
-            for (row, 0..) |cell, c| {
-                if (c > 0) try out.writeAll(", ");
-                try out.print("{f}", .{str(cell)});
-            }
-            try out.writeAll("]");
-        }
-        try out.writeAll("]}");
-    }
+    try writeTables(out, page.tables);
     try out.writeAll("], \"summary\": {");
     for (page.summary, 0..) |row, k| {
         if (k > 0) try out.writeAll(", ");
@@ -1147,6 +1152,40 @@ pub fn writePlot(out: *Writer, plot: Plot, curves: []const Curve, first: bool) !
 
 /// fecha o resultado
 pub fn endResult(out: *Writer) !void {
+    try out.writeAll("]}");
+}
+
+/// uma régua: o que é permitido, o que se espera e as marcas, na unidade do eixo. `length` é quanto vale 1 do eixo
+/// (m), para a segunda escala
+pub const Ruler = struct {
+    title: []const u8,
+    unit: []const u8,
+    allowed: [2]f64,
+    expected: [2]f64,
+    length: f64,
+    marks: []const Mark,
+
+    pub const Mark = struct { name: []const u8, value: f64, main: bool = false };
+};
+
+/// o fim do resultado de uma análise com tabelas e réguas (elas aparecem em cima dos gráficos)
+pub fn endResultWith(out: *Writer, tables: []const Table, rulers: []const Ruler) !void {
+    try out.writeAll("], \"tables\": [");
+    try writeTables(out, tables);
+    try out.writeAll("], \"rulers\": [");
+    for (rulers, 0..) |ruler, k| {
+        if (k > 0) try out.writeAll(", ");
+        try out.print("{{\"title\": {f}, \"unit\": {f}, \"length\": {d}, \"allowed\": ", .{ str(ruler.title), str(ruler.unit), ruler.length });
+        try numbers(out, &ruler.allowed);
+        try out.writeAll(", \"expected\": ");
+        try numbers(out, &ruler.expected);
+        try out.writeAll(", \"marks\": [");
+        for (ruler.marks, 0..) |mark, m| {
+            if (m > 0) try out.writeAll(", ");
+            try out.print("{{\"name\": {f}, \"main\": {}, \"value\": {d}}}", .{ str(mark.name), mark.main, mark.value });
+        }
+        try out.writeAll("]}");
+    }
     try out.writeAll("]}");
 }
 

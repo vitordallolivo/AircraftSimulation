@@ -21,6 +21,7 @@ const params_mod = aircraft_model.params;
 const model = aircraft_model.aircraft;
 const Aircraft = model.Aircraft;
 const mission = @import("mission.zig");
+const center_tables = @import("center_tables.zig");
 const deg = 180.0 / std.math.pi;
 
 /// a análise, com a interface de `simulation.check`
@@ -47,7 +48,7 @@ const plots = [_]simulation.Plot{
     .{ .key = "alpha", .title = "Ângulo de ataque", .xlabel = "$t$ (s)", .ylabel = "$\\alpha$ (°)" },
     .{ .key = "lateral", .title = "Derrapagem e rolamento", .xlabel = "$t$ (s)", .ylabel = "°" },
     .{ .key = "load", .title = "Fator de carga", .xlabel = "$t$ (s)", .ylabel = "$n_z$" },
-    .{ .key = "xcg", .title = "Posição do CG", .xlabel = "$t$ (s)", .ylabel = "$x_{CG}$ (% CMA)" },
+    .{ .key = "xcg", .title = "Posição do CG", .xlabel = "$t$ (s)", .ylabel = "$x_{CG}$ (razão da CMA)" },
     .{ .key = "liquid", .title = "Líquido", .xlabel = "$t$ (s)", .ylabel = "ângulo (°)" },
     .{ .key = "poles_plain", .title = "Polos", .xlabel = "Re (1/s)", .ylabel = "Im (rad/s)" },
     .{ .key = "poles_sloshing", .title = "Polos com sloshing", .xlabel = "Re (1/s)", .ylabel = "Im (rad/s)" },
@@ -378,6 +379,7 @@ const RunState = struct {
     current: usize = 0,
     mass: f64 = 0,
     alpha_trim: f64 = 0,
+    notes: std.ArrayList([]const u8) = .empty, // o que mudou no voo pedido: o avião desce, o profundor não basta, a asa estola
     mac: f64 = 0.3,
     mac_le: f64 = 0, // x do bordo de ataque da CMA (o 0 % da CMA)
     n_tanks: usize = 0,
@@ -432,7 +434,19 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
             return err;
         };
         withMass(instance, values.number("mass", 0));
-        state.mass = core.trim.Ctx.init(&instance.p, &instance.r.f).m;
+        const context = core.trim.Ctx.init(&instance.p, &instance.r.f);
+        state.mass = context.m;
+        // o voo parte do equilíbrio que existe na velocidade pedida; com a asa estolada ali, do da menor velocidade que voa
+        const slowest = core.trim.slowestEquilibrium(context, case.airspeed) orelse {
+            run.fail("o avião não voa nesta velocidade nem em nenhuma acima dela", .{});
+            return error.Failed;
+        };
+        if (k == 0) {
+            if (slowest.airspeed > case.airspeed) try state.notes.append(memory, try std.fmt.allocPrint(memory, "a asa estola a {d:.1} m/s: voo a {d:.1} m/s", .{ case.airspeed, slowest.airspeed }));
+            if (try shortageText(memory, slowest.at)) |text| try state.notes.append(memory, text);
+        }
+        case.airspeed = slowest.airspeed;
+        case.any_equilibrium = slowest.at.short != .none;
         const rows = @as(usize, @intFromFloat(@ceil(case.span / instance.p.dtlog))) + 16;
         flight.* = .{ .case = case, .instance = instance, .log = try memory.alloc(core.types.LogRow, rows) };
     }
@@ -444,7 +458,7 @@ fn advanceRun(run: *simulation.Run, state: *RunState) simulation.Error!bool {
     if (!flight.started) {
         flight.started = true;
         core.gust.begin(flight.instance, flight.case) catch |err| {
-            run.fail("o voo não começou ({s}): a velocidade dá para voar nivelado?", .{@errorName(err)});
+            run.fail("o voo não começou ({s})", .{@errorName(err)});
             return err;
         };
     }
@@ -509,10 +523,10 @@ fn logBank(row: core.types.LogRow, _: core.types.LogRow) f64 {
 fn logLoad(row: core.types.LogRow, _: core.types.LogRow) f64 {
     return row.nz;
 }
-/// o xCG em % da CMA a partir do bordo de ataque (como no resto da Estabilidade)
-fn cgPercent(memory: std.mem.Allocator, flight: *const Flight, state: *const RunState) ![]f64 {
+/// o x_CG como razão da CMA, a partir do bordo de ataque (como no resto da Estabilidade)
+fn cgRatio(memory: std.mem.Allocator, flight: *const Flight, state: *const RunState) ![]f64 {
     const values = try memory.alloc(f64, flight.rows);
-    for (flight.log[0..flight.rows], 0..) |row, k| values[k] = 100.0 * (state.mac_le - row.xcg) / state.mac;
+    for (flight.log[0..flight.rows], 0..) |row, k| values[k] = (state.mac_le - row.xcg) / state.mac;
     return values;
 }
 
@@ -528,7 +542,7 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     if (free.rows < 2) return error.NoRows;
     const t_free = try column(memory, free, logTime);
     const alpha_free = try column(memory, free, logAlpha);
-    const cg_free = try cgPercent(memory, free, state);
+    const cg_free = try cgRatio(memory, free, state);
     const alpha_trim = alpha_free[0];
 
     var summary: std.ArrayList([2][]const u8) = .empty;
@@ -536,6 +550,7 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     try summary.append(memory, .{ "massa (kg)", try std.fmt.allocPrint(memory, "{d:.3}", .{state.mass}) });
     try summary.append(memory, .{ "α de equilíbrio (°)", try std.fmt.allocPrint(memory, "{d:.2}", .{alpha_trim}) });
 
+    for (state.notes.items) |note| try checks.append(memory, .{ .status = .atencao, .item = "voo nivelado", .value = note, .criterion = try std.fmt.allocPrint(memory, "nivelado a {d:.1} m/s", .{free.case.airspeed}), .group = "rajada" });
     const alpha_peak = largest(alpha_free, alpha_trim);
     const kinematic = std.math.atan(@abs(free.case.vertical) / free.case.airspeed) * deg;
     try checks.append(memory, .{ .status = .info, .item = "pico de Δα", .value = try std.fmt.allocPrint(memory, "{d:.2}°", .{alpha_peak}), .criterion = try std.fmt.allocPrint(memory, "atan(U/V) = {d:.2}°", .{kinematic}), .why = "a rajada vertical muda o ângulo de ataque; o avião arfa junto e o pico fica abaixo de atan(U/V)", .group = "rajada" });
@@ -556,8 +571,8 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     };
     const cg_swing = largest(cg_free[0..before_drop], cg_free[0]);
     if (state.n_tanks > 0) {
-        try checks.append(memory, .{ .status = .info, .item = "xCG", .value = try std.fmt.allocPrint(memory, "{d:.2} % CMA, anda até {d:.3} %", .{ cg_free[0], cg_swing }), .criterion = if (before_drop < cg_free.len) "líquido livre, antes da LAPES sair" else "líquido livre", .why = "o líquido que balança leva junto o CG", .group = "líquido" });
-    } else try summary.append(memory, .{ "xCG (% CMA)", try std.fmt.allocPrint(memory, "{d:.2}", .{cg_free[0]}) });
+        try checks.append(memory, .{ .status = .info, .item = "x_CG", .value = try std.fmt.allocPrint(memory, "{d:.3} da CMA, anda até {d:.4}", .{ cg_free[0], cg_swing }), .criterion = if (before_drop < cg_free.len) "líquido livre, antes da LAPES sair" else "líquido livre", .why = "o líquido que balança leva junto o CG", .group = "líquido" });
+    } else try summary.append(memory, .{ "x_CG (razão da CMA)", try std.fmt.allocPrint(memory, "{d:.3}", .{cg_free[0]}) });
     if (state.lapes > 0) try lapesChecks(memory, state, free, cg_free, &summary, &checks);
     const settled = free.instance.r.t < free.case.span - 1e-6;
     try checks.append(memory, .{
@@ -611,7 +626,7 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     for (flights) |*flight| curves.appendAssumeCapacity(.{ .name = caseName(flight), .x = try column(memory, flight, logTime), .y = try column(memory, flight, logLoad), .color = "#ff7f0e", .dashed = !flight.case.liquid_free });
     try simulation.writePlot(out, plots[plot_load], curves.items, false);
     curves.clearRetainingCapacity();
-    for (flights) |*flight| curves.appendAssumeCapacity(.{ .name = caseName(flight), .x = try column(memory, flight, logTime), .y = try cgPercent(memory, flight, state), .color = "#9467bd", .dashed = !flight.case.liquid_free });
+    for (flights) |*flight| curves.appendAssumeCapacity(.{ .name = caseName(flight), .x = try column(memory, flight, logTime), .y = try cgRatio(memory, flight, state), .color = "#9467bd", .dashed = !flight.case.liquid_free });
     try simulation.writePlot(out, plots[plot_cg], curves.items, false);
     if (liquid.items.len > 0) try simulation.writePlot(out, plots[plot_liquid], liquid.items, false);
     const active = effects(state, free);
@@ -652,8 +667,8 @@ fn lapesChecks(memory: std.mem.Allocator, state: *const RunState, free: *const F
     });
     try checks.append(memory, .{
         .status = .info,
-        .item = "xCG sem a LAPES",
-        .value = try std.fmt.allocPrint(memory, "{d:.2} → {d:.2} % CMA", .{ cg_free[0], cg_after }),
+        .item = "x_CG sem a LAPES",
+        .value = try std.fmt.allocPrint(memory, "{d:.3} → {d:.3} da CMA", .{ cg_free[0], cg_after }),
         .criterion = "antes → logo depois da saída",
         .why = "a massa da LAPES sai de onde ela estava e o CG vai para o lado oposto",
         .group = "LAPES",
@@ -747,7 +762,7 @@ fn poleChecks(memory: std.mem.Allocator, state: *const RunState, checks: *std.Ar
     const active = effects(state, free);
     const main = &state.loci[@intFromEnum(if (active.get(.sloshing)) Effect.sloshing else Effect.plain)][0];
     if (!main.ok) {
-        try checks.append(memory, .{ .status = .atencao, .item = "polos", .value = "não saíram", .criterion = "equilíbrio nivelado", .why = "a trimagem ou o QR não convergiram nesta velocidade", .group = "polos" });
+        try checks.append(memory, .{ .status = .atencao, .item = "polos", .value = "não saíram", .criterion = "—", .why = "a conta dos polos não convergiu nesta velocidade", .group = "polos" });
         return;
     }
     const sigma = main.largestReal();
@@ -1193,14 +1208,28 @@ const Session = struct {
     }
 };
 
-/// os modos do modelo linear de um avião a V (`modes_at`); null se a trimagem falha
-fn modesAt(aircraft: *const Aircraft, loading: ?mission.Loading, chosen: core.methods.Methods, airspeed: f64) ?struct { modes: qualities.Modes, model: core.linear.LinModel } {
+/// o que falta para o voo nivelado em `airspeed`, em uma linha: a descida com o motor cheio ou o profundor além do
+/// curso; null quando o voo é nivelado
+fn shortageText(memory: std.mem.Allocator, at: core.trim.Equilibrium) !?[]const u8 {
+    return switch (at.short) {
+        .none => null,
+        .thrust => try std.fmt.allocPrint(memory, "falta tração: desce {d:.1}°", .{-at.point.gamma * deg}),
+        .elevator => try std.fmt.allocPrint(memory, "falta profundor: precisa de {d:.0}°", .{@abs(at.point.de) * deg}),
+    };
+}
+
+/// os modos do modelo linear de um avião a V (`modes_at`), em volta do equilíbrio que existe ali (nivelado, descendo ou
+/// com o profundor além do curso); null se a asa já estolou
+fn modesAt(aircraft: *const Aircraft, loading: ?mission.Loading, chosen: core.methods.Methods, airspeed: f64) ?struct { modes: qualities.Modes, model: core.linear.LinModel, at: core.trim.Equilibrium } {
     var session = Session.open(aircraft, loading, chosen) catch return null;
     defer session.close();
-    const linear_model = core.linear.linearize(&session.instance.p, &session.instance.r.f, airspeed);
+    const params = &session.instance.p;
+    const flags = &session.instance.r.f;
+    const at = core.trim.equilibrium(core.trim.Ctx.init(params, flags), airspeed) orelse return null;
+    const linear_model = core.linear.linearizeAt(params, flags, airspeed, at);
     if (linear_model.ok == 0) return null;
     const found = qualities.classify(&linear_model.A) orelse return null;
-    return .{ .modes = found, .model = linear_model };
+    return .{ .modes = found, .model = linear_model, .at = at };
 }
 
 // ------------------------------------------------------------------ o formulário
@@ -1294,10 +1323,12 @@ fn staticParams(workspace: *simulation.Workspace, memory: std.mem.Allocator, air
     if (configuration.roll != null) try list.append(memory, .{ .key = "da_max", .label = "curso máximo de rolagem", .default = .{ .number = autopilot.da_max }, .minimum = 1, .maximum = 60, .unit = "°", .group = approval });
     if (configuration.yaw != null) try list.append(memory, .{ .key = "dr_max", .label = "curso máximo do leme", .default = .{ .number = autopilot.dr_max }, .minimum = 1, .maximum = 60, .unit = "°", .group = approval });
     if (known or !(configuration.payload or configuration.liquid)) {
-        try list.append(memory, .{ .key = "cg_var", .label = "variação prevista do CG (±)", .default = .{ .number = 2 }, .minimum = 0, .maximum = 30, .unit = "% CMA", .group = cg_group, .help = "sem carga lançável nem líquido, a variação do CG é informada" });
+        try list.append(memory, .{ .key = "cg_var", .label = "variação prevista do CG (±)", .default = .{ .number = 0.02 }, .minimum = 0, .maximum = 30, .unit = "razão da CMA", .group = cg_group, .help = "sem carga lançável nem líquido, a variação do CG é informada" });
     } else {
-        try list.append(memory, .{ .key = "cg_margin", .label = "folga de CG (±)", .default = .{ .number = 2 }, .minimum = 0, .maximum = 20, .unit = "% CMA", .group = cg_group, .help = "a variação com/sem carga e líquido é calculada" });
+        try list.append(memory, .{ .key = "cg_margin", .label = "folga de CG (±)", .default = .{ .number = 0.02 }, .minimum = 0, .maximum = 20, .unit = "razão da CMA", .group = cg_group, .help = "a variação com/sem carga e líquido é calculada" });
     }
+    try list.append(memory, .{ .key = "z_step", .label = "passo do z_CG na tabela (±)", .default = .{ .number = 20 }, .minimum = 0, .maximum = 500, .unit = "mm", .group = cg_group });
+    try list.append(memory, .{ .key = "cg_count", .kind = .int, .label = "x_CG para a Decolagem (valores)", .default = .{ .number = center_tables.Store.default_count }, .minimum = 2, .maximum = center_tables.Store.max_centers, .group = cg_group, .help = "quantos x_CG, do limite da frente ao de trás, a Decolagem da Desempenho testa" });
     if (configuration.htail != null) try list.append(memory, .{ .key = "size_tail", .label = "dimensionar o EH", .kind = .bool, .default = .{ .toggle = true }, .group = analyses, .help = "área do EH pela faixa de CG" });
     if (!known and configuration.tailless()) {
         try list.append(memory, .{ .key = "size_elevon", .label = "dimensionar o elevon", .kind = .bool, .default = .{ .toggle = true }, .group = analyses, .help = "corda × envergadura" });
@@ -1428,7 +1459,7 @@ fn staticPlots(memory: std.mem.Allocator, aircraft: ?*const Aircraft, values: si
     const pitch_kind = if (aircraft) |plane| Configuration.kind(plane, configuration.pitch) else "elevator";
     const roll_kind = if (aircraft) |plane| Configuration.kind(plane, configuration.roll) else "aileron";
     const pitch = pitchWord(pitch_kind);
-    const cg_x = "posição do CG (% da CMA, a partir do bordo de ataque)";
+    const cg_x = "x_CG (razão da CMA, do bordo de ataque para trás)";
     var list: std.ArrayList(simulation.Plot) = .empty;
     try list.appendSlice(memory, &.{
         staticPlot("me", "Margem estática × posição do CG — onde o CG pode ficar", cg_x, "margem estática (% CMA)"),
@@ -1502,6 +1533,8 @@ const StaticState = struct {
     figures: simulation.Figures = undefined,
     summary: std.ArrayList([2][]const u8) = .empty,
     checks: std.ArrayList(simulation.Check) = .empty,
+    tables: std.ArrayList(simulation.Table) = .empty, // onde o CG está e o que muda com ele
+    rulers: std.ArrayList(simulation.Ruler) = .empty,
     // o voo e os limites
     airspeed: f64 = 15,
     elevator_max: f64 = 0,
@@ -1565,13 +1598,7 @@ fn startStatic(run: *simulation.Run, state: *StaticState, values: simulation.Val
     state.criteria = chosen.criteria;
     state.criteria_source = try criteriaSource(memory, chosen.criteria, chosen.source);
     try state.summary.append(memory, .{ "critérios", state.criteria_source });
-    const autopilot = state.plane.autopilot;
-    state.airspeed = values.number("V", @round(basics.cruise * 10) / 10);
-    state.elevator_max = values.number("de_max", autopilot.de_max) * rad;
-    state.aileron_max = values.number("da_max", autopilot.da_max) * rad;
-    state.rudder_max = values.number("dr_max", autopilot.dr_max) * rad;
-    state.margin_min = values.number("SM_min", 5);
-    state.margin_max = values.number("SM_max", 15);
+    readFlight(state, basics);
     var speed_buffer: [32]f64 = undefined;
     const fallback_speeds = try parseSpeeds(memory, try speedListText(memory, basics.cruise));
     state.speeds = try memory.dupe(f64, values.numbers("Vs_list", &speed_buffer, fallback_speeds));
@@ -1592,6 +1619,18 @@ fn startStatic(run: *simulation.Run, state: *StaticState, values: simulation.Val
         break :blk "—";
     };
     state.fin_word = if (configuration.fin_count > 0) "deriva" else if (configuration.tip_count > 0) "winglets/derivas de ponta" else "deriva";
+}
+
+/// a velocidade, os cursos e as margens da rodada (os campos da aba; o que falta sai do avião)
+fn readFlight(state: *StaticState, basics: Basics) void {
+    const values = state.values;
+    const autopilot = state.plane.autopilot;
+    state.airspeed = values.number("V", @round(basics.cruise * 10) / 10);
+    state.elevator_max = values.number("de_max", autopilot.de_max) * rad;
+    state.aileron_max = values.number("da_max", autopilot.da_max) * rad;
+    state.rudder_max = values.number("dr_max", autopilot.dr_max) * rad;
+    state.margin_min = values.number("SM_min", 5);
+    state.margin_max = values.number("SM_max", 15);
 }
 
 fn parseSpeeds(memory: std.mem.Allocator, text: []const u8) ![]const f64 {
@@ -1635,7 +1674,7 @@ fn advanceStatic(run: *simulation.Run, state: *StaticState) simulation.Error!boo
                 const speed = state.speeds[state.step];
                 run.say("modelo linear em V = {d:.1} m/s", .{speed});
                 run.progress = @floatCast(0.6 + 0.25 * @as(f64, @floatFromInt(state.step)) / @as(f64, @floatFromInt(@max(state.speeds.len, 1))));
-                if (modesAt(&state.plane, state.loading, state.chosen, speed)) |found| try state.rows.append(run.memory(), rowOf(speed, found.modes));
+                if (modesAt(&state.plane, state.loading, state.chosen, speed)) |found| if (found.at.short != .elevator) try state.rows.append(run.memory(), rowOf(speed, found.modes));
                 state.step += 1;
             } else {
                 try dynamicSeries(run.memory(), state);
@@ -1820,16 +1859,195 @@ fn arange(memory: std.mem.Allocator, low: f64, high: f64, step_size: f64) ![]f64
 
 // ------------------------------------------------------------------ 1, 3 e 5a: estática longitudinal, látero-direcional e comandos
 
+/// uma folga do x_CG digitada (razão da CMA) em % da CMA; acima de 0,3 é um valor de antes, que já vinha em %
+fn ofPercent(typed: f64) f64 {
+    return if (typed > 0.3) typed else 100 * typed;
+}
+
+/// posições em % da CMA como razão da CMA (o jeito em que a tela mostra o x_CG)
+fn ofChord(memory: std.mem.Allocator, percents: []const f64) ![]f64 {
+    const out = try memory.alloc(f64, percents.len);
+    for (percents, out) |percent, *ratio| ratio.* = percent / 100;
+    return out;
+}
+
 /// a distância em mm de uma fração da CMA
 fn millimeters(percent: f64, chord: f64) f64 {
     return @abs(percent) / 100 * chord * 1000;
 }
 
-/// o CG (% CMA) de uma variação do avião
-fn centerOf(aircraft: *const Aircraft, state: *const StaticState) !f64 {
+/// o CG de uma variação do avião (corpo, m)
+fn centerOf(aircraft: *const Aircraft, state: *const StaticState) !@Vector(3, f64) {
     var session = try Session.open(aircraft, state.loading, state.chosen);
     defer session.close();
-    return session.probe.fraction(session.probe.cg[0]);
+    return session.probe.cg;
+}
+
+/// onde o CG está e até onde pode ir: o CG de cada condição, a varredura e os limites (% da CMA)
+const CenterStudy = struct {
+    lift_max: f64,
+    now: f64,
+    conditions: []const center_tables.Place,
+    percents: []const f64, // o CG de cada condição
+    neutral: f64,
+    sweep: sizing.Sweep,
+    // onde o comando chega ao fim do curso
+    forward_landing: ?f64,
+    forward_rotation: ?f64,
+    forward: ?f64, // o que manda; null: nenhum CG equilibra
+    aft: f64,
+};
+
+/// a conta do CG que o Avião montado e a Montagem usam; guarda no estado o estol, o pouso, a rotação e a faixa prevista
+fn centerStudy(memory: std.mem.Allocator, state: *StaticState, probe: *const sizing.Probe) !CenterStudy {
+    const values = state.values;
+    const configuration = state.configuration;
+    const airspeed = state.airspeed;
+
+    // ---- o estol, o pouso e a rotação
+    const lift_max = probe.liftMax(15, 0);
+    const stall = probe.stallSpeed(lift_max);
+    state.stall = stall;
+    state.landing_speed = 1.3 * stall;
+    state.landing_lift = values.number("CL_frac", 0.9) * lift_max;
+    if (probe.params.n_gear > 0 and configuration.pitch != null) state.rotation_speed = if (state.plane.takeoff.VR > 0) state.plane.takeoff.VR else 1.1 * stall;
+    const rotation_speed = state.rotation_speed;
+    state.theta_dd = if (rotation_speed != null) values.number("theta_dd", 10) else 10;
+
+    // ---- o CG nas condições (com e sem a carga e o líquido) e a faixa prevista
+    const now = probe.fraction(probe.cg[0]);
+    var conditions: std.ArrayList(center_tables.Place) = .empty;
+    try conditions.append(memory, .{ .name = "atual", .center = probe.cg });
+    if (configuration.payload) try conditions.append(memory, .{ .name = "sem carga", .center = try centerOf(&withoutPayload(&state.plane), state) });
+    if (configuration.liquid) {
+        const dry = withoutLiquid(&state.plane);
+        try conditions.append(memory, .{ .name = "sem líquido", .center = try centerOf(&dry, state) });
+        if (configuration.payload) try conditions.append(memory, .{ .name = "sem carga e sem líquido", .center = try centerOf(&withoutPayload(&dry), state) });
+    }
+    const condition_values = try memory.alloc(f64, conditions.items.len);
+    for (conditions.items, condition_values) |place, *percent| percent.* = probe.fraction(place.center[0]);
+    if (configuration.payload or configuration.liquid) {
+        const spare = ofPercent(values.number("cg_margin", 0.02));
+        state.cg_low = nanMin(condition_values) - spare;
+        state.cg_high = nanMax(condition_values) + spare;
+    } else {
+        const spare = ofPercent(values.number("cg_var", 0.02));
+        state.cg_low = now - spare;
+        state.cg_high = now + spare;
+    }
+
+    // ---- o ponto neutro, a varredura do CG e os limites
+    const neutral = probe.fraction(probe.neutralPoint(airspeed));
+    const grid = try linspace(memory, @min(state.cg_low, neutral - 45) - 5, neutral + 8, 45);
+    var sweep: sizing.Sweep = .{};
+    sizing.cgSweep(probe, grid, airspeed, state.landing_speed, state.landing_lift, rotation_speed orelse 0, state.theta_dd, &sweep);
+    const cg_axis = sweep.cg[0..sweep.count];
+    const limit_deg = state.elevator_max / rad;
+    const forward_landing = sizing.limitCrossing(cg_axis, sweep.landing[0..sweep.count], limit_deg);
+    const forward_rotation = if (rotation_speed != null) sizing.limitCrossing(cg_axis, sweep.rotation[0..sweep.count], limit_deg) else null;
+    const forward_cruise = sizing.limitCrossing(cg_axis, sweep.cruise[0..sweep.count], limit_deg);
+    const use_rotation = rotation_speed != null and values.toggle("roll_takeoff", true);
+    var forward: ?f64 = null;
+    for ([_]?f64{ forward_landing, if (use_rotation) forward_rotation else null, forward_cruise }) |candidate| if (candidate) |value| {
+        forward = if (forward) |best| @max(best, value) else value;
+    };
+    return .{
+        .lift_max = lift_max,
+        .now = now,
+        .conditions = conditions.items,
+        .percents = condition_values,
+        .neutral = neutral,
+        .sweep = sweep,
+        .forward_landing = forward_landing,
+        .forward_rotation = forward_rotation,
+        .forward = forward,
+        .aft = neutral - state.margin_min,
+    };
+}
+
+/// a faixa do CG de um avião (% da CMA, do limite da frente ao de trás), com os valores padrão da aba; vazia sem limites
+pub fn centerRange(memory: std.mem.Allocator, aircraft: *const Aircraft, count: usize) ![]const f64 {
+    var state: StaticState = .{ .plane = aircraft.*, .configuration = detectConfiguration(aircraft) };
+    if (state.configuration.wing == null or state.configuration.pitch == null) return &.{};
+    readFlight(&state, basicsOf(aircraft));
+    var session = try Session.open(aircraft, null, state.chosen);
+    defer session.close();
+    const study = try centerStudy(memory, &state, &session.probe);
+    const front = study.forward orelse return &.{};
+    return if (study.aft > front) linspace(memory, front, study.aft, count) else &.{};
+}
+
+/// a régua do CG de um avião, com os valores padrão da aba (a da Montagem); null sem asa ou sem comando de arfagem
+pub fn centerRuler(memory: std.mem.Allocator, aircraft: *const Aircraft) !?simulation.Ruler {
+    var state: StaticState = .{ .plane = aircraft.*, .configuration = detectConfiguration(aircraft) };
+    if (state.configuration.wing == null or state.configuration.pitch == null) return null;
+    readFlight(&state, basicsOf(aircraft));
+    var session = try Session.open(aircraft, null, state.chosen);
+    defer session.close();
+    const study = try centerStudy(memory, &state, &session.probe);
+    return try rulerOf(memory, &state, &session.probe, &study);
+}
+
+/// a régua com os limites, a faixa prevista e o CG de cada condição
+fn rulerOf(memory: std.mem.Allocator, state: *const StaticState, probe: *const sizing.Probe, study: *const CenterStudy) !simulation.Ruler {
+    var marks: std.ArrayList(simulation.Ruler.Mark) = .empty;
+    for (study.conditions, study.percents, 0..) |place, percent, k| try marks.append(memory, .{ .name = place.name, .value = percent / 100, .main = k == 0 });
+    try marks.append(memory, .{ .name = "ponto neutro", .value = study.neutral / 100 });
+    return .{
+        .title = "Onde o CG pode ficar",
+        .unit = "razão da CMA",
+        .allowed = .{ if (study.forward) |percent| percent / 100 else std.math.nan(f64), study.aft / 100 },
+        .expected = .{ state.cg_low / 100, state.cg_high / 100 },
+        .length = probe.chord,
+        .marks = marks.items,
+    };
+}
+
+/// a régua e as tabelas do CG: onde ele está e até onde vai, o que muda em x e o que muda em z
+fn centerTables(memory: std.mem.Allocator, workspace: *simulation.Workspace, aircraft: *const Aircraft, state: *StaticState, probe: *const sizing.Probe, study: *const CenterStudy) !void {
+    const now = probe.cg;
+    var ground = std.math.nan(f64);
+    for (probe.params.gear[0..@intCast(probe.params.n_gear)]) |leg| ground = if (std.math.isNan(ground)) leg.r[2] else @max(ground, leg.r[2]);
+    const placed = struct {
+        fn at(sonda: *const sizing.Probe, name: []const u8, percent: f64) center_tables.Place {
+            return .{ .name = name, .center = .{ sonda.xAt(percent), sonda.cg[1], sonda.cg[2] } };
+        }
+    }.at;
+    const ahead = placed(probe, "previsto à frente", state.cg_low);
+    const behind = placed(probe, "previsto atrás", state.cg_high);
+    const last = placed(probe, "limite de trás", study.aft);
+
+    var places: std.ArrayList(center_tables.Place) = .empty;
+    if (study.forward) |percent| try places.append(memory, placed(probe, "limite da frente", percent));
+    try places.append(memory, ahead);
+    try places.appendSlice(memory, study.conditions);
+    try places.appendSlice(memory, &.{ behind, last, placed(probe, "ponto neutro", study.neutral) });
+    try state.tables.append(memory, try center_tables.positions(memory, probe, places.items, ground, study.forward, study.aft));
+
+    const case: sizing.CenterCase = .{ .airspeed = state.airspeed, .rotation_speed = state.rotation_speed orelse 0, .pitch_acceleration = state.theta_dd, .elevator_max = state.elevator_max };
+    var along: std.ArrayList(center_tables.Place) = .empty;
+    if (study.forward) |percent| try along.append(memory, placed(probe, "limite da frente", percent));
+    try along.appendSlice(memory, &.{ ahead, .{ .name = "atual", .center = now }, behind, last });
+    try state.tables.append(memory, try center_tables.effects(memory, "O que muda com o x_CG", probe, along.items, case, false));
+
+    const shift = state.values.number("z_step", 20) / 1000;
+    if (shift > 0) {
+        const heights = [_]center_tables.Place{
+            .{ .name = "mais baixo", .center = .{ now[0], now[1], now[2] + shift } },
+            .{ .name = "atual", .center = now },
+            .{ .name = "mais alto", .center = .{ now[0], now[1], now[2] - shift } },
+        };
+        try state.tables.append(memory, try center_tables.effects(memory, "O que muda com o z_CG", probe, &heights, case, true));
+    }
+
+    try state.rulers.append(memory, try rulerOf(memory, state, probe, study));
+
+    // a Decolagem (Desempenho) testa estes x_CG, do limite da frente ao de trás
+    if (study.forward) |front| if (study.aft > front) {
+        const count: usize = @intFromFloat(@max(@round(state.values.number("cg_count", center_tables.Store.default_count)), 2));
+        const store = try workspace.tables(center_tables.Store);
+        store.put(aircraft_model.derived.revision(aircraft), try linspace(memory, front, study.aft, count));
+    };
 }
 
 fn longitudinal(run: *simulation.Run, state: *StaticState) !void {
@@ -1847,92 +2065,50 @@ fn longitudinal(run: *simulation.Run, state: *StaticState) !void {
     const pitch_name = state.pitch_name;
     var group: []const u8 = "estática longitudinal";
 
-    // ---- o estol, o pouso e a rotação
-    const lift_max = probe.liftMax(15, 0);
-    const stall = probe.stallSpeed(lift_max);
-    state.stall = stall;
-    state.landing_speed = 1.3 * stall;
     const lift_fraction = values.number("CL_frac", 0.9);
-    state.landing_lift = lift_fraction * lift_max;
-    const has_gear = session.instance.p.n_gear > 0;
-    if (has_gear and configuration.pitch != null) state.rotation_speed = if (state.plane.takeoff.VR > 0) state.plane.takeoff.VR else 1.1 * stall;
+    const study = try centerStudy(memory, state, probe);
     const rotation_speed = state.rotation_speed;
-    state.theta_dd = if (rotation_speed != null) values.number("theta_dd", 10) else 10;
-    try state.summary.append(memory, .{ "C_Lmax, V_estol, V_pouso (1,3 V_S)", try numbersText(memory, &.{ lift_max, stall, state.landing_speed }) });
-
-    // ---- o CG nas condições (com e sem a carga e o líquido) e a faixa prevista
-    const cg_now = probe.fraction(probe.cg[0]);
-    var condition_names: std.ArrayList([]const u8) = .empty;
-    var condition_values: std.ArrayList(f64) = .empty;
-    try condition_names.append(memory, "atual");
-    try condition_values.append(memory, cg_now);
-    if (configuration.payload) {
-        try condition_names.append(memory, "sem carga");
-        try condition_values.append(memory, try centerOf(&withoutPayload(&state.plane), state));
-    }
-    if (configuration.liquid) {
-        const dry = withoutLiquid(&state.plane);
-        try condition_names.append(memory, "sem líquido");
-        try condition_values.append(memory, try centerOf(&dry, state));
-        if (configuration.payload) {
-            try condition_names.append(memory, "sem carga e sem líquido");
-            try condition_values.append(memory, try centerOf(&withoutPayload(&dry), state));
-        }
-    }
-    if (configuration.payload or configuration.liquid) {
-        const spare = values.number("cg_margin", 2);
-        state.cg_low = nanMin(condition_values.items) - spare;
-        state.cg_high = nanMax(condition_values.items) + spare;
-    } else {
-        const spare = values.number("cg_var", 2);
-        state.cg_low = cg_now - spare;
-        state.cg_high = cg_now + spare;
-    }
+    try state.summary.append(memory, .{ "C_Lmax, V_estol, V_pouso (1,3 V_S)", try numbersText(memory, &.{ study.lift_max, state.stall, state.landing_speed }) });
+    const cg_now = study.now;
     const cg_low = state.cg_low;
     const cg_high = state.cg_high;
     {
         var parts: std.ArrayList([]const u8) = .empty;
-        for (condition_names.items, condition_values.items) |label, value| try parts.append(memory, try std.fmt.allocPrint(memory, "{s}: {d:.2}", .{ label, value }));
-        try state.summary.append(memory, .{ "CG nas condições (% CMA)", try std.mem.join(memory, ", ", parts.items) });
+        for (study.conditions, study.percents) |place, value| try parts.append(memory, try std.fmt.allocPrint(memory, "{s}: {d:.3}", .{ place.name, value / 100 }));
+        try state.summary.append(memory, .{ "x_CG nas condições (razão da CMA)", try std.mem.join(memory, ", ", parts.items) });
     }
-    try state.summary.append(memory, .{ "faixa de CG prevista (% CMA)", try numbersText(memory, &.{ cg_low, cg_high }) });
+    try state.summary.append(memory, .{ "faixa de x_CG prevista (razão da CMA)", try numbersText(memory, &.{ cg_low / 100, cg_high / 100 }) });
 
     // ---- o ponto neutro, a margem e a varredura do CG
-    const neutral = probe.fraction(probe.neutralPoint(airspeed));
+    const neutral = study.neutral;
     const references = params_mod.references(&state.plane);
     const analytic = probe.fraction(analyticNeutralPoint(&state.plane, references[0], references[1]));
     const margin = neutral - cg_now;
-    try state.summary.append(memory, .{ "ponto neutro: núcleo, analítico (% CMA)", try numbersText(memory, &.{ neutral, analytic }) });
+    try state.summary.append(memory, .{ "ponto neutro: núcleo, analítico (razão da CMA)", try numbersText(memory, &.{ neutral / 100, analytic / 100 }) });
     try state.summary.append(memory, .{ "margem estática no CG atual (% CMA)", try numberText(memory, margin) });
-    const grid = try linspace(memory, @min(cg_low, neutral - 45) - 5, neutral + 8, 45);
-    var sweep: sizing.Sweep = .{};
-    sizing.cgSweep(probe, grid, airspeed, state.landing_speed, state.landing_lift, rotation_speed orelse 0, state.theta_dd, &sweep);
-    const cg_axis = sweep.cg[0..sweep.count];
-    const margins = sweep.margin[0..sweep.count];
-    const landing = sweep.landing[0..sweep.count];
-    const cruise_elevator = sweep.cruise[0..sweep.count];
-    const rotation = sweep.rotation[0..sweep.count];
+    const cg_axis = study.sweep.cg[0..study.sweep.count];
+    const margins = study.sweep.margin[0..study.sweep.count];
+    const landing = study.sweep.landing[0..study.sweep.count];
+    const cruise_elevator = study.sweep.cruise[0..study.sweep.count];
+    const rotation = study.sweep.rotation[0..study.sweep.count];
     const limit_deg = state.elevator_max / rad;
-    const forward_landing = sizing.limitCrossing(cg_axis, landing, limit_deg);
-    const forward_rotation = if (rotation_speed != null) sizing.limitCrossing(cg_axis, rotation, limit_deg) else null;
-    const forward_cruise = sizing.limitCrossing(cg_axis, cruise_elevator, limit_deg);
-    const use_rotation = rotation_speed != null and values.toggle("roll_takeoff", true);
-    var forward: ?f64 = null;
-    for ([_]?f64{ forward_landing, if (use_rotation) forward_rotation else null, forward_cruise }) |candidate| if (candidate) |value| {
-        forward = if (forward) |best| @max(best, value) else value;
-    };
-    const aft = neutral - state.margin_min;
-    try state.summary.append(memory, .{ "limites de CG: dianteiro, traseiro (% CMA)", try std.fmt.allocPrint(memory, "{s}, {s}", .{ if (forward) |value| try numberText(memory, value) else "—", try numberText(memory, aft) }) });
+    const forward_landing = study.forward_landing;
+    const forward_rotation = study.forward_rotation;
+    const forward = study.forward;
+    const aft = study.aft;
+    try state.summary.append(memory, .{ "limites de x_CG: dianteiro, traseiro (razão da CMA)", try std.fmt.allocPrint(memory, "{s}, {s}", .{ if (forward) |value| try numberText(memory, value / 100) else "—", try numberText(memory, aft / 100) }) });
 
-    const ends = try segment(memory, cg_axis[0], cg_axis[cg_axis.len - 1]);
-    try addCurve(state, "me", "margem estática", cg_axis, margins, .{});
+    // nos gráficos, o x_CG como razão da CMA
+    const cg_ratios = try ofChord(memory, cg_axis);
+    const ends = try segment(memory, cg_ratios[0], cg_ratios[cg_ratios.len - 1]);
+    try addCurve(state, "me", "margem estática", cg_ratios, margins, .{});
     try addCurve(state, "me", try std.fmt.allocPrint(memory, "mínima ({s} %)", .{try general(memory, state.margin_min)}), ends, try segment(memory, state.margin_min, state.margin_min), .{ .dashed = true });
     try addCurve(state, "me", try std.fmt.allocPrint(memory, "máxima recomendada ({s} %)", .{try general(memory, state.margin_max)}), ends, try segment(memory, state.margin_max, state.margin_max), .{ .dashed = true });
     const margin_range = try segment(memory, nanMin(margins), nanMax(margins));
-    for (condition_names.items, condition_values.items) |label, value| try addCurve(state, "me", try std.fmt.allocPrint(memory, "CG {s}", .{label}), try segment(memory, value, value), margin_range, .{});
-    try addCurve(state, "de", try std.fmt.allocPrint(memory, "pouso (C_L = {d:.2})", .{state.landing_lift}), cg_axis, landing, .{});
-    try addCurve(state, "de", try std.fmt.allocPrint(memory, "cruzeiro (V = {s} m/s)", .{try general(memory, airspeed)}), cg_axis, cruise_elevator, .{});
-    if (rotation_speed) |speed| try addCurve(state, "de", try std.fmt.allocPrint(memory, "rotação (V_R = {d:.1} m/s)", .{speed}), cg_axis, rotation, .{});
+    for (study.conditions, study.percents) |place, value| try addCurve(state, "me", try std.fmt.allocPrint(memory, "CG {s}", .{place.name}), try segment(memory, value / 100, value / 100), margin_range, .{});
+    try addCurve(state, "de", try std.fmt.allocPrint(memory, "pouso (C_L = {d:.2})", .{state.landing_lift}), cg_ratios, landing, .{});
+    try addCurve(state, "de", try std.fmt.allocPrint(memory, "cruzeiro (V = {s} m/s)", .{try general(memory, airspeed)}), cg_ratios, cruise_elevator, .{});
+    if (rotation_speed) |speed| try addCurve(state, "de", try std.fmt.allocPrint(memory, "rotação (V_R = {d:.1} m/s)", .{speed}), cg_ratios, rotation, .{});
     try addCurve(state, "de", "fim do curso", ends, try segment(memory, -limit_deg, -limit_deg), .{ .dashed = true });
     try addCurve(state, "de", "fim do curso (picar)", ends, try segment(memory, limit_deg, limit_deg), .{ .dashed = true });
     var deflection_low = @min(nanMin(landing), nanMin(cruise_elevator));
@@ -1940,40 +2116,42 @@ fn longitudinal(run: *simulation.Run, state: *StaticState) !void {
     deflection_low = @min(deflection_low, -limit_deg);
     deflection_high = @max(deflection_high, limit_deg);
     const deflection_range = try segment(memory, deflection_low, deflection_high);
-    try addCurve(state, "de", "CG atual", try segment(memory, cg_now, cg_now), deflection_range, .{});
+    try addCurve(state, "de", "CG atual", try segment(memory, cg_now / 100, cg_now / 100), deflection_range, .{});
     for ([_]struct { label: []const u8, value: ?f64 }{ .{ .label = "limite dianteiro", .value = forward }, .{ .label = "limite traseiro", .value = aft } }) |line| if (line.value) |value| {
-        const curve_name = try std.fmt.allocPrint(memory, "{s} ({d:.1} %)", .{ line.label, value });
-        try addCurve(state, "me", curve_name, try segment(memory, value, value), margin_range, .{ .dashed = true });
-        try addCurve(state, "de", curve_name, try segment(memory, value, value), deflection_range, .{ .dashed = true });
+        const curve_name = try std.fmt.allocPrint(memory, "{s} ({d:.3})", .{ line.label, value / 100 });
+        try addCurve(state, "me", curve_name, try segment(memory, value / 100, value / 100), margin_range, .{ .dashed = true });
+        try addCurve(state, "de", curve_name, try segment(memory, value / 100, value / 100), deflection_range, .{ .dashed = true });
     };
+
+    try centerTables(memory, run.workspace, run.aircraft, state, probe, &study);
 
     // ---- a margem no CG atual
     const margin_criterion = try std.fmt.allocPrint(memory, "{s} % ≤ ME ≤ {s} % da CMA (Raymer cap. 16; Sadraey cap. 6)", .{ try general(memory, state.margin_min), try general(memory, state.margin_max) });
-    const margin_value = try std.fmt.allocPrint(memory, "{d:.1} % (CG {d:.1} %, ponto neutro {d:.1} %)", .{ margin, cg_now, neutral });
+    const margin_value = try std.fmt.allocPrint(memory, "{d:.1} % (x_CG {d:.3}, ponto neutro {d:.3})", .{ margin, cg_now / 100, neutral / 100 });
     const margin_item = "margem estática no CG atual";
     if (margin < 0) {
         try addCheck(memory, state, .{ .status = .falha, .item = margin_item, .value = margin_value, .criterion = margin_criterion, .why = try std.fmt.allocPrint(memory, "o CG está {d:.0} mm atrás do ponto neutro: um aumento de α gera momento cabrador e o avião diverge em arfagem", .{millimeters(margin, chord)}), .fix = try std.fmt.allocPrint(memory, "levar o CG {d:.0} mm para frente (até {d:.1} % da CMA) ou aumentar o {s}", .{ millimeters(margin - state.margin_min, chord), aft, if (configuration.htail != null) "EH/braço da cauda (ver área do EH abaixo)" else "enflechamento/torção da ponta" }), .group = group });
     } else if (margin < state.margin_min) {
-        try addCheck(memory, state, .{ .status = .atencao, .item = margin_item, .value = margin_value, .criterion = margin_criterion, .why = "estável, mas pouca margem: rajadas e erro de CG podem deixá-lo neutro", .fix = try std.fmt.allocPrint(memory, "levar o CG {d:.0} mm para frente (até {d:.1} %)", .{ millimeters(state.margin_min - margin, chord), aft }), .group = group });
+        try addCheck(memory, state, .{ .status = .atencao, .item = margin_item, .value = margin_value, .criterion = margin_criterion, .why = "estável, mas pouca margem: rajadas e erro de CG podem deixá-lo neutro", .fix = try std.fmt.allocPrint(memory, "levar o CG {d:.0} mm para frente (até x_CG {d:.3})", .{ millimeters(state.margin_min - margin, chord), aft / 100 }), .group = group });
     } else if (margin > state.margin_max) {
-        try addCheck(memory, state, .{ .status = .atencao, .item = margin_item, .value = margin_value, .criterion = margin_criterion, .why = try std.fmt.allocPrint(memory, "estável demais: o {s} gasta curso para equilibrar e o avião fica pesado no comando", .{pitch_name}), .fix = try std.fmt.allocPrint(memory, "o CG pode ir {d:.0} mm para trás (até {d:.1} %)", .{ millimeters(margin - state.margin_max, chord), neutral - state.margin_max }), .group = group });
+        try addCheck(memory, state, .{ .status = .atencao, .item = margin_item, .value = margin_value, .criterion = margin_criterion, .why = try std.fmt.allocPrint(memory, "estável demais: o {s} gasta curso para equilibrar e o avião fica pesado no comando", .{pitch_name}), .fix = try std.fmt.allocPrint(memory, "o CG pode ir {d:.0} mm para trás (até x_CG {d:.3})", .{ millimeters(margin - state.margin_max, chord), (neutral - state.margin_max) / 100 }), .group = group });
     } else try addCheck(memory, state, .{ .status = .ok, .item = margin_item, .value = margin_value, .criterion = margin_criterion, .group = group });
-    if (@abs(neutral - analytic) > 8) try addCheck(memory, state, .{ .status = .info, .item = "ponto neutro: núcleo × fórmula clássica", .value = try std.fmt.allocPrint(memory, "{d:.1} % × {d:.1} %", .{ neutral, analytic }), .criterion = "diferença > 8 % da CMA", .why = "a fórmula (Etkin/Nelson) usa dε/dα da teoria e ignora interação da fuselagem com a asa; o núcleo usa a mesma física da simulação", .group = group });
+    if (@abs(neutral - analytic) > 8) try addCheck(memory, state, .{ .status = .info, .item = "ponto neutro: núcleo × fórmula clássica", .value = try std.fmt.allocPrint(memory, "{d:.3} × {d:.3}", .{ neutral / 100, analytic / 100 }), .criterion = "diferença > 8 % da CMA", .why = "a fórmula (Etkin/Nelson) usa dε/dα da teoria e ignora interação da fuselagem com a asa; o núcleo usa a mesma física da simulação", .group = group });
 
     // ---- a faixa de CG
     const limit_text = try general(memory, limit_deg);
     if (forward) |front| {
         const why_front: []const u8 = if (forward_landing != null and front == forward_landing.?) "equilibrar o pouso" else if (forward_rotation != null and front == forward_rotation.?) "rodar na decolagem" else "equilibrar o cruzeiro";
-        const range_text = try std.fmt.allocPrint(memory, "permitido {d:.1} … {d:.1} %; previsto {d:.1} … {d:.1} %", .{ front, aft, cg_low, cg_high });
+        const range_text = try std.fmt.allocPrint(memory, "x_CG permitido {d:.3} … {d:.3}; previsto {d:.3} … {d:.3}", .{ front / 100, aft / 100, cg_low / 100, cg_high / 100 });
         const criterion = try std.fmt.allocPrint(memory, "dianteiro: {s} no fim do curso ({s}°); traseiro: margem {s} %", .{ pitch_name, limit_text, try general(memory, state.margin_min) });
         var problems: std.ArrayList([]const u8) = .empty;
-        if (cg_low < front) try problems.append(memory, try std.fmt.allocPrint(memory, "o CG mais dianteiro previsto ({d:.1} %) está {d:.0} mm à frente do limite: o {s} não consegue {s}", .{ cg_low, millimeters(front - cg_low, chord), pitch_name, why_front }));
-        if (cg_high > aft) try problems.append(memory, try std.fmt.allocPrint(memory, "o CG mais traseiro previsto ({d:.1} %) está {d:.0} mm atrás do limite de margem mínima", .{ cg_high, millimeters(cg_high - aft, chord) }));
+        if (cg_low < front) try problems.append(memory, try std.fmt.allocPrint(memory, "o CG mais dianteiro previsto ({d:.3}) está {d:.0} mm à frente do limite: o {s} não consegue {s}", .{ cg_low / 100, millimeters(front - cg_low, chord), pitch_name, why_front }));
+        if (cg_high > aft) try problems.append(memory, try std.fmt.allocPrint(memory, "o CG mais traseiro previsto ({d:.3}) está {d:.0} mm atrás do limite de margem mínima", .{ cg_high / 100, millimeters(cg_high - aft, chord) }));
         var fix: []const u8 = "";
         if (aft <= front) {
-            fix = try std.fmt.allocPrint(memory, "não existe CG que atenda os dois limites: o limite dianteiro ({s}, {d:.1} %) está atrás do traseiro ({d:.1} %). Ver os itens de pouso/rotação abaixo", .{ why_front, front, aft });
+            fix = try std.fmt.allocPrint(memory, "não existe CG que atenda os dois limites: o limite dianteiro ({s}, {d:.3}) está atrás do traseiro ({d:.3}). Ver os itens de pouso/rotação abaixo", .{ why_front, front / 100, aft / 100 });
         } else if (aft - front < cg_high - cg_low) {
-            fix = try std.fmt.allocPrint(memory, "a faixa permitida ({d:.1} %) é menor que a prevista ({d:.1} %): {s}", .{ aft - front, cg_high - cg_low, if (configuration.htail != null) "aumentar o EH (ver área do EH) ou o comando de arfagem" else "reduzir a variação do CG (posição dos tanques/carga perto do CG) ou aumentar o elevon" });
+            fix = try std.fmt.allocPrint(memory, "a faixa permitida ({d:.3}) é menor que a prevista ({d:.3}): {s}", .{ (aft - front) / 100, (cg_high - cg_low) / 100, if (configuration.htail != null) "aumentar o EH (ver área do EH) ou o comando de arfagem" else "reduzir a variação do CG (posição dos tanques/carga perto do CG) ou aumentar o elevon" });
         } else if (problems.items.len > 0) {
             const shift = (front + aft) / 2 - (cg_low + cg_high) / 2;
             fix = try std.fmt.allocPrint(memory, "a faixa cabe: deslocar todo o CG {d:.0} mm {s} centraliza a faixa prevista", .{ millimeters(shift, chord), if (shift > 0) "para trás" else "para frente" });
@@ -1990,7 +2168,7 @@ fn longitudinal(run: *simulation.Run, state: *StaticState) !void {
         const good = status == .ok;
         try addCheck(memory, state, .{
             .status = status,
-            .item = try std.fmt.allocPrint(memory, "C_L de pouso equilibrado pelo {s} (CG {d:.1} %)", .{ pitch_name, cg_low }),
+            .item = try std.fmt.allocPrint(memory, "C_L de pouso equilibrado pelo {s} (x_CG {d:.3})", .{ pitch_name, cg_low / 100 }),
             .value = try std.fmt.allocPrint(memory, "máx. {d:.2} (pedido {d:.2} = {s} C_Lmax); V_estol equilibrada {d:.1} m/s", .{ trimmed_max, state.landing_lift, try general(memory, lift_fraction), trimmed_stall }),
             .criterion = try std.fmt.allocPrint(memory, "C_L equilibrado ≥ C_L de pouso com |δ| ≤ {s}°", .{limit_text}),
             .why = if (good) "" else try std.fmt.allocPrint(memory, "para equilibrar, o {s} cabra e {s}; o comando chega ao fim do curso antes", .{ pitch_name, if (configuration.tailless()) "tira sustentação da própria asa (asa voadora)" else "a força para baixo no EH cresce" }),
@@ -2018,7 +2196,7 @@ fn longitudinal(run: *simulation.Run, state: *StaticState) !void {
     // ---- a curva de equilíbrio × V
     var top_speed = airspeed;
     for (state.speeds) |speed| top_speed = @max(top_speed, speed);
-    const trim_speeds = try arange(memory, @max(1.05 * stall, 3.0), top_speed + 0.01, 0.5);
+    const trim_speeds = try arange(memory, @max(1.05 * state.stall, 3.0), top_speed + 0.01, 0.5);
     const trim_deflections = try memory.alloc(f64, trim_speeds.len);
     var good_speeds: std.ArrayList(f64) = .empty;
     var good_deflections: std.ArrayList(f64) = .empty;
@@ -2227,7 +2405,7 @@ fn controls(memory: std.mem.Allocator, state: *StaticState, session: *const Sess
         const limit_text = try general(memory, state.elevator_max / rad);
         try addCheck(memory, state, .{
             .status = if (enough) .ok else .falha,
-            .item = try std.fmt.allocPrint(memory, "{s}: corda móvel (CG mais dianteiro {d:.1} %)", .{ state.pitch_name, state.cg_low }),
+            .item = try std.fmt.allocPrint(memory, "{s}: corda móvel (CG mais dianteiro {d:.3})", .{ state.pitch_name, state.cg_low / 100 }),
             .value = try std.fmt.allocPrint(memory, "atual {d:.2}; mínima {s}", .{ control.chord_frac, try shortNumber(memory, sized.smallest) }),
             .criterion = try std.fmt.allocPrint(memory, "δ para pousar e rodar ≤ {s}°", .{limit_text}),
             .why = if (enough) "" else "com o CG mais dianteiro previsto o comando não equilibra/roda",
@@ -2407,12 +2585,12 @@ fn tailAreaStep(run: *simulation.Run, state: *StaticState) !bool {
         forward[i] = if (state.rotation_speed != null) limits.forward else limits.forward_control;
         if (@abs(state.tail_factors[i] - 1) < @abs(state.tail_factors[nearest] - 1)) nearest = i;
     }
-    try addCurve(state, "eh", "limite dianteiro (pouso)", ratios, control_limit, .{});
-    if (state.rotation_speed != null) try addCurve(state, "eh", "limite dianteiro (rotação)", ratios, rotation_limit, .{});
-    try addCurve(state, "eh", try std.fmt.allocPrint(memory, "limite traseiro (margem {s} %)", .{try general(memory, state.margin_min)}), ratios, aft, .{});
-    try addCurve(state, "eh", "ponto neutro", ratios, neutral, .{ .dashed = true });
+    try addCurve(state, "eh", "limite dianteiro (pouso)", ratios, try ofChord(memory, control_limit), .{});
+    if (state.rotation_speed != null) try addCurve(state, "eh", "limite dianteiro (rotação)", ratios, try ofChord(memory, rotation_limit), .{});
+    try addCurve(state, "eh", try std.fmt.allocPrint(memory, "limite traseiro (margem {s} %)", .{try general(memory, state.margin_min)}), ratios, try ofChord(memory, aft), .{});
+    try addCurve(state, "eh", "ponto neutro", ratios, try ofChord(memory, neutral), .{ .dashed = true });
     for ([_]struct { label: []const u8, value: f64 }{ .{ .label = "CG mais dianteiro previsto", .value = state.cg_low }, .{ .label = "CG mais traseiro previsto", .value = state.cg_high } }) |line| {
-        try addCurve(state, "eh", line.label, try segment(memory, ratios[0], ratios[tail_steps - 1]), try segment(memory, line.value, line.value), .{ .dashed = true });
+        try addCurve(state, "eh", line.label, try segment(memory, ratios[0], ratios[tail_steps - 1]), try segment(memory, line.value / 100, line.value / 100), .{ .dashed = true });
     }
     const now = ratios[nearest];
     const smallest = sizing.minTail(ratios, forward, aft, state.cg_low, state.cg_high);
@@ -2651,9 +2829,8 @@ fn limitText(memory: std.mem.Allocator, criteria: *const qualities.Criteria, che
 
 /// quanto mudar para o modo passar (`_whatif`): mais diedro para a espiral, a deriva maior para o dutch roll e o EH
 /// maior para o curto período, refazendo o modelo linear; "" se não achou
-fn whatIf(memory: std.mem.Allocator, state: *StaticState, check: qualities.Check) ![]const u8 {
+fn whatIf(memory: std.mem.Allocator, state: *StaticState, check: qualities.Check, airspeed: f64) ![]const u8 {
     const configuration = state.configuration;
-    const airspeed = state.airspeed;
     switch (check) {
         .spiral => if (configuration.wing) |wing| {
             for ([_]f64{ 1, 2, 3, 4, 5, 6, 8, 10 }) |delta| {
@@ -2689,9 +2866,21 @@ fn whatIf(memory: std.mem.Allocator, state: *StaticState, check: qualities.Check
 fn verdict(run: *simulation.Run, state: *StaticState) !void {
     const memory = run.memory();
     const group = "dinâmica";
-    const airspeed = state.airspeed;
+    // com a asa estolada na velocidade pedida, os modos são os da menor velocidade em que ele voa
+    var airspeed = state.airspeed;
+    var session = try Session.open(&state.plane, state.loading, state.chosen);
+    const slowest = core.trim.slowestEquilibrium(core.trim.Ctx.init(&session.instance.p, &session.instance.r.f), airspeed);
+    session.close();
+    const level_item = "voo nivelado";
+    if (slowest) |place| {
+        if (place.airspeed > airspeed) {
+            try addCheck(memory, state, .{ .status = .falha, .item = level_item, .value = try std.fmt.allocPrint(memory, "a asa estola a {d:.1} m/s: modos a {d:.1} m/s", .{ airspeed, place.airspeed }), .criterion = try std.fmt.allocPrint(memory, "nivelado a {d:.1} m/s", .{airspeed}), .group = group });
+            airspeed = place.airspeed;
+        }
+        if (try shortageText(memory, place.at)) |text| try addCheck(memory, state, .{ .status = .falha, .item = level_item, .value = text, .criterion = try std.fmt.allocPrint(memory, "nivelado a {d:.1} m/s", .{airspeed}), .fix = if (place.at.short == .thrust) "mais tração ou menos arrasto" else "mais curso ou área de profundor, ou o CG mais para trás", .group = group });
+    }
     const found = modesAt(&state.plane, state.loading, state.chosen, airspeed) orelse {
-        try addCheck(memory, state, .{ .status = .falha, .item = "equilíbrio em voo nivelado", .value = try std.fmt.allocPrint(memory, "não convergiu em {s} m/s", .{try general(memory, airspeed)}), .criterion = "trimagem do núcleo", .why = "sem equilíbrio não há modelo linear: falta tração, ou o comando de arfagem satura", .fix = "ver a faixa de CG e a curva de equilíbrio acima; testar outra velocidade", .group = group });
+        try addCheck(memory, state, .{ .status = .falha, .item = level_item, .value = "o avião não voa nesta velocidade nem em nenhuma acima dela", .criterion = try std.fmt.allocPrint(memory, "nivelado a {d:.1} m/s", .{airspeed}), .group = group });
         try sloshNote(memory, state);
         return;
     };
@@ -2705,7 +2894,7 @@ fn verdict(run: *simulation.Run, state: *StaticState) !void {
             why = advice[0];
             fix = advice[1];
             if (state.values.toggle("whatif", true)) {
-                const found_fix = try whatIf(memory, state, row.check);
+                const found_fix = try whatIf(memory, state, row.check, airspeed);
                 if (found_fix.len > 0) fix = found_fix;
             }
         }
@@ -2775,7 +2964,7 @@ fn writeStaticResult(run: *simulation.Run, state: *StaticState, out: *simulation
     _ = run;
     try simulation.beginResult(out, state.summary.items, state.checks.items);
     try state.figures.write(out, true);
-    try simulation.endResult(out);
+    try simulation.endResultWith(out, state.tables.items, state.rulers.items);
 }
 
 // ------------------------------------------------------------------ testes
@@ -2848,11 +3037,11 @@ test "campos e resultado no JSON da ponte; o líquido livre mexe o xCG e o trava
     var locked_moves: f64 = 0;
     for (free_cg) |value| free_moves = @max(free_moves, @abs(jsonNumber(value) - jsonNumber(free_cg[0])));
     for (locked_cg) |value| locked_moves = @max(locked_moves, @abs(jsonNumber(value) - jsonNumber(locked_cg[0])));
-    try testing.expect(free_moves > 1e-4); // % CMA
+    try testing.expect(free_moves > 1e-6); // razão da CMA
     try testing.expect(locked_moves < 1e-9);
-    // o CG em % da CMA com a carga e o líquido: 31,8 % no Convencional (o número desta análise, guardado para pegar
+    // o CG como razão da CMA com a carga e o líquido: 0,318 no Convencional (o número desta análise, guardado para pegar
     // mudança; a referência do Python era do S1223, que saiu dos exemplos)
-    try testing.expectApproxEqAbs(@as(f64, 31.8), jsonNumber(free_cg[0]), 0.05);
+    try testing.expectApproxEqAbs(@as(f64, 0.318), jsonNumber(free_cg[0]), 5e-4);
 }
 
 test "a tabela dos tanques: soma, edita, apaga e volta ao arquivo; a LAPES solta deixa o resto da massa" {
@@ -3033,15 +3222,26 @@ test "a aba Estabilidade inteira dá o diagnóstico do Python no Convencional_or
     defer outcome.deinit();
     // os números de `SimulationManager(ZigBackend()).run("stability", ac, {})` no Python
     const summary = outcome.value.object.get("summary").?.object;
-    try testing.expectEqualStrings("48.3678, 44.1573", summary.get("ponto neutro: núcleo, analítico (% CMA)").?.string);
-    try testing.expectEqualStrings("22.3850, 43.3678", summary.get("limites de CG: dianteiro, traseiro (% CMA)").?.string);
-    try testing.expectEqualStrings("26.9377, 38.1562", summary.get("faixa de CG prevista (% CMA)").?.string);
+    try testing.expectEqualStrings("0.4837, 0.4416", summary.get("ponto neutro: núcleo, analítico (razão da CMA)").?.string);
+    try testing.expectEqualStrings("0.2239, 0.4337", summary.get("limites de x_CG: dianteiro, traseiro (razão da CMA)").?.string);
+    try testing.expectEqualStrings("0.2694, 0.3816", summary.get("faixa de x_CG prevista (razão da CMA)").?.string);
+    // a tabela do CG: as cinco posições em x e, em cada linha, o que muda com ele
+    const tables = outcome.value.object.get("tables").?.array.items;
+    try testing.expectEqual(@as(usize, 3), tables.len);
+    const along = tables[1].object.get("rows").?.array.items;
+    const margin_row = for (along) |row| {
+        if (std.mem.eql(u8, row.array.items[0].string, "margem estática")) break row.array.items;
+    } else unreachable;
+    // o limite de trás é a margem mínima, e a margem cai o mesmo tanto que o CG anda para trás
+    try testing.expectEqualStrings("26.0", margin_row[3].string);
+    try testing.expectEqualStrings("16.6", margin_row[5].string);
+    try testing.expectEqualStrings("5.0", margin_row[7].string);
     try testing.expectEqualStrings("0.2000, 0.1492", summary.get("S_h/S: atual, mínimo para a faixa de CG").?.string);
     try testing.expectEqualStrings("7.9098, 0.5814, 0.9763", summary.get("curto período a 15 m/s: ω_n (rad/s), ζ, período (s)").?.string);
     const expected = [_][3][]const u8{
-        .{ "atencao", "margem estática no CG atual", "16.6 % (CG 31.7 %, ponto neutro 48.4 %)" },
-        .{ "ok", "faixa de CG prevista dentro da permitida", "permitido 22.4 … 43.4 %; previsto 26.9 … 38.2 %" },
-        .{ "ok", "C_L de pouso equilibrado pelo profundor (CG 26.9 %)", "máx. 1.54 (pedido 1.48 = 0.9 C_Lmax); V_estol equilibrada 11.3 m/s" },
+        .{ "atencao", "margem estática no CG atual", "16.6 % (x_CG 0.317, ponto neutro 0.484)" },
+        .{ "ok", "faixa de CG prevista dentro da permitida", "x_CG permitido 0.224 … 0.434; previsto 0.269 … 0.382" },
+        .{ "ok", "C_L de pouso equilibrado pelo profundor (x_CG 0.269)", "máx. 1.54 (pedido 1.48 = 0.9 C_Lmax); V_estol equilibrada 11.3 m/s" },
         .{ "ok", "rotação na decolagem em V_R = 12.5 m/s", "δ = -7.1° no CG atual" },
         .{ "ok", "profundor de equilíbrio cresce com V", "dδ/dV = 1.35 °/(m/s)" },
         .{ "info", "volume de cauda horizontal V_H", "0.529" },
@@ -3049,7 +3249,7 @@ test "a aba Estabilidade inteira dá o diagnóstico do Python no Convencional_or
         .{ "ok", "efeito diedro C_lβ", "-0.0831 /rad" },
         .{ "info", "critério da espiral C_lβ C_nr − C_nβ C_lr", "-0.00438" },
         .{ "ok", "aileron: rolagem", "0.55 s (p = 119 °/s a 15.0 m/s)" },
-        .{ "ok", "profundor: corda móvel (CG mais dianteiro 26.9 %)", "atual 0.35; mínima 0.15" },
+        .{ "ok", "profundor: corda móvel (CG mais dianteiro 0.269)", "atual 0.35; mínima 0.15" },
         .{ "ok", "leme: vento cruzado no pouso", "δr = 11.7° (β = 8.7°, vento 2.2 m/s)" },
         .{ "ok", "área do EH para a faixa de CG", "atual 0.200 ≥ mínimo 0.149" },
         .{ "info", "polos ao soltar a carga", "curto período: ζ 0.58 → 0.60, ω_n 7.91 → 8.28; fugóide: ζ 0.11 → 0.13, ω_n 0.75 → 0.73; dutch roll: ζ 0.30 → 0.29, ω_n 3.95 → 3.97" },
@@ -3077,10 +3277,40 @@ test "a aba Estabilidade inteira dá o diagnóstico do Python no Convencional_or
     const margin_x = margin.get("x").?.array.items;
     const margin_y = margin.get("y").?.array.items;
     try testing.expectEqual(@as(usize, 45), margin_x.len);
-    try testing.expectApproxEqAbs(-1.6321732710237313, jsonNumber(margin_x[0]), 1e-6);
+    try testing.expectApproxEqAbs(-0.016321732710237313, jsonNumber(margin_x[0]), 1e-8);
     try testing.expectApproxEqAbs(50.0, jsonNumber(margin_y[0]), 1e-6);
-    try testing.expectApproxEqAbs(56.36782672897627, jsonNumber(margin_x[44]), 1e-6);
+    try testing.expectApproxEqAbs(0.5636782672897627, jsonNumber(margin_x[44]), 1e-8);
     try testing.expectApproxEqAbs(-8.0, jsonNumber(margin_y[44]), 1e-6);
     const landing = charts[1].object.get("curves").?.array.items[0].object.get("y").?.array.items;
     try testing.expectApproxEqAbs(17.28882970198655, jsonNumber(landing[landing.len - 1]), 1e-4);
+}
+
+test "a aba Estabilidade: todo avião de exemplo tem modos em qualquer velocidade, e o voo nivelado não muda" {
+    const gpa = testing.allocator;
+    for ([_][]const u8{ "Convencional_original", "Bimotor_convencional_tubo_cauda_em_V", "Asa_voadora", "Convencional_decola_da_mesa_pousa_na_plataforma" }) |name| {
+        var path: [128]u8 = undefined;
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, try std.fmt.bufPrint(&path, "../data/aircraft/{s}.aero", .{name}), gpa, .limited(1 << 24));
+        defer gpa.free(bytes);
+        var diagnosis: model.Diag = .{};
+        var loaded = try model.parse(gpa, bytes, &diagnosis);
+        defer loaded.deinit();
+        var session = try Session.open(&loaded.ac, null, .{});
+        defer session.close();
+        const params = &session.instance.p;
+        const flags = &session.instance.r.f;
+        for ([_]f64{ 8, 12, 15, 18, 25 }) |airspeed| {
+            const place = core.trim.slowestEquilibrium(core.trim.Ctx.init(params, flags), airspeed) orelse return error.TestUnexpectedResult;
+            try testing.expect(place.airspeed >= airspeed);
+            try testing.expect(modesAt(&loaded.ac, null, .{}, place.airspeed) != null);
+            // onde o voo nivelado já saía, o modelo linear é o mesmo de antes, bit a bit
+            const level = core.linear.linearize(params, flags, airspeed);
+            if (level.ok != 0) {
+                try testing.expectEqual(airspeed, place.airspeed);
+                try testing.expectEqual(core.trim.Shortage.none, place.at.short);
+                try testing.expectEqualSlices(f64, &level.A, &core.linear.linearizeAt(params, flags, airspeed, place.at).A);
+            }
+            // descendo, o avião está em equilíbrio: a tração cheia e o peso fecham com o arrasto
+            if (place.at.short == .thrust) try testing.expect(place.at.point.gamma < 0 and place.at.point.thr >= 1 - 1e-9);
+        }
+    }
 }

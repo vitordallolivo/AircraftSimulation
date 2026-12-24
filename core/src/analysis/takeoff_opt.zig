@@ -15,7 +15,11 @@
 //! áurea o acionamento que decola mais cedo em volta do melhor ponto (o mínimo pode cair entre dois pontos da grade);
 //! depois refina em volta do melhor pela seção áurea. Se ainda nada passa, a busca por coordenadas varia os três
 //! comandos (acionamento, deflexão de cabrar e profundor na corrida), um de cada vez, pela seção áurea. A bisseção
-//! parte de onde o avião sai do chão sem acionar e divide a faixa até achar a janela. Todos os ajustes (`Settings`) e o erro aceito nos dois requisitos vêm da tela.
+//! parte de onde o avião sai do chão sem acionar e divide a faixa até achar a janela.
+//!
+//! A busca direta (a padrão da tela) é a leve, no jeito de um MDO: cada massa é uma decolagem só, com o comando da
+//! última massa que passou, e a simulação para assim que o resultado está decidido. O comando só é procurado na
+//! primeira massa (`firstCommand`) e melhorado na massa achada (`improve`). Todos os ajustes (`Settings`) e o erro aceito nos dois requisitos vêm da tela.
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("aerosim");
@@ -27,7 +31,6 @@ const scalar = core.optim.scalar;
 const params_mod = aircraft_model.params;
 const Aircraft = aircraft_model.aircraft.Aircraft;
 const rad = std.math.pi / 180.0;
-
 
 /// os ajustes da busca, todos campos da tela: quantos pontos a grade testa, até onde a janela do acionamento é
 /// dividida e quanto se aceita passar dos requisitos da pista
@@ -50,6 +53,10 @@ pub const Settings = struct {
     refine_steps: usize = 5, // passos da seção áurea que refina o acionamento em volta do melhor
     flight_after: bool = true, // voa 4 s depois de decolar e reprova se descer abaixo do obstáculo
     stall_ratio: f64 = 1.0, // C_L/C_Lmax (a superfície mais carregada) que reprova a decolagem
+    // para a simulação assim que se sabe que não passa (a pista acabou, afundou ou estolou), olhando a cada
+    // `check_interval`; os 4 s depois de decolar só são voados se o resto passou
+    stop_when_decided: bool = false,
+    check_interval: f64 = 0.25, // de quanto em quanto tempo de voo a decolagem é conferida (s)
 
     pub const max_levels = 12;
     pub const max_holds = 6;
@@ -66,25 +73,31 @@ pub const Settings = struct {
 
 /// a busca do ponto de acionamento
 pub const Search = enum {
+    direct,
     grid,
     bisection,
 
     /// o nome na tela
     pub fn label(search: Search) []const u8 {
         return switch (search) {
+            .direct => "direta",
             .grid => "grade",
             .bisection => "bisseção",
         };
     }
 
-    /// a busca pelo nome da tela (grade se o nome não é conhecido)
+    /// a busca pelo nome da tela (a direta se o nome não é conhecido)
     pub fn named(name: []const u8) Search {
-        return if (std.mem.eql(u8, name, "bisseção")) .bisection else .grid;
+        inline for (@typeInfo(Search).@"enum".fields) |field| {
+            const search: Search = @enumFromInt(field.value);
+            if (std.mem.eql(u8, name, search.label())) return search;
+        }
+        return .direct;
     }
 };
 
 /// as buscas, pelo nome da tela
-pub const search_labels = [_][]const u8{ Search.grid.label(), Search.bisection.label() };
+pub const search_labels = [_][]const u8{ Search.direct.label(), Search.grid.label(), Search.bisection.label() };
 
 /// como acabou uma decolagem
 pub const Status = enum {
@@ -94,6 +107,7 @@ pub const Status = enum {
     crashed,
     stalled, // chegou ao C_Lmax antes do fim da decolagem
     fell, // caiu (ou afundou demais) nos 4 s depois de decolar
+    late, // a pista acabou antes da altura pedida (a busca direta para ali)
 
     /// o nome como o Python escreve
     pub fn text(status: Status) []const u8 {
@@ -104,6 +118,7 @@ pub const Status = enum {
             .crashed => "CRASHED",
             .stalled => "ESTOLOU NA DECOLAGEM",
             .fell => "CAIU DEPOIS DE DECOLAR",
+            .late => "A PISTA ACABOU",
         };
     }
 
@@ -251,6 +266,7 @@ pub const Takeoffs = struct {
         };
         try core.runner.resetGround(instance);
         takeoffs.log.clearRetainingCapacity();
+        if (takeoffs.settings.stop_when_decided) return takeoffs.evaluateDecided(position, deflection, hold);
         // a corrida até decolar e mais 4 s de voo
         const run = try runner.fly(instance, .{ .takeoff = true }, takeoffs.memory, &takeoffs.log);
         var status = Status.of(run.status);
@@ -280,6 +296,71 @@ pub const Takeoffs = struct {
             .ok = ok,
             .status = status,
             .events = run.events,
+            .margin = if (ok) takeoffs.x_warning - verdict.takeoff_point else -std.math.inf(f64),
+        };
+    }
+
+    /// a mesma decolagem, parando assim que se sabe que não passa: a pista acabou antes da altura pedida, afundou
+    /// abaixo do permitido ou chegou ao C_Lmax. Os 4 s de voo depois só são voados quando todo o resto passou
+    fn evaluateDecided(takeoffs: *Takeoffs, position: ?f64, deflection: f64, hold: ?f64) !Result {
+        const instance = takeoffs.instance;
+        const settings = takeoffs.settings;
+        const floor = @min(takeoffs.z_warning, 0) - settings.z_error;
+        var seen: usize = 0;
+        var reached = takeoffs.z_warning <= 0; // na mesa quem conta é a borda, não a altura
+        var status: Status = undefined;
+        var flown: runner.Flight = undefined;
+        while (true) {
+            flown = try runner.fly(instance, .{ .takeoff = true, .time = instance.r.t + settings.check_interval }, takeoffs.memory, &takeoffs.log);
+            const rows = takeoffs.log.items;
+            var sank = false;
+            for (rows[seen..]) |row| {
+                const height = row.h - rows[0].h;
+                if (height >= takeoffs.z_warning - settings.z_error) reached = true;
+                if (flown.events.tLO > 0 and row.t >= flown.events.tLO and height < floor) sank = true;
+            }
+            seen = rows.len;
+            if (flown.events.ratio_to >= settings.stall_ratio) {
+                status = .stalled;
+                break;
+            }
+            if (sank) {
+                status = .fell;
+                break;
+            }
+            if (!reached and rows.len > 0 and rows[rows.len - 1].n > takeoffs.x_warning + settings.x_error) {
+                status = .late;
+                break;
+            }
+            if (flown.status != .stopped) {
+                status = Status.of(flown.status);
+                break;
+            }
+        }
+        const verdict = judge(takeoffs.log.items, flown.events, takeoffs.x_warning, takeoffs.z_warning);
+        var ok = status == .completed and std.math.isFinite(verdict.takeoff_point) and verdict.x_excess <= settings.x_error and verdict.z_short <= settings.z_error;
+        if (status == .completed and !ok) status = if (verdict.x_excess > settings.x_error) .late else .fell;
+        if (ok and settings.flight_after) {
+            const start = takeoffs.log.items.len;
+            const after = try runner.fly(instance, .{ .time = instance.r.t + 4 }, takeoffs.memory, &takeoffs.log);
+            for (takeoffs.log.items[start..]) |row| if (row.h - takeoffs.log.items[0].h < @max(takeoffs.z_warning, 0)) {
+                ok = false;
+            };
+            if (after.status == .crashed) ok = false;
+            takeoffs.log.items.len = start; // os critérios olham só a corrida
+            if (!ok) status = .fell;
+        }
+        return .{
+            .position = position orelse std.math.nan(f64),
+            .deflection = deflection,
+            .hold = hold orelse std.math.nan(f64),
+            .takeoff_point = verdict.takeoff_point,
+            .lowest = verdict.lowest,
+            .x_excess = verdict.x_excess,
+            .z_short = verdict.z_short,
+            .ok = ok,
+            .status = status,
+            .events = flown.events,
             .margin = if (ok) takeoffs.x_warning - verdict.takeoff_point else -std.math.inf(f64),
         };
     }
@@ -370,10 +451,143 @@ fn searchWith(takeoffs: *Takeoffs, search: Search, tolerance: f64, refine: bool)
         return .{ .best = tried.items[0], .tried = tried.items };
     }
     const best = switch (search) {
+        .direct => {
+            const first = try firstCommand(takeoffs);
+            return if (refine and first.best.ok) improve(takeoffs, first) else first;
+        },
         .grid => try gridSearch(takeoffs, &tried, refine),
         .bisection => try bisect(takeoffs, &tried, tolerance),
     };
     return .{ .best = best orelse leastBad(tried.items), .tried = tried.items };
+}
+
+/// a nota de uma decolagem na busca direta: a folga da pista ou, na mesa (onde a borda decide o ponto), o quanto o
+/// avião ficou acima do limite de afundar
+fn score(takeoffs: *const Takeoffs, result: Result) f64 {
+    if (!result.ok) return -std.math.inf(f64);
+    return if (takeoffs.z_warning > 0) result.margin else result.lowest - takeoffs.z_warning;
+}
+
+/// uma decolagem só, com o comando de uma que passou em outra massa: `mass_ratio` é a massa de agora sobre a dela. A
+/// corrida até a mesma V/V_s cresce com o quadrado da massa (Anderson, "Aircraft Performance and Design", distância
+/// de decolagem, s_g ∝ W²: a conferir no PDF), e o acionamento acompanha
+pub fn repeat(takeoffs: *Takeoffs, known: Result, mass_ratio: f64) !Outcome {
+    const tried = try takeoffs.memory.alloc(Result, 1);
+    const end = takeoffs.x_warning * takeoffs.settings.grid_reach;
+    const position: ?f64 = if (takeoffs.control == null) null else @min(known.position * mass_ratio * mass_ratio, end);
+    tried[0] = try takeoffs.evaluate(position, known.deflection, if (std.math.isFinite(known.hold)) known.hold else null);
+    return .{ .best = tried[0], .tried = tried };
+}
+
+/// o primeiro comando que decola: os pontos da grade na deflexão máxima; uma deflexão menor só quando com a maior
+/// algum ponto tirou o avião do chão cedo demais (se todos passaram da pista, menos profundor não ajuda), e o
+/// profundor picando na corrida só se nada disso passou
+fn firstCommand(takeoffs: *Takeoffs) !Outcome {
+    const memory = takeoffs.memory;
+    const settings = takeoffs.settings;
+    var tried: std.ArrayList(Result) = .empty;
+    var grid_buffer: [Settings.max_grid_points]f64 = undefined;
+    const grid = grid_buffer[0..std.math.clamp(settings.grid_points, 3, Settings.max_grid_points)];
+    const last = takeoffs.x_warning * settings.grid_reach;
+    for (grid, 0..) |*position, k| position.* = last * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(grid.len - 1));
+    var hold_buffer: [Settings.max_holds + 1]?f64 = undefined;
+    for (settings.holdList(takeoffs.deflection_max, &hold_buffer)) |hold| {
+        for (settings.levels[0..settings.level_count]) |level| {
+            const deflection = -level * takeoffs.deflection_max;
+            var flown_buffer: [Settings.max_grid_points]Result = undefined;
+            const flown = flown_buffer[0..grid.len];
+            try evaluateMany(takeoffs, grid, deflection, hold, flown);
+            try tried.appendSlice(memory, flown);
+            var best = flown[0];
+            for (flown[1..]) |result| if (score(takeoffs, result) > score(takeoffs, best)) {
+                best = result;
+            };
+            if (best.ok) return .{ .best = best, .tried = tried.items };
+            // a janela pode ser mais estreita que a grade: entre um ponto cedo demais e o seguinte, tarde demais
+            var any_early = false;
+            for (flown, 0..) |result, k| {
+                if (result.status == .late) continue;
+                any_early = true;
+                if (k + 1 == flown.len or flown[k + 1].status != .late) continue;
+                var window: scalar.Bisection = .{ .low = result.position, .high = flown[k + 1].position };
+                while (window.width() > settings.position_tolerance) {
+                    const inside = try takeoffs.evaluate(window.middle(), deflection, hold);
+                    try tried.append(memory, inside);
+                    if (inside.ok) return .{ .best = inside, .tried = tried.items };
+                    window.move(inside.position, if (inside.status == .late) .lower else .raise);
+                }
+            }
+            if (!any_early) break;
+        }
+    }
+    // nada decola: a que chegou mais perto, voada até o fim para mostrar quanto faltou
+    var closest_one = tried.items[0];
+    for (tried.items[1..]) |result| if (result.z_short < closest_one.z_short) {
+        closest_one = result;
+    };
+    takeoffs.settings.stop_when_decided = false;
+    defer takeoffs.settings.stop_when_decided = settings.stop_when_decided;
+    const shown = try takeoffs.evaluate(closest_one.position, closest_one.deflection, if (std.math.isFinite(closest_one.hold)) closest_one.hold else null);
+    return .{ .best = if (shown.ok) closest_one else shown, .tried = tried.items };
+}
+
+/// melhora o comando de uma decolagem que passa: o acionamento pela seção áurea (`refine_steps` passos) entre os dois
+/// vizinhos dele na grade; depois a deflexão vizinha na lista (a de cima e a de baixo) no mesmo ponto e, se uma delas
+/// for melhor, o acionamento de novo com ela
+pub fn improve(takeoffs: *Takeoffs, from: Outcome) !Outcome {
+    const memory = takeoffs.memory;
+    const settings = takeoffs.settings;
+    var tried: std.ArrayList(Result) = .empty;
+    try tried.appendSlice(memory, from.tried);
+    if (takeoffs.control == null or !from.best.ok) return from;
+    var best = try bestPosition(takeoffs, &tried, from.best);
+    const levels = settings.levels[0..settings.level_count];
+    for ([_]enum { lower, higher }{ .lower, .higher }) |side| {
+        // a deflexão da lista mais perto da de agora, para menos ou para mais
+        var next: ?f64 = null;
+        for (levels) |level| {
+            const deflection = -level * takeoffs.deflection_max;
+            const beyond = if (side == .lower) deflection > best.deflection + 1e-9 else deflection < best.deflection - 1e-9;
+            if (beyond and (next == null or @abs(deflection - best.deflection) < @abs(next.? - best.deflection))) next = deflection;
+        }
+        const deflection = next orelse continue;
+        const other = try takeoffs.evaluate(best.position, deflection, if (std.math.isFinite(best.hold)) best.hold else null);
+        try tried.append(memory, other);
+        if (score(takeoffs, other) > score(takeoffs, best)) {
+            best = try bestPosition(takeoffs, &tried, other);
+            break;
+        }
+    }
+    return .{ .best = best, .tried = tried.items };
+}
+
+/// a seção áurea do acionamento em volta de `start`, a um passo da grade para cada lado
+fn bestPosition(takeoffs: *Takeoffs, tried: *std.ArrayList(Result), start: Result) !Result {
+    const settings = takeoffs.settings;
+    const end = takeoffs.x_warning * settings.grid_reach;
+    const spacing = end / @as(f64, @floatFromInt(@max(settings.grid_points, 3) - 1));
+    const hold: ?f64 = if (std.math.isFinite(start.hold)) start.hold else null;
+    var search = scalar.GoldenSection.init(@max(0, start.position - spacing), @min(end, start.position + spacing));
+    var pair: [2]Result = undefined;
+    try evaluateMany(takeoffs, &.{ search.left, search.right }, start.deflection, hold, &pair);
+    try tried.appendSlice(takeoffs.memory, &pair);
+    var best = start;
+    for (pair) |result| if (score(takeoffs, result) > score(takeoffs, best)) {
+        best = result;
+    };
+    for (0..settings.refine_steps) |_| {
+        if (search.high - search.low <= settings.position_tolerance) break;
+        // quando nenhum dos dois passa, a faixa fecha para o lado do que já passou
+        const left_score = score(takeoffs, pair[0]);
+        const right_score = score(takeoffs, pair[1]);
+        const left_better = if (pair[0].ok or pair[1].ok) left_score >= right_score else best.position <= 0.5 * (search.left + search.right);
+        const point = search.shrink(left_better);
+        const result = try takeoffs.evaluate(point, start.deflection, hold);
+        try tried.append(takeoffs.memory, result);
+        pair = if (left_better) .{ result, pair[0] } else .{ pair[1], result };
+        if (score(takeoffs, result) > score(takeoffs, best)) best = result;
+    }
+    return best;
 }
 
 fn leastBad(tried: []const Result) Result {
@@ -383,7 +597,6 @@ fn leastBad(tried: []const Result) Result {
     }
     return chosen;
 }
-
 
 fn gridSearch(takeoffs: *Takeoffs, tried: *std.ArrayList(Result), refine: bool) !?Result {
     const memory = takeoffs.memory;
@@ -481,7 +694,6 @@ fn closest(flown: []const Result) ?Result {
 /// primeiro que passa, ou null
 fn earliestNear(takeoffs: *Takeoffs, tried: *std.ArrayList(Result), center: f64, spacing: f64, deflection: f64, hold: ?f64) !?Result {
     const settings = takeoffs.settings;
-    const score = earliness;
     var search = scalar.GoldenSection.init(@max(0, center - spacing), center + spacing);
     var left = try takeoffs.evaluate(search.left, deflection, hold);
     var right = try takeoffs.evaluate(search.right, deflection, hold);
@@ -491,7 +703,7 @@ fn earliestNear(takeoffs: *Takeoffs, tried: *std.ArrayList(Result), center: f64,
         if (left.ok) return left;
         if (right.ok) return right;
         if (search.high - search.low <= settings.position_tolerance) return null;
-        const left_better = score(left, settings.z_error) >= score(right, settings.z_error);
+        const left_better = earliness(left, settings.z_error) >= earliness(right, settings.z_error);
         const point = search.shrink(left_better);
         if (left_better) {
             right = left;
@@ -572,9 +784,9 @@ fn coordinateSearch(takeoffs: *Takeoffs, tried: *std.ArrayList(Result), seed: Re
             }
             // fica o melhor dos dois últimos, se ele decola mais cedo que o de agora
             const better = if (earliness(left, settings.z_error) >= earliness(right, settings.z_error)) left else right;
-            const score = earliness(better, settings.z_error);
-            if (score > best_score) {
-                best_score = score;
+            const better_score = earliness(better, settings.z_error);
+            if (better_score > best_score) {
+                best_score = better_score;
                 current = Command.of(better);
             }
         }
@@ -676,4 +888,14 @@ test "decolagem: a avaliação e as duas buscas batem com o Python" {
     try testing.expectEqual(@as(usize, 9), halves.tried.len);
     try testing.expectApproxEqAbs(@as(f64, 30.0), halves.best.position, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 54.36760256164399), halves.best.takeoff_point, 1e-6);
+
+    // a busca direta decola tão cedo quanto a grade
+    takeoffs.settings.stop_when_decided = true;
+    const direct = try optimize(&takeoffs, .direct, 0);
+    try testing.expect(direct.best.ok and direct.best.takeoff_point <= grid.best.takeoff_point + 0.05);
+    // e repete o comando noutra massa numa decolagem só; a que não passa para assim que a pista acaba
+    try testing.expectEqual(@as(usize, 1), (try repeat(&takeoffs, direct.best, 1)).tried.len);
+    const stopped = try takeoffs.evaluate(null, 0, null);
+    try testing.expectEqual(Status.late, stopped.status);
+    try testing.expect(stopped.events.tend < free.events.tend);
 }

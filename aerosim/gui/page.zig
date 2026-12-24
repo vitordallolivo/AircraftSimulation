@@ -25,6 +25,7 @@ const view3d = ui_kit.view3d;
 const table_mod = ui_kit.table;
 const numbers_mod = ui_kit.numbers;
 const phone_kit = ui_kit.phone;
+const ruler_mod = ui_kit.ruler;
 const python_bridge = @import("python_bridge.zig");
 const assembly = @import("assembly.zig");
 const manager = @import("analysis");
@@ -483,6 +484,7 @@ pub const Page = struct {
     checks: []checks_mod.Check = &.{},
     summary: []SummaryRow = &.{},
     tables: []Table = &.{},
+    rulers: []ruler_mod.Ruler = &.{},
     grids: []const Grid = &.{},
     grid_tables: [max_grids]table_mod.EditTable = [_]table_mod.EditTable{.{}} ** max_grids,
     scene: ?Scene = null,
@@ -562,6 +564,7 @@ pub const Page = struct {
         page.summary = &.{};
         page.checks = &.{};
         page.tables = &.{};
+        page.rulers = &.{};
         page.charts = &.{};
         page.loads = &.{};
         page.tracks = &.{};
@@ -753,8 +756,11 @@ pub const Page = struct {
         if (page.kind == .simulation and page.pending_act_len > 0 and !page.working() and page.fields.len > 0) {
             const text = page.pending_act[0..page.pending_act_len];
             page.pending_act_len = 0;
-            var pairs = std.mem.splitScalar(u8, text, ';'); // campo:a=1;b=2
-            while (pairs.next()) |pair| if (std.mem.indexOfScalar(u8, pair, '=')) |equal| page.setFieldText(pair[0..equal], pair[equal + 1 ..]);
+            var pairs = std.mem.splitScalar(u8, text, ';'); // campo:a=1;b=2;rodar
+            while (pairs.next()) |pair| {
+                if (std.mem.indexOfScalar(u8, pair, '=')) |equal| page.setFieldText(pair[0..equal], pair[equal + 1 ..]);
+                if (std.mem.eql(u8, pair, "rodar")) page.run_when_ready = true;
+            }
             page.shareRefine();
             page.askSpecs();
         } else if (page.run_when_ready and page.kind == .simulation and !page.working() and page.fields.len > 0) {
@@ -1449,6 +1455,7 @@ pub const Page = struct {
         page.checks = &.{};
         page.summary = &.{};
         page.tables = &.{};
+        page.rulers = &.{};
         page.loads = &.{};
         page.tracks = &.{};
         page.grids = try readGrids(memory, reply);
@@ -1687,6 +1694,7 @@ pub const Page = struct {
         page.summary = rows.items;
         page.checks = found.items;
         page.tables = tables.items;
+        page.rulers = try readRulers(memory, reply);
         page.charts = charts.items;
         // um resultado novo com escolha ligada (os indivíduos do Mini-MDO): a escolha de antes não vale mais
         for (charts.items) |chart| for (chart.series) |s| if (s.pick != 0) {
@@ -2054,7 +2062,7 @@ pub const Page = struct {
         }
         // a descrição da análise fica no "?" do título (sem linha de explicação em cima do resultado)
         const beside = page.grids_beside and page.grids.len > 0;
-        if (!beside and page.charts.len == 0 and page.summary.len == 0 and page.tables.len == 0 and page.checks.len == 0 and page.scene == null and page.loads.len == 0 and page.tracks.len == 0) {
+        if (!beside and page.charts.len == 0 and page.summary.len == 0 and page.tables.len == 0 and page.rulers.len == 0 and page.checks.len == 0 and page.scene == null and page.loads.len == 0 and page.tracks.len == 0) {
             const note: []const u8 = if (page.working()) (if (page.analysis != null) "calculando..." else "pedindo ao Python...") else if (page.kind == .simulation) "o resultado aparece aqui depois de Rodar" else std.mem.sliceTo(&page.message, 0);
             _ = widgets.paragraph(ui.fonts.regular, note, rect.x + gap + 4, y + 10, width, 16, theme.colors.muted);
             page.page.end(ui, rect, y + 40);
@@ -2073,6 +2081,10 @@ pub const Page = struct {
             }
             if (grid_edit) |edit| page.sendGridEdit(edit);
         };
+        for (page.rulers) |ruler| {
+            ruler_mod.draw(ui, .{ .x = rect.x + gap, .y = y, .width = width, .height = ruler_mod.height }, ruler);
+            y += ruler_mod.height + gap;
+        }
         for (page.tables) |table| {
             const height = plot.tableHeight(table.rows.len);
             plot.table(ui, .{ .x = rect.x + gap, .y = y, .width = width, .height = height }, table.title, table.headers, table.rows, table.widths);
@@ -2933,6 +2945,38 @@ fn setText(buffer: *[240:0]u8, comptime fmt: []const u8, args: anytype) void {
 }
 
 /// o texto de `key` num objeto JSON ("" se não há)
+/// as réguas de um resultado (`contract.Ruler`); um limite que não existe vem como null e fica NaN
+fn readRulers(memory: std.mem.Allocator, reply: Json) ![]ruler_mod.Ruler {
+    var out: std.ArrayList(ruler_mod.Ruler) = .empty;
+    const list = reply.object.get("rulers") orelse return out.items;
+    if (list != .array) return out.items;
+    for (list.array.items) |item| {
+        var marks: std.ArrayList(ruler_mod.Mark) = .empty;
+        if (item.object.get("marks")) |found| for (found.array.items) |mark| {
+            try marks.append(memory, .{ .name = try memory.dupeZ(u8, stringField(mark, "name")), .value = rulerValue(mark.object.get("value")), .main = flag(mark, "main") });
+        };
+        try out.append(memory, .{
+            .title = try memory.dupeZ(u8, stringField(item, "title")),
+            .unit = try memory.dupeZ(u8, stringField(item, "unit")),
+            .allowed = rulerRange(item.object.get("allowed")),
+            .expected = rulerRange(item.object.get("expected")),
+            .length = rulerValue(item.object.get("length")),
+            .marks = marks.items,
+        });
+    }
+    return out.items;
+}
+
+fn rulerRange(value: ?Json) [2]f32 {
+    const pair = value orelse return .{ std.math.nan(f32), std.math.nan(f32) };
+    if (pair != .array or pair.array.items.len < 2) return .{ std.math.nan(f32), std.math.nan(f32) };
+    return .{ rulerValue(pair.array.items[0]), rulerValue(pair.array.items[1]) };
+}
+
+fn rulerValue(value: ?Json) f32 {
+    return @floatCast(number(value) orelse return std.math.nan(f32));
+}
+
 fn stringField(value: Json, key: []const u8) []const u8 {
     if (value != .object) return "";
     const found = value.object.get(key) orelse return "";

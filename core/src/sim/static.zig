@@ -21,6 +21,7 @@ const mass = @import("../physics/mass.zig");
 const propulsion = @import("../physics/propulsion.zig");
 const runner = @import("runner.zig");
 const state = @import("state.zig");
+const balance_solver = @import("trim.zig");
 
 const V3 = vec.V3;
 /// a gravidade padrão (m/s²), a mesma de `probe.py`
@@ -228,6 +229,96 @@ pub const Probe = struct {
         return probe.coeffs(airspeed, 0.5 * (low + high), null, .{}).Cm;
     }
 };
+
+/// o que muda no avião quando o CG vai para outro ponto: as distâncias, os coeficientes no CG e os comandos (rad; NaN
+/// onde não há trem, motor ou equilíbrio)
+pub const CenterEffects = struct {
+    center: V3,
+    percent: f64, // x_CG em % da CMA, do bordo de ataque para trás
+    height: f64, // z_CG do chão para cima (m)
+    main_gear: f64, // do CG ao trem principal, para trás (m)
+    steered_gear: f64, // do CG à roda direcionável, para a frente (m)
+    thrust_ahead: f64, // do CG à linha de tração, para a frente (m)
+    thrust_above: f64, // do CG à linha de tração, para cima (m)
+    margin: f64, // % da CMA
+    moment_zero: f64, // C_m com C_L = 0
+    // as derivadas no equilíbrio (1/rad; as das taxas em q c/2V, p b/2V e r b/2V)
+    by_alpha: types.AeroCoeffs,
+    by_beta: types.AeroCoeffs,
+    by_roll: types.AeroCoeffs,
+    by_pitch: types.AeroCoeffs,
+    by_yaw: types.AeroCoeffs,
+    by_elevator: types.AeroCoeffs,
+    by_aileron: types.AeroCoeffs,
+    by_rudder: types.AeroCoeffs,
+    alpha: f64, // equilíbrio em voo nivelado
+    elevator: f64,
+    rotation_elevator: f64, // o que roda o avião em V_R
+    lift_max: f64, // o maior C_L que o comando equilibra
+};
+
+/// o voo em que `centerEffects` olha o avião; `rotation_speed` 0 = sem rotação
+pub const CenterCase = struct { airspeed: f64, rotation_speed: f64 = 0, pitch_acceleration: f64 = 0, elevator_max: f64 };
+
+/// o avião com o CG em `center` e o resto igual (a massa e a inércia não mudam)
+pub fn centerEffects(probe: *const Probe, center: V3, case: CenterCase) CenterEffects {
+    const nan = std.math.nan(f64);
+    var moved = probe.*;
+    moved.cg = center;
+    const airspeed = case.airspeed;
+    const balance = balance_solver.solve(.{ .p = moved.params, .m = moved.mass, .rcg = center }, .level, airspeed, 1, null);
+    const level = balance.ok != 0;
+    const alpha = if (level) balance.alpha else 2 * rad;
+    var ground = nan;
+    var steered = nan;
+    var has_main = false;
+    for (moved.params.gear[0..@intCast(moved.params.n_gear)]) |leg| {
+        ground = if (std.math.isNan(ground)) leg.r[2] else @max(ground, leg.r[2]);
+        if (leg.kind == .steer) steered = leg.r[0] - center[0];
+        if (leg.kind == .main) has_main = true;
+    }
+    var total: f64 = 0;
+    var line: V3 = vec.zero;
+    for (moved.params.prop[0..@intCast(moved.params.n_prop)]) |*unit| {
+        const force = propulsion.point(moved.params, unit, airspeed, 1).T;
+        total += force;
+        line += vec.splat(force) * @as(V3, unit.r);
+    }
+    const pushing = total > 0;
+    if (pushing) line = line / vec.splat(total);
+    const pitch_scale = 2 * airspeed / moved.chord;
+    const lateral_scale = 2 * airspeed / moved.span;
+    return .{
+        .center = center,
+        .percent = moved.fraction(center[0]),
+        .height = ground - center[2],
+        .main_gear = if (has_main) center[0] - moved.mainGear()[0] else nan,
+        .steered_gear = steered,
+        .thrust_ahead = if (pushing) line[0] - center[0] else nan,
+        .thrust_above = if (pushing) center[2] - line[2] else nan,
+        .margin = moved.fraction(moved.neutralPoint(airspeed)) - moved.fraction(center[0]),
+        .moment_zero = moved.momentAtZeroLift(airspeed),
+        .by_alpha = derivative(&moved, airspeed, alpha, .alpha, null, step),
+        .by_beta = derivative(&moved, airspeed, alpha, .beta, null, step),
+        .by_roll = scaled(derivative(&moved, airspeed, alpha, .roll_rate, null, 0.01 * lateral_scale), lateral_scale),
+        .by_pitch = scaled(derivative(&moved, airspeed, alpha, .pitch_rate, null, 0.01 * pitch_scale), pitch_scale),
+        .by_yaw = scaled(derivative(&moved, airspeed, alpha, .yaw_rate, null, 0.01 * lateral_scale), lateral_scale),
+        .by_elevator = derivative(&moved, airspeed, alpha, .elevator, null, step),
+        .by_aileron = derivative(&moved, airspeed, alpha, .aileron, null, step),
+        .by_rudder = derivative(&moved, airspeed, alpha, .rudder, null, step),
+        .alpha = if (level) alpha else nan,
+        .elevator = if (level) balance.de else nan,
+        .rotation_elevator = if (has_main and case.rotation_speed > 0) moved.rotationElevator(case.rotation_speed, center[0], case.pitch_acceleration, null) else nan,
+        .lift_max = moved.trimmedLiftMax(airspeed, center[0], case.elevator_max),
+    };
+}
+
+/// os coeficientes de `derivative` vezes `factor` (de rad/s para a taxa adimensional)
+fn scaled(slopes: types.AeroCoeffs, factor: f64) types.AeroCoeffs {
+    var out = slopes;
+    inline for (.{ "CL", "CD", "CY", "Cl", "Cm", "Cn", "CN" }) |field| @field(out, field) *= factor;
+    return out;
+}
 
 /// a varredura do CG: margem estática e δe de equilíbrio no pouso, no cruzeiro e na rotação (graus; NaN onde não
 /// equilibra)

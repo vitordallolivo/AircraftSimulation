@@ -20,7 +20,8 @@ const llt = @import("loads/llt.zig");
 const sweep = @import("loads/sweep.zig");
 const fmath = @import("math/fmath.zig");
 const prop = @import("physics/propulsion.zig");
-const mass = @import("physics/mass.zig");
+/// massa, CG e inércia do avião montado e o líquido dos tanques
+pub const mass = @import("physics/mass.zig");
 const vec = @import("math/vec.zig");
 const linear = @import("sim/linear.zig");
 const autotune = @import("control/autotune.zig");

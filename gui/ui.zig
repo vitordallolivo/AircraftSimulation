@@ -5,6 +5,7 @@ pub const blueprint = @import("blueprint.zig");
 pub const widgets = @import("widgets.zig");
 pub const form = @import("form.zig");
 pub const plot = @import("plot.zig");
+pub const ruler = @import("ruler.zig");
 pub const numbers = @import("numbers.zig");
 pub const app = @import("app.zig");
 pub const view3d = @import("view3d.zig");

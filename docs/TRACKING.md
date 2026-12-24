@@ -146,6 +146,16 @@ O programa de projeto: abas, etapas do projeto, análises e validação.
 | T127 | Sem o patim de cauda, a cauda pode entrar no chão no triciclo e a batida de cauda não é mais vista na decolagem: medir a cauda contra o chão pela geometria (a ponta mais baixa da TDC, do EH e do EV) | Análise | T126 | média | A fazer |
 | T128 | Avião a partir do CAD, na aba Projetos: depois de decididos o tipo de asa e a planta, a modelagem importa a montagem do SolidWorks ou do FreeCAD (STEP; STL como alternativa) e cada peça do CAD vira uma peça do avião (superfície, corpo, tubo, roda, motor) com o nome, a posição, a massa e o CG dela. Uma vista mostra o avião montado e as peças separadas, com a planta decidida por cima para ver o que mudou, e o mesmo avião vai para a simulação, para o voo e para a caixa de transporte. Primeiro o plano: o que o STEP traz, quem diz o papel de cada peça e o que fazer com as peças que o avião não representa | Interface | T126 | alta | Não iniciado |
 | T129 | Trem de pouso com peças de verdade: o TDP como uma barra só atravessando a fuselagem, com uma roda em cada ponta, e o TDN com o garfo preso na frente dela, como tipos prontos na Montagem. Hoje cada roda tem só uma perna reta até a peça em que se prende | Interface | T126 | média | Não iniciado |
+| T130 | CG explícito: régua com os limites no Avião montado e na Montagem, x_CG como razão da CMA e z_CG do chão, tabela do que muda em x e em z, e a Decolagem com o MTOW e os coeficientes em cada x_CG da faixa | Análise | — | alta | Terminado |
+| T131 | Estabilidade dinâmica sem voo nivelado: rodar na descida, com o profundor além do curso ou na menor velocidade que voa, dizendo o que falta | Análise | — | alta | Terminado |
+| T132 | Motores como lista, até 8, com função (cruzeiro, sustentação ou os dois), sentido de giro e massa própria; elétrica e corpo presos ao motor andam com ele e o CG atualiza | Análise | — | alta | Não iniciado |
+| T133 | Fuselagem livre: blocos (carga, elétrica, motores, apoios, trem), volumes retos que os embrulham e ligações; o tipo é o resultado, não uma lista. Arrasto por volume, desligado por padrão | Análise | T132 | alta | Não iniciado (plano pronto) |
+| T134 | O otimizador escolhe o arranjo da fuselagem, o número de motores e se decola correndo ou na vertical, e guarda o melhor de cada família | Cálculo | T133, T83 | alta | Não iniciado (plano pronto) |
+| T135 | Ficha da decolagem: tudo o que entra numa rodada numa tela só, com símbolo, unidade, eixo, origem e de onde veio cada valor, e exportar em .xlsx | Análise | T130 | alta | Não iniciado |
+| T136 | Desempenho em tabela: MTOW, vazio e carga por altitude, envelope por altitude e arrasto por parte em cada velocidade | Análise | T135 | média | Não iniciado |
+| T137 | Limpar os menus: tirar as restrições de projeto, juntar o refino numa janela e pedir cada dado num lugar só | Interface | — | média | Não iniciado |
+| T138 | Decolagem leve: uma simulação por massa, parada assim que o resultado está decidido, com o comando melhorado só na massa achada e um x_CG por núcleo | Cálculo | T130 | alta | Terminado |
+| T139 | O MTOW em 6GDL do aeroopt com a busca direta da Decolagem (hoje usa a grade, que testa muito mais comandos por massa) | Cálculo | T138 | média | Não iniciado |
 
 ### GUI
 

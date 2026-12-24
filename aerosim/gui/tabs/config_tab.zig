@@ -29,6 +29,14 @@ pub const Panel = struct {
     warnings: []const []const u8,
     cg: [3]f64,
     neutral_x: f64,
+    /// onde o CG pode ficar, pela mesma conta do Avião montado; null sem asa ou sem comando de arfagem
+    ruler: ?manager.Ruler = null,
+    /// a faixa permitida em x (corpo, m), do limite da frente ao de trás
+    allowed_x: ?[2]f64 = null,
+    /// o x_CG como razão da CMA e em metros (do bordo de ataque para trás), e o z_CG do chão para cima (null sem trem)
+    place: Place,
+
+    pub const Place = struct { ratio: f64, distance: f64, height: ?f64 };
 };
 
 const Builder = struct {
@@ -64,7 +72,7 @@ pub fn panel(memory: std.mem.Allocator, aircraft: *const Aircraft) !Panel {
     const leading = params.macLeadingEdge(aircraft);
     const fraction = struct {
         fn of(leading_edge: f64, mean_chord: f64, x: f64) f64 {
-            return 100 * (leading_edge - x) / mean_chord;
+            return (leading_edge - x) / mean_chord;
         }
     }.of;
     const margin = 100 * info.static_margin;
@@ -84,11 +92,11 @@ pub fn panel(memory: std.mem.Allocator, aircraft: *const Aircraft) !Panel {
     try builder.add("carga LAPES", "{d:.3} kg", .{carried});
     if (aircraft.ballast.enabled) try builder.add("lastro", "{d:.3} kg em x = {d:.3} m", .{ aircraft.ballast.mass, aircraft.ballast.x }) else try builder.add("lastro", "—", .{});
     try builder.add("CG (x, y, z)", "({d:.3}, {d:.3}, {d:.3}) m", .{ cg[0], cg[1], cg[2] });
-    try builder.add("CG em % da CMA", "{d:.1} %", .{fraction(leading, chord, cg[0])});
+    try builder.add("x_CG (razão da CMA)", "{d:.3}", .{fraction(leading, chord, cg[0])});
     if (payload.enabled and payload.mass > 0) { // a LAPES sai na soltura: o CG anda
         const after = total - payload.mass;
         const after_x = (total * cg[0] - payload.mass * payload.x) / after;
-        try builder.add("CG depois da soltura", "x = {d:.3} m ({d:.1} % CMA), {d:.3} kg", .{ after_x, fraction(leading, chord, after_x), after });
+        try builder.add("CG depois da soltura", "x = {d:.3} m ({d:.3} da CMA), {d:.3} kg", .{ after_x, fraction(leading, chord, after_x), after });
     }
     try builder.add("Ixx, Iyy, Izz", "{d:.3}, {d:.3}, {d:.3} kg·m²", .{ mass_props.I[0][0], mass_props.I[1][1], mass_props.I[2][2] });
     try builder.close("Massa e CG");
@@ -181,6 +189,7 @@ pub fn panel(memory: std.mem.Allocator, aircraft: *const Aircraft) !Panel {
     try builder.add("altura máx.", "{d:.0} m", .{highest});
     try builder.close("Percurso");
 
+    const ruler = geometry.centerRuler(memory, aircraft) catch null;
     const configuration = geometry.detectConfiguration(aircraft);
     return .{
         .name = aircraft.name,
@@ -189,6 +198,9 @@ pub fn panel(memory: std.mem.Allocator, aircraft: *const Aircraft) !Panel {
         .warnings = try warnings.toOwnedSlice(memory),
         .cg = cg,
         .neutral_x = neutral_x,
+        .ruler = ruler,
+        .allowed_x = if (ruler) |found| .{ leading - found.allowed[0] * chord, leading - found.allowed[1] * chord } else null,
+        .place = .{ .ratio = (leading - cg[0]) / chord, .distance = leading - cg[0], .height = heightOf(aircraft, cg[2]) },
     };
 }
 
@@ -225,6 +237,14 @@ fn gearRows(builder: *Builder, aircraft: *const Aircraft, cg: [3]f64, warnings: 
     };
 }
 
+/// a altura do CG acima do chão (a roda mais baixa), com o z do corpo para baixo; null sem trem
+fn heightOf(aircraft: *const Aircraft, cg_z: f64) ?f64 {
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    var ground: ?f64 = null;
+    for (wheels[0..aircraft.gear.placed(&wheels)]) |placed| ground = @max(ground orelse placed.wheel.z, placed.wheel.z);
+    return if (ground) |lowest| lowest - cg_z else null;
+}
+
 /// um número com o sinal sempre escrito, três casas (`{:+.3f}`)
 fn signed(memory: std.mem.Allocator, value: f64) ![]const u8 {
     return std.fmt.allocPrint(memory, "{s}{d:.3}", .{ if (value < 0) "-" else "+", @abs(value) });
@@ -244,7 +264,7 @@ test "o painel da Montagem dá os números do Python no Convencional_original" {
     const shown = try panel(memory, &loaded.ac);
     // o texto de `info_html` no Python, bloco por bloco
     const expected = [_]struct { []const u8, []const [2][]const u8 }{
-        .{ "Massa e CG", &.{ .{ "massa total", "12.390 kg" }, .{ "aeronave seca", "8.390 kg" }, .{ "líquido nos tanques", "2.000 kg" }, .{ "carga LAPES", "2.000 kg" }, .{ "lastro", "—" }, .{ "CG (x, y, z)", "(0.008, 0.000, 0.021) m" }, .{ "CG em % da CMA", "31.7 %" }, .{ "CG depois da soltura", "x = 0.019 m (28.9 % CMA), 10.390 kg" }, .{ "Ixx, Iyy, Izz", "0.912, 1.237, 1.924 kg·m²" } } },
+        .{ "Massa e CG", &.{ .{ "massa total", "12.390 kg" }, .{ "aeronave seca", "8.390 kg" }, .{ "líquido nos tanques", "2.000 kg" }, .{ "carga LAPES", "2.000 kg" }, .{ "lastro", "—" }, .{ "CG (x, y, z)", "(0.008, 0.000, 0.021) m" }, .{ "x_CG (razão da CMA)", "0.317" }, .{ "CG depois da soltura", "x = 0.019 m (0.289 da CMA), 10.390 kg" }, .{ "Ixx, Iyy, Izz", "0.912, 1.237, 1.924 kg·m²" } } },
         .{ "Dimensões a partir do CG atual (Δx, Δy, Δz) m", &.{ .{ "altura do CG ao chão", "= 0.220" }, .{ "x_CG / CMA (do bordo de ataque da CMA)", "= 0.338" }, .{ "CA da asa (1/4 da CMA)", "(+0.035, +0.000, -0.120) = 0.088" }, .{ "bordo de ataque da raiz", "(+0.135, +0.000, -0.120) = 0.340" }, .{ "TDP (trem principal)", "(-0.050, +0.300, +0.220) = 0.050" }, .{ "TDN (bequilha)", "(+0.450, +0.000, +0.220) = 0.450" }, .{ "bitola", "= 0.600" }, .{ "ângulo de tombamento", "= 12.804" }, .{ "motor 1: cubo da hélice", "(+0.550, +0.000, +0.000) = 0.029" }, .{ "EH: CA", "(-1.050, +0.000, -0.050) = 1.050" }, .{ "EH: altura ao chão", "= 0.270" }, .{ "EV: CA", "(-1.100, +0.000, -0.001) = 1.100" }, .{ "EV: altura ao chão", "= 0.221" }, .{ "tanque 1", "(+0.100, +0.000, +0.050) = 2.000" }, .{ "LAPES", "(-0.050, +0.000, +0.080) = 2.000" } } },
         .{ "Aerodinâmica (núcleo)", &.{ .{ "S, b, AR", "1.000 m², 2.50 m, 6.25" }, .{ "CMA", "0.400 m" }, .{ "C_L0, C_Lα", "0.398, 4.75 /rad" }, .{ "C_Lmax (α de estol)", "1.65 (16.2°)" }, .{ "margem estática", "17.7 %" }, .{ "ponto neutro x_NP", "-0.063 m" }, .{ "V de estol", "10.97 m/s" }, .{ "volume de cauda horizontal V_H", "0.529 (braço 1.06 m)" }, .{ "volume de cauda vertical V_V", "0.0532 (braço 1.11 m)" } } },
         .{ "Cargas", &.{ .{ "carga alar W/S", "121.5 N/m² (12.39 kg/m²)" }, .{ "tração estática total", "27.6 N" }, .{ "T/W estático", "0.227" } } },

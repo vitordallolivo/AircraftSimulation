@@ -69,12 +69,12 @@ const tail_fields = [_]registry.Field{
 const plots = [_]simulation.Plot{
     .{ .key = "cm", .title = "Momento no CG", .xlabel = "$\\alpha_{raiz}$ (°)", .ylabel = "$C_m$" },
     .{ .key = "de", .title = "Profundor de equilíbrio", .xlabel = "$V$ (m/s)", .ylabel = "$\\delta_e$ (°)" },
-    .{ .key = "cg", .title = "Posição do CG", .xlabel = "% CMA", .ylabel = "" },
+    .{ .key = "cg", .title = "Posição do CG", .xlabel = "$x_{CG}$ (razão da CMA)", .ylabel = "" },
 };
-const cg_plot: simulation.Plot = .{ .key = "cg_list", .title = "Estabilidade por CG", .xlabel = "$x_{CG}$ (% CMA)", .ylabel = "$C_{m\\alpha}$ (1/rad)" };
+const cg_plot: simulation.Plot = .{ .key = "cg_list", .title = "Estabilidade por CG", .xlabel = "$x_{CG}$ (razão da CMA)", .ylabel = "$C_{m\\alpha}$ (1/rad)" };
 const vlm_plots = [_]simulation.Plot{
     .{ .key = "vlm_slope", .title = "Convergência: derivadas", .xlabel = "painéis", .ylabel = "1/rad" },
-    .{ .key = "vlm_np", .title = "Convergência: ponto neutro", .xlabel = "painéis", .ylabel = "% CMA" },
+    .{ .key = "vlm_np", .title = "Convergência: ponto neutro", .xlabel = "painéis", .ylabel = "razão da CMA" },
     .{ .key = "vlm_lateral", .title = "Convergência: laterais", .xlabel = "painéis", .ylabel = "1/rad" },
 };
 /// as malhas da convergência (corda × envergadura em cada faixa), da mais grossa para a mais fina
@@ -842,19 +842,21 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     try figures.guide("de", .{ .name = "fim do curso", .value = -de_max, .vertical = false, .color = "#d62728", .dashed = true });
     try figures.guide("de", .{ .name = "fim do curso ", .value = de_down, .vertical = false, .color = "#d62728", .dashed = true, .legend = false });
     try figures.guide("de", .{ .name = "cruzeiro", .value = registry.fieldNumber(project.section("requirements"), &registry.requirement_fields, "V_cruise"), .vertical = true, .color = "#7f7f7f" });
-    if (result.with_limits) try figures.curve("cg", .{ .name = "faixa possível", .x = try memory.dupe(f64, &.{ 100 * result.h_fwd, 100 * result.h_aft }), .y = try memory.dupe(f64, &.{ 0, 0 }), .fill = try memory.dupe(f64, &.{ 1, 1 }), .color = "#2ca02c" });
-    try figures.guide("cg", .{ .name = "ponto neutro", .value = 100 * result.h_n, .vertical = true, .color = "#d62728" });
-    try figures.guide("cg", .{ .name = "CG no alvo", .value = 100 * result.h_cg, .vertical = true, .color = "#000000", .width = 2.4 });
+    if (result.with_limits) try figures.curve("cg", .{ .name = "faixa possível", .x = try memory.dupe(f64, &.{ result.h_fwd, result.h_aft }), .y = try memory.dupe(f64, &.{ 0, 0 }), .fill = try memory.dupe(f64, &.{ 1, 1 }), .color = "#2ca02c" });
+    try figures.guide("cg", .{ .name = "ponto neutro", .value = result.h_n, .vertical = true, .color = "#d62728" });
+    try figures.guide("cg", .{ .name = "CG no alvo", .value = result.h_cg, .vertical = true, .color = "#000000", .width = 2.4 });
     // a lista de xCG que a Decolagem testa, com o C_mα do VLM em cada um
     const cg_percents = try cgList(memory, result, @intFromFloat(@round(field(params, "cg_count"))));
+    const cg_ratios = try memory.alloc(f64, cg_percents.len);
+    for (cg_percents, cg_ratios) |percent, *ratio| ratio.* = percent / 100;
     const cg_heights = try memory.alloc(f64, cg_percents.len);
     @memset(cg_heights, 0.5);
-    try figures.curve("cg", .{ .name = "xCG da Decolagem", .x = cg_percents, .y = cg_heights, .color = "#1f77b4", .marker = "o", .size = 8 });
+    try figures.curve("cg", .{ .name = "x_CG da Decolagem", .x = cg_ratios, .y = cg_heights, .color = "#1f77b4", .marker = "o", .size = 8 });
     const cg_vlm = vlmAtCenters(memory, built, cg_percents, VlmSettings.of(params)) catch &.{};
     if (cg_vlm.len == cg_percents.len) {
         const moment_slopes = try memory.alloc(f64, cg_vlm.len);
         for (cg_vlm, moment_slopes) |item, *slope| slope.* = item.Cma;
-        try figures.curve("cg_list", .{ .name = "C_mα", .x = cg_percents, .y = moment_slopes, .color = "#d62728", .marker = "o", .line = true });
+        try figures.curve("cg_list", .{ .name = "C_mα", .x = cg_ratios, .y = moment_slopes, .color = "#d62728", .marker = "o", .line = true });
         try figures.guide("cg_list", .{ .name = "C_mα = 0", .value = 0, .vertical = false, .color = "#7f7f7f", .dashed = true });
     }
 
@@ -871,13 +873,13 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
         try summary.append(memory, .{ "C_nβ da cauda (1/rad)", try text(memory, "{d:.4}", .{result.yaw_stability}) });
         try summary.append(memory, .{ "massa da empenagem + tubo (kg)", try text(memory, "{d:.3}", .{result.mass_tail + result.mass_boom}) });
     }
-    try summary.append(memory, .{ "ponto neutro (% CMA)", try text(memory, "{d:.1}", .{100 * result.h_n}) });
-    try summary.append(memory, .{ "CG no alvo (% CMA; x em m)", try text(memory, "{d:.1}; {d:.3}", .{ 100 * result.h_cg, result.x_cg }) });
-    if (result.with_limits) try summary.append(memory, .{ "faixa do CG (% CMA)", try text(memory, "{d:.1} a {d:.1}", .{ 100 * result.h_fwd, 100 * result.h_aft }) });
+    try summary.append(memory, .{ "ponto neutro (razão da CMA)", try text(memory, "{d:.3}", .{result.h_n}) });
+    try summary.append(memory, .{ "x_CG no alvo (razão da CMA; x em m)", try text(memory, "{d:.3}; {d:.3}", .{ result.h_cg, result.x_cg }) });
+    if (result.with_limits) try summary.append(memory, .{ "faixa do x_CG (razão da CMA)", try text(memory, "{d:.3} a {d:.3}", .{ result.h_fwd, result.h_aft }) });
     {
         var list: std.Io.Writer.Allocating = .init(memory);
-        for (cg_percents, 0..) |percent, k| try list.writer.print("{s}{d:.1}", .{ if (k > 0) ", " else "", percent });
-        try summary.append(memory, .{ "xCG da Decolagem (% CMA)", list.written() });
+        for (cg_percents, 0..) |percent, k| try list.writer.print("{s}{d:.3}", .{ if (k > 0) ", " else "", percent / 100 });
+        try summary.append(memory, .{ "x_CG da Decolagem (razão da CMA)", list.written() });
     }
     try summary.append(memory, .{ "δe no cruzeiro, no C_L,max (°)", try text(memory, "{d:.2}, {d:.2}", .{ result.elevator_cruise, result.elevator_max_lift }) });
     try summary.append(memory, .{ "rolagem: p b/2V com o aileron todo", try text(memory, "{d:.3}", .{result.roll_rate}) });
@@ -890,9 +892,9 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     if (layout != .tailless) {
         const width = 100 * (result.h_aft - result.h_fwd);
         const wide = width >= 15;
-        try checks.append(memory, .{ .status = status(wide, width > 0), .item = "faixa de CG", .value = try text(memory, "{d:.0} % CMA", .{width}), .criterion = "≥ 15 % CMA", .why = if (wide) "" else "pouca folga para pôr bateria e carga", .fix = if (wide) "" else "mais V_H (área ou braço) ou mais profundor", .group = group });
+        try checks.append(memory, .{ .status = status(wide, width > 0), .item = "faixa de CG", .value = try text(memory, "{d:.2} da CMA", .{width / 100}), .criterion = "≥ 0,15 da CMA", .why = if (wide) "" else "pouca folga para pôr bateria e carga", .fix = if (wide) "" else "mais V_H (área ou braço) ou mais profundor", .group = group });
         const inside = result.h_fwd <= result.h_cg and result.h_cg <= result.h_aft;
-        try checks.append(memory, .{ .status = status(inside, false), .item = "CG pedido dentro da faixa", .value = try text(memory, "{d:.0} % CMA", .{100 * result.h_cg}), .criterion = try text(memory, "{d:.0} a {d:.0} %", .{ 100 * result.h_fwd, 100 * result.h_aft }), .why = if (inside) "" else "com a margem pedida o profundor não equilibra o C_L,max", .fix = if (inside) "" else "margem menor ou empenagem maior", .group = group });
+        try checks.append(memory, .{ .status = status(inside, false), .item = "CG pedido dentro da faixa", .value = try text(memory, "{d:.3}", .{result.h_cg}), .criterion = try text(memory, "{d:.3} a {d:.3}", .{ result.h_fwd, result.h_aft }), .why = if (inside) "" else "com a margem pedida o profundor não equilibra o C_L,max", .fix = if (inside) "" else "margem menor ou empenagem maior", .group = group });
         const usual = result.volume_h >= 0.3 and result.volume_h <= 0.7;
         try checks.append(memory, .{ .status = status(usual, true), .item = "volume de cauda horizontal", .value = try text(memory, "{d:.2}", .{result.volume_h}), .criterion = "0,3 a 0,7", .why = if (usual) "" else "fora do usual em aeromodelos", .group = group });
         const steady = result.yaw_stability >= 0.05;
@@ -933,7 +935,7 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
             panels[k] = @floatFromInt(item.panels);
             lift_slope[k] = item.CLa;
             moment_slope[k] = item.Cma;
-            neutral[k] = percentOf(result, item.neutral_x);
+            neutral[k] = percentOf(result, item.neutral_x) / 100;
             side_force[k] = item.CYb;
             roll[k] = item.Clb;
             yaw[k] = item.Cnb;
@@ -941,8 +943,8 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
         try figures.curve("vlm_slope", .{ .name = "C_Lα", .x = panels, .y = lift_slope, .color = "#1f77b4", .marker = "o", .line = true });
         try figures.curve("vlm_slope", .{ .name = "C_mα (CG no alvo)", .x = panels, .y = moment_slope, .color = "#d62728", .marker = "s", .line = true });
         try figures.curve("vlm_np", .{ .name = "ponto neutro (VLM)", .x = panels, .y = neutral, .color = "#1f77b4", .marker = "o", .line = true });
-        try figures.guide("vlm_np", .{ .name = "ponto neutro (clássico)", .value = 100 * result.h_n, .vertical = false, .color = "#d62728", .dashed = true });
-        try figures.guide("vlm_np", .{ .name = "CG no alvo", .value = 100 * result.h_cg, .vertical = false, .color = "#000000" });
+        try figures.guide("vlm_np", .{ .name = "ponto neutro (clássico)", .value = result.h_n, .vertical = false, .color = "#d62728", .dashed = true });
+        try figures.guide("vlm_np", .{ .name = "CG no alvo", .value = result.h_cg, .vertical = false, .color = "#000000" });
         try figures.curve("vlm_lateral", .{ .name = "C_Yβ", .x = panels, .y = side_force, .color = "#2ca02c", .marker = "o", .line = true });
         try figures.curve("vlm_lateral", .{ .name = "C_lβ", .x = panels, .y = roll, .color = "#9467bd", .marker = "s", .line = true });
         try figures.curve("vlm_lateral", .{ .name = "C_nβ", .x = panels, .y = yaw, .color = "#ff7f0e", .marker = "d", .line = true });
@@ -953,7 +955,7 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
             .{ "VLM: C_L e C_m no α = 0 do corpo", try text(memory, "{d:.4}, {d:.4}", .{ fine.at.CL, fine.at.Cm }) },
             .{ "VLM: C_L da asa e da EH no α = 0", try text(memory, "{d:.4}, {d:.4}", .{ fine.at.CL_wing, fine.at.CL_htail }) },
             .{ "VLM: C_Lα, C_mα (1/rad)", try text(memory, "{d:.3}, {d:.3}", .{ fine.CLa, fine.Cma }) },
-            .{ "VLM: ponto neutro (% CMA), margem estática (% CMA)", try text(memory, "{d:.1}, {d:.1}", .{ fine_np, fine_np - 100 * result.h_cg }) },
+            .{ "VLM: ponto neutro (razão da CMA), margem estática (% CMA)", try text(memory, "{d:.3}, {d:.1}", .{ fine_np / 100, fine_np - 100 * result.h_cg }) },
             .{ "VLM: C_Yβ, C_lβ, C_nβ (1/rad)", try text(memory, "{d:.4}, {d:.4}, {d:.4}", .{ fine.CYb, fine.Clb, fine.Cnb }) },
             .{ "VLM: k de C_Di = k C_L²", try text(memory, "{d:.4}", .{fine.induced_factor}) },
         });
@@ -975,12 +977,12 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
             const converged = change <= 2 and np_change <= 1;
             try checks.append(memory, .{ .status = if (converged) .ok else .atencao, .item = "VLM: convergência de malha", .value = try text(memory, "malha mais fina a {d:.2} % do C_Lα e a {d:.2} % CMA do ponto neutro da malha infinita", .{ change, np_change }), .criterion = "≤ 2 % e ≤ 1 % CMA", .why = if (converged) "" else "a malha mais fina ainda muda o resultado: vale o valor da malha infinita (Richardson)", .fix = if (converged) "" else "se o ponto neutro pula de uma malha para outra, alguma superfície está em cima de outra ou da esteira dela (uma EH a mais no plano da asa, por exemplo)", .group = "VLM" });
             try figures.guide("vlm_slope", .{ .name = "C_Lα da malha infinita", .value = limit_lift, .vertical = false, .color = "#1f77b4", .dashed = true });
-            try figures.guide("vlm_np", .{ .name = "malha infinita", .value = limit_np, .vertical = false, .color = "#1f77b4", .dashed = true });
-            try summary.append(memory, .{ "VLM na malha infinita: C_Lα, C_mα (1/rad), ponto neutro (% CMA)", try text(memory, "{d:.3}, {d:.3}, {d:.1}", .{ limit_lift, limit_moment, limit_np }) });
+            try figures.guide("vlm_np", .{ .name = "malha infinita", .value = limit_np / 100, .vertical = false, .color = "#1f77b4", .dashed = true });
+            try summary.append(memory, .{ "VLM na malha infinita: C_Lα, C_mα (1/rad), ponto neutro (razão da CMA)", try text(memory, "{d:.3}, {d:.3}, {d:.3}", .{ limit_lift, limit_moment, limit_np / 100 }) });
         }
         const stable = limit_moment < 0 and limit_np > 100 * result.h_cg;
         try checks.append(memory, .{ .status = if (stable) .ok else .falha, .item = "VLM: estável em arfagem no CG do alvo", .value = try text(memory, "C_mα = {d:.3} /rad; margem {d:.1} % CMA", .{ limit_moment, limit_np - 100 * result.h_cg }), .criterion = "C_mα < 0", .why = if (stable) "" else "com o conjunto inteiro no VLM, o ponto neutro fica à frente do CG", .fix = if (stable) "" else "mais V_H ou CG mais à frente", .group = "VLM" });
-        try checks.append(memory, .{ .status = .info, .item = "VLM × clássico: ponto neutro", .value = try text(memory, "{d:.1} × {d:.1} % CMA (diferença {d:.1})", .{ limit_np, 100 * result.h_n, limit_np - 100 * result.h_n }), .criterion = "—", .why = "o VLM vê todas as superfícies juntas (downwash e interferência de verdade, sem estol nem fuselagem); o clássico usa dε/dα = 2a/(π AR)", .group = "VLM", .source = "Katz e Plotkin, seção 12.3" });
+        try checks.append(memory, .{ .status = .info, .item = "VLM × clássico: ponto neutro", .value = try text(memory, "{d:.3} × {d:.3} (diferença {d:.3})", .{ limit_np / 100, result.h_n, limit_np / 100 - result.h_n }), .criterion = "—", .why = "o VLM vê todas as superfícies juntas (downwash e interferência de verdade, sem estol nem fuselagem); o clássico usa dε/dα = 2a/(π AR)", .group = "VLM", .source = "Katz e Plotkin, seção 12.3" });
     }
     try checks.append(memory, .{ .status = .info, .item = "método", .value = "estática clássica (volume de cauda)", .criterion = "—", .why = "sem fuselagem (entra na etapa Motores); dε/dα = 2a/(π AR); a_h de Helmbold", .group = group });
 

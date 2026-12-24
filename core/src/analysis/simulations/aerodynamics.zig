@@ -368,7 +368,7 @@ pub fn appendFields(memory: std.mem.Allocator, params: *std.ArrayList(simulation
     try params.appendSlice(memory, &.{
         .{ .key = "V_cruise", .label = "velocidade de cruzeiro", .default = .{ .number = speed }, .minimum = 3, .maximum = 80, .unit = "m/s", .group = group },
         .{ .key = "alpha_d", .label = "α das derivadas", .default = .{ .number = 2 }, .minimum = -5, .maximum = 12, .unit = "°", .group = group },
-        .{ .key = "xcg", .label = "CG dos momentos", .default = .{ .number = -1 }, .minimum = -1, .maximum = 100, .unit = "% CMA", .group = group, .help = "−1: o da aeronave; em % da CMA a partir do bordo de ataque" },
+        .{ .key = "xcg", .label = "CG dos momentos", .default = .{ .number = -1 }, .minimum = -1, .maximum = 100, .unit = "razão da CMA", .group = group, .help = "−1: o da aeronave; 0,30 = 30 % da CMA a partir do bordo de ataque" },
         .{ .key = "full", .label = "aeronave inteira (δe e β)", .kind = .bool, .default = .{ .toggle = true }, .group = group_full, .help = "curvas da aeronave inteira com profundor e derrapagem, como a simulação usa" },
         .{ .key = "de", .label = "δe para comparar", .default = .{ .number = 10 }, .minimum = 0, .maximum = 30, .unit = "°", .group = group_full },
         .{ .key = "curvas_passo", .label = "passo das curvas em α e em β", .default = .{ .number = 0.5 }, .minimum = 0.05, .maximum = 5, .unit = "°", .group = group_full, .help = "passo menor dá curvas mais lisas e demora mais" },
@@ -426,13 +426,13 @@ pub fn analyze(run: *simulation.Run, values: simulation.Values, chosen: []const 
     }
     const geometry = reference(aircraft);
     const aspect = geometry.span * geometry.span / geometry.area;
-    // o ponto dos momentos: o CG da aeronave ou um x em % da CMA, na altura do CG
+    // o ponto dos momentos: o CG da aeronave ou um x em razão da CMA (acima de 1, em %: os valores de antes), na altura do CG
     const probe = try memory.create(core.runner.Instance);
     probe.* = .{};
     try wings.configure(run, probe, aircraft, .faixas);
     const balance = core.trim.Ctx.init(&probe.p, &probe.r.f);
     const xcg = values.number("xcg", -1);
-    const reference_point: [3]f64 = .{ if (xcg >= 0) geometry.mac_le - xcg / 100 * geometry.chord else balance.rcg[0], 0, balance.rcg[2] };
+    const reference_point: [3]f64 = .{ if (xcg >= 0) geometry.mac_le - (if (xcg > 1) xcg / 100 else xcg) * geometry.chord else balance.rcg[0], 0, balance.rcg[2] };
     const mass = balance.m;
     const airspeed = values.number("V_cruise", cruise(aircraft));
     const density = aircraft.environment.rho;
@@ -446,7 +446,7 @@ pub fn analyze(run: *simulation.Run, values: simulation.Values, chosen: []const 
     const case: Case = .{ .airspeed = airspeed, .alphas = alphas, .alpha_derivatives = values.number("alpha_d", 2), .reference = reference_point, .per_side = @intFromFloat(@max(values.number("n_span", 12), 1)) };
 
     const prefix = "avião completo · ";
-    try summary.append(memory, .{ prefix ++ "CG dos momentos (m, % CMA)", try text(memory, "{d:.4}, {d:.1}", .{ reference_point[0], 100 * (geometry.mac_le - reference_point[0]) / geometry.chord }) });
+    try summary.append(memory, .{ prefix ++ "CG dos momentos (m, razão da CMA)", try text(memory, "{d:.4}, {d:.3}", .{ reference_point[0], (geometry.mac_le - reference_point[0]) / geometry.chord }) });
     try summary.append(memory, .{ prefix ++ "S, c, b de referência; AR", try text(memory, "{d:.4}, {d:.4}, {d:.4}; {d:.3}", .{ geometry.area, geometry.chord, geometry.span, aspect }) });
     try summary.append(memory, .{ prefix ++ "C_L de cruzeiro (W/qS)", try text(memory, "{d:.4}", .{cruise_lift}) });
 

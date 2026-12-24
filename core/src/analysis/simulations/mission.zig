@@ -2,9 +2,8 @@
 //! e a rolagem. São quatro modos. "missão": a decolagem otimizada para a pista (x_warning e z_warning) e depois o
 //! resto, etapa por etapa; uma curva sem raio procura o menor que o avião faz, e cada etapa salva um checkpoint no
 //! começo dela, para parar no fim de qualquer etapa, mudar o percurso dali para frente e continuar. "decolagem": para
-//! cada xCG da lista que Empenagem e comandos cria (do limite da frente ao de trás da faixa de CG), a bisseção na
-//! massa acha a maior que decola com x_warning e z_warning (o MTOW daquele xCG), com os coeficientes do VLM em cada
-//! xCG; o maior MTOW fica guardado para os outros modos e a decolagem dele é mostrada de perto. "curvas: raio
+//! cada x_CG da faixa do avião (do limite da frente ao de trás, a do Avião montado), a bisseção na massa acha a maior
+//! que decola com x_warning e z_warning (o MTOW daquele x_CG), com os coeficientes em cada x_CG (a tabela e o VLM); o maior MTOW fica guardado para os outros modos e a decolagem dele é mostrada de perto. "curvas: raio
 //! mínimo": para cada V, o menor raio em curva nivelada.
 const std = @import("std");
 const core = @import("aerosim");
@@ -14,6 +13,8 @@ const runner = @import("../runner.zig");
 const takeoff_opt = @import("../takeoff_opt.zig");
 const analysis = @import("../analysis.zig");
 const flightplots = @import("../flightplots.zig");
+const center_tables = @import("center_tables.zig");
+const stability = @import("stability.zig");
 
 const types = core.types;
 const params_mod = aircraft_model.params;
@@ -206,6 +207,7 @@ fn applyTakeoffLists(settings: *takeoff_opt.Settings, values: simulation.Values)
     settings.grid_reach = values.number("grade_alcance", 95) / 100;
     settings.refine_steps = @intFromFloat(@max(@round(values.number("refino_passos", 5)), 0));
     settings.stall_ratio = values.number("estol_reprova", 1.0);
+    settings.check_interval = values.number("conferencia", 0.25);
 }
 
 /// o refino do modo Missão: a soltura da carga, o raio automático das curvas, o ponto neutro e a bateria
@@ -423,7 +425,7 @@ fn legGrid(tables: *Tables, memory: std.mem.Allocator) !simulation.Grid {
 
 // ------------------------------------------------------------------ a tabela das massas do MTOW
 
-/// mínimo, nominal e máximo da massa total (kg); o xCG vem da lista de Empenagem e comandos
+/// mínimo, nominal e máximo da massa total (kg); o x_CG vem da faixa do CG do avião
 const MassTable = struct {
     total: [3]f64 = .{ 0, 0, 0 },
     source: u64 = 0,
@@ -462,7 +464,7 @@ fn massGrid(tables: *Tables, memory: std.mem.Allocator, centers_note: []const u8
     return .{
         .name = "masses",
         .title = "Massas",
-        .help = "a massa total vai do mínimo ao máximo (o que passa da montada entra no CG); em cada xCG a bisseção acha a maior que decola",
+        .help = "a massa total vai do mínimo ao máximo (o que passa da montada entra no CG); em cada x_CG a bisseção acha a maior que decola",
         .note = centers_note,
         .columns = &mass_columns,
         .rows = rows,
@@ -470,29 +472,47 @@ fn massGrid(tables: *Tables, memory: std.mem.Allocator, centers_note: []const u8
     };
 }
 
-// ------------------------------------------------------------------ os xCG da decolagem
+// ------------------------------------------------------------------ os x_CG da decolagem
 
-/// de onde vêm os xCG testados
-const CenterSource = enum { tail_stage, aircraft };
+/// de onde vêm os x_CG testados
+const CenterSource = enum { assembled, tail_stage, aircraft };
 
-/// os xCG (% CMA) da Decolagem: a faixa de Empenagem e comandos que o avião rodando traz (do limite da frente ao de
-/// trás); sem ela, só o xCG do avião. A faixa é do avião, e não do projeto aberto: outro avião não herda a de antes
-fn centerPercents(memory: std.mem.Allocator, aircraft: ?*const Aircraft) !struct { values: []const f64, source: CenterSource } {
+/// quais x_CG a Decolagem testa
+const center_choices = [_][]const u8{ "a faixa do CG", "só o do avião" };
+
+/// os x_CG (% da CMA) da Decolagem, do limite da frente ao de trás: os que o Avião montado guardou para este avião; sem
+/// eles, os de Empenagem e comandos; senão a faixa é calculada com os valores padrão do Avião montado, e fica guardada.
+/// Sem faixa possível, só o x_CG do avião. A faixa é do avião, e não do projeto aberto: outro avião não herda a de antes
+fn centerPercents(memory: std.mem.Allocator, workspace: *simulation.Workspace, aircraft: ?*const Aircraft, only_now: bool) !struct { values: []const f64, source: CenterSource } {
     const plane = aircraft orelse return .{ .values = &.{}, .source = .aircraft };
-    if (plane.design_cg_percents.len > 0) return .{ .values = try memory.dupe(f64, plane.design_cg_percents), .source = .tail_stage };
+    if (!only_now) {
+        const store = try workspace.tables(center_tables.Store);
+        const source = aircraft_model.derived.revision(plane);
+        const known = store.of(source);
+        if (known == null and plane.design_cg_percents.len > 0) return .{ .values = try memory.dupe(f64, plane.design_cg_percents), .source = .tail_stage };
+        if (known == null) store.put(source, stability.centerRange(memory, plane, center_tables.Store.default_count) catch &.{});
+        const stored = store.of(source).?;
+        if (stored.len > 0) return .{ .values = try memory.dupe(f64, stored), .source = .assembled };
+    }
     const loaded = baseline(plane) orelse return .{ .values = &.{}, .source = .aircraft };
-    return .{ .values = try memory.dupe(f64, &.{round(loaded.dry_center_percent, 1e2)}), .source = .aircraft };
+    return .{ .values = try memory.dupe(f64, &.{round(loaded.center_percent, 1e2)}), .source = .aircraft };
 }
 
-/// o texto embaixo da tabela de massas: os xCG que serão testados e de onde vêm
-fn centersNote(memory: std.mem.Allocator, aircraft: ?*const Aircraft) ![]const u8 {
-    const found = try centerPercents(memory, aircraft);
+/// a Decolagem testa só o x_CG do avião, sem a faixa
+fn onlyNow(values: simulation.Values) bool {
+    return std.mem.eql(u8, values.text("x_cg_testados", center_choices[0]), center_choices[1]);
+}
+
+/// o texto embaixo da tabela de massas: os x_CG que serão testados e de onde vêm
+fn centersNote(memory: std.mem.Allocator, workspace: *simulation.Workspace, aircraft: ?*const Aircraft, only_now: bool) ![]const u8 {
+    const found = try centerPercents(memory, workspace, aircraft, only_now);
     var text: std.Io.Writer.Allocating = .init(memory);
     try text.writer.writeAll(switch (found.source) {
-        .tail_stage => "xCG (% CMA) de Empenagem e comandos: ",
-        .aircraft => "sem a faixa de CG de Empenagem e comandos: só o xCG do avião (% CMA): ",
+        .assembled => "x_CG da faixa do Avião montado: ",
+        .tail_stage => "x_CG de Empenagem e comandos: ",
+        .aircraft => "x_CG do avião: ",
     });
-    for (found.values, 0..) |percent, k| try text.writer.print("{s}{d:.1}", .{ if (k > 0) "; " else "", percent });
+    for (found.values, 0..) |percent, k| try text.writer.print("{s}{d:.3}", .{ if (k > 0) "; " else "", percent / 100 });
     return text.written();
 }
 
@@ -578,6 +598,8 @@ pub const Loading = struct {
 
     /// muda os parâmetros já preenchidos (`fill`), antes do configure
     pub fn apply(loading: Loading, params: *types.Params) void {
+        // o líquido dos tanques entra na conta: o fill só dá o volume dele, a massa é o configure que faz
+        core.mass.initTanks(params);
         // a massa e o CG com o estado de partida (os mesmos sinais de uma instância nova), sem montar uma instância
         const start_flags: core.state.Flags = .{};
         const now = core.trim.Ctx.init(params, &start_flags);
@@ -634,6 +656,24 @@ fn saveMtow(tables: *Tables, entry: SavedMtow) void {
 
 // ------------------------------------------------------------------ o formulário
 
+/// os campos da pista que a busca escolhida usa (os das outras buscas não aparecem)
+fn appendRunway(memory: std.mem.Allocator, params: *std.ArrayList(simulation.Param), fields: []const simulation.Param, search: takeoff_opt.Search) !void {
+    const Only = struct { key: []const u8, search: takeoff_opt.Search };
+    const only = [_]Only{
+        .{ .key = "tolerancia", .search = .bisection },
+        .{ .key = "coordenadas_voltas", .search = .grid },
+        .{ .key = "angulo_tolerancia", .search = .grid },
+        .{ .key = "comando_voltas", .search = .direct },
+        .{ .key = "busca_passo", .search = .direct },
+        .{ .key = "conferencia", .search = .direct },
+    };
+    fields: for (fields) |field| {
+        for (only) |rule| if (std.mem.eql(u8, rule.key, field.key) and rule.search != search) continue :fields;
+        if (search == .bisection and (std.mem.startsWith(u8, field.key, "grade_") or std.mem.eql(u8, field.key, "refino_passos"))) continue;
+        try params.append(memory, field);
+    }
+}
+
 fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircraft: ?*const simulation.Aircraft, values: simulation.Values) simulation.Error!void {
     const tables = try workspace.tables(Tables);
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -650,24 +690,27 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     const runway = [_]simulation.Param{
         .{ .key = "x_warning", .label = "x_warning (pista)", .default = .{ .number = field.x_warning }, .minimum = 1, .maximum = 2000, .unit = "m", .group = group_runway, .help = "comprimento de pista: tem de 'decolar' (passar do z_warning) antes desta distância" },
         .{ .key = "z_warning", .label = "z_warning (altura)", .default = .{ .number = field.z_warning }, .minimum = -20, .maximum = 50, .unit = "m", .group = group_runway, .help = "altura sobre a superfície de partida que conta como decolado; ≤ 0 na mesa: quanto pode afundar abaixo dela" },
-        .{ .key = "busca", .label = "Busca do acionamento", .kind = .choice, .default = .{ .text = takeoff_opt.search_labels[0] }, .choices = &takeoff_opt.search_labels, .group = group_runway, .help = "grade: os pontos da grade na pista; se nenhum passa, divide a janela entre um acionamento cedo demais e o seguinte, tarde demais; depois refina em volta do melhor. bisseção: parte de onde o avião sai do chão sem acionar e divide a faixa até achar a janela" },
-        .{ .key = "tolerancia", .label = "Tolerância da bisseção", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .unit = "% x_warning", .group = group_runway, .help = "só na bisseção: aceita errar o acionamento até isto do x_warning e desiste cedo da massa que nem com o comando todo cabrando sai do chão a tempo. 0 = a busca de sempre" },
+        .{ .key = "busca", .label = "Busca do acionamento", .kind = .choice, .default = .{ .text = takeoff_opt.search_labels[0] }, .choices = &takeoff_opt.search_labels, .rebuild = true, .group = group_runway, .help = "direta: uma decolagem por massa, com o comando da última que passou, e o comando melhorado na massa achada (a rápida). grade: procura o acionamento e a deflexão em cada massa (demora). bisseção: em cada massa, divide a pista até achar o acionamento" },
+        .{ .key = "tolerancia", .label = "Tolerância da bisseção", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .unit = "% x_warning", .group = group_refine, .help = "só na bisseção: aceita errar o acionamento até isto do x_warning e desiste cedo da massa que nem com o comando todo cabrando sai do chão a tempo. 0 = a busca de sempre" },
         .{ .key = "x_erro", .label = "Erro aceito no x_warning", .default = .{ .number = 0 }, .minimum = 0, .maximum = 100, .unit = "m", .group = group_runway, .help = "quanto o ponto de decolagem pode passar do x_warning e ainda contar como decolou. 0 = o requisito exato" },
         .{ .key = "z_erro", .label = "Erro aceito no z_warning", .default = .{ .number = 0 }, .minimum = 0, .maximum = 10, .unit = "m", .group = group_runway, .help = "quanto pode faltar de altura (ou afundar a mais na mesa) e ainda contar como decolou. 0 = o requisito exato" },
-        .{ .key = "grade_pontos", .label = "Pontos da grade (varredura do acionamento)", .default = .{ .number = 8 }, .minimum = 3, .maximum = 64, .group = group_runway, .help = "quantos pontos de acionamento do profundor a grade testa, de 0 a 95 % do x_warning, em cada deflexão" },
-        .{ .key = "janela_tolerancia", .label = "Tolerância do acionamento (bisseção e seção áurea)", .default = .{ .number = 0.25 }, .minimum = 0.01, .maximum = 10, .unit = "m", .group = group_runway, .help = "quando nenhum ponto da grade passa, a faixa de acionamento em volta do melhor é dividida (bisseção: busca por metades; seção áurea: busca do mínimo que reaproveita pontos) até ficar menor que isto; abaixo disso, a massa conta como não decola" },
-        .{ .key = "coordenadas_voltas", .label = "Voltas da busca por coordenadas (varia um comando por vez)", .default = .{ .number = 2 }, .minimum = 0, .maximum = 10, .group = group_runway, .help = "quando nem a grade nem a seção áurea acham uma decolagem que passa, varia o acionamento, a deflexão de cabrar (0 ao máximo) e o profundor na corrida (0 a metade do máximo, picando), um de cada vez, por seção áurea. 0 = só as deflexões fixas da lista" },
-        .{ .key = "angulo_tolerancia", .label = "Tolerância dos ângulos (seção áurea)", .default = .{ .number = 0.25 }, .minimum = 0.01, .maximum = 5, .unit = "°", .group = group_runway, .help = "a seção áurea na deflexão e no profundor da corrida para quando a faixa fica menor que isto" },
-        .{ .key = "vlm_corda", .label = "VLM em cada xCG: painéis na corda", .default = .{ .number = 4 }, .minimum = 1, .maximum = 40, .group = group_runway, .help = "a malha do VLM que dá as derivadas do avião em cada xCG da lista (os momentos mudam com o CG): painéis ao longo da corda de cada faixa" },
-        .{ .key = "vlm_envergadura", .label = "VLM em cada xCG: painéis na envergadura", .default = .{ .number = 2 }, .minimum = 1, .maximum = 40, .group = group_runway, .help = "painéis na envergadura de cada faixa da asa, na mesma malha" },
-        .{ .key = "vlm_paineis", .label = "VLM em cada xCG: máximo de painéis", .default = .{ .number = 1200 }, .minimum = 10, .maximum = 20000, .group = group_runway, .help = "acima disto o VLM não roda (a matriz cresce com o quadrado dos painéis) e o MTOW usa as derivadas das faixas" },
-        .{ .key = "deflexoes", .label = "Deflexões de cabrar testadas", .kind = .floats, .default = .{ .text = "100, 75, 50, 30, 15" }, .unit = "% do máximo", .group = group_runway, .help = "a busca testa cada deflexão do profundor, da maior para a menor, e para na primeira que passa (até 12)" },
-        .{ .key = "corrida_picar", .label = "Profundor picando na corrida", .kind = .floats, .default = .{ .text = "25, 50" }, .unit = "% do máximo", .group = group_runway, .help = "além do profundor do avião, a busca tenta correr com o profundor picado nestas frações (segura o nariz no chão até o acionamento); até 6" },
-        .{ .key = "grade_alcance", .label = "Grade de acionamento até", .default = .{ .number = 95 }, .minimum = 10, .maximum = 100, .unit = "% x_warning", .group = group_runway },
-        .{ .key = "refino_passos", .label = "Passos do refino do acionamento (seção áurea)", .default = .{ .number = 5 }, .minimum = 0, .maximum = 50, .group = group_runway, .help = "depois de achar um acionamento que passa, a busca procura em volta dele o de maior folga, com estes passos" },
+        .{ .key = "grade_pontos", .label = "Pontos da grade (varredura do acionamento)", .default = .{ .number = 8 }, .minimum = 3, .maximum = 64, .group = group_refine, .help = "quantos pontos de acionamento do profundor a grade testa, de 0 a 95 % do x_warning, em cada deflexão" },
+        .{ .key = "janela_tolerancia", .label = "Tolerância do acionamento (bisseção e seção áurea)", .default = .{ .number = 0.25 }, .minimum = 0.01, .maximum = 10, .unit = "m", .group = group_refine, .help = "quando nenhum ponto da grade passa, a faixa de acionamento em volta do melhor é dividida (bisseção: busca por metades; seção áurea: busca do mínimo que reaproveita pontos) até ficar menor que isto; abaixo disso, a massa conta como não decola" },
+        .{ .key = "coordenadas_voltas", .label = "Voltas da busca por coordenadas (varia um comando por vez)", .default = .{ .number = 2 }, .minimum = 0, .maximum = 10, .group = group_refine, .help = "quando nem a grade nem a seção áurea acham uma decolagem que passa, varia o acionamento, a deflexão de cabrar (0 ao máximo) e o profundor na corrida (0 a metade do máximo, picando), um de cada vez, por seção áurea. 0 = só as deflexões fixas da lista" },
+        .{ .key = "angulo_tolerancia", .label = "Tolerância dos ângulos (seção áurea)", .default = .{ .number = 0.25 }, .minimum = 0.01, .maximum = 5, .unit = "°", .group = group_refine, .help = "a seção áurea na deflexão e no profundor da corrida para quando a faixa fica menor que isto" },
+        .{ .key = "vlm_corda", .label = "VLM em cada x_CG: painéis na corda", .default = .{ .number = 4 }, .minimum = 1, .maximum = 40, .group = group_refine, .help = "a malha do VLM que dá as derivadas do avião em cada x_CG da lista (os momentos mudam com o CG): painéis ao longo da corda de cada faixa" },
+        .{ .key = "vlm_envergadura", .label = "VLM em cada x_CG: painéis na envergadura", .default = .{ .number = 2 }, .minimum = 1, .maximum = 40, .group = group_refine, .help = "painéis na envergadura de cada faixa da asa, na mesma malha" },
+        .{ .key = "vlm_paineis", .label = "VLM em cada x_CG: máximo de painéis", .default = .{ .number = 1200 }, .minimum = 10, .maximum = 20000, .group = group_refine, .help = "acima disto o VLM não roda (a matriz cresce com o quadrado dos painéis) e o MTOW usa as derivadas das faixas" },
+        .{ .key = "deflexoes", .label = "Deflexões de cabrar testadas", .kind = .floats, .default = .{ .text = "100, 75, 50, 30, 15" }, .unit = "% do máximo", .group = group_refine, .help = "a busca testa cada deflexão do profundor, da maior para a menor, e para na primeira que passa (até 12)" },
+        .{ .key = "corrida_picar", .label = "Profundor picando na corrida", .kind = .floats, .default = .{ .text = "25, 50" }, .unit = "% do máximo", .group = group_refine, .help = "além do profundor do avião, a busca tenta correr com o profundor picado nestas frações (segura o nariz no chão até o acionamento); até 6" },
+        .{ .key = "grade_alcance", .label = "Grade de acionamento até", .default = .{ .number = 95 }, .minimum = 10, .maximum = 100, .unit = "% x_warning", .group = group_refine },
+        .{ .key = "refino_passos", .label = "Passos do refino do acionamento (seção áurea)", .default = .{ .number = 5 }, .minimum = 0, .maximum = 50, .group = group_refine, .help = "depois de achar um acionamento que passa, a busca procura em volta dele o de maior folga, com estes passos" },
         .{ .key = "estol_reprova", .label = "C_L/C_Lmax que reprova a decolagem", .default = .{ .number = 1 }, .minimum = 0.5, .maximum = 1.5, .group = group_runway, .help = "a decolagem conta como estol quando a superfície mais carregada passa disto ao sair do chão" },
-        .{ .key = "mtow_simulacoes", .label = "Máximo de simulações da busca do MTOW", .default = .{ .number = 10000 }, .minimum = 10, .maximum = 1000000, .group = group_runway, .help = "ao bater neste número a busca para com o que achou e avisa" },
-        .{ .key = "massa_passos", .label = "Passos da bisseção da massa (busca do MTOW)", .default = .{ .number = 9 }, .minimum = 1, .maximum = 30, .group = group_runway, .help = "quantas vezes a faixa de massa da tabela é dividida ao meio; a precisão do MTOW é (máximo − mínimo) / 2^passos" },
+        .{ .key = "mtow_simulacoes", .label = "Máximo de simulações da busca do MTOW", .default = .{ .number = 10000 }, .minimum = 10, .maximum = 1000000, .group = group_refine, .help = "ao bater neste número a busca para com o que achou e avisa" },
+        .{ .key = "massa_passos", .label = "Passos da bisseção da massa (busca do MTOW)", .default = .{ .number = 9 }, .minimum = 1, .maximum = 30, .group = group_refine, .help = "quantas vezes a faixa de massa da tabela é dividida ao meio; a precisão do MTOW é (máximo − mínimo) / 2^passos" },
+        .{ .key = "comando_voltas", .label = "Voltas do comando e da massa (busca do MTOW)", .default = .{ .number = 3 }, .minimum = 1, .maximum = 10, .group = group_refine, .help = "em cada volta o acionamento e a deflexão são melhorados na massa achada, e a massa sobe de novo com eles; para antes se uma volta não ganha nada" },
+        .{ .key = "busca_passo", .label = "Passo da simulação na busca", .default = .{ .number = 4 }, .minimum = 0.1, .maximum = 10, .unit = "ms", .group = group_refine, .help = "as decolagens da busca usam este passo (ou o do avião, se for maior); a decolagem mostrada usa o do avião" },
+        .{ .key = "conferencia", .label = "Conferir a decolagem a cada", .default = .{ .number = 0.25 }, .minimum = 0.01, .maximum = 60, .unit = "s", .group = group_refine, .help = "de quanto em quanto tempo de voo se olha se a pista acabou, se afundou ou se estolou; aí a simulação para" },
     };
     var hand: std.ArrayList(simulation.Param) = .empty;
     if (mode == .mission or mode == .turns) {
@@ -717,8 +760,9 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
             });
         },
         .takeoff => {
-            try params.appendSlice(memory, &runway);
-            try grids.append(memory, try massGrid(tables, memory, try centersNote(memory, aircraft)));
+            try params.append(memory, .{ .key = "x_cg_testados", .label = "x_CG testados", .kind = .choice, .default = .{ .text = center_choices[0] }, .choices = &center_choices, .rebuild = true, .group = group_runway });
+            try appendRunway(memory, &params, &runway, takeoff_opt.Search.named(values.text("busca", "")));
+            try grids.append(memory, try massGrid(tables, memory, try centersNote(memory, workspace, aircraft, onlyNow(values))));
         },
         .turns => {
             try params.appendSlice(memory, runway[0..2]);
@@ -731,13 +775,13 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
             const variable = StudyVariable.named(values.text("study_variable", study_labels[0]));
             const now = if (aircraft) |plane| variable.current(plane) else 0;
             try params.appendSlice(memory, &.{
-                .{ .key = "study_variable", .label = "variar", .kind = .choice, .default = .{ .text = study_labels[0] }, .choices = &study_labels, .rebuild = true, .group = group_study, .help = "para cada valor, o MTOW desta pista (a mesma busca da Decolagem, no xCG do avião); o melhor é o ponto de projeto" },
+                .{ .key = "study_variable", .label = "variar", .kind = .choice, .default = .{ .text = study_labels[0] }, .choices = &study_labels, .rebuild = true, .group = group_study, .help = "para cada valor, o MTOW desta pista (a mesma busca da Decolagem, no x_CG do avião); o melhor é o ponto de projeto" },
                 .{ .key = "study_from", .label = "de", .default = .{ .number = now - 4 }, .minimum = -45, .maximum = 45, .unit = "°", .group = group_study },
                 .{ .key = "study_to", .label = "até", .default = .{ .number = now + 4 }, .minimum = -45, .maximum = 45, .unit = "°", .group = group_study },
                 .{ .key = "study_steps", .label = "valores", .kind = .int, .default = .{ .number = 5 }, .minimum = 2, .maximum = 21, .group = group_study, .help = "cada valor é um MTOW inteiro (uns segundos cada)" },
             });
-            try params.appendSlice(memory, &runway);
-            try grids.append(memory, try massGrid(tables, memory, "o estudo usa o xCG do avião"));
+            try appendRunway(memory, &params, &runway, takeoff_opt.Search.named(values.text("busca", "")));
+            try grids.append(memory, try massGrid(tables, memory, "o estudo usa o x_CG do avião"));
         },
     }
     try simulation.writeSpecs(out, params.items, try plotsFor(memory, mode, aircraft), Mission.description, .{ .grids = grids.items, .solvers = &.{ .trim, .stall_guard, .propulsion }, .aircraft = aircraft });
@@ -780,13 +824,13 @@ const first_plots = [_]simulation.Plot{
     plot("tmN", "Decolagem: guinada N e δ_r", "t (s)", "N·m / °"),
 };
 const rest_plots = [_]simulation.Plot{ takeoff_plots[1], takeoff_plots[2], takeoff_plots[3], takeoff_plots[4], takeoff_plots[6], trajectory_plots[0] };
-/// os gráficos da Decolagem que se atualizam a cada xCG terminado
+/// os gráficos da Decolagem que se atualizam a cada x_CG terminado
 const center_plots = [_]simulation.Plot{
-    plot("xm", "MTOW × xCG", "xCG (% CMA)", "MTOW (kg)"),
+    plot("xm", "MTOW × x_CG", "x_CG (razão da CMA)", "MTOW (kg)"),
     plot("mt", "n_dec × massa", "m (kg)", "n_dec (m)"),
-    plot("xn", "n_dec no MTOW × xCG", "xCG (% CMA)", "n_dec (m)"),
-    plot("xv", "C_mα (VLM) × xCG", "xCG (% CMA)", "C_mα (1/rad)"),
-    plot("ma", "Acionamento e δe no MTOW × xCG", "xCG (% CMA)", "m / °"),
+    plot("xn", "n_dec no MTOW × x_CG", "x_CG (razão da CMA)", "n_dec (m)"),
+    plot("xv", "C_mα (VLM) × x_CG", "x_CG (razão da CMA)", "C_mα (1/rad)"),
+    plot("ma", "Acionamento e δe no MTOW × x_CG", "x_CG (razão da CMA)", "m / °"),
 };
 const study_plots = [_]simulation.Plot{
     plot("sm", "Estudo: MTOW × variável (★ ponto de projeto)", "variável", "MTOW (kg)"),
@@ -814,7 +858,8 @@ const time_plots = [_]simulation.Plot{
     plot("roc", "Razão de subida", "t (s)", "dh/dt (m/s)"),
     plot("nz", "Fator de carga", "t (s)", "n_z"),             plot("motor", "Motor", "t (s)", "rpm/100, A, N"),
     plot("ene", "Energia", "t (s)", "Wh"),                    plot("bat", "Consumo de bateria", "t (s)", "mAh"),
-    plot("batp", "Bateria: SOC", "t (s)", "SOC (%) / I (A)"), plot("cgp", "Passeio do CG (% CMA, a partir do bordo de ataque)", "t (s)", "% CMA"),
+    plot("batp", "Bateria: SOC", "t (s)", "SOC (%) / I (A)"),
+    plot("cgp", "Passeio do CG", "t (s)", "x_CG (razão da CMA)"),
     plot("mem", "Margem estática ao longo do voo", "t (s)", "ME (% CMA)"),
 };
 const landing_plots = [_]simulation.Plot{
@@ -858,7 +903,7 @@ fn plotsFor(memory: std.mem.Allocator, mode: Mode, aircraft: ?*const Aircraft) !
 // ------------------------------------------------------------------ a rodada
 
 /// a massa e o CG do avião do arquivo
-const Baseline = struct { mass: f64, dry_center_percent: f64 };
+const Baseline = struct { mass: f64, center_percent: f64 };
 
 fn baseline(aircraft: *const Aircraft) ?Baseline {
     const instance = std.heap.page_allocator.create(core.runner.Instance) catch return null;
@@ -869,7 +914,7 @@ fn baseline(aircraft: *const Aircraft) ?Baseline {
     core.runner.configure(instance) catch return null;
     const now = core.trim.Ctx.init(&instance.p, &instance.r.f);
     const chord = params_mod.references(aircraft)[1];
-    return .{ .mass = now.m, .dry_center_percent = 100 * (params_mod.macLeadingEdge(aircraft) - instance.p.r_dry[0]) / chord };
+    return .{ .mass = now.m, .center_percent = 100 * (params_mod.macLeadingEdge(aircraft) - now.rcg[0]) / chord };
 }
 
 /// uma etapa da rodada
@@ -884,7 +929,7 @@ const MtowCase = struct {
     tried: []takeoff_opt.Result,
 };
 
-/// um xCG terminado: o MTOW dele (nulo: não decola nem com a menor massa), o caso do MTOW, as massas testadas e o VLM
+/// um x_CG terminado: o MTOW dele (nulo: não decola nem com a menor massa), o caso do MTOW, as massas testadas e o VLM
 const CenterResult = struct {
     percent: f64,
     center_x: f64,
@@ -910,11 +955,16 @@ const RunState = struct {
     refs: flightplots.Refs = .{},
     x_warning: f64 = 60,
     z_warning: f64 = 1,
-    search: takeoff_opt.Search = .grid,
+    search: takeoff_opt.Search = .direct,
+    // a busca direta: a decolagem que passou na maior massa até agora (o comando que a próxima massa repete), as voltas
+    // que melhoram o comando e sobem a massa, e a volta de agora
+    known: ?struct { result: takeoff_opt.Result, mass: f64 } = null,
+    command_rounds: usize = 3,
+    search_step: f64 = 0.004, // passo da simulação na busca (s); a decolagem mostrada usa o passo do avião
     tolerance: f64 = 0,
     takeoff_settings: takeoff_opt.Settings = .{},
     mass_steps: usize = 9, // bisseções na massa, entre o mínimo e o máximo da tabela
-    vlm_grid: core.vlm.Grid = .{ .chordwise = 4, .spanwise = 2 }, // malha do VLM em cada xCG
+    vlm_grid: core.vlm.Grid = .{ .chordwise = 4, .spanwise = 2 }, // malha do VLM em cada x_CG
     vlm_max_panels: usize = 1200,
     refinement: Refinement = .{},
     hand_trigger: ?[2]f64 = null, // (s, δe) digitados
@@ -943,22 +993,23 @@ const RunState = struct {
     speeds: []const f64 = &.{},
     turns: std.ArrayList(TurnCase) = .empty,
     turn_index: usize = 0,
-    // decolagem: os xCG (x do corpo e % CMA), o de agora, os terminados e o VLM em cada um
+    // decolagem: os x_CG (x do corpo e % CMA), o de agora, os terminados e o VLM em cada um
     centers: []const f64 = &.{},
     center_percents: []const f64 = &.{},
     center_source: CenterSource = .aircraft,
     center_index: usize = 0,
     center_results: std.ArrayList(CenterResult) = .empty,
     center_vlm: []const core.vlm.Derivatives = &.{},
+    center_searches: []CenterSearch = &.{},
     total_simulations: usize = 0,
     finished: bool = false,
     cases: std.ArrayList(MtowCase) = .empty,
-    bisection: struct { interval: core.optim.scalar.Bisection = .{ .low = 0, .high = 1 }, best: ?usize = null, mtow_fraction: ?f64 = null, stage: enum { low, high, bisect, refine, mission, done } = .low } = .{},
+    bisection: struct { interval: core.optim.scalar.Bisection = .{ .low = 0, .high = 1 }, round: usize = 0, round_start: f64 = -1, best: ?usize = null, mtow_fraction: ?f64 = null, stage: enum { low, high, bisect, refine, mission, done } = .low } = .{},
     // a busca do MTOW em duas fases: só a decolagem até achar a massa; depois a missão inteira nela. Se a missão
     // não completa, a bisseção volta com "decola e completa a missão" como critério
     with_mission: bool = false,
     mtow_by_mission: bool = false, // a missão inteira também limita o MTOW (senão só a decolagem até o obstáculo)
-    simulations: usize = 0, // decolagens e missões voadas na busca do xCG de agora (o limite é `simulation_limit`)
+    simulations: usize = 0, // decolagens e missões voadas na busca do x_CG de agora (o limite é `simulation_limit`)
     // estudo: os valores da variável e o MTOW de cada um (NaN: não decola nem com a menor massa)
     study: struct {
         variable: StudyVariable = .tilt,
@@ -988,6 +1039,8 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .angle_tolerance = values.number("angulo_tolerancia", 0.25),
     };
     state.mass_steps = @intFromFloat(@round(values.number("massa_passos", 9)));
+    state.search_step = values.number("busca_passo", 4) / 1000;
+    state.command_rounds = @intFromFloat(@round(values.number("comando_voltas", 3)));
     state.mtow_by_mission = std.mem.eql(u8, values.text("mtow_por", mtow_labels[0]), mtow_labels[1]);
     state.refinement = .of(values);
     applyTakeoffLists(&state.takeoff_settings, values);
@@ -1025,14 +1078,14 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         },
         .takeoff, .study => {
             state.tables.masses.sync(run.aircraft);
-            // a Decolagem testa a lista de E&C; o estudo, só o xCG do avião
+            // a Decolagem testa a faixa do CG; o estudo, só o x_CG do avião
             var percents: []const f64 = &.{};
             if (state.mode == .takeoff) {
-                const found = try centerPercents(memory, &state.aircraft);
+                const found = try centerPercents(memory, run.workspace, run.aircraft, onlyNow(values));
                 percents = found.values;
                 state.center_source = found.source;
             }
-            if (percents.len == 0) percents = try memory.dupe(f64, &.{if (baseline(&state.aircraft)) |known| known.dry_center_percent else 25});
+            if (percents.len == 0) percents = try memory.dupe(f64, &.{if (baseline(&state.aircraft)) |known| known.center_percent else 25});
             state.center_percents = percents;
             const leading = params_mod.macLeadingEdge(&state.aircraft);
             const chord = params_mod.references(&state.aircraft)[1];
@@ -1127,7 +1180,10 @@ fn chooseTakeoff(state: *RunState, aircraft: *const Aircraft, loading: Loading) 
 /// procura o melhor
 fn searchTakeoff(state: *RunState, aircraft: *const Aircraft, loading: Loading, refine: bool) !takeoff_opt.Outcome {
     var diagnosis: model.Diag = .{};
-    var takeoffs = try takeoff_opt.Takeoffs.init(state.memory, aircraft, state.calibrated.p.ap, state.x_warning, state.z_warning, 0.01, &diagnosis);
+    // as decolagens voam numa memória só desta massa, solta no fim; ficam só as testadas
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    var takeoffs = try takeoff_opt.Takeoffs.init(scratch.allocator(), aircraft, state.calibrated.p.ap, state.x_warning, state.z_warning, 0.01, &diagnosis);
     takeoffs.settings = state.takeoff_settings;
     loading.apply(&takeoffs.instance.p);
     try core.runner.configure(takeoffs.instance);
@@ -1137,7 +1193,23 @@ fn searchTakeoff(state: *RunState, aircraft: *const Aircraft, loading: Loading, 
         const tried = try state.memory.dupe(takeoff_opt.Result, &.{result});
         return .{ .best = result, .tried = tried };
     }
-    return if (refine) takeoff_opt.optimize(&takeoffs, state.search, state.tolerance) else takeoff_opt.feasible(&takeoffs, state.search, state.tolerance);
+    if (state.search == .direct) {
+        takeoffs.settings.stop_when_decided = true;
+        takeoffs.instance.p.dt = @max(state.search_step, takeoffs.instance.p.dt);
+        const mass = loading.mass orelse state.info.mass;
+        var outcome: ?takeoff_opt.Outcome = null;
+        if (state.known) |known| {
+            const again = try takeoff_opt.repeat(&takeoffs, known.result, mass / known.mass);
+            // na bisseção, uma decolagem por massa; só a menor massa procura o comando de novo
+            if (again.best.ok or (state.bisection.stage != .low and !refine)) outcome = again;
+        }
+        if (outcome == null) outcome = try takeoff_opt.feasible(&takeoffs, .direct, 0);
+        if (refine) outcome = try takeoff_opt.improve(&takeoffs, outcome.?);
+        if (outcome.?.best.ok) state.known = .{ .result = outcome.?.best, .mass = mass };
+        return .{ .best = outcome.?.best, .tried = try state.memory.dupe(takeoff_opt.Result, outcome.?.tried) };
+    }
+    const outcome = if (refine) try takeoff_opt.optimize(&takeoffs, state.search, state.tolerance) else try takeoff_opt.feasible(&takeoffs, state.search, state.tolerance);
+    return .{ .best = outcome.best, .tried = try state.memory.dupe(takeoff_opt.Result, outcome.tried) };
 }
 
 /// a decolagem escolhida voada de novo com o registro fino (0,005 s), para os gráficos
@@ -1893,7 +1965,7 @@ fn massAt(tables: *const Tables, fraction: f64) f64 {
     return tables.masses.total[0] + fraction * (tables.masses.total[2] - tables.masses.total[0]);
 }
 
-/// a decolagem numa massa (fração t entre o mínimo e o máximo) no xCG de agora. `refine` falso é a busca rápida da
+/// a decolagem numa massa (fração t entre o mínimo e o máximo) no x_CG de agora. `refine` falso é a busca rápida da
 /// bisseção (o primeiro acionamento que passa basta); verdadeiro, o melhor acionamento
 fn mtowCase(state: *RunState, fraction: f64, refine: bool) !MtowCase {
     const total = massAt(state.tables, fraction);
@@ -1909,10 +1981,12 @@ fn keepCase(state: *RunState, case: MtowCase) !usize {
     return state.cases.items.len - 1;
 }
 
-/// voa a missão inteira na massa e no xCG do caso, com o acionamento do profundor achado: completa quando pousa e
+/// voa a missão inteira na massa e no x_CG do caso, com o acionamento do profundor achado: completa quando pousa e
 /// para, sem bater no chão nem estourar o tempo. As curvas de raio automático usam o raio do φ máx. do piloto
 fn missionCompletes(state: *RunState, case: MtowCase) !bool {
-    const memory = state.memory;
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const memory = scratch.allocator();
     var plane = state.aircraft;
     if (takeoff_opt.pitchControl(&plane) != null and std.math.isFinite(case.best.position)) {
         plane.takeoff.sR = case.best.position;
@@ -2003,7 +2077,9 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
             return false;
         },
         .bisect => {
-            if (bisection.interval.step >= state.mass_steps) {
+            // a busca direta para pela largura da faixa: as voltas seguintes começam perto do fim dela
+            const narrow = state.search == .direct and bisection.interval.width() <= std.math.pow(f64, 0.5, @floatFromInt(state.mass_steps)) * (1 + 1e-9);
+            if (bisection.interval.step >= state.mass_steps or narrow) {
                 bisection.mtow_fraction = bisection.interval.low;
                 bisection.stage = .refine;
                 return false;
@@ -2026,6 +2102,16 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
             const k = bisection.best.?;
             const quick = state.cases.items[k];
             if (refined.best.ok) state.cases.items[k] = refined;
+            // a busca direta: com o comando melhorado, a massa sobe de novo, até uma volta não ganhar nada
+            if (state.search == .direct and !state.with_mission and fraction < 1 and refined.best.ok and state.hand_trigger == null and
+                bisection.round + 1 < state.command_rounds and fraction > bisection.round_start)
+            {
+                bisection.round += 1;
+                bisection.round_start = fraction;
+                bisection.interval = .{ .low = fraction, .high = 1 };
+                bisection.stage = .bisect;
+                return false;
+            }
             if (!state.with_mission) {
                 bisection.stage = if (state.mtow_by_mission) .mission else .done;
                 return false;
@@ -2054,7 +2140,7 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
     }
 }
 
-/// quanto da busca do xCG de agora já foi (0 a 1), pela etapa da bisseção
+/// quanto da busca do x_CG de agora já foi (0 a 1), pela etapa da bisseção
 fn searchFraction(state: *const RunState) f64 {
     const bisection = &state.bisection;
     const steps: f64 = @floatFromInt(bisection.interval.step);
@@ -2069,47 +2155,77 @@ fn searchFraction(state: *const RunState) f64 {
     return if (state.with_mission) 0.5 + 0.5 * inside else inside;
 }
 
-/// a Decolagem: a busca do MTOW em cada xCG da lista, um de cada vez; ao terminar um, o resultado parcial vai para a
-/// tela (os gráficos de MTOW × xCG crescem enquanto a rodada segue)
+/// a busca de um x_CG: a cópia do estado da rodada em que ela anda, sem mexer nas outras
+const CenterSearch = struct {
+    state: RunState,
+    run: simulation.Run, // só o texto do progresso desta busca
+    failure: ?simulation.Error = null,
+
+    fn finished(search: *const CenterSearch) bool {
+        return search.state.bisection.stage == .done;
+    }
+
+    /// uns passos da busca (o que cabe numa volta da tela); outra thread anda a de outro x_CG
+    fn walk(searches: []CenterSearch, index: usize) void {
+        const search = &searches[index];
+        for (0..steps_per_turn) |_| {
+            if (search.finished() or search.failure != null or search.run.cancelled()) return;
+            _ = advanceMtow(&search.run, &search.state) catch |err| {
+                search.failure = err;
+                return;
+            };
+        }
+    }
+
+    const steps_per_turn = 4;
+};
+
+/// a Decolagem: a busca do MTOW em cada x_CG da lista, todas ao mesmo tempo, uma por núcleo; quando uma termina, o
+/// resultado parcial vai para a tela (os gráficos de MTOW × x_CG crescem enquanto a rodada segue)
 fn advanceCenters(run: *simulation.Run, state: *RunState) simulation.Error!bool {
     const count = state.centers.len;
-    if (state.center_index >= count) {
-        try finishTakeoff(run, state);
-        state.finished = true;
-        run.progress = 1;
-        return true;
+    if (state.center_searches.len == 0) {
+        state.center_searches = try state.memory.alloc(CenterSearch, count);
+        for (state.center_searches, 0..) |*search, index| {
+            search.* = .{ .state = state.*, .run = run.* };
+            search.state.center_index = index;
+        }
     }
-    if (state.bisection.stage != .done) {
-        _ = try advanceMtow(run, state);
-        const done: f64 = @floatFromInt(state.center_index);
-        run.progress = @floatCast((done + searchFraction(state)) / @as(f64, @floatFromInt(count)));
-        var step_text: [160]u8 = undefined;
-        const step = std.mem.sliceTo(&run.message, 0);
-        @memcpy(step_text[0..step.len], step);
-        run.say("xCG {d}/{d} = {d:.1} % CMA · {s} · {d} simulações", .{ state.center_index + 1, count, state.center_percents[state.center_index], step_text[0..step.len], state.total_simulations + state.simulations });
-        return false;
+    const searches = state.center_searches;
+    core.parallel.forEach(count, core.parallel.workers(count), searches, CenterSearch.walk);
+    const before = state.center_results.items.len;
+    state.center_results.clearRetainingCapacity();
+    state.total_simulations = 0;
+    var progress: f64 = 0;
+    for (searches, 0..) |*search, index| {
+        if (search.failure) |err| return err;
+        state.total_simulations += search.state.simulations;
+        progress += searchFraction(&search.state);
+        if (!search.finished()) continue;
+        const best = search.state.cases.items[search.state.bisection.best.?];
+        try state.center_results.append(state.memory, .{
+            .percent = state.center_percents[index],
+            .center_x = state.centers[index],
+            .mtow = if (search.state.bisection.mtow_fraction != null) best.mass else null,
+            .best = best,
+            .cases = search.state.cases.items,
+            .vlm = if (index < state.center_vlm.len) state.center_vlm[index] else null,
+            .simulations = search.state.simulations,
+        });
     }
-    // o xCG de agora terminou: guarda e passa ao próximo
-    const index = state.center_index;
-    const takes_off = state.bisection.mtow_fraction != null;
-    const best = state.cases.items[state.bisection.best.?];
-    try state.center_results.append(state.memory, .{
-        .percent = state.center_percents[index],
-        .center_x = state.centers[index],
-        .mtow = if (takes_off) best.mass else null,
-        .best = best,
-        .cases = try state.memory.dupe(MtowCase, state.cases.items),
-        .vlm = if (index < state.center_vlm.len) state.center_vlm[index] else null,
-        .simulations = state.simulations,
-    });
-    state.total_simulations += state.simulations;
-    state.center_index += 1;
-    state.cases.clearRetainingCapacity();
-    state.bisection = .{};
-    state.with_mission = false;
-    state.simulations = 0;
-    run.partial = true;
-    return false;
+    const done = state.center_results.items.len;
+    run.partial = done > before;
+    run.progress = @floatCast(progress / @as(f64, @floatFromInt(count)));
+    run.say("x_CG prontos: {d} de {d} · {d} simulações", .{ done, count, state.total_simulations });
+    if (done < count) return false;
+    for (searches) |*search| {
+        try state.notes.appendSlice(state.memory, search.state.notes.items);
+        try state.checks.appendSlice(state.memory, search.state.checks.items);
+    }
+    try finishTakeoff(run, state);
+    state.finished = true;
+    run.progress = 1;
+    return true;
 }
 
 // ------------------------------------------------------------------ estudo e ponto de projeto
@@ -2213,19 +2329,19 @@ fn percentOf(aircraft: *const Aircraft, x: f64) f64 {
     return 100 * (params_mod.macLeadingEdge(aircraft) - x) / params_mod.references(aircraft)[1];
 }
 
-/// a margem estática do VLM num xCG (% CMA): do CG ao ponto neutro
+/// a margem estática do VLM num x_CG (% CMA): do CG ao ponto neutro
 fn vlmMargin(aircraft: *const Aircraft, result: CenterResult) ?f64 {
     const found = result.vlm orelse return null;
     return percentOf(aircraft, found.neutral_x) - result.percent;
 }
 
-/// os gráficos dos xCG terminados (MTOW, n_dec, C_mα e o acionamento × xCG; n_dec × massa de cada xCG) e o resumo
+/// os gráficos dos x_CG terminados (MTOW, n_dec, C_mα e o acionamento × x_CG; n_dec × massa de cada x_CG) e o resumo
 /// de cada um; os mesmos no meio da rodada e no fim
 fn centerSeries(state: *RunState, figures: simulation.Figures, summary: *std.ArrayList([2][]const u8)) !void {
     const memory = state.memory;
     const results = state.center_results.items;
     const colors = [_][]const u8{ "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#17becf" };
-    const percents = try memory.alloc(f64, results.len);
+    const ratios = try memory.alloc(f64, results.len);
     const mtows = try memory.alloc(f64, results.len);
     const run_lengths = try memory.alloc(f64, results.len);
     const slopes = try memory.alloc(f64, results.len);
@@ -2234,7 +2350,7 @@ fn centerSeries(state: *RunState, figures: simulation.Figures, summary: *std.Arr
     var best: ?usize = null;
     for (results, 0..) |result, i| {
         const nan = std.math.nan(f64);
-        percents[i] = result.percent;
+        ratios[i] = result.percent / 100;
         mtows[i] = result.mtow orelse nan;
         run_lengths[i] = if (result.mtow != null) result.best.best.takeoff_point else nan;
         slopes[i] = if (result.vlm) |found| found.Cma else nan;
@@ -2243,7 +2359,7 @@ fn centerSeries(state: *RunState, figures: simulation.Figures, summary: *std.Arr
         if (result.mtow) |mass| if (best == null or mass > results[best.?].mtow.?) {
             best = i;
         };
-        // n_dec × massa: as massas que a bisseção testou neste xCG (○ decola, × não)
+        // n_dec × massa: as massas que a bisseção testou neste x_CG (○ decola, × não)
         const color = colors[i % colors.len];
         var pass_mass: std.ArrayList(f64) = .empty;
         var pass_point: std.ArrayList(f64) = .empty;
@@ -2265,32 +2381,62 @@ fn centerSeries(state: *RunState, figures: simulation.Figures, summary: *std.Arr
                 try fail_point.append(memory, point);
             }
         }
-        const label = try printed(memory, "xCG {d:.1} %", .{result.percent});
+        const label = try printed(memory, "x_CG {d:.3}", .{result.percent / 100});
         try figures.curve("mt", .{ .name = label, .x = pass_mass.items, .y = pass_point.items, .color = color, .marker = "o", .size = 9, .line = true });
         try figures.curve("mt", .{ .name = try printed(memory, "{s}: não decola", .{label}), .x = fail_mass.items, .y = fail_point.items, .color = color, .marker = "x", .size = 11, .legend = false });
-        // o resumo de cada xCG
+        // o resumo de cada x_CG
         const margin = vlmMargin(&state.aircraft, result);
         try summary.append(memory, .{
-            try printed(memory, "xCG {d:.1} % CMA: MTOW (kg), n_dec (m), C_mα (1/rad), ME (% CMA)", .{result.percent}),
+            try printed(memory, "x_CG {d:.3}: MTOW (kg), n_dec (m), C_mα (1/rad), ME (% CMA)", .{result.percent / 100}),
             if (result.mtow) |mass| try printed(memory, "{d:.3}, {d:.2}, {d:.3}, {d:.1}", .{ mass, result.best.best.takeoff_point, if (result.vlm) |found| found.Cma else std.math.nan(f64), margin orelse std.math.nan(f64) }) else "não decola",
         });
     }
-    try figures.curve("xm", .{ .name = "MTOW", .x = percents, .y = mtows, .color = "#2ca02c", .marker = "o", .size = 9, .line = true });
-    try figures.curve("xn", .{ .name = "n_dec no MTOW", .x = percents, .y = run_lengths, .color = "#1f77b4", .marker = "o", .size = 9, .line = true });
-    try figures.curve("xv", .{ .name = "C_mα", .x = percents, .y = slopes, .color = "#d62728", .marker = "o", .size = 9, .line = true });
-    try figures.curve("ma", .{ .name = "acionamento (m)", .x = percents, .y = positions, .color = "#2ca02c", .marker = "o", .line = true });
-    try figures.curve("ma", .{ .name = "δe (°)", .x = percents, .y = deflections, .color = "#1f77b4", .marker = "s", .line = true });
+    try figures.curve("xm", .{ .name = "MTOW", .x = ratios, .y = mtows, .color = "#2ca02c", .marker = "o", .size = 9, .line = true });
+    try figures.curve("xn", .{ .name = "n_dec no MTOW", .x = ratios, .y = run_lengths, .color = "#1f77b4", .marker = "o", .size = 9, .line = true });
+    try figures.curve("xv", .{ .name = "C_mα", .x = ratios, .y = slopes, .color = "#d62728", .marker = "o", .size = 9, .line = true });
+    try figures.curve("ma", .{ .name = "acionamento (m)", .x = ratios, .y = positions, .color = "#2ca02c", .marker = "o", .line = true });
+    try figures.curve("ma", .{ .name = "δe (°)", .x = ratios, .y = deflections, .color = "#1f77b4", .marker = "s", .line = true });
     const runway = try printed(memory, "x_warning = {d} m", .{state.x_warning});
     try figures.guide("xn", .{ .name = runway, .value = state.x_warning, .vertical = false, .color = "#d62728", .width = 2 });
     try figures.guide("mt", .{ .name = runway, .value = state.x_warning, .vertical = false, .color = "#d62728", .width = 2 });
     try figures.guide("xv", .{ .name = "C_mα = 0", .value = 0, .vertical = false, .color = "#7f7f7f", .dashed = true });
     if (best) |k| {
-        try figures.curve("xm", .{ .name = "★ maior MTOW", .x = try memory.dupe(f64, &.{percents[k]}), .y = try memory.dupe(f64, &.{mtows[k]}), .color = "#ffcc00", .marker = "star", .size = 24 });
+        try figures.curve("xm", .{ .name = "★ maior MTOW", .x = try memory.dupe(f64, &.{ratios[k]}), .y = try memory.dupe(f64, &.{mtows[k]}), .color = "#ffcc00", .marker = "star", .size = 24 });
         try figures.guide("mt", .{ .name = try printed(memory, "MTOW = {d:.2} kg", .{mtows[k]}), .value = mtows[k], .vertical = true, .color = "#ffcc00", .width = 3 });
     }
 }
 
-/// o melhor xCG terminado (o maior MTOW)
+/// a tabela da Decolagem: uma coluna por x_CG terminado, com o MTOW, a corrida e tudo o que o CG muda no avião com
+/// aquela massa: os coeficientes na velocidade da missão, a mesma em todas as colunas, e a rotação na velocidade em
+/// que ele sai do chão
+fn centerTable(state: *RunState) !simulation.Table {
+    const memory = state.memory;
+    const results = state.center_results.items;
+    const names = try memory.alloc([]const u8, results.len);
+    const columns = try memory.alloc([]const center_tables.Line, results.len);
+    const instance = try memory.create(core.runner.Instance);
+    for (results, names, columns, 0..) |result, *name, *column, k| {
+        const best = result.best.best;
+        const takes_off = result.mtow != null;
+        name.* = try printed(memory, "x_CG {d}", .{k + 1});
+        instance.* = .{};
+        try configureFlight(&state.aircraft, instance, state.calibrated.p.ap, .{ .mass = result.best.mass, .center_x = result.center_x });
+        const probe = core.static_stability.Probe.init(instance, params_mod.macLeadingEdge(&state.aircraft));
+        const rotation_speed = if (best.events.VLO > 0) best.events.VLO else 1.1 * probe.stallSpeed(probe.liftMax(15, 0));
+        const nan = std.math.nan(f64);
+        const own = [_]center_tables.Line{
+            .{ .item = "MTOW", .unit = "kg", .measured = "a maior massa que decola", .text = if (takes_off) try center_tables.number(memory, result.mtow.?, 3) else "não decola" },
+            .{ .item = "n_dec", .unit = "m", .measured = "do início da pista", .text = try center_tables.number(memory, if (takes_off) best.takeoff_point else nan, 2) },
+            .{ .item = "acionamento", .unit = "m", .measured = "do início da pista", .text = try center_tables.number(memory, if (takes_off) best.position else nan, 2) },
+            .{ .item = "δe na rotação", .unit = "°", .measured = "− cabra", .text = try center_tables.number(memory, if (takes_off) best.deflection else nan, 1) },
+        };
+        const effects = try center_tables.lines(memory, &probe, probe.cg, .{ .airspeed = state.aircraft.mission.V0, .rotation_speed = rotation_speed, .elevator_max = state.aircraft.autopilot.de_max * rad });
+        column.* = try std.mem.concat(memory, center_tables.Line, &.{ &own, effects });
+    }
+    return center_tables.tableOf(memory, "Decolagem em cada x_CG, com o MTOW dele", names, columns, false);
+}
+
+/// o melhor x_CG terminado (o maior MTOW)
 fn bestCenter(state: *const RunState) ?usize {
     var best: ?usize = null;
     for (state.center_results.items, 0..) |result, i| if (result.mtow) |mass| if (best == null or mass > state.center_results.items[best.?].mtow.?) {
@@ -2299,7 +2445,39 @@ fn bestCenter(state: *const RunState) ?usize {
     return best;
 }
 
-/// o fim da Decolagem: os gráficos de todos os xCG, o maior MTOW salvo para os outros modos e a decolagem dele de perto
+/// por que um x_CG não decola nem com a menor massa: o CG atrás das rodas principais, o avião que não sai do chão ou
+/// a altura que não chega dentro da pista
+fn whyGrounded(state: *const RunState, result: CenterResult) !simulation.Check {
+    const memory = state.memory;
+    const events = result.best.best.events;
+    var check: simulation.Check = .{
+        .status = .falha,
+        .item = try printed(memory, "não decola no x_CG {d:.3}", .{result.percent / 100}),
+        .value = try printed(memory, "com {d:.2} kg, a menor massa", .{result.best.mass}),
+        .criterion = try printed(memory, "{d} m de altura em {d} m", .{ state.z_warning, state.x_warning }),
+        .group = "MTOW",
+    };
+    var wheels: [model.limits.gear_legs]model.PlacedWheel = undefined;
+    for (wheels[0..state.aircraft.gear.placed(&wheels)]) |placed| {
+        if (placed.kind != .main) continue;
+        const leading = params_mod.macLeadingEdge(&state.aircraft);
+        const chord = params_mod.references(&state.aircraft)[1];
+        if (result.center_x >= placed.wheel.x) break;
+        check.why = try printed(memory, "o CG fica atrás das rodas principais, que estão em x_CG {d:.3}: o avião senta na cauda", .{(leading - placed.wheel.x) / chord});
+        check.fix = "rodas principais mais para trás ou CG mais para a frente";
+        return check;
+    }
+    if (events.tLO <= 0) {
+        check.why = "não sai do chão até o fim da pista";
+        check.fix = "mais comando de profundor, mais sustentação ou menos massa";
+    } else {
+        check.why = try printed(memory, "sai do chão em {d:.1} m, mas não sobe até a altura pedida dentro da pista", .{events.nLO});
+        check.fix = "menos massa, mais tração ou CG mais para trás";
+    }
+    return check;
+}
+
+/// o fim da Decolagem: os gráficos de todos os x_CG, o maior MTOW salvo para os outros modos e a decolagem dele de perto
 fn finishTakeoff(run: *simulation.Run, state: *RunState) !void {
     const memory = state.memory;
     const figures = state.figures;
@@ -2311,19 +2489,24 @@ fn finishTakeoff(run: *simulation.Run, state: *RunState) !void {
     try centerSeries(state, figures, &state.summary);
     try state.summary.append(memory, .{ "simulações da busca", try printed(memory, "{d}", .{state.total_simulations}) });
     try state.checks.append(memory, .{
-        .status = if (state.center_source == .tail_stage) .info else .atencao,
-        .item = "xCG testados",
-        .value = try printed(memory, "{d} valores, de {d:.1} a {d:.1} % CMA", .{ state.center_percents.len, state.center_percents[0], state.center_percents[state.center_percents.len - 1] }),
-        .criterion = "a faixa de CG de Empenagem e comandos",
-        .why = if (state.center_source == .tail_stage) "do limite da frente ao de trás, com os coeficientes do VLM em cada um" else "o projeto não tem conjunto em Empenagem e comandos: só o xCG do avião",
-        .fix = if (state.center_source == .tail_stage) "" else "monte a empenagem em Estabilidade → Empenagem e comandos",
+        .status = .info,
+        .item = "x_CG testados",
+        .value = try printed(memory, "{d}, de {d:.3} a {d:.3} da CMA", .{ state.center_percents.len, state.center_percents[0] / 100, state.center_percents[state.center_percents.len - 1] / 100 }),
+        .criterion = switch (state.center_source) {
+            .assembled => "a faixa do CG do Avião montado",
+            .tail_stage => "a faixa do CG de Empenagem e comandos",
+            .aircraft => "—",
+        },
+        .why = if (state.center_source != .aircraft) "do limite da frente ao de trás, com os coeficientes em cada um" else "só o x_CG do avião",
+        .fix = if (state.center_source != .aircraft) "" else "x_CG testados → a faixa do CG",
         .group = "MTOW",
     });
     for (state.center_results.items) |result| if (result.vlm) |found| if (found.Cma >= 0) {
-        try state.checks.append(memory, .{ .status = .falha, .item = try printed(memory, "instável em arfagem no xCG {d:.1} %", .{result.percent}), .value = try printed(memory, "C_mα = {d:.3} /rad (VLM)", .{found.Cma}), .criterion = "C_mα < 0", .why = "o CG está atrás do ponto neutro do VLM", .fix = "a faixa de CG de Empenagem e comandos (margem mínima)", .group = "MTOW" });
+        try state.checks.append(memory, .{ .status = .falha, .item = try printed(memory, "instável em arfagem no x_CG {d:.3}", .{result.percent / 100}), .value = try printed(memory, "C_mα = {d:.3} /rad (VLM)", .{found.Cma}), .criterion = "C_mα < 0", .why = "o CG está atrás do ponto neutro do VLM", .fix = "aumente a margem estática mínima", .group = "MTOW" });
     };
+    for (state.center_results.items) |result| if (result.mtow == null) try state.checks.append(memory, try whyGrounded(state, result));
     const k = bestCenter(state) orelse {
-        try state.checks.append(memory, .{ .status = .falha, .item = "não decola nem com a menor massa em nenhum xCG", .value = "x_warning ou z_warning", .criterion = try printed(memory, "x ≤ {d} m, z = {d} m", .{ state.x_warning, state.z_warning }), .fix = "baixe o mínimo da massa, aumente a tração, a área de asa ou a pista", .group = "MTOW" });
+        try state.checks.append(memory, .{ .status = .falha, .item = "não decola nem com a menor massa em nenhum x_CG", .value = "x_warning ou z_warning", .criterion = try printed(memory, "x ≤ {d} m, z = {d} m", .{ state.x_warning, state.z_warning }), .fix = "baixe o mínimo da massa, aumente a tração, a área de asa ou a pista", .group = "MTOW" });
         return;
     };
     const chosen = state.center_results.items[k];
@@ -2332,15 +2515,15 @@ fn finishTakeoff(run: *simulation.Run, state: *RunState) !void {
     saveMtow(state.tables, .{ .source = fingerprint(run.aircraft), .x_warning = state.x_warning, .z_warning = state.z_warning, .loading = .{ .mass = mtow, .center_x = chosen.center_x }, .mass = mtow });
     try state.summary.appendSlice(memory, &.{
         .{ "MTOW (kg)", try printed(memory, "{d:.4}", .{mtow}) },
-        .{ "MTOW: xCG (m)", try printed(memory, "{d:.4}", .{chosen.center_x}) },
-        .{ "MTOW: xCG (% CMA)", try printed(memory, "{d:.4}", .{chosen.percent}) },
+        .{ "MTOW: x_CG (m)", try printed(memory, "{d:.4}", .{chosen.percent / 100 * params_mod.references(&state.aircraft)[1]}) },
+        .{ "MTOW: x_CG (razão da CMA)", try printed(memory, "{d:.4}", .{chosen.percent / 100}) },
         .{ "acionamento (m)", try printed(memory, "{d:.4}", .{best.best.position}) },
         .{ "δe (°)", try printed(memory, "{d}", .{best.best.deflection}) },
         .{ "n_dec (m)", try printed(memory, "{d:.4}", .{best.best.takeoff_point}) },
     });
     if (state.center_results.items.len > 1 and (k == 0 or k + 1 == state.center_results.items.len))
-        try state.checks.append(memory, .{ .status = .info, .item = "o maior MTOW está numa ponta da faixa de CG", .value = try printed(memory, "xCG = {d:.1} % CMA", .{chosen.percent}), .criterion = "—", .why = "o limite da faixa (de Empenagem e comandos) segura o MTOW", .fix = "a faixa de CG muda com a empenagem e a margem mínima", .group = "MTOW" });
-    try state.checks.append(memory, .{ .status = .info, .item = "MTOW", .value = try printed(memory, "{d:.2} kg", .{mtow}), .criterion = "x e z atendidos", .why = try printed(memory, "xCG = {d:.1} % CMA ({d:.3} m); acionamento em {d:.1} m, δe = {d}°", .{ chosen.percent, chosen.center_x, best.best.position, best.best.deflection }), .fix = "salvo: na missão e nas curvas, Massa → 'MTOW salvo desta pista'", .group = "MTOW" });
+        try state.checks.append(memory, .{ .status = .info, .item = "o maior MTOW está numa ponta da faixa de CG", .value = try printed(memory, "x_CG = {d:.3}", .{chosen.percent / 100}), .criterion = "—", .why = "o limite da faixa segura o MTOW", .fix = "a faixa de CG muda com a empenagem e a margem mínima", .group = "MTOW" });
+    try state.checks.append(memory, .{ .status = .info, .item = "MTOW", .value = try printed(memory, "{d:.2} kg", .{mtow}), .criterion = "x e z atendidos", .why = try printed(memory, "x_CG = {d:.3} ({d:.3} m); acionamento em {d:.1} m, δe = {d}°", .{ chosen.percent / 100, chosen.percent / 100 * params_mod.references(&state.aircraft)[1], best.best.position, best.best.deflection }), .fix = "salvo: na missão e nas curvas, Massa → 'MTOW salvo desta pista'", .group = "MTOW" });
     try optimizationSeries(state, best.tried, best.best);
     const loading: Loading = .{ .mass = mtow, .center_x = chosen.center_x };
     const flown = try loggedTakeoff(state, &state.aircraft, loading, best.best);
@@ -2353,18 +2536,20 @@ fn finishTakeoff(run: *simulation.Run, state: *RunState) !void {
 fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) simulation.Error!void {
     _ = run;
     if (state.mode == .takeoff and !state.finished) {
-        // no meio da Decolagem: só os gráficos dos xCG terminados, montados de novo a cada vez
+        // no meio da Decolagem: só os gráficos dos x_CG terminados, montados de novo a cada vez
         const figures = try simulation.Figures.init(state.memory, &center_plots);
         var summary: std.ArrayList([2][]const u8) = .empty;
         try centerSeries(state, figures, &summary);
         try simulation.beginResult(out, summary.items, &.{});
         try figures.write(out, true);
-        try simulation.endResult(out);
+        const tables = [_]simulation.Table{try centerTable(state)};
+        try simulation.endResultWith(out, if (state.center_results.items.len > 0) &tables else &.{}, &.{});
         return;
     }
     try simulation.beginResult(out, state.summary.items, state.checks.items);
     try state.figures.write(out, true);
-    try simulation.endResult(out);
+    const tables: []const simulation.Table = if (state.mode == .takeoff and state.center_results.items.len > 0) try state.memory.dupe(simulation.Table, &.{try centerTable(state)}) else &.{};
+    try simulation.endResultWith(out, tables, &.{});
 }
 
 const testing = std.testing;
@@ -2382,7 +2567,7 @@ test "Missão: a decolagem otimizada e a missão inteira no Convencional_origina
         defer workspace.deinit();
         var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
         defer run.arena.deinit();
-        try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"mode\": \"missão\"}"));
+        try registered.start(&run, simulation.Values.fromRequest(run.memory(), "\"values\": {\"mode\": \"missão\", \"busca\": \"grade\"}"));
         while (!try registered.advance(&run)) {}
         const state: *RunState = @ptrCast(@alignCast(run.state.?));
         // o acionamento que a busca acha (`takeoff_opt.optimize`, grade); os números do Python foram refeitos sem o patim
@@ -2446,25 +2631,41 @@ test "Missão: raio mínimo de curva igual ao do Python" {
     try testing.expectApproxEqAbs(@as(f64, 1.0749520553674288), try summaryNumber(parsed, "n no R_min @ 13 m/s"), 1e-3); // o resumo sai com 4 casas
 }
 
-test "Missão: Decolagem no xCG do avião, o MTOW no limite da pista (lento: -Dlento -Dfiltro=MTOW)" {
-    if (!@import("test_options").slow) return error.SkipZigTest;
+test "Missão: Decolagem no x_CG do avião, o MTOW no limite da pista" {
     const gpa = testing.allocator;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
     var diagnosis: model.Diag = .{};
     var loaded = try model.parse(gpa, bytes, &diagnosis);
     defer loaded.deinit();
-    var request: [128]u8 = undefined;
-    const parsed = try summaryOf(gpa, &loaded.ac, try std.fmt.bufPrint(&request, "\"values\": {{\"mode\": \"{s}\"}}", .{Mode.takeoff.label()}));
+    var request: [160]u8 = undefined;
+    const parsed = try summaryOf(gpa, &loaded.ac, try std.fmt.bufPrint(&request, "\"values\": {{\"mode\": \"{s}\", \"x_cg_testados\": \"{s}\"}}", .{ Mode.takeoff.label(), center_choices[1] }));
     defer parsed.deinit();
-    // a grade sozinha parava em 13,0345 kg: o mínimo do ponto de decolagem caía entre dois pontos dela. Com a seção
-    // áurea em volta do melhor ponto, 13,1166 kg já decola em 60,014 m (passa 1,4 cm) e 13,1048 kg decola antes
-    try testing.expectApproxEqAbs(@as(f64, 13.1048), try summaryNumber(parsed, "MTOW (kg)"), 1e-3);
+    // o x_CG é o do avião inteiro, com a carga e os tanques (0,317 da CMA), o mesmo que a tela mostra
+    try testing.expectApproxEqAbs(@as(f64, 0.3173), try summaryNumber(parsed, "MTOW: x_CG (razão da CMA)"), 1e-4);
+    try testing.expectApproxEqAbs(@as(f64, 12.9708), try summaryNumber(parsed, "MTOW (kg)"), 2e-2);
     try testing.expect(try summaryNumber(parsed, "n_dec (m)") <= 60);
+    // a busca direta voa dezenas de decolagens, não milhares
+    try testing.expect(try summaryNumber(parsed, "simulações da busca") < 150);
 }
 
-test "Missão: o estudo no valor de agora dá o MTOW do modo MTOW (lento: -Dlento -Dfiltro=estudo)" {
-    if (!@import("test_options").slow) return error.SkipZigTest;
+test "Missão: a massa e o CG pedidos são os do avião inteiro, com os tanques" {
+    const gpa = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
+    defer gpa.free(bytes);
+    var diagnosis: model.Diag = .{};
+    var loaded = try model.parse(gpa, bytes, &diagnosis);
+    defer loaded.deinit();
+    const instance = try gpa.create(core.runner.Instance);
+    defer gpa.destroy(instance);
+    instance.* = .{};
+    try configureFlight(&loaded.ac, instance, .{}, .{ .mass = 15, .center_x = -0.05 });
+    const now = core.trim.Ctx.init(&instance.p, &instance.r.f);
+    try testing.expectApproxEqAbs(@as(f64, 15), now.m, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, -0.05), now.rcg[0], 1e-9);
+}
+
+test "Missão: o estudo no valor de agora dá o MTOW do modo MTOW" {
     const gpa = testing.allocator;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
     defer gpa.free(bytes);
@@ -2477,6 +2678,35 @@ test "Missão: o estudo no valor de agora dá o MTOW do modo MTOW (lento: -Dlent
     const parsed = try summaryOf(gpa, &loaded.ac, text);
     defer parsed.deinit();
     var key: [128]u8 = undefined;
-    // o mesmo avião do modo MTOW: o mesmo MTOW (13,1048 kg, o do teste do MTOW)
-    try testing.expectApproxEqAbs(@as(f64, 13.1048), try summaryNumber(parsed, try std.fmt.bufPrint(&key, "MTOW (kg), {s} = {d:.2}", .{ StudyVariable.tilt.label(), tilt })), 1e-3);
+    // o mesmo avião do modo MTOW: o mesmo MTOW (12,9708 kg, o do teste do MTOW)
+    try testing.expectApproxEqAbs(@as(f64, 12.9708), try summaryNumber(parsed, try std.fmt.bufPrint(&key, "MTOW (kg), {s} = {d:.2}", .{ StudyVariable.tilt.label(), tilt })), 2e-2);
+}
+
+test "Missão: a Decolagem testa a faixa do CG guardada para o avião, e outro avião não herda a dela" {
+    const gpa = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
+    defer gpa.free(bytes);
+    var diagnosis: model.Diag = .{};
+    var loaded = try model.parse(gpa, bytes, &diagnosis);
+    defer loaded.deinit();
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    // sem rodar o Avião montado: a faixa dele com os valores padrão (22,4 a 43,4 % da CMA, os limites da aba)
+    loaded.ac.design_cg_percents = &.{};
+    const found = try centerPercents(memory, &workspace, &loaded.ac, false);
+    try testing.expectEqual(CenterSource.assembled, found.source);
+    try testing.expectEqual(center_tables.Store.default_count, found.values.len);
+    try testing.expectApproxEqAbs(@as(f64, 22.385), found.values[0], 1e-2);
+    try testing.expectApproxEqAbs(@as(f64, 43.368), found.values[found.values.len - 1], 1e-2);
+    // a que o Avião montado guardou vale no lugar dela
+    const store = try workspace.tables(center_tables.Store);
+    store.put(aircraft_model.derived.revision(&loaded.ac), &.{ 25, 30, 35 });
+    try testing.expectEqualSlices(f64, &.{ 25, 30, 35 }, (try centerPercents(memory, &workspace, &loaded.ac, false)).values);
+    // o avião mudou: a faixa guardada não é mais dele; e "só o do avião" dá um x_CG
+    loaded.ac.mass.base_mass += 0.5;
+    try testing.expect((try centerPercents(memory, &workspace, &loaded.ac, false)).values.len != 3);
+    try testing.expectEqual(CenterSource.aircraft, (try centerPercents(memory, &workspace, &loaded.ac, true)).source);
 }

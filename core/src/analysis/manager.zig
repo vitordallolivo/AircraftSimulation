@@ -49,6 +49,7 @@ pub const Run = simulation.Run;
 pub const Workspace = simulation.Workspace;
 pub const Values = simulation.Values;
 pub const GridEdit = simulation.GridEdit;
+pub const Ruler = simulation.Ruler;
 /// o grupo e a chave dos campos do "Refino dos Solvers", e como o refino da tela entra na rodada
 pub const refine_group = simulation.refine_group;
 pub const refine_key = simulation.refine_key;

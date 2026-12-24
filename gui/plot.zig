@@ -1153,8 +1153,19 @@ fn tickText(buffer: []u8, value: f64, step: f64) [:0]const u8 {
         1 => std.fmt.bufPrintZ(buffer, "{d:.1}", .{v}),
         2 => std.fmt.bufPrintZ(buffer, "{d:.2}", .{v}),
         3 => std.fmt.bufPrintZ(buffer, "{d:.3}", .{v}),
-        else => std.fmt.bufPrintZ(buffer, "{e:.1}", .{v}),
+        // um passo pequeno em volta de um valor comum (0,2501; 0,2502) precisa das casas; perto de zero, a potência de dez
+        else => if (decimals <= 6 and @abs(value) > 1e-2 and @abs(value) < 1e4)
+            std.fmt.bufPrintZ(buffer, "{[value]d:.[decimals]}", .{ .value = v, .decimals = decimals })
+        else
+            std.fmt.bufPrintZ(buffer, "{e:.1}", .{v}),
     } catch "…";
+}
+
+test "os rótulos do eixo separam valores próximos" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("0.25012", tickText(&buffer, 0.25012, 2e-5));
+    try std.testing.expectEqualStrings("2.0e-5", tickText(&buffer, 2e-5, 2e-5));
+    try std.testing.expectEqualStrings("0.25", tickText(&buffer, 0.25, 0.05));
 }
 
 /// uma reta tracejada sozinha (a amostra da legenda, as guias)

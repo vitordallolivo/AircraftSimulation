@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !void {
     defer arena.deinit();
     const wanted = [_]struct { stage: []const u8, keys: []const []const u8 }{
         .{ .stage = "asa", .keys = &.{ "b, S, AR", "C_L,max, α de estol (°)", "V de estol (massa estimada)" } },
-        .{ .stage = "empenagem", .keys = &.{ "ponto neutro (% CMA)", "faixa do CG (% CMA)" } },
+        .{ .stage = "empenagem", .keys = &.{ "ponto neutro (razão da CMA)", "faixa do x_CG (razão da CMA)" } },
         .{ .stage = "motores", .keys = &.{ "PV (vazio), CP (carga paga), total (kg)", "corrida de decolagem (m)", "MTOW pela pista (kg); CP possível = MTOW − PV (kg)" } },
     };
     for (wanted) |item| {
@@ -61,8 +61,8 @@ asa
   C_L,max, α de estol (°): 1.2214, 2.96
   V de estol (massa estimada): 13.646
 empenagem
-  ponto neutro (% CMA): 26.8
-  faixa do CG (% CMA): -9.7 a 21.8
+  ponto neutro (razão da CMA): 0.268
+  faixa do x_CG (razão da CMA): -0.097 a 0.218
 motores
   PV (vazio), CP (carga paga), total (kg): 3.931, 8.069, 12.000
   corrida de decolagem (m): 109.97

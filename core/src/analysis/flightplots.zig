@@ -375,9 +375,13 @@ pub fn timeSeries(figures: Figures, flight: Flight, refs: Refs, tanks: usize) !v
 
 /// as parcelas dos momentos (o canal do registro, o rótulo e a cor)
 const components = [_]struct { []const u8, []const u8, []const u8 }{
-    .{ "wing", "asa", "#1f77b4" },     .{ "ht", "EH", "#2ca02c" },        .{ "vt", "EV", "#9467bd" },
-    .{ "fus", "fuselagem", "#8c564b" }, .{ "prop", "hélice", "#d62728" },  .{ "gyro", "giroscópico", "#e377c2" },
-    .{ "gear", "trem", "#7f7f7f" },     .{ "liq", "líquido", "#17becf" }, .{ "pay", "LAPES", payload_color },
+    .{ "wing", "asa", "#1f77b4" },      .{ "ht", "EH", "#2ca02c" }, .{ "vt", "EV", "#9467bd" },
+    .{ "fus", "fuselagem", "#8c564b" },
+    .{ "prop", "hélice", "#d62728" },
+    .{ "gyro", "giroscópico", "#e377c2" },
+    .{ "gear", "trem", "#7f7f7f" },
+    .{ "liq", "líquido", "#17becf" },
+    .{ "pay", "LAPES", payload_color },
 };
 
 fn momentFigure(figures: Figures, flight: Flight, times: []const f64, key: []const u8, comptime axis: []const u8) !void {
@@ -391,7 +395,7 @@ fn momentFigure(figures: Figures, flight: Flight, times: []const f64, key: []con
     try timeFigure(figures, key, flight, times, curves.items, &.{});
 }
 
-/// o passeio do CG no voo (% da CMA) e a margem estática ME = x_PN − x_CG (% da CMA), com o ponto neutro de manche
+/// o passeio do CG no voo (razão da CMA) e a margem estática ME = x_PN − x_CG (% da CMA), com o ponto neutro de manche
 /// fixo fixo no voo; a faixa recomendada vai de `margin_min` a `margin_max` (os padrões da Estabilidade)
 pub fn cgSeries(figures: Figures, flight: Flight, mac_leading_edge: f64, mac_chord: f64, neutral_percent: f64, margin_min: f64, margin_max: f64) !void {
     if (mac_chord <= 0) return;
@@ -401,13 +405,13 @@ pub fn cgSeries(figures: Figures, flight: Flight, mac_leading_edge: f64, mac_cho
     const position = try memory.alloc(f64, rows.len);
     const margin = try memory.alloc(f64, rows.len);
     for (rows, position, margin) |row, *cg, *static_margin| {
-        cg.* = 100 * (mac_leading_edge - row.xcg) / mac_chord;
-        static_margin.* = neutral_percent - cg.*;
+        cg.* = (mac_leading_edge - row.xcg) / mac_chord;
+        static_margin.* = neutral_percent - 100 * cg.*;
     }
     try timeFigure(figures, "cgp", flight, times, &.{.{ .name = "x_CG", .y = position, .color = "#d62728", .width = 2 }}, &.{
-        .{ .name = "ponto neutro", .value = neutral_percent, .color = "#000000" },
-        .{ .name = try text(memory, "limite traseiro (ME {d} %)", .{margin_min}), .value = neutral_percent - margin_min, .color = "#d62728" },
-        .{ .name = try text(memory, "ME {d} %", .{margin_max}), .value = neutral_percent - margin_max, .color = "#7f7f7f" },
+        .{ .name = "ponto neutro", .value = neutral_percent / 100, .color = "#000000" },
+        .{ .name = try text(memory, "limite traseiro (ME {d} %)", .{margin_min}), .value = (neutral_percent - margin_min) / 100, .color = "#d62728" },
+        .{ .name = try text(memory, "ME {d} %", .{margin_max}), .value = (neutral_percent - margin_max) / 100, .color = "#7f7f7f" },
     });
     try timeFigure(figures, "mem", flight, times, &.{.{ .name = "margem estática", .y = margin, .color = "#1f77b4", .width = 2 }}, &.{
         .{ .name = try text(memory, "mínima ({d} %)", .{margin_min}), .value = margin_min, .color = "#d62728" },
@@ -695,8 +699,8 @@ pub fn lapesWindow(figures: Figures, flight: Flight, target_north: ?f64) !void {
 
 /// a silhueta no corpo (x à frente, y à direita, z para baixo), em semienvergaduras: fuselagem, asa, EH e EV
 const shape = [_][3]f64{
-    .{ 0.45, 0, 0 },   .{ -0.75, 0, 0 },  .{ 0.05, -1, 0 },    .{ 0.05, 1, 0 },  .{ -0.05, -1, 0 }, .{ -0.05, 1, 0 },     .{ 0.05, -1, 0 },
-    .{ -0.05, -1, 0 }, .{ 0.05, 1, 0 },   .{ -0.05, 1, 0 },    .{ -0.7, -0.35, 0 }, .{ -0.7, 0.35, 0 }, .{ -0.7, 0, 0 }, .{ -0.78, 0, -0.32 },
+    .{ 0.45, 0, 0 },   .{ -0.75, 0, 0 }, .{ 0.05, -1, 0 }, .{ 0.05, 1, 0 },     .{ -0.05, -1, 0 },  .{ -0.05, 1, 0 }, .{ 0.05, -1, 0 },
+    .{ -0.05, -1, 0 }, .{ 0.05, 1, 0 },  .{ -0.05, 1, 0 }, .{ -0.7, -0.35, 0 }, .{ -0.7, 0.35, 0 }, .{ -0.7, 0, 0 },  .{ -0.78, 0, -0.32 },
 };
 
 /// o avião desenhado a cada `step` metros da trajetória, na atitude daquele instante (a cor da etapa); `span`: a
