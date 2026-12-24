@@ -186,7 +186,8 @@ pub const Box = struct {
     }
 };
 
-pub const TubePart = enum { cauda, @"pescoço", suporte };
+/// `bucha`: o pedaço curto que sobe do fim da cauda até a superfície de trás e a prende
+pub const TubePart = enum { cauda, @"pescoço", suporte, bucha };
 
 /// um tubo redondo de um ponto (x, z) a outro
 pub const Tube = struct {
@@ -246,7 +247,7 @@ pub const Fuselage = struct {
     shape: Shape = .carga_e_sotao,
     boxes: [8]Box = undefined,
     box_count: usize = 0,
-    tubes: [3]Tube = undefined,
+    tubes: [4]Tube = undefined,
     tube_count: usize = 0,
     /// o eixo do motor (x, z)
     motor: [2]f64,
@@ -378,6 +379,7 @@ pub fn build(distances: Distances, rules: Rules, edits: []const Edit) Fuselage {
             const plate_bottom = if (has_loft) loft.bottom - rules.plate_above_loft_bottom else load.top + rules.plate_above_loft_bottom;
             fuselage.addBox(editedBox(.{ .part = .placa_da_cauda, .front = tail_front, .back = tail_back, .top = tail_top, .bottom = plate_bottom, .width = rules.plate_width }, edits));
         } else fuselage.addTube(editedTube(.{ .part = .cauda, .start = .{ tail_front, mount_middle }, .finish = .{ tail_back, tail_top }, .diameter = rules.tail_tube_diameter }, edits));
+        fuselage.addTube(editedTube(.{ .part = .bucha, .start = .{ tail_back, tail_top }, .finish = .{ tail_back, target.z }, .diameter = rules.tail_tube_diameter / 2 }, edits));
         if (has_load and target.le_x >= load.back) fuselage.problems.insert(.eh_na_frente);
     }
 
@@ -613,14 +615,37 @@ fn drawView(writer: *std.Io.Writer, view: View, fuselage: Fuselage, distances: D
         const axle = fuselage.ground_z - wheel;
         if (view.horizontal == 0) {
             for ([_]f64{ fuselage.nose_wheel_x, fuselage.main_wheels_x }) |x| {
-                try view.line(writer, .{ x, 0, axle }, .{ x, 0, fuselage.gear_top_z }, colors.leg, 4);
+                const top = legTop(fuselage, distances, x);
+                try view.line(writer, .{ x, 0, axle }, .{ top[0], 0, top[1] }, colors.leg, 4);
                 try view.circle(writer, .{ x, 0, axle }, wheel, "#1a202c", 1);
             }
         } else for ([_]f64{ -drawing.wheel_track / 2, 0, drawing.wheel_track / 2 }) |y| {
-            try view.line(writer, .{ 0, y, axle }, .{ 0, y * 0.15, fuselage.gear_top_z }, colors.leg, 4);
+            try view.line(writer, .{ 0, y, axle }, .{ 0, y * 0.15, legTop(fuselage, distances, fuselage.main_wheels_x)[1] }, colors.leg, 4);
             try view.circle(writer, .{ 0, y, axle }, wheel, "#1a202c", 1);
         }
     }
+}
+
+/// onde a perna de uma roda em `x` se prende (x, z): no fundo da peça mais baixa que passa sobre ela; sem nenhuma,
+/// no canto de baixo da peça mais perto (a perna vai inclinada), ou na asa
+fn legTop(fuselage: Fuselage, distances: Distances, x: f64) [2]f64 {
+    var best: ?[2]f64 = null;
+    for (fuselage.boxes[0..fuselage.box_count]) |item| {
+        if (x > item.front or x < item.back) continue;
+        if (best == null or item.bottom > best.?[1]) best = .{ x, item.bottom };
+    }
+    if (best) |found| return found;
+    var nearest: ?[2]f64 = null;
+    var distance: f64 = std.math.inf(f64);
+    for (fuselage.boxes[0..fuselage.box_count]) |item| for ([_]f64{ item.front, item.back }) |corner| {
+        if (@abs(corner - x) < distance) {
+            distance = @abs(corner - x);
+            nearest = .{ corner, item.bottom };
+        }
+    };
+    if (nearest) |found| return found;
+    const wing = distances.mainWing() orelse return .{ x, fuselage.gear_top_z };
+    return .{ std.math.clamp(x, wing.trailingX(), wing.le_x), wing.z };
 }
 
 /// a maior meia envergadura e o z mais alto das superfícies, para o tamanho do desenho
