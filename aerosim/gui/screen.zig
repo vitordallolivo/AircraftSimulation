@@ -809,7 +809,10 @@ pub const Screen = struct {
             defer std.heap.page_allocator.free(text);
             opened.reload(std.heap.page_allocator, io(), text, &diagnosis) catch |err| break :blk if (diagnosis.len > 0) diagnosis.text() else @errorName(err);
             // as superfícies presas ("presa em") vão para o ponto delas, e o avião é lido de novo
-            const moved = config_tab.placeMounted(opened.document_arena.allocator(), &opened.document, &opened.loaded.ac) catch |err| break :blk @errorName(err);
+            const mounted = config_tab.placeMounted(opened.document_arena.allocator(), &opened.document, &opened.loaded.ac) catch |err| break :blk @errorName(err);
+            // a fuselagem livre: os corpos e as massas que saem dos blocos
+            const shaped = config_tab.placeFreeBody(opened.document_arena.allocator(), &opened.document, &opened.loaded.ac) catch |err| break :blk @errorName(err);
+            const moved = mounted or shaped;
             if (moved) {
                 const placed = config_tab.serialize(std.heap.page_allocator, opened.document) catch |err| break :blk @errorName(err);
                 defer std.heap.page_allocator.free(placed);
@@ -3157,7 +3160,7 @@ const AssemblyEditor = struct {
 };
 
 /// os botões embaixo da lista de componentes, na ordem do Python, mais o de trazer uma peça de outro arquivo
-const new_parts = [_]config_tab.NewPart{ .wing, .htail, .vtail, .motor, .boom, .tank, .body, .compartment };
+const new_parts = [_]config_tab.NewPart{ .wing, .htail, .vtail, .motor, .boom, .tank, .body, .compartment, .block, .volume, .link };
 /// por onde a peça arrastada no 3D anda (o "arraste:" do Python): no plano da tela ou só ao longo de um eixo
 const DragLock = enum {
     screen,
@@ -3224,7 +3227,7 @@ const max_fleet = 8;
 /// as variantes dentro do `.aero`: uma parte por variante, `variantes/01.zon`, `variantes/02.zon`...
 const variant_prefix = "variantes/";
 
-const part_buttons = [_][:0]const u8{ "+ Asa", "+ EH", "+ EV", "+ Motor", "+ Tubo", "+ Tanque", "+ Corpo", "+ Compartimento", "Remover", "Trazer de outro" };
+const part_buttons = [_][:0]const u8{ "+ Asa", "+ EH", "+ EV", "+ Motor", "+ Tubo", "+ Tanque", "+ Corpo", "+ Compartimento", "+ Bloco", "+ Volume", "+ Ligação", "Remover", "Trazer de outro" };
 
 /// o outro avião aberto para trazer uma peça dele: a árvore do arquivo e a lista das peças
 const ImportSource = struct {

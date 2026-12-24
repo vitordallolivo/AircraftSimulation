@@ -675,6 +675,55 @@ pub const Transport = struct {
     restart_after: u32 = 0,
 };
 
+/// de que lado do outro bloco um bloco encosta (x para a frente, y para a direita, z para baixo)
+pub const BlockSide = enum { frente, @"atrás", @"em cima", embaixo, esquerda, direita };
+
+/// um bloco da fuselagem livre: uma caixa com massa (a carga, a elétrica num bloco só, o motor...). Fica em (x, y, z)
+/// ou encostado num lado de outro bloco (`beside`), a `gap` metros dele; aí (x, y, z) é um deslocamento a mais.
+/// `mirror` põe uma cópia do outro lado (y trocado de sinal). `inside` é o nome do volume em que ele fica ("" = solto)
+pub const Block = struct {
+    name: []const u8 = "bloco",
+    color: []const u8 = "",
+    kind: []const u8 = "carga",
+    inside: []const u8 = "",
+    length: f64 = 0.2,
+    width: f64 = 0.1,
+    height: f64 = 0.08,
+    mass: f64 = 0.5,
+    beside: []const u8 = "",
+    face: BlockSide = .@"atrás",
+    gap: f64 = 0,
+    x: f64 = 0,
+    y: f64 = 0,
+    z: f64 = 0,
+    mirror: bool = false,
+    follow: []const u8 = "",
+};
+
+/// um volume da fuselagem livre: a caixa reta que envolve os blocos que dizem estar nele (`Block.inside`), com a folga
+/// e a casca. Vira um corpo de estações quadradas, com a massa da casca e o arrasto pela forma
+pub const Volume = struct {
+    name: []const u8 = "volume",
+    color: []const u8 = "",
+    clearance: f64 = 0.008,
+    wall_density: f64 = 1.1,
+    drag_speed: f64 = 13,
+    follow: []const u8 = "",
+};
+
+/// uma ligação entre dois volumes: encostados (só confere que se tocam) ou um tubo (o tubo de cauda, o pescoço do motor)
+pub const LinkKind = enum { encostado, tubo };
+
+/// a ligação `kind` do volume `from` ao `to`; o tubo sai do meio da face de `from` virada para `to`
+pub const Link = struct {
+    name: []const u8 = "ligação",
+    from: []const u8 = "",
+    to: []const u8 = "",
+    kind: LinkKind = .tubo,
+    diameter: f64 = 0.016,
+    density: f64 = 0.06,
+};
+
 pub const Aircraft = struct {
     name: []const u8 = "aeronave",
     surfaces: []const Surface = &.{},
@@ -707,6 +756,12 @@ pub const Aircraft = struct {
     bref: ?f64 = null,
     design_cg: ?[3]f64 = null, // o CG de projeto (x, y, z) que a sprint grava: as dimensões da Montagem se medem dele
     design_cg_percents: []const f64 = &.{}, // a faixa de xCG (% CMA) da Empenagem e comandos, da frente para trás: os xCG que a Decolagem testa; vazio: só o xCG do avião
+    /// a fuselagem livre: os blocos, os volumes que os envolvem e as ligações; `free_body.build` escreve os corpos, os
+    /// compartimentos, as massas e os tubos que saem deles (os nomes ficam em `generated`). Vazio: nada muda
+    blocks: []const Block = &.{},
+    volumes: []const Volume = &.{},
+    links: []const Link = &.{},
+    generated: []const []const u8 = &.{},
 
     /// os tubos, dos dois formatos: `booms` (novo) ou o `boom` único (antigo)
     pub fn allBooms(ac: *const Aircraft) []const Boom {
