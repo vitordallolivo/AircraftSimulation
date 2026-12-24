@@ -867,6 +867,8 @@ pub const StagePage = struct {
     go: []const u8 = "",
     /// o avião do projeto mudou e foi gravado aqui: a tela abre de novo sem sair da etapa
     reload: []const u8 = "",
+    /// um avião (o JSON do arquivo) que a tela abre como variante nova do avião aberto, pedindo o nome
+    variant: []const u8 = "",
     grids: []const Grid = &.{},
     tables: []const Table = &.{},
     summary: []const [2][]const u8 = &.{},
@@ -902,7 +904,7 @@ fn writeTables(out: *Writer, tables: []const Table) !void {
 
 /// a página da etapa em JSON, no formato que a tela lê
 pub fn writeStagePage(out: *Writer, page: StagePage) !void {
-    try out.print("{{\"title\": {f}, \"help\": {f}, \"keep_label\": {f}, \"kept_title\": {f}, \"requirements\": {f}, \"project\": {f}, \"project_named\": {}, \"message\": {f}, \"open\": {f}, \"go\": {f}, \"reload\": {f}, \"params\": [", .{ str(page.title), str(page.help), str(page.keep_label), str(page.kept_title), str(page.requirements), str(page.project), page.project_named, str(page.message), str(page.open), str(page.go), str(page.reload) });
+    try out.print("{{\"title\": {f}, \"help\": {f}, \"keep_label\": {f}, \"kept_title\": {f}, \"requirements\": {f}, \"project\": {f}, \"project_named\": {}, \"message\": {f}, \"open\": {f}, \"go\": {f}, \"reload\": {f}, \"variant\": {f}, \"params\": [", .{ str(page.title), str(page.help), str(page.keep_label), str(page.kept_title), str(page.requirements), str(page.project), page.project_named, str(page.message), str(page.open), str(page.go), str(page.reload), str(page.variant) });
     try writeParams(out, page.params, page.disabled);
     try out.writeAll("], \"kept\": [");
     for (page.kept, 0..) |name, k| {

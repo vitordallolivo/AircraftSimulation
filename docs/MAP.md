@@ -184,8 +184,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Info:11`
   fn `Combined:21`
 - `core/src/analysis/contract.zig` — O contrato das análises em Zig (o par de `simulation.py`): a página da tela (`aerosim/gui/page.zig`) pede os
-  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:447`, `Curve:458`, `Guide:483`, `TrackLine:494`, `Figures:508`, `Check:668`, `Column:680`, `Cell:689`, `Button:692`, `Grid:695`, `Mesh:706`, `Focus:713`, `View:716`, `Extras:723`, `StageAction:844`, `Table:847`, `StagePage:851`, `LoadsField:1025`, `LoadsVectors:1027`, `LoadsMesh:1031`, `LoadsView:1035`, `Ruler:1160`, `TakeoffMap:1173`
-  fn `check:162`, `register:189`, `writeTrack:564`, `withGuides:627`, `useNumerics:778`, `applyNumerics:783`, `writeSpecs:796`, `writeStagePage:904`, `beginResult:1007`, `writeLoads:1062`, `writePlot:1120`, `endResult:1154`, `endResultWith:1199`, `endResultMap:1239`
+  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:447`, `Curve:458`, `Guide:483`, `TrackLine:494`, `Figures:508`, `Check:668`, `Column:680`, `Cell:689`, `Button:692`, `Grid:695`, `Mesh:706`, `Focus:713`, `View:716`, `Extras:723`, `StageAction:844`, `Table:847`, `StagePage:851`, `LoadsField:1027`, `LoadsVectors:1029`, `LoadsMesh:1033`, `LoadsView:1037`, `Ruler:1162`, `TakeoffMap:1175`
+  fn `check:162`, `register:189`, `writeTrack:564`, `withGuides:627`, `useNumerics:778`, `applyNumerics:783`, `writeSpecs:796`, `writeStagePage:906`, `beginResult:1009`, `writeLoads:1064`, `writePlot:1122`, `endResult:1156`, `endResultWith:1201`, `endResultMap:1241`
 - `core/src/analysis/exemplo.zig` — O exemplo do README de `manager/`: o envelope de voo do avião de exemplo, pedido pelo nome da análise.
   fn `main:8`
 - `core/src/analysis/flightplots.zig` — Gráficos de um voo simulado em Zig (o par de `flightplots.py`), no estilo do simulador original em C: uma cor por
@@ -288,7 +288,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `main:6`
 - `core/src/design/project_aircraft.zig` — O avião do projeto: um avião só, do Dimensionamento à Montagem e às análises. O arquivo do avião é o dono dele:
   tipos `Part:89`, `Change:111`
-  fn `build:33`, `path:83`, `followStage:123`, `contribute:140`, `sync:173`
+  fn `build:33`, `path:83`, `followStage:123`, `contribute:140`, `savedAircraft:172`, `sync:183`
 - `core/src/design/registry.zig` — O registro do projeto em Zig (o par de `registry.py` e dos campos de `spec.py`): as grandezas que se medem e se
   tipos `Quantity:17`, `Constraint:88`, `Input:168`, `Field:247`
   fn `quantity:56`, `quantityKey:62`, `format:68`, `constraintList:125`, `constraintValue:137`, `readConstraint:148`, `active:155`, `input:188`, `inputPlace:194`, `variableList:200`, `constraintInput:221`, `boundsFromConstraints:227`, `fieldText:304`, `fieldNumber:310`, `rho:316`, `requirementsSummary:321`
@@ -301,8 +301,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:16`, `Library:69`
   fn `folder:33`, `fileName:38`, `datFiles:47`, `reload:82`, `storeBattery:152`, `addFile:161`, `storeMotor:177`, `applyMotors:244`, `motorPage:306`, `applyPropellers:370`, `propellerPage:403`
 - `core/src/design/stage_power.zig` — A etapa "Motores e montagem" em Zig (`PowerStage` de `stages.py`, contas de `aerosim/design/power.py`): onde
-  tipos `Assembled:220`
-  fn `surfaceArea:213`, `chosenSet:274`, `assemble:282`, `firstConstraint:570`, `apply:842`, `page:1013`
+  tipos `Assembled:238`
+  fn `surfaceArea:231`, `chosenSet:292`, `assemble:300`, `firstConstraint:588`, `apply:860`, `page:1026`
 - `core/src/design/stage_requirements.zig` — A etapa "Condições e restrições" em Zig (`RequirementsStage` de `stages.py`): as condições e as regras de projeto
   fn `apply:35`, `page:125`
 - `core/src/design/stage_study.zig` — A etapa "Estudo e ponto de projeto" em Zig (`aerosim/design/study.py`): as áreas se retroalimentam e o estudo
@@ -314,8 +314,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Shape:119`
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
-  tipos `Context:37`, `Request:258`, `Stage:272`, `Session:303`
-  fn `writeIntoDocument:137`, `projectPart:159`, `projectDocument:169`, `projectFileStem:183`, `documentProject:219`, `openDocument:230`, `closeProject:238`, `adoptDocument:246`, `find:293`, `projectsRoot:339`, `continueLastProject:382`, `lastProjectPath:415`, `startIn:421`, `openProject:463`, `isProject:471`, `projectName:569`, `connect:574`, `projectAircraft:587`, `use:667`, `handle:701`, `fieldParam:780`, `applyFields:790`, `nextName:821`, `put:839`, `clone:849`, `within:867`
+  tipos `Context:37`, `Request:260`, `Stage:274`, `Session:307`
+  fn `writeIntoDocument:139`, `projectPart:161`, `projectDocument:171`, `projectFileStem:185`, `documentProject:221`, `openDocument:232`, `closeProject:240`, `adoptDocument:248`, `find:297`, `projectsRoot:343`, `continueLastProject:386`, `lastProjectPath:419`, `startIn:425`, `openProject:467`, `isProject:475`, `projectName:573`, `connect:578`, `projectAircraft:591`, `use:671`, `handle:705`, `fieldParam:784`, `applyFields:794`, `nextName:825`, `put:843`, `clone:853`, `within:871`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`

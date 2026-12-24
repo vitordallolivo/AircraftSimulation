@@ -168,6 +168,16 @@ pub fn contribute(existing: *model.Aircraft, rebuilt: *const model.Aircraft, fro
     }
 }
 
+/// o avião gravado no projeto, ou null quando o projeto ainda não tem avião (ou o arquivo não abre)
+pub fn savedAircraft(context: *stages.Context, memory: std.mem.Allocator) !?model.Aircraft {
+    if (!context.has_project) return null;
+    const target = try path(context, memory);
+    const bytes = std.Io.Dir.cwd().readFileAlloc(context.io, target, memory, .limited(1 << 24)) catch return null;
+    var diagnosis: model.Diag = .{};
+    const document = aero_file.readDocument(memory, bytes, &diagnosis) catch return null;
+    return std.json.parseFromSliceLeaky(model.Aircraft, memory, document.json, .{ .ignore_unknown_fields = true }) catch null;
+}
+
 /// grava o avião do projeto conforme `change` e devolve o caminho quando gravou (a tela abre de novo); nulo se nada
 /// mudou, se ainda não há avião ou se o avião é de um arquivo aberto sem projeto
 pub fn sync(context: *stages.Context, memory: std.mem.Allocator, change: Change) !?[]const u8 {

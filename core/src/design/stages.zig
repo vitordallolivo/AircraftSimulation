@@ -59,6 +59,8 @@ pub const Context = struct {
     focus_command: ?usize = null,
     /// o motor (a linha da tabela de Motores e montagem) que se está editando: a vista 3D aproxima dele
     focus_motor: ?usize = null,
+    /// o avião (JSON) que o Salvar da etapa manda a tela abrir como variante; vazio: nenhum
+    variant_json: []const u8 = "",
     /// a linha que se clicou numa tabela (o pedido "select"), até a etapa dela usar
     selected_grid: [32]u8 = undefined,
     selected_grid_len: usize = 0,
@@ -275,6 +277,8 @@ pub const Stage = struct {
     page: *const fn (context: *Context, memory: std.mem.Allocator) anyerror!simulation.StagePage,
     /// a etapa é do programa, não do projeto (a biblioteca): guardar não pede a pasta do projeto
     program: bool = false,
+    /// o avião do projeto só muda pelo botão da etapa (Salvar), não a cada mudança
+    saves: bool = false,
 };
 
 /// as etapas que já estão em Zig
@@ -283,7 +287,7 @@ pub const all = [_]Stage{
     .{ .name = "perfis", .apply = airfoil_stage.apply, .page = airfoil_stage.page },
     .{ .name = "asa", .apply = wing_stage.apply, .page = wing_stage.page },
     .{ .name = "empenagem", .apply = tail_stage.apply, .page = tail_stage.page },
-    .{ .name = "motores", .apply = power_stage.apply, .page = power_stage.page },
+    .{ .name = "motores", .apply = power_stage.apply, .page = power_stage.page, .saves = true },
     .{ .name = "estudo", .apply = study_stage.apply, .page = study_stage.page },
     .{ .name = "biblioteca_motores", .apply = library_stage.applyMotors, .page = library_stage.motorPage, .program = true },
     .{ .name = "biblioteca_helices", .apply = library_stage.applyPropellers, .page = library_stage.propellerPage, .program = true },
@@ -736,7 +740,7 @@ pub fn handle(session: *Session, memory: std.mem.Allocator, io: std.Io, fields: 
     }
     var changed = false;
     // o avião das etapas antes do pedido: só o que mudar vai para o avião da Montagem
-    const part = if (stage.program or !current.has_project or std.mem.eql(u8, request.do, "show")) null else project_aircraft.Part.ofStage(stage.name);
+    const part = if (stage.program or stage.saves or !current.has_project or std.mem.eql(u8, request.do, "show")) null else project_aircraft.Part.ofStage(stage.name);
     const before_plane = if (part != null) project_aircraft.build(current, memory) catch null else null;
     const message = if (std.mem.eql(u8, request.do, "undo")) blk: {
         changed = try current.undo();

@@ -301,7 +301,7 @@ const max_grids = 4;
 const max_loads = 4;
 const max_tracks = 2;
 const track_view_height: f32 = 520;
-const view_height: f32 = 300;
+const view_height: f32 = 440;
 const loads_view_height: f32 = 520;
 
 /// o que a thread faz
@@ -461,6 +461,8 @@ pub const Page = struct {
     opened: [1024]u8 = undefined, // "Ver na Montagem": o arquivo que a tela abre (e troca de aba)
     reloaded: [1024]u8 = undefined, // o avião do projeto que a etapa acabou de gravar: a tela abre sem sair daqui
     reloaded_len: usize = 0,
+    /// o avião (JSON) que o Salvar da etapa mandou abrir como variante nova (memória do `page_allocator`)
+    variant: ?[]const u8 = null,
     opened_len: usize = 0,
     go_to: [64]u8 = undefined, // "Usar em Desempenho": a análise que a tela mostra depois de abrir o arquivo
     go_to_len: usize = 0,
@@ -500,6 +502,8 @@ pub const Page = struct {
     grid_tables: [max_grids]table_mod.EditTable = [_]table_mod.EditTable{.{}} ** max_grids,
     scene: ?Scene = null,
     view: view3d.View = .{},
+    /// as vistas em escala de uma etapa, ao lado do 3D: de lado, de cima e de frente (as direções da Montagem)
+    flat_views: [3]view3d.View = .{ .{ .orthographic = true, .azimuth = 90, .elevation = 0 }, .{ .orthographic = true, .azimuth = 180, .elevation = 89.9 }, .{ .orthographic = true, .azimuth = 0, .elevation = 0 } },
     view_whole: bool = false, // "ver tudo": a vista ignora a peça em foco
     last_focus: ?[2]view3d.Body = null, // a peça em foco do quadro anterior (uma nova volta a aproximar)
     loads: []const LoadsScene = &.{},
@@ -592,6 +596,12 @@ pub const Page = struct {
         const length = page.opened_len;
         page.opened_len = 0;
         return page.opened[0..length];
+    }
+
+    /// o avião que a etapa mandou abrir como variante nova, uma vez; quem pega solta com o `page_allocator`
+    pub fn takeVariant(page: *Page) ?[]const u8 {
+        defer page.variant = null;
+        return page.variant;
     }
 
     /// o avião do projeto que a etapa regravou (o avião único), uma vez: a tela abre sem trocar de aba
@@ -762,7 +772,7 @@ pub const Page = struct {
             const key = page.pending_act[0..page.pending_act_len];
             page.pending_act_len = 0;
             // etapa:<botão>=<texto ou arquivo> manda o botão com o que ele pede (prints)
-            if (std.mem.startsWith(u8, key, "grade:")) page.gridCommand(key[6..]) else if (std.mem.indexOfScalar(u8, key, '=')) |equal| page.act(key[0..equal], key[equal + 1 ..]) else page.act(key, "");
+            if (std.mem.eql(u8, key, "guardar")) page.stageRequest("keep", "") else if (std.mem.startsWith(u8, key, "grade:")) page.gridCommand(key[6..]) else if (std.mem.indexOfScalar(u8, key, '=')) |equal| page.act(key[0..equal], key[equal + 1 ..]) else page.act(key, "");
         }
         // campo:<chave>=<valor> (prints): muda o campo e pede o formulário de novo antes de rodar
         if (page.kind == .simulation and page.pending_act_len > 0 and !page.working() and page.fields.len > 0) {
@@ -1580,6 +1590,11 @@ pub const Page = struct {
             page.reloaded_len = @min(reloaded.len, page.reloaded.len);
             @memcpy(page.reloaded[0..page.reloaded_len], reloaded[0..page.reloaded_len]);
         }
+        const variant = stringField(reply, "variant");
+        if (variant.len > 0) {
+            if (page.variant) |old| std.heap.page_allocator.free(old);
+            page.variant = try std.heap.page_allocator.dupe(u8, variant);
+        }
         const opened = stringField(reply, "open");
         if (opened.len > 0) {
             const length = @min(opened.len, page.opened.len);
@@ -2133,7 +2148,7 @@ pub const Page = struct {
             }
             y += 42;
         }
-        if (!candidates and page.keep_label.len == 0) return y;
+        if (!candidates and (page.keep_label.len == 0 or page.kept.len == 0)) return y;
         var title: [64]u8 = undefined;
         theme.text(ui.fonts.regular, widgets.format(&title, "{s} ({d})", .{ if (candidates) page.kept_title else "Guardados", page.kept.len }), x, y, 15, theme.colors.accent);
         y += 24;
@@ -2162,7 +2177,20 @@ pub const Page = struct {
         const phone_charts: f32 = if (page.phone and page.charts.len > 0) page.phoneChartHeight(rect) + gap else 0;
         const view_card: rl.Rectangle = .{ .x = rect.x + gap, .y = rect.y + gap - page.page.offset + phone_charts, .width = width, .height = view_size.height };
         const view_area: rl.Rectangle = .{ .x = view_card.x + 1, .y = view_card.y + 28, .width = view_card.width - 2, .height = view_card.height - 29 };
-        if (page.scene) |*scene| page.renderScene(ui, scene, view_area);
+        // numa etapa, o 3D e as três vistas em escala (lado, cima, frente), cada uma num quarto
+        const quarters = page.kind == .stage and page.scene != null and view_area.width > 200 and view_area.height > 160;
+        const half_width = @floor(view_area.width / 2);
+        const half_height = @floor(view_area.height / 2);
+        const cells = [4]rl.Rectangle{
+            .{ .x = view_area.x, .y = view_area.y, .width = half_width - 1, .height = half_height - 1 },
+            .{ .x = view_area.x + half_width, .y = view_area.y, .width = view_area.width - half_width, .height = half_height - 1 },
+            .{ .x = view_area.x, .y = view_area.y + half_height, .width = half_width - 1, .height = view_area.height - half_height },
+            .{ .x = view_area.x + half_width, .y = view_area.y + half_height, .width = view_area.width - half_width, .height = view_area.height - half_height },
+        };
+        if (page.scene) |*scene| {
+            page.renderScene(ui, scene, if (quarters) cells[0] else view_area, &page.view, true);
+            if (quarters) for (&page.flat_views, cells[1..]) |*flat, cell| page.renderScene(ui, scene, cell, flat, false);
+        }
         for (page.loads[0..@min(page.loads.len, max_loads)], 0..) |*scene, k| renderLoads(ui, scene, &page.loads_states[k]);
         for (page.tracks[0..@min(page.tracks.len, max_tracks)], 0..) |*scene, k| renderTrack(ui, scene, &page.track_states[k]);
         const top = page.page.begin(ui, rect);
@@ -2170,13 +2198,21 @@ pub const Page = struct {
         if (phone_charts > 0) y = page.drawPhoneChart(ui, rect, y, width) + gap;
         if (page.scene != null) {
             _ = widgets.card(ui, view_card, if (page.phone) (if (page.kind == .simulation) "O avião em 3D" else "A peça em 3D") else if (page.kind == .simulation) "O avião em 3D (arraste para girar, roda para aproximar)" else "A peça em 3D (arraste para girar, roda para aproximar)");
-            page.view.blit(ui, view_area);
+            if (quarters) {
+                page.view.blit(ui, cells[0]);
+                const captions = [_][:0]const u8{ "Lateral", "Superior", "Frontal" };
+                for (&page.flat_views, cells[1..], captions) |*flat, cell, caption| {
+                    flat.blit(ui, cell);
+                    theme.text(ui.fonts.regular, caption, cell.x + 8, cell.y + 6, 13, theme.colors.muted);
+                }
+            } else page.view.blit(ui, view_area);
             // com uma peça em foco (o dispositivo que se está criando): trocar entre ela e o avião inteiro
             if (page.scene.?.focus != null) {
                 const button: rl.Rectangle = .{ .x = view_card.x + view_card.width - 168, .y = view_card.y + 3, .width = 160, .height = 22 };
-                if (dialogs.button(ui, button, if (page.view_whole) "ver o dispositivo" else "ver tudo")) {
+                if (dialogs.button(ui, button, if (page.view_whole) "ver de perto" else "ver tudo")) {
                     page.view_whole = !page.view_whole;
                     page.view.zoom = 1;
+                    for (&page.flat_views) |*flat| flat.zoom = 1;
                 }
             }
             const active = view_size.update(ui, view_card.x, view_card.width, view_card.y + view_card.height + gap / 2, 0, 160, 1400);
@@ -2326,21 +2362,28 @@ pub const Page = struct {
 
     /// desenha as malhas na textura da vista, com o chão, os eixos e os marcadores (PN em verde, como a GUI PyQt;
     /// CG em vermelho)
-    fn renderScene(page: *Page, ui: *widgets.Ui, scene: *const Scene, area: rl.Rectangle) void {
-        page.view.handleInput(ui, area);
+    fn renderScene(page: *Page, ui: *widgets.Ui, scene: *const Scene, area: rl.Rectangle, view: *view3d.View, free: bool) void {
+        // o 3D gira e aproxima; as vistas em escala só aproximam (a direção é a delas)
+        if (free) view.handleInput(ui, area) else if (ui.hovering(area) and ui.wheel != 0) {
+            view.zoom = std.math.clamp(view.zoom * std.math.pow(f32, 0.9, ui.wheel), 0.2, 5);
+            ui.wheel = 0;
+        }
         const size = scene.size();
         const middle = scene.center();
         // a peça em foco (um dispositivo novo ou editado): a câmera vai até ela, com o zoom de volta ao inicial
-        const focus = if (page.view_whole) null else scene.focus;
-        if (!std.meta.eql(scene.focus, page.last_focus)) {
+        if (free and !std.meta.eql(scene.focus, page.last_focus)) {
             page.last_focus = scene.focus;
             page.view_whole = false;
-            if (scene.focus != null) page.view.zoom = 1;
+            if (scene.focus != null) {
+                page.view.zoom = 1;
+                for (&page.flat_views) |*flat| flat.zoom = 1;
+            }
         }
+        const focus = if (page.view_whole) null else scene.focus;
         const camera_center: view3d.Body = if (focus) |box| .{ (box[0][0] + box[1][0]) / 2, (box[0][1] + box[1][1]) / 2, (box[0][2] + box[1][2]) / 2 } else middle;
-        const camera_size = if (focus) |box| @max(3 * @max(@max(box[1][0] - box[0][0], box[1][1] - box[0][1]), box[1][2] - box[0][2]), 0.12) else 0.8 * size;
-        if (!page.view.begin(area, camera_center, camera_size)) return;
-        defer page.view.end();
+        const camera_size = if (focus) |box| @max(@as(f64, if (free) 3.0 else 1.6) * @max(@max(box[1][0] - box[0][0], box[1][1] - box[0][1]), box[1][2] - box[0][2]), 0.12) else 0.8 * size;
+        if (!view.begin(area, camera_center, camera_size)) return;
+        defer view.end();
         defer if (focus) |box| drawBox(box, view3d.fraction(0.95, 0.45, 0.05));
         view3d.floor(.{ middle[0], middle[1], 0 }, scene.high[2] + 0.05 * size, 1.4 * size, 0.25);
         // os tanques, o líquido e a LAPES por último e sem o teste de profundidade: dentro da fuselagem eles sumiriam,
@@ -2370,13 +2413,13 @@ pub const Page = struct {
         if (scene.neutral_x) |x| {
             const marker = view3d.fraction(0.1, 0.6, 0.1);
             view3d.segment(.{ x, 0, low }, .{ x, 0, high }, marker);
-            page.view.label(.{ x, 0, low }, "PN", marker);
+            view.label(.{ x, 0, low }, "PN", marker);
         }
         if (scene.gravity_center) |point| {
             const marker = view3d.fraction(0.9, 0.1, 0.1);
             view3d.segment(.{ point[0], point[1], point[2] - 0.25 }, .{ point[0], point[1], point[2] + 0.25 }, marker);
             view3d.segment(.{ point[0] - 0.03 * size, point[1], point[2] }, .{ point[0] + 0.03 * size, point[1], point[2] }, marker);
-            page.view.label(.{ point[0], point[1], point[2] - 0.25 }, "CG", marker);
+            view.label(.{ point[0], point[1], point[2] - 0.25 }, "CG", marker);
         }
         view3d.bodyAxes(&page.view, .{ scene.low[0] - 0.25 * size, scene.low[1], scene.high[2] }, 0.1 * size);
     }

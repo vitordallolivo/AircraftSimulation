@@ -88,10 +88,27 @@ fn motorCounts(params: *const ObjectMap) [3]usize {
 fn unitOf(items: *const catalog.Catalog, params: *const ObjectMap, name: []const u8, x: f64, y: f64, z: f64, sense: f64) model.Propulsion {
     // o motor leva a própria massa (a do motor e a da hélice): mover o motor na Montagem move o CG
     var unit: model.Propulsion = .{ .name = name, .x = x, .y = y, .z = z, .tilt = field(params, "tilt"), .sense = sense, .carries_mass = true };
-    if (items.findMotor(registry.fieldText(params, &power_fields, "motor"))) |motor| unit.motor = .{ .Kv = motor.Kv, .Rm = motor.Rm, .B = motor.B, .tauc = motor.tauc, .Imax = motor.Imax, .Jm = motor.Jm, .mass = motor.mass };
-    if (items.findPropeller(registry.fieldText(params, &power_fields, "propeller"))) |propeller| unit.propeller = .{ .D = propeller.D, .Ip = propeller.Ip, .mass = propeller.mass, .J = propeller.J, .CT = propeller.CT, .CP = propeller.CP };
-    if (items.findBattery(registry.fieldText(params, &power_fields, "battery"))) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
+    equip(items, &unit, partsOf(params, null));
     return unit;
+}
+
+/// o motor, a hélice e a bateria de um motor, pelos nomes do catálogo
+const Parts = struct { motor: []const u8, propeller: []const u8, battery: []const u8 };
+
+/// as peças da linha `row` da tabela dos motores; o que a linha não diz (ou sem linha) vem dos campos da etapa
+fn partsOf(params: *const ObjectMap, row: ?*const ObjectMap) Parts {
+    const motor = registry.fieldText(params, &power_fields, "motor");
+    const propeller = registry.fieldText(params, &power_fields, "propeller");
+    const battery = registry.fieldText(params, &power_fields, "battery");
+    const own = row orelse return .{ .motor = motor, .propeller = propeller, .battery = battery };
+    return .{ .motor = store.text(own, "motor", motor), .propeller = store.text(own, "propeller", propeller), .battery = store.text(own, "battery", battery) };
+}
+
+/// põe no motor `unit` os dados do catálogo das peças `parts` (a que não está no catálogo fica como estava)
+fn equip(items: *const catalog.Catalog, unit: *model.Propulsion, parts: Parts) void {
+    if (items.findMotor(parts.motor)) |motor| unit.motor = .{ .Kv = motor.Kv, .Rm = motor.Rm, .B = motor.B, .tauc = motor.tauc, .Imax = motor.Imax, .Jm = motor.Jm, .mass = motor.mass };
+    if (items.findPropeller(parts.propeller)) |propeller| unit.propeller = .{ .D = propeller.D, .Ip = propeller.Ip, .mass = propeller.mass, .J = propeller.J, .CT = propeller.CT, .CP = propeller.CP };
+    if (items.findBattery(parts.battery)) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
 }
 
 /// os campos do arranjo fixo de antes (nariz, asa, atrás): continuam no arquivo para os projetos antigos (a tabela
@@ -124,6 +141,7 @@ fn listedUnits(memory: std.mem.Allocator, items: *const catalog.Catalog, params:
         const sense: f64 = if (store.number(object, "sense", 1) < 0) -1 else 1;
         var unit = unitOf(items, params, name, store.number(object, "x", 0), store.number(object, "y", 0), -store.number(object, "height", 0), sense);
         unit.tilt = store.number(object, "tilt", 0);
+        equip(items, &unit, partsOf(params, object));
         unit.duty = std.meta.stringToEnum(model.MotorDuty, store.text(object, "duty", "cruzeiro")) orelse .cruzeiro;
         if (std.mem.eql(u8, store.text(object, "pair", pair_choices[0]), pair_choices[1])) {
             const side = @abs(unit.y);
@@ -871,27 +889,7 @@ pub fn apply(context: *stages.Context, memory: std.mem.Allocator, request: stage
         _ = context.save();
         return "";
     }
-    if (std.mem.eql(u8, request.do, "keep")) {
-        const owned = project.memory();
-        const set_params = chosenSet(project, params) orelse return "Guarde um conjunto primeiro.";
-        try store.setText(project, params, "set", store.text(set_params, "name", ""));
-        var candidate: ObjectMap = .empty;
-        try candidate.put(owned, "params", try stages.clone(owned, .{ .object = params.* }));
-        for (project.list("sets").items) |item| if (std.mem.eql(u8, store.nameOf(item), store.text(set_params, "name", ""))) try candidate.put(owned, "set", try stages.clone(owned, item));
-        try candidate.put(owned, "note", .{ .string = "" });
-        const name = try owned.dupe(u8, store.text(params, "name", "avião 1"));
-        const list = project.list("aircraft");
-        try stages.put(list, .{ .object = candidate });
-        var taken: std.ArrayList([]const u8) = .empty;
-        for (list.items) |item| try taken.append(memory, store.nameOf(item));
-        try store.setText(project, params, "name", try stages.nextName(owned, name, taken.items));
-        _ = context.save();
-        return std.fmt.allocPrint(memory, "guardado: {s}", .{name});
-    }
-    if (std.mem.eql(u8, request.do, "act")) {
-        if (!std.mem.eql(u8, request.key, "send") and !std.mem.eql(u8, request.key, "perf")) return error.UnknownAction;
-        return send(context, memory, std.mem.eql(u8, request.key, "perf"));
-    }
+    if (std.mem.eql(u8, request.do, "keep")) return saveAircraft(context, memory);
     return "";
 }
 
@@ -905,8 +903,11 @@ fn numberOf(value: Value) ?f64 {
 }
 
 /// uma linha da tabela dos motores a partir de um motor montado
-fn motorRow(owned: std.mem.Allocator, unit: model.Propulsion) !Value {
+fn motorRow(owned: std.mem.Allocator, unit: model.Propulsion, parts: Parts) !Value {
     var row: ObjectMap = .empty;
+    try row.put(owned, "motor", .{ .string = try owned.dupe(u8, parts.motor) });
+    try row.put(owned, "propeller", .{ .string = try owned.dupe(u8, parts.propeller) });
+    try row.put(owned, "battery", .{ .string = try owned.dupe(u8, parts.battery) });
     try row.put(owned, "name", .{ .string = try owned.dupe(u8, unit.name) });
     try row.put(owned, "x", .{ .float = unit.x });
     try row.put(owned, "y", .{ .float = unit.y });
@@ -925,7 +926,7 @@ fn editMotors(context: *stages.Context, memory: std.mem.Allocator, request: stag
     const params = draft(project);
     if (motorRows(params) == null) {
         var rows = std.json.Array.init(owned);
-        if (try assemble(context, memory, params)) |assembled| for (assembled.plane.propulsion) |unit| try rows.append(try motorRow(owned, unit));
+        if (try assemble(context, memory, params)) |assembled| for (assembled.plane.propulsion) |unit| try rows.append(try motorRow(owned, unit, partsOf(params, null)));
         try params.put(owned, "motors", .{ .array = rows });
     }
     const rows = &params.getPtr("motors").?.array;
@@ -942,7 +943,10 @@ fn editMotors(context: *stages.Context, memory: std.mem.Allocator, request: stag
             unit.y = store.number(last, "y", 0) + unit.propeller.D + 0.05;
             unit.z = -store.number(last, "height", 0);
         }
-        try rows.append(try motorRow(owned, unit));
+        // as peças do motor novo: as do último
+        const parts = partsOf(params, if (rows.items.len > 0 and rows.items[rows.items.len - 1] == .object) &rows.items[rows.items.len - 1].object else null);
+        equip(context.catalog, &unit, parts);
+        try rows.append(try motorRow(owned, unit, parts));
         context.focus_motor = rows.items.len - 1;
         return;
     }
@@ -983,15 +987,24 @@ fn motorFocus(units: []const model.Propulsion, rows: []const Value, index: usize
     return .{ .low = low, .high = high };
 }
 
-/// grava o avião do rascunho em "meus aviões" (a pasta acima da sprint) e pede à tela para abri-lo
-fn send(context: *stages.Context, memory: std.mem.Allocator, performance_next: bool) ![]const u8 {
-    // o avião do projeto já é o da Montagem (`project_aircraft`): o botão só leva até ele
-    if ((try project_aircraft.build(context, memory)) == null) return "Guarde um conjunto primeiro.";
-    const path = (try project_aircraft.sync(context, memory, .create)) orelse try project_aircraft.path(context, memory);
-    const length = @min(path.len, context.sent_path.len);
-    @memcpy(context.sent_path[0..length], path[0..length]);
-    context.sent_len = length;
-    context.sent_go = if (performance_next) "envelope" else "";
+/// "Salvar": sem avião no projeto, cria o avião; com avião, o que mudou aqui vira uma variante nova dele (o avião
+/// gravado fica como está); igual, nada muda
+fn saveAircraft(context: *stages.Context, memory: std.mem.Allocator) ![]const u8 {
+    const rebuilt = (try project_aircraft.build(context, memory)) orelse return "Guarde um conjunto primeiro.";
+    const existing = (try project_aircraft.savedAircraft(context, memory)) orelse {
+        const written = (try project_aircraft.sync(context, memory, .all)) orelse return "";
+        const length = @min(written.len, context.sent_path.len);
+        @memcpy(context.sent_path[0..length], written[0..length]);
+        context.sent_len = length;
+        return "avião criado";
+    };
+    var plane = existing;
+    project_aircraft.contribute(&plane, &rebuilt, .power);
+    const options: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+    const before = try std.json.Stringify.valueAlloc(memory, existing, options);
+    const after = try std.json.Stringify.valueAlloc(memory, plane, options);
+    if (std.mem.eql(u8, before, after)) return "sem mudanças";
+    context.variant_json = after;
     return "";
 }
 
@@ -1022,6 +1035,8 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     var form: std.ArrayList(simulation.Param) = .empty;
     for (power_fields) |item| {
         if (isLayoutField(item.key)) continue; // os motores vêm da tabela
+        const per_motor = std.mem.eql(u8, item.key, "motor") or std.mem.eql(u8, item.key, "propeller") or std.mem.eql(u8, item.key, "battery");
+        if (per_motor and motorRows(params) != null) continue; // com a tabela, cada motor diz as peças dele
         var param = try stages.fieldParam(params, item, "", "", memory);
         const choices: ?[]const []const u8 = if (std.mem.eql(u8, item.key, "set")) set_names.items else if (std.mem.eql(u8, item.key, "motor")) motors else if (std.mem.eql(u8, item.key, "propeller")) propellers else if (std.mem.eql(u8, item.key, "battery")) batteries.items else null;
         if (choices) |list| {
@@ -1030,21 +1045,19 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
         }
         try form.append(memory, param);
     }
-    var kept: std.ArrayList([]const u8) = .empty;
-    for (project.list("aircraft").items) |item| try kept.append(memory, store.nameOf(item));
-    const actions = try memory.dupe(simulation.StageAction, &.{ .{ .key = "send", .label = "Ver na Montagem →", .help = "o avião do projeto, montado pelas etapas, na Montagem" }, .{ .key = "perf", .label = "Usar em Desempenho →", .help = "vai para as análises de Desempenho com o avião do projeto" } });
     var out: simulation.StagePage = .{
         .title = "Motores e montagem",
-        .help = "Onde ficam os motores, e com isso a bateria (posta onde o CG cai na margem), a carga paga (no CG), a fuselagem e o trem. Mostra o desempenho rápido do avião montado e a massa máxima que a pista permite. O avião do projeto acompanha cada mudança: a Montagem e as análises usam ele.",
-        .keep_label = "Guardar avião",
+        .help = "Onde ficam os motores, e com isso a bateria, a carga paga, a fuselagem e o trem. Salvar cria o avião do projeto, ou uma variante dele quando já existe.",
+        .keep_label = "Salvar",
         .params = form.items,
-        .kept = kept.items,
-        .actions = actions,
     };
     if (context.sent_len > 0) {
-        out.open = try memory.dupe(u8, context.sent_path[0..context.sent_len]);
-        out.go = context.sent_go;
+        out.reload = try memory.dupe(u8, context.sent_path[0..context.sent_len]);
         context.sent_len = 0;
+    }
+    if (context.variant_json.len > 0) {
+        out.variant = context.variant_json;
+        context.variant_json = "";
     }
     const assembled = try assemble(context, memory, params) orelse {
         out.message = "Guarde um conjunto primeiro (Estabilidade → Empenagem e comandos → Guardar conjunto).";
@@ -1174,9 +1187,9 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     if (listed_rows) |found| {
         for (found) |row| if (row == .object) {
             const object = &row.object;
-            try motor_cells.append(memory, try memory.dupe(simulation.Cell, &.{ .{ .text = store.text(object, "name", "motor") }, .{ .number = store.number(object, "x", 0) }, .{ .number = store.number(object, "y", 0) }, .{ .number = store.number(object, "height", 0) }, .{ .number = store.number(object, "tilt", 0) }, .{ .number = store.number(object, "sense", 1) }, .{ .text = store.text(object, "duty", "cruzeiro") }, .{ .text = store.text(object, "pair", pair_choices[0]) } }));
+            try motor_cells.append(memory, try memory.dupe(simulation.Cell, &.{ .{ .text = store.text(object, "name", "motor") }, .{ .number = store.number(object, "x", 0) }, .{ .number = store.number(object, "y", 0) }, .{ .number = store.number(object, "height", 0) }, .{ .number = store.number(object, "tilt", 0) }, .{ .number = store.number(object, "sense", 1) }, .{ .text = store.text(object, "duty", "cruzeiro") }, .{ .text = store.text(object, "pair", pair_choices[0]) }, .{ .text = partsOf(params, object).motor }, .{ .text = partsOf(params, object).propeller }, .{ .text = partsOf(params, object).battery } }));
         };
-    } else for (assembled.plane.propulsion) |unit| try motor_cells.append(memory, try memory.dupe(simulation.Cell, &.{ .{ .text = unit.name }, .{ .number = unit.x }, .{ .number = unit.y }, .{ .number = -unit.z }, .{ .number = unit.tilt }, .{ .number = unit.sense }, .{ .text = @tagName(unit.duty) }, .{ .text = pair_choices[0] } }));
+    } else for (assembled.plane.propulsion) |unit| try motor_cells.append(memory, try memory.dupe(simulation.Cell, &.{ .{ .text = unit.name }, .{ .number = unit.x }, .{ .number = unit.y }, .{ .number = -unit.z }, .{ .number = unit.tilt }, .{ .number = unit.sense }, .{ .text = @tagName(unit.duty) }, .{ .text = pair_choices[0] }, .{ .text = partsOf(params, null).motor }, .{ .text = partsOf(params, null).propeller }, .{ .text = partsOf(params, null).battery } }));
     const motor_columns = try memory.dupe(simulation.Column, &.{
         .{ .key = "name", .label = "nome", .kind = .text },
         .{ .key = "x", .label = "x (m)", .help = "+ para a frente" },
@@ -1186,6 +1199,9 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
         .{ .key = "sense", .label = "giro (±1)" },
         .{ .key = "duty", .label = "função", .kind = .choice, .choices = &duty_choices },
         .{ .key = "pair", .label = "par", .kind = .choice, .choices = &pair_choices, .help = "sim: um de cada lado (±y), girando ao contrário" },
+        .{ .key = "motor", .label = "motor", .kind = .choice, .choices = motors },
+        .{ .key = "propeller", .label = "hélice", .kind = .choice, .choices = propellers },
+        .{ .key = "battery", .label = "bateria", .kind = .choice, .choices = batteries.items },
     });
     out.grids = try memory.dupe(simulation.Grid, &.{.{ .name = "motores", .title = "Motores", .columns = motor_columns, .rows = motor_cells.items, .buttons = &.{ .{ .operation = "add", .label = "+ motor" }, .{ .operation = "delete", .label = "− motor" } } }});
     if (out.view) |*scene| if (context.focus_motor) |index| {

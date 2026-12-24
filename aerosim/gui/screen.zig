@@ -2091,6 +2091,29 @@ pub const Screen = struct {
         screen.fleetNote("aberto");
     }
 
+    /// o avião `json` (o Salvar de uma etapa) vira uma variante nova do avião aberto e a janela pede o nome dela
+    fn variantFrom(screen: *Screen, json: []const u8) void {
+        const opened = &(screen.assembly orelse return);
+        if (screen.fleet_count >= max_fleet) {
+            _ = std.fmt.bufPrintZ(&screen.assembly_note, "já há {d} aviões abertos; feche um antes", .{max_fleet}) catch {};
+            return;
+        }
+        var diagnosis: assembly_mod.Diagnosis = .{};
+        var copy = assembly_mod.fromBytes(std.heap.page_allocator, io(), opened.path, json, &diagnosis) catch |err| {
+            _ = std.fmt.bufPrintZ(&screen.assembly_note, "a variante não abriu: {s}", .{if (diagnosis.len > 0) diagnosis.text() else @errorName(err)}) catch {};
+            return;
+        };
+        copy.variant = true;
+        screen.variant_base = screen.fleet_current;
+        screen.fleet[screen.fleet_current] = screen.assembly;
+        screen.assembly = copy;
+        screen.fleet_current = screen.fleet_count;
+        screen.fleet_count += 1;
+        var name_buffer: [64]u8 = undefined;
+        const suggestion = std.fmt.bufPrint(&name_buffer, "variante {d}", .{screen.fleet_count - 1}) catch "variante";
+        screen.variant_prompt.show("Nova variante", "nome", suggestion);
+    }
+
     /// "+ Variante": uma cópia do avião atual, com as edições dele, para variar a partir dele, e passa para ela
     fn addVariant(screen: *Screen) void {
         const opened = &(screen.assembly orelse return);
@@ -2314,6 +2337,10 @@ pub const Screen = struct {
                 screen.requirements.stale = true;
             }
             if (p.takeReloaded()) |path| screen.openAircraft(path);
+            if (p.takeVariant()) |json| {
+                defer std.heap.page_allocator.free(json);
+                screen.variantFrom(json);
+            }
             if (p.takeOpened()) |path| {
                 screen.openAircraft(path);
                 if (screen.findPage(p.goTo())) |target| screen.showPage(target) else screen.showAssembly();
