@@ -333,9 +333,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 
 **core/src/fuselage/**
 
-- `core/src/fuselage/procedural.zig` — A fuselagem procedural: a fuselagem sai das distâncias que o projeto já tem. Recebe onde estão a asa, o motor (de
-  tipos `Distances:12`, `TailKind:36`, `Rules:44`, `Presence:87`, `Shape:91`, `BoxPart:93`, `Box:96`, `TubePart:118`, `Tube:121`, `Problem:138`, `Fuselage:152`, `Drawing:287`
-  fn `build:180`, `describe:275`, `writeSvg:419`
+- `core/src/fuselage/procedural.zig` — A fuselagem procedural: a fuselagem sai das distâncias que o projeto já tem. Recebe a lista de superfícies
+  tipos `SurfaceRole:17`, `Surface:20`, `Distances:46`, `TailKind:92`, `Presence:100`, `Rules:104`, `Shape:148`, `BoxPart:151`, `Box:154`, `TubePart:176`, `Tube:179`, `Piece:196`, `Edit:200`, `Problem:214`, `Fuselage:232`, `Drawing:454`
+  fn `build:309`, `describe:441`, `writeSvg:598`
 
 **core/src/geometry/**
 

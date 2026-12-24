@@ -1,46 +1,106 @@
-//! A fuselagem procedural: a fuselagem sai das distâncias que o projeto já tem. Recebe onde estão a asa, o motor (de
-//! Desempenho, com a hélice), a EH e o x_CG de projeto, e o tamanho da carga e da elétrica. Devolve a caixa de carga,
-//! o sótão (onde a asa passa e a elétrica fica), a cauda (um tubo redondo ou uma placa), o pescoço do motor quando a
-//! hélice é grande, o chão e as rodas. O aeroopt pode mudar as distâncias e as regras e ter uma fuselagem que faz
-//! sentido a cada avaliação; o aerosim pode desenhar a fuselagem a partir das distâncias que já tem.
+//! A fuselagem procedural: a fuselagem sai das distâncias que o projeto já tem. Recebe a lista de superfícies
+//! (asas, EH, EV, canard, em qualquer número: convencional, asa voadora, tandem, biplano), o motor de Desempenho com a
+//! hélice, o x_CG de projeto e o tamanho da carga e da elétrica. Devolve a caixa de carga, o sótão (onde a asa
+//! principal passa e a elétrica fica), a cauda até a superfície mais de trás (um tubo redondo ou uma placa), o
+//! pescoço do motor quando a hélice é grande, o suporte do motor quando não há fuselagem, o chão e as rodas.
+//!
+//! O usuário desenha a própria fuselagem com `Edit`: cada ajuste muda as faces de uma peça, tira a peça ou põe um
+//! bloco novo. O ajuste entra logo depois que a peça é montada, então as peças que dependem dela se refazem em volta
+//! dela. O aeroopt usa só as regras; o aerosim guarda os ajustes do usuário.
 //!
 //! Cada regra é um campo de `Rules`, com um valor de partida que o usuário muda. Eixos do aerosim: x para a frente,
 //! z para baixo (z negativo é para cima), metros. Sem alocação: tudo cabe em arrays fixos.
+
 const std = @import("std");
+
+/// o papel de uma superfície no avião
+pub const SurfaceRole = enum { asa, eh, ev, canard };
+
+/// uma superfície vista pela fuselagem: onde fica a raiz e o tamanho da planta
+pub const Surface = struct {
+    role: SurfaceRole,
+    /// x do bordo de ataque da raiz
+    le_x: f64,
+    chord: f64,
+    /// z da raiz
+    z: f64,
+    /// a envergadura (asa, EH, canard) ou a altura (EV)
+    span: f64,
+    /// a corda da ponta; 0 é igual à da raiz
+    tip_chord: f64 = 0,
+    /// y da raiz: EV dupla fora do meio
+    y: f64 = 0,
+
+    /// x do bordo de fuga da raiz
+    pub fn trailingX(surface: Surface) f64 {
+        return surface.le_x - surface.chord;
+    }
+
+    /// a corda da ponta, já trocando o 0 pela corda da raiz
+    pub fn tipChord(surface: Surface) f64 {
+        return if (surface.tip_chord > 0) surface.tip_chord else surface.chord;
+    }
+};
 
 /// as distâncias que vêm do projeto
 pub const Distances = struct {
-    /// x do bordo de ataque da asa
-    wing_le_x: f64,
-    /// a corda da asa no meio
-    wing_chord: f64,
-    /// z da asa: ela passa pelo sótão
-    wing_z: f64,
+    /// todas as superfícies, em qualquer ordem
+    surfaces: []const Surface,
     /// x da frente do motor (o plano da hélice), de Desempenho
     motor_x: f64,
     /// z do eixo do motor, de Desempenho; acima do sótão, o motor ganha pescoço
     motor_z: f64,
     propeller_diameter: f64,
-    /// x do bordo de ataque da EH
-    htail_x: f64,
-    htail_z: f64,
     /// x do CG de projeto
     cg_x: f64,
-    /// a caixa de carga por fora: comprimento, largura, altura
+    /// a caixa de carga por fora: comprimento, largura, altura; zerada, não há carga
     load: [3]f64,
-    /// o bloco da elétrica: comprimento, largura, altura
+    /// o bloco da elétrica: comprimento, largura, altura; zerado, a elétrica fica fora da fuselagem
     electric: [3]f64,
+
+    /// a asa principal: a que tem o x_CG na corda; sem nenhuma, a primeira asa na frente do CG (tandem), ou a
+    /// primeira da lista
+    pub fn mainWing(distances: Distances) ?Surface {
+        var ahead: ?Surface = null;
+        var first: ?Surface = null;
+        for (distances.surfaces) |surface| {
+            if (surface.role != .asa) continue;
+            if (first == null) first = surface;
+            if (surface.trailingX() < distances.cg_x and distances.cg_x < surface.le_x) return surface;
+            if (surface.trailingX() >= distances.cg_x and (ahead == null or surface.trailingX() < ahead.?.trailingX())) ahead = surface;
+        }
+        return ahead orelse first;
+    }
+
+    /// onde a cauda vai: a superfície atrás de `behind` com o bordo de ataque mais de trás (no empate, a que não é EV),
+    /// porque a bucha de todas as de trás fica no fim do tubo; nada atrás (asa voadora), sem cauda
+    pub fn tailTarget(distances: Distances, behind: f64) ?Surface {
+        var best: ?Surface = null;
+        for (distances.surfaces) |surface| {
+            if (surface.le_x >= behind or surface.y != 0) continue;
+            const current = best orelse {
+                best = surface;
+                continue;
+            };
+            if (surface.le_x < current.le_x - 1e-9 or (@abs(surface.le_x - current.le_x) <= 1e-9 and current.role == .ev)) best = surface;
+        }
+        return best;
+    }
 };
 
 /// como a cauda se prende
 pub const TailKind = enum {
-    /// um tubo redondo do sótão até a bucha da EH
+    /// um tubo redondo do sótão até a bucha da superfície de trás
     tubo,
-    /// uma placa vertical da carga até a EH
+    /// uma placa vertical da carga até a superfície de trás
     placa,
 };
 
-/// as regras; cada uma pode mudar
+/// se uma peça existe
+pub const Presence = enum { auto, sempre, nunca };
+
+/// as regras; cada uma pode mudar. Os valores de partida foram medidos num avião de competição feito assim (carga
+/// embaixo, sótão em cima, cauda num tubo), peça por peça nas plantas dele
 pub const Rules = struct {
     /// a carga centrada no x_CG: carregar não mexe no CG
     load_at_cg: bool = true,
@@ -58,9 +118,9 @@ pub const Rules = struct {
     tail_tube_diameter: f64 = 0.016,
     /// quanto a cauda entra atrás da carga (o engaste)
     tail_fit: f64 = 0.060,
-    /// a cauda acaba este tanto abaixo da EH: a bucha da EH a prende
+    /// a cauda acaba este tanto abaixo da superfície de trás: a bucha dela a prende
     tail_below_htail: f64 = 0.020,
-    /// a cauda acaba este tanto antes do bordo de ataque da EH
+    /// a cauda acaba este tanto antes do bordo de ataque da superfície de trás
     tail_before_htail: f64 = 0.0086,
     /// o pé da placa, acima do fundo do sótão
     plate_above_loft_bottom: f64 = 0.0098,
@@ -83,14 +143,12 @@ pub const Rules = struct {
     tail_on_wing: f64 = 0.5,
 };
 
-/// se uma peça existe
-pub const Presence = enum { auto, sempre, nunca };
-
 /// o que a fuselagem acabou tendo: avião pequeno vai sem sótão; sem carga e sem sótão não há fuselagem, e o motor e
 /// a cauda se prendem na asa
 pub const Shape = enum { carga_e_sotao, so_carga, so_sotao, sem_fuselagem };
 
-pub const BoxPart = enum { carga, @"sótão", placa_da_cauda };
+/// `bloco` é uma caixa que o usuário desenhou
+pub const BoxPart = enum { carga, @"sótão", placa_da_cauda, bloco };
 
 /// uma caixa reta, vista de lado (frente, trás, cima, baixo) e com a largura
 pub const Box = struct {
@@ -134,24 +192,46 @@ pub const Tube = struct {
     }
 };
 
+/// a peça que um ajuste muda
+pub const Piece = union(enum) { box: BoxPart, tube: TubePart };
+
+/// um ajuste do usuário numa peça: as faces que ele mexeu (as outras ficam como a regra pôs), ou tirar a peça. Um
+/// ajuste em `.box = .bloco` põe uma caixa nova, com as faces dadas
+pub const Edit = struct {
+    piece: Piece,
+    remove: bool = false,
+    front: ?f64 = null,
+    back: ?f64 = null,
+    top: ?f64 = null,
+    bottom: ?f64 = null,
+    width: ?f64 = null,
+    start: ?[2]f64 = null,
+    finish: ?[2]f64 = null,
+    diameter: ?f64 = null,
+};
+
 /// o que não fecha nas distâncias
 pub const Problem = enum {
     /// o motor ficou atrás da frente da carga
     motor_atras_da_carga,
-    /// o x_CG fora da corda da asa
+    /// o x_CG fora da corda da asa principal (num tandem o CG fica entre as asas: não conta)
     cg_fora_da_asa,
-    /// a EH na frente da carga
+    /// a superfície de trás na frente da carga
     eh_na_frente,
     /// a regra baixou o motor que Desempenho pôs
     motor_abaixo_do_pedido,
     /// sem sótão, o motor foi para a frente da carga, longe de onde Desempenho o pôs
     motor_fora_do_lugar,
+    /// uma superfície não encosta em nenhuma peça
+    superficie_solta,
+    /// a lista não tem asa
+    sem_asa,
 };
 
 /// a fuselagem montada
 pub const Fuselage = struct {
     shape: Shape = .carga_e_sotao,
-    boxes: [3]Box = undefined,
+    boxes: [8]Box = undefined,
     box_count: usize = 0,
     tubes: [3]Tube = undefined,
     tube_count: usize = 0,
@@ -173,64 +253,117 @@ pub const Fuselage = struct {
         for (fuselage.tubes[0..fuselage.tube_count]) |item| if (item.part == part) return item;
         return null;
     }
+
+    fn addBox(fuselage: *Fuselage, item: ?Box) void {
+        const value = item orelse return;
+        if (fuselage.box_count == fuselage.boxes.len) return;
+        fuselage.boxes[fuselage.box_count] = value;
+        fuselage.box_count += 1;
+    }
+
+    fn addTube(fuselage: *Fuselage, item: ?Tube) void {
+        const value = item orelse return;
+        if (fuselage.tube_count == fuselage.tubes.len) return;
+        fuselage.tubes[fuselage.tube_count] = value;
+        fuselage.tube_count += 1;
+    }
 };
 
-/// monta a fuselagem pelas regras, peça por peça, na ordem em que uma depende da outra. Carga zerada é avião sem
-/// caixa de carga; sem carga e sem sótão, não há fuselagem
-pub fn build(distances: Distances, rules: Rules) Fuselage {
+/// a caixa com os ajustes do usuário; null se ele a tirou
+fn editedBox(item: Box, edits: []const Edit) ?Box {
+    var result = item;
+    for (edits) |edit| {
+        if (edit.piece != .box or edit.piece.box != item.part) continue;
+        if (edit.remove) return null;
+        if (edit.front) |value| result.front = value;
+        if (edit.back) |value| result.back = value;
+        if (edit.top) |value| result.top = value;
+        if (edit.bottom) |value| result.bottom = value;
+        if (edit.width) |value| result.width = value;
+    }
+    return result;
+}
+
+/// o tubo com os ajustes do usuário; null se ele o tirou
+fn editedTube(item: Tube, edits: []const Edit) ?Tube {
+    var result = item;
+    for (edits) |edit| {
+        if (edit.piece != .tube or edit.piece.tube != item.part) continue;
+        if (edit.remove) return null;
+        if (edit.start) |value| result.start = value;
+        if (edit.finish) |value| result.finish = value;
+        if (edit.diameter) |value| result.diameter = value;
+    }
+    return result;
+}
+
+/// se o usuário tirou a peça
+fn removed(piece: Piece, edits: []const Edit) bool {
+    for (edits) |edit| if (std.meta.eql(edit.piece, piece) and edit.remove) return true;
+    return false;
+}
+
+/// monta a fuselagem pelas regras, peça por peça, na ordem em que uma depende da outra, com os ajustes do usuário
+/// entrando logo depois de cada peça. Carga zerada é avião sem caixa de carga; sem carga e sem sótão, não há
+/// fuselagem
+pub fn build(distances: Distances, rules: Rules, edits: []const Edit) Fuselage {
     const load_length, const load_width, const load_height = distances.load;
     const electric_width, const electric_height = .{ distances.electric[1], distances.electric[2] };
-    const has_load = load_length > 0 and load_width > 0 and load_height > 0;
-    const has_electric = distances.electric[0] > 0 and electric_width > 0 and electric_height > 0;
     var fuselage: Fuselage = .{ .motor = undefined, .neck = 0, .ground_z = 0, .nose_wheel_x = 0, .main_wheels_x = 0 };
+    const wing: Surface = distances.mainWing() orelse blk: {
+        fuselage.problems.insert(.sem_asa);
+        break :blk .{ .role = .asa, .le_x = distances.cg_x, .chord = 0, .z = 0, .span = 0 };
+    };
+    const has_load = load_length > 0 and load_width > 0 and load_height > 0 and !removed(.{ .box = .carga }, edits);
+    const has_electric = distances.electric[0] > 0 and electric_width > 0 and electric_height > 0;
 
     // a carga: centrada no x_CG
     const mount_front = distances.motor_x - rules.motor_mount;
     const load_front = if (rules.load_at_cg) distances.cg_x + load_length / 2 else mount_front;
-    const load_back = load_front - load_length;
     // o sótão só existe se pedido, ou (auto) se o motor fica longe da frente da carga; sem carga, ele leva a
     // elétrica até a asa
-    const has_loft = switch (rules.loft) {
+    const has_loft = !removed(.{ .box = .@"sótão" }, edits) and switch (rules.loft) {
         .sempre => true,
         .nunca => false,
         .auto => if (has_load) mount_front - load_front > rules.loft_gap else has_electric,
     };
     fuselage.shape = if (has_load and has_loft) .carga_e_sotao else if (has_load) .so_carga else if (has_loft) .so_sotao else .sem_fuselagem;
 
-    // o sótão: a asa passa por ele, a frente presa no motor, a elétrica dentro; sem carga, vai até o fim da asa
+    // o sótão: a asa principal passa por ele, a frente presa no motor, a elétrica dentro; sem carga, vai até o
+    // fim da asa. A traseira acompanha a da carga (logo abaixo)
     const loft_height = electric_height + 2 * rules.wall;
-    const loft_middle = distances.wing_z - rules.wing_below_middle;
-    const loft_back = if (has_load) load_back else distances.wing_le_x - distances.wing_chord;
-    const loft: Box = .{ .part = .@"sótão", .front = mount_front, .back = loft_back, .top = loft_middle - loft_height / 2, .bottom = loft_middle + loft_height / 2, .width = @max(electric_width + 2 * rules.wall, load_width - 0.01) };
+    const loft_middle_rule = wing.z - rules.wing_below_middle;
+    var loft: Box = .{ .part = .@"sótão", .front = mount_front, .back = wing.trailingX(), .top = loft_middle_rule - loft_height / 2, .bottom = loft_middle_rule + loft_height / 2, .width = @max(electric_width + 2 * rules.wall, load_width - 0.01) };
+    if (has_loft) loft = editedBox(loft, edits).?;
+    const loft_middle = (loft.top + loft.bottom) / 2;
     // a carga entra no sótão por baixo; sem sótão, a asa passa pelo topo dela
-    const load_top = if (has_loft) loft.bottom - rules.fit else distances.wing_z - rules.wing_below_middle;
-    const load: Box = .{ .part = .carga, .front = load_front, .back = load_back, .top = load_top, .bottom = load_top + load_height, .width = load_width };
+    const load_top = if (has_loft) loft.bottom - rules.fit else wing.z - rules.wing_below_middle;
+    var load: Box = .{ .part = .carga, .front = load_front, .back = load_front - load_length, .top = load_top, .bottom = load_top + load_height, .width = load_width };
     if (has_load) {
-        fuselage.boxes[fuselage.box_count] = load;
-        fuselage.box_count += 1;
+        load = editedBox(load, edits).?;
+        fuselage.addBox(load);
+        if (!loftBackEdited(edits)) loft.back = load.back;
     }
-    if (has_loft) {
-        fuselage.boxes[fuselage.box_count] = loft;
-        fuselage.box_count += 1;
-    }
+    if (has_loft) fuselage.addBox(loft);
 
     // onde o motor e a cauda se prendem: no sótão, na frente da carga, ou na asa
-    const mount_middle = if (has_loft) loft_middle else if (has_load) load.center()[1] else distances.wing_z;
-    const mount_top = if (has_loft) loft.top else if (has_load) load.top else distances.wing_z;
-    const motor_x = if (has_loft or !has_load) distances.motor_x else load_front + rules.motor_mount;
-    const bottom = if (has_load) load.bottom else if (has_loft) loft.bottom else distances.wing_z;
+    const mount_middle = if (has_loft) loft_middle else if (has_load) load.center()[1] else wing.z;
+    const mount_top = if (has_loft) loft.top else if (has_load) load.top else wing.z;
+    const motor_x = if (has_loft or !has_load) distances.motor_x else load.front + rules.motor_mount;
+    const bottom = if (has_load) load.bottom else if (has_loft) loft.bottom else wing.z;
+    const body_back = if (has_load) load.back else if (has_loft) loft.back else wing.le_x;
 
-    // a cauda: entra atrás da carga (ou do sótão, ou na asa) e vai até a bucha da EH
-    const tail_front = if (has_load or has_loft) (if (has_load) load_back else loft_back) + rules.tail_fit else distances.wing_le_x - rules.tail_on_wing * distances.wing_chord;
-    const tail_back = distances.htail_x + rules.tail_before_htail;
-    const tail_top = distances.htail_z + rules.tail_below_htail;
-    if (rules.tail == .placa and has_load) {
-        const plate_bottom = if (has_loft) loft.bottom - rules.plate_above_loft_bottom else load.top + rules.plate_above_loft_bottom;
-        fuselage.boxes[fuselage.box_count] = .{ .part = .placa_da_cauda, .front = tail_front, .back = tail_back, .top = tail_top, .bottom = plate_bottom, .width = rules.plate_width };
-        fuselage.box_count += 1;
-    } else {
-        fuselage.tubes[0] = .{ .part = .cauda, .start = .{ tail_front, mount_middle }, .finish = .{ tail_back, tail_top }, .diameter = rules.tail_tube_diameter };
-        fuselage.tube_count = 1;
+    // a cauda: entra atrás da carga (ou do sótão, ou na asa) e vai até a bucha da superfície mais de trás; asa
+    // voadora não tem cauda
+    if (distances.tailTarget(body_back)) |target| {
+        const tail_front = if (has_load or has_loft) body_back + rules.tail_fit else wing.le_x - rules.tail_on_wing * wing.chord;
+        const tail_back = target.le_x + rules.tail_before_htail;
+        const tail_top = target.z + rules.tail_below_htail;
+        if (rules.tail == .placa and has_load) {
+            const plate_bottom = if (has_loft) loft.bottom - rules.plate_above_loft_bottom else load.top + rules.plate_above_loft_bottom;
+            fuselage.addBox(editedBox(.{ .part = .placa_da_cauda, .front = tail_front, .back = tail_back, .top = tail_top, .bottom = plate_bottom, .width = rules.plate_width }, edits));
+        } else fuselage.addTube(editedTube(.{ .part = .cauda, .start = .{ tail_front, mount_middle }, .finish = .{ tail_back, tail_top }, .diameter = rules.tail_tube_diameter }, edits));
+        if (has_load and target.le_x >= load.back) fuselage.problems.insert(.eh_na_frente);
     }
 
     // o motor: sem pescoço, o eixo fica no meio de onde se prende; se Desempenho o pôs mais alto, ou se a hélice
@@ -243,32 +376,65 @@ pub fn build(distances: Distances, rules: Rules) Fuselage {
     fuselage.motor = .{ motor_x, motor_z };
     fuselage.neck = motor_without_neck - motor_z;
     if (fuselage.neck > 1e-9) {
-        const neck_x = (if (has_loft or has_load) motor_x - rules.motor_mount else distances.wing_le_x) + rules.neck_diameter / 2;
-        fuselage.tubes[fuselage.tube_count] = .{ .part = .@"pescoço", .start = .{ neck_x, mount_top }, .finish = .{ neck_x, motor_z }, .diameter = rules.neck_diameter };
-        fuselage.tube_count += 1;
+        const neck_x = (if (has_loft or has_load) motor_x - rules.motor_mount else wing.le_x) + rules.neck_diameter / 2;
+        fuselage.addTube(editedTube(.{ .part = .@"pescoço", .start = .{ neck_x, mount_top }, .finish = .{ neck_x, motor_z }, .diameter = rules.neck_diameter }, edits));
     }
     // sem fuselagem, o motor fica num suporte que sai do bordo de ataque da asa (ou do pescoço) até a bucha dele
-    if (fuselage.shape == .sem_fuselagem and motor_x - rules.motor_mount > distances.wing_le_x) {
-        const root_x = distances.wing_le_x + (if (fuselage.neck > 1e-9) rules.neck_diameter / 2 else 0);
-        fuselage.tubes[fuselage.tube_count] = .{ .part = .suporte, .start = .{ root_x, motor_z }, .finish = .{ motor_x - rules.motor_mount, motor_z }, .diameter = rules.neck_diameter };
-        fuselage.tube_count += 1;
+    if (fuselage.shape == .sem_fuselagem and motor_x - rules.motor_mount > wing.le_x) {
+        const root_x = wing.le_x + (if (fuselage.neck > 1e-9) rules.neck_diameter / 2 else 0);
+        fuselage.addTube(editedTube(.{ .part = .suporte, .start = .{ root_x, motor_z }, .finish = .{ motor_x - rules.motor_mount, motor_z }, .diameter = rules.neck_diameter }, edits));
     }
 
-    // o chão: a hélice não bate e há perna embaixo
-    fuselage.ground_z = @max(bottom + rules.leg_min, motor_z + radius + rules.propeller_clearance);
+    // os blocos que o usuário desenhou
+    for (edits) |edit| {
+        if (edit.piece != .box or edit.piece.box != .bloco or edit.remove) continue;
+        fuselage.addBox(.{ .part = .bloco, .front = edit.front orelse 0, .back = edit.back orelse 0, .top = edit.top orelse 0, .bottom = edit.bottom orelse 0, .width = edit.width orelse 0 });
+    }
+
+    // o chão: a hélice não bate e há perna embaixo de tudo
+    var lowest = bottom;
+    for (fuselage.boxes[0..fuselage.box_count]) |item| lowest = @max(lowest, item.bottom);
+    fuselage.ground_z = @max(lowest + rules.leg_min, motor_z + radius + rules.propeller_clearance);
 
     // o trem: a roda do nariz na frente (da carga, do sótão ou da asa); as principais onde o nariz leva a fração
     // pedida do peso, fração = (x_CG − x_principal) / (x_nariz − x_principal)
-    const nose_front = if (has_load) load_front else if (has_loft) loft.front else distances.wing_le_x;
+    const nose_front = if (has_load) load.front else if (has_loft) loft.front else wing.le_x;
     fuselage.nose_wheel_x = nose_front + rules.nose_wheel_ahead;
     fuselage.main_wheels_x = (distances.cg_x - rules.nose_load * fuselage.nose_wheel_x) / (1 - rules.nose_load);
 
-    if (has_load and has_loft and loft.front < load_front) fuselage.problems.insert(.motor_atras_da_carga);
+    if (has_load and has_loft and loft.front < load.front) fuselage.problems.insert(.motor_atras_da_carga);
     if (@abs(motor_x - distances.motor_x) > rules.loft_gap) fuselage.problems.insert(.motor_fora_do_lugar);
-    if (!(distances.wing_le_x - distances.wing_chord < distances.cg_x and distances.cg_x < distances.wing_le_x)) fuselage.problems.insert(.cg_fora_da_asa);
-    if (has_load and distances.htail_x >= load_back) fuselage.problems.insert(.eh_na_frente);
+    const wings = countRole(distances.surfaces, .asa);
+    if (wings == 1 and !(wing.trailingX() < distances.cg_x and distances.cg_x < wing.le_x)) fuselage.problems.insert(.cg_fora_da_asa);
     if (distances.motor_z < motor_z - 1e-9) fuselage.problems.insert(.motor_abaixo_do_pedido);
+    for (distances.surfaces) |surface| if (!touches(fuselage, surface, wing)) fuselage.problems.insert(.superficie_solta);
     return fuselage;
+}
+
+fn loftBackEdited(edits: []const Edit) bool {
+    for (edits) |edit| if (edit.piece == .box and edit.piece.box == .@"sótão" and edit.back != null) return true;
+    return false;
+}
+
+fn countRole(surfaces: []const Surface, role: SurfaceRole) usize {
+    var count: usize = 0;
+    for (surfaces) |surface| count += @intFromBool(surface.role == role);
+    return count;
+}
+
+/// se a raiz da superfície encosta numa peça (pela faixa de x): a asa principal sempre encosta, é nela que tudo se
+/// prende quando não há fuselagem
+fn touches(fuselage: Fuselage, surface: Surface, wing: Surface) bool {
+    if (std.meta.eql(surface, wing)) return true;
+    const front = surface.le_x;
+    const back = surface.trailingX();
+    for (fuselage.boxes[0..fuselage.box_count]) |item| if (back <= item.front and front >= item.back) return true;
+    for (fuselage.tubes[0..fuselage.tube_count]) |item| {
+        const tube_front = @max(item.start[0], item.finish[0]) + item.diameter;
+        const tube_back = @min(item.start[0], item.finish[0]) - item.diameter;
+        if (back <= tube_front and front >= tube_back) return true;
+    }
+    return false;
 }
 
 /// o texto curto de um problema
@@ -276,31 +442,42 @@ pub fn describe(problem: Problem) []const u8 {
     return switch (problem) {
         .motor_atras_da_carga => "motor atrás da carga",
         .cg_fora_da_asa => "CG fora da asa",
-        .eh_na_frente => "EH na frente da carga",
+        .eh_na_frente => "cauda na frente da carga",
         .motor_abaixo_do_pedido => "motor abaixo do pedido",
         .motor_fora_do_lugar => "motor fora do lugar",
+        .superficie_solta => "superfície solta",
+        .sem_asa => "sem asa",
     };
 }
 
-/// o que o desenho precisa além da fuselagem: a planta da asa, da EH e da EV e o tamanho do motor. Com `vtail_chord`
-/// em 0, a EV fica em cima da EH, com a corda dela
+/// o tamanho do motor e a bitola do trem, só para o desenho
 pub const Drawing = struct {
-    wing_span: f64 = 1.8,
-    wing_tip_chord: f64 = 0,
-    htail_span: f64 = 0.5,
-    htail_chord: f64 = 0.12,
-    vtail_x: f64 = 0,
-    vtail_chord: f64 = 0,
-    vtail_tip_chord: f64 = 0,
-    vtail_height: f64 = 0.25,
     motor_length: f64 = 0.045,
     motor_diameter: f64 = 0.05,
+    wheel_track: f64 = 0.38,
+    wheel_diameter: f64 = 0.06,
 };
 
-const colors = .{ .carga = "#2b6cb0", .loft = "#dd8a1e", .plate = "#4a5568", .tube = "#1a202c", .wing = "#2f855a", .htail = "#68d391", .vtail = "#805ad5", .motor = "#c53030", .ground = "#718096" };
+const colors = .{ .carga = "#2b6cb0", .loft = "#dd8a1e", .plate = "#4a5568", .block = "#d53f8c", .tube = "#1a202c", .wing = "#2f855a", .htail = "#68d391", .vtail = "#805ad5", .canard = "#319795", .motor = "#c53030", .ground = "#718096" };
 
-/// uma vista: a origem na tela e a escala; `horizontal` e `vertical` são os eixos do avião (0 x, 1 y, 2 z) e o sinal
-/// de cada um na tela (o nariz à esquerda, o z para baixo)
+fn surfaceColor(role: SurfaceRole) []const u8 {
+    return switch (role) {
+        .asa => colors.wing,
+        .eh => colors.htail,
+        .ev => colors.vtail,
+        .canard => colors.canard,
+    };
+}
+
+fn boxColor(part: BoxPart) []const u8 {
+    return switch (part) {
+        .carga => colors.carga,
+        .@"sótão" => colors.loft,
+        .placa_da_cauda => colors.plate,
+        .bloco => colors.block,
+    };
+}
+
 const View = struct {
     origin: [2]f64,
     scale: f64,
@@ -341,32 +518,41 @@ const View = struct {
     }
 };
 
-/// as peças de um avião desenhadas numa vista: fuselagem, asa, EH, EV, motor, hélice, chão e rodas
+/// uma superfície numa vista: a planta de cima (a EV é uma linha), o perfil de lado (a EV é a planta), a envergadura
+/// de frente
+fn drawSurface(writer: *std.Io.Writer, view: View, surface: Surface) !void {
+    const color = surfaceColor(surface.role);
+    const tip = surface.tipChord();
+    const half = surface.span / 2;
+    const le = surface.le_x;
+    const root_back = surface.trailingX();
+    if (surface.role == .ev) {
+        const top_z = surface.z - surface.span;
+        switch (view.vertical) {
+            1 => try view.line(writer, .{ le, surface.y, 0 }, .{ root_back, surface.y, 0 }, color, 4),
+            else => if (view.horizontal == 0)
+                try view.polygon(writer, &.{ .{ le, 0, surface.z }, .{ root_back, 0, surface.z }, .{ root_back, 0, top_z }, .{ root_back + tip, 0, top_z } }, color, 0.8)
+            else
+                try view.line(writer, .{ 0, surface.y, surface.z }, .{ 0, surface.y, top_z }, color, 4),
+        }
+        return;
+    }
+    switch (view.vertical) {
+        1 => try view.polygon(writer, &.{ .{ le, -half, 0 }, .{ le, half, 0 }, .{ le - tip, half, 0 }, .{ root_back, 0, 0 }, .{ le - tip, -half, 0 } }, color, if (surface.role == .asa) 0.35 else 0.7),
+        else => if (view.horizontal == 0)
+            try view.line(writer, .{ le, 0, surface.z }, .{ root_back, 0, surface.z }, color, if (surface.role == .asa) 7 else 5)
+        else
+            try view.line(writer, .{ 0, -half, surface.z }, .{ 0, half, surface.z }, color, if (surface.role == .asa) 6 else 4),
+    }
+}
+
+/// as peças de um avião desenhadas numa vista: fuselagem, superfícies, motor, hélice, chão e rodas
 fn drawView(writer: *std.Io.Writer, view: View, fuselage: Fuselage, distances: Distances, drawing: Drawing) !void {
     const radius = distances.propeller_diameter / 2;
-    const half_wing = drawing.wing_span / 2;
-    const tip_chord = if (drawing.wing_tip_chord > 0) drawing.wing_tip_chord else distances.wing_chord;
-    const wing_le = distances.wing_le_x;
-    const wing_z = distances.wing_z;
-    const tail_le = distances.htail_x;
-    const tail_z = distances.htail_z;
-    const half_tail = drawing.htail_span / 2;
-    const fin_chord = if (drawing.vtail_chord > 0) drawing.vtail_chord else drawing.htail_chord;
-    const fin_tip = if (drawing.vtail_tip_chord > 0) drawing.vtail_tip_chord else fin_chord * 0.6;
-    const fin_le = if (drawing.vtail_chord > 0) drawing.vtail_x else tail_le;
-    const fin_root_z = tail_z;
-    const fin_top_z = tail_z - drawing.vtail_height;
-    // o chão (só de lado e de frente)
-    if (view.vertical == 2) try view.line(writer, .{ 0.9, -1.0, fuselage.ground_z }, .{ -1.2, 1.0, fuselage.ground_z }, colors.ground, 1.5);
-    // a fuselagem
-    for (fuselage.boxes[0..fuselage.box_count]) |item| {
-        const fill = switch (item.part) {
-            .carga => colors.carga,
-            .@"sótão" => colors.loft,
-            .placa_da_cauda => colors.plate,
-        };
-        try view.rect(writer, .{ item.front, -item.width / 2, item.top }, .{ item.back, item.width / 2, item.bottom }, fill, 0.85);
-    }
+    // o chão, do tamanho do avião
+    const size = extent(distances);
+    if (view.vertical == 2) try view.line(writer, .{ distances.motor_x + 0.05, -size.half_span - 0.05, fuselage.ground_z }, .{ size.rearmost - 0.05, size.half_span + 0.05, fuselage.ground_z }, colors.ground, 1.5);
+    for (fuselage.boxes[0..fuselage.box_count]) |item| try view.rect(writer, .{ item.front, -item.width / 2, item.top }, .{ item.back, item.width / 2, item.bottom }, boxColor(item.part), 0.85);
     for (fuselage.tubes[0..fuselage.tube_count]) |item| {
         const from = [3]f64{ item.start[0], 0, item.start[1] };
         const to = [3]f64{ item.finish[0], 0, item.finish[1] };
@@ -374,25 +560,7 @@ fn drawView(writer: *std.Io.Writer, view: View, fuselage: Fuselage, distances: D
             try view.circle(writer, to, item.diameter / 2, colors.tube, 1); // de frente, o tubo é um círculo
         } else try view.line(writer, from, to, colors.tube, item.diameter * view.scale);
     }
-    // a asa: a planta de cima, a corda de lado, a envergadura de frente
-    switch (view.vertical) {
-        1 => {
-            try view.polygon(writer, &.{ .{ wing_le, -half_wing, 0 }, .{ wing_le, half_wing, 0 }, .{ wing_le - tip_chord, half_wing, 0 }, .{ wing_le - distances.wing_chord, 0, 0 }, .{ wing_le - tip_chord, -half_wing, 0 } }, colors.wing, 0.35);
-            try view.rect(writer, .{ tail_le, -half_tail, 0 }, .{ tail_le - drawing.htail_chord, half_tail, 0 }, colors.htail, 0.7);
-            try view.line(writer, .{ fin_le, 0, 0 }, .{ fin_le - fin_chord, 0, 0 }, colors.vtail, 4);
-        },
-        else => {
-            if (view.horizontal == 0) {
-                try view.line(writer, .{ wing_le, 0, wing_z }, .{ wing_le - distances.wing_chord, 0, wing_z }, colors.wing, 7);
-                try view.line(writer, .{ tail_le, 0, tail_z }, .{ tail_le - drawing.htail_chord, 0, tail_z }, colors.htail, 5);
-                try view.polygon(writer, &.{ .{ fin_le, 0, fin_root_z }, .{ fin_le - fin_chord, 0, fin_root_z }, .{ fin_le - fin_chord, 0, fin_top_z }, .{ fin_le - fin_chord + fin_tip, 0, fin_top_z } }, colors.vtail, 0.8);
-            } else {
-                try view.line(writer, .{ 0, -half_wing, wing_z }, .{ 0, half_wing, wing_z }, colors.wing, 6);
-                try view.line(writer, .{ 0, -half_tail, tail_z }, .{ 0, half_tail, tail_z }, colors.htail, 4);
-                try view.line(writer, .{ 0, 0, fin_root_z }, .{ 0, 0, fin_top_z }, colors.vtail, 4);
-            }
-        },
-    }
+    for (distances.surfaces) |surface| try drawSurface(writer, view, surface);
     // o motor e a hélice: de frente, a hélice é o disco
     const motor = [3]f64{ fuselage.motor[0], 0, fuselage.motor[1] };
     if (view.horizontal == 1) {
@@ -404,40 +572,70 @@ fn drawView(writer: *std.Io.Writer, view: View, fuselage: Fuselage, distances: D
         const high: [3]f64 = if (view.vertical == 2) .{ motor[0] + 0.004, 0, motor[2] + radius } else .{ motor[0] + 0.004, radius, 0 };
         try view.line(writer, low, high, colors.motor, 3);
     }
-    // as rodas (de lado e de frente)
     if (view.vertical == 2) {
-        const wheel = 0.03;
+        const wheel = drawing.wheel_diameter / 2;
         if (view.horizontal == 0) {
             for ([_]f64{ fuselage.nose_wheel_x, fuselage.main_wheels_x }) |x| try view.circle(writer, .{ x, 0, fuselage.ground_z - wheel }, wheel, "#1a202c", 1);
-            try view.circle(writer, .{ distances.cg_x, 0, if (fuselage.box(.carga)) |load| load.center()[1] else distances.wing_z }, 0.012, "#ffffff", 1);
-        } else for ([_]f64{ -0.19, 0, 0.19 }) |y| try view.circle(writer, .{ 0, y, fuselage.ground_z - wheel }, wheel, "#1a202c", 1);
+        } else for ([_]f64{ -drawing.wheel_track / 2, 0, drawing.wheel_track / 2 }) |y| try view.circle(writer, .{ 0, y, fuselage.ground_z - wheel }, wheel, "#1a202c", 1);
     }
 }
 
-/// o desenho em SVG: de lado, de cima e de frente, com a fuselagem, a asa, a EH, a EV, o motor e a hélice, o chão e
-/// as rodas; a legenda é cor e nome
-pub fn writeSvg(writer: *std.Io.Writer, fuselage: Fuselage, distances: Distances, drawing: Drawing) !void {
-    const scale = 420.0; // px por metro
-    const width = 1500.0;
-    const height = 1000.0;
-    const nose = 40 + (distances.motor_x + 0.06) * scale;
-    const highest = @min(distances.htail_z - drawing.vtail_height, fuselage.motor[1] - distances.propeller_diameter / 2);
-    const side: View = .{ .origin = .{ nose, 70 + (-highest + 0.03) * scale }, .scale = scale, .horizontal = 0, .vertical = 2, .flip = -1 };
-    const top: View = .{ .origin = .{ nose, side.origin[1] + (fuselage.ground_z + 0.05) * scale + 40 + drawing.wing_span / 2 * scale }, .scale = scale, .horizontal = 0, .vertical = 1, .flip = -1 };
-    const front: View = .{ .origin = .{ 1120, side.origin[1] }, .scale = scale * 0.9, .horizontal = 1, .vertical = 2, .flip = 1 };
-    try writer.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" font-family=\"sans-serif\">\n<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n", .{ width, @max(height, top.origin[1] + drawing.wing_span / 2 * scale + 30) });
-    try writer.writeAll("<text x=\"20\" y=\"32\" font-size=\"22\" font-weight=\"bold\">Fuselagem</text>\n");
-    const legend = [_][2][]const u8{ .{ "carga", colors.carga }, .{ "sótão", colors.loft }, .{ "tubos", colors.tube }, .{ "asa", colors.wing }, .{ "EH", colors.htail }, .{ "EV", colors.vtail }, .{ "motor", colors.motor }, .{ "chão", colors.ground } };
-    var legend_x: f64 = 170;
-    for (legend) |entry| {
-        try writer.print("<rect x=\"{d:.0}\" y=\"19\" width=\"15\" height=\"15\" fill=\"{s}\"/><text x=\"{d:.0}\" y=\"32\" font-size=\"15\">{s}</text>\n", .{ legend_x, entry[1], legend_x + 20, entry[0] });
-        legend_x += 34 + 9 * @as(f64, @floatFromInt(entry[0].len));
+/// a maior meia envergadura e o z mais alto das superfícies, para o tamanho do desenho
+fn extent(distances: Distances) struct { half_span: f64, highest: f64, rearmost: f64 } {
+    var half_span: f64 = 0.1;
+    var highest: f64 = 0;
+    var rearmost: f64 = 0;
+    for (distances.surfaces) |surface| {
+        if (surface.role != .ev) half_span = @max(half_span, surface.span / 2);
+        highest = @min(highest, if (surface.role == .ev) surface.z - surface.span else surface.z);
+        rearmost = @min(rearmost, surface.trailingX());
     }
-    inline for (.{ .{ side, "de lado" }, .{ top, "de cima" }, .{ front, "de frente" } }) |entry| {
+    return .{ .half_span = half_span, .highest = highest, .rearmost = rearmost };
+}
+
+/// o desenho em SVG: de lado, de cima e de frente, com a fuselagem, as superfícies, o motor e a hélice, o chão e as
+/// rodas; a legenda é cor e nome, só do que aparece
+pub fn writeSvg(writer: *std.Io.Writer, fuselage: Fuselage, distances: Distances, drawing: Drawing) !void {
+    const size = extent(distances);
+    const nose = 40 + (distances.motor_x + 0.06) * 1.0;
+    const length = distances.motor_x + 0.06 - size.rearmost + 0.05;
+    const scale = @min(420.0, 760.0 / length); // px por metro
+    const highest = @min(size.highest, fuselage.motor[1] - distances.propeller_diameter / 2);
+    const side_y = 80 + (-highest + 0.03) * scale;
+    const side: View = .{ .origin = .{ 40 + nose * scale - 40 * scale + 40, side_y }, .scale = scale, .horizontal = 0, .vertical = 2, .flip = -1 };
+    const side_x = 40 + (distances.motor_x + 0.06) * scale;
+    const side_view: View = .{ .origin = .{ side_x, side.origin[1] }, .scale = scale, .horizontal = 0, .vertical = 2, .flip = -1 };
+    const top: View = .{ .origin = .{ side_x, side_y + (fuselage.ground_z + 0.03) * scale + 50 + size.half_span * scale }, .scale = scale, .horizontal = 0, .vertical = 1, .flip = -1 };
+    const front_scale = @min(scale, 560.0 / (2 * size.half_span));
+    const front: View = .{ .origin = .{ 1170, side_y }, .scale = front_scale, .horizontal = 1, .vertical = 2, .flip = 1 };
+    const height = top.origin[1] + size.half_span * scale + 30;
+    try writer.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1500\" height=\"{d:.0}\" font-family=\"sans-serif\">\n<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n", .{height});
+    try writer.writeAll("<text x=\"20\" y=\"32\" font-size=\"22\" font-weight=\"bold\">Fuselagem</text>\n");
+    // a legenda: só o que aparece
+    var legend_x: f64 = 170;
+    const Entry = struct { name: []const u8, color: []const u8, shown: bool };
+    const entries = [_]Entry{
+        .{ .name = "carga", .color = colors.carga, .shown = fuselage.box(.carga) != null },
+        .{ .name = "sótão", .color = colors.loft, .shown = fuselage.box(.@"sótão") != null },
+        .{ .name = "placa", .color = colors.plate, .shown = fuselage.box(.placa_da_cauda) != null },
+        .{ .name = "bloco", .color = colors.block, .shown = fuselage.box(.bloco) != null },
+        .{ .name = "tubos", .color = colors.tube, .shown = fuselage.tube_count > 0 },
+        .{ .name = "asa", .color = colors.wing, .shown = countRole(distances.surfaces, .asa) > 0 },
+        .{ .name = "EH", .color = colors.htail, .shown = countRole(distances.surfaces, .eh) > 0 },
+        .{ .name = "EV", .color = colors.vtail, .shown = countRole(distances.surfaces, .ev) > 0 },
+        .{ .name = "canard", .color = colors.canard, .shown = countRole(distances.surfaces, .canard) > 0 },
+        .{ .name = "motor", .color = colors.motor, .shown = true },
+        .{ .name = "chão", .color = colors.ground, .shown = true },
+    };
+    for (entries) |entry| {
+        if (!entry.shown) continue;
+        try writer.print("<rect x=\"{d:.0}\" y=\"19\" width=\"15\" height=\"15\" fill=\"{s}\"/><text x=\"{d:.0}\" y=\"32\" font-size=\"15\">{s}</text>\n", .{ legend_x, entry.color, legend_x + 20, entry.name });
+        legend_x += 34 + 9 * @as(f64, @floatFromInt(entry.name.len));
+    }
+    inline for (.{ .{ side_view, "de lado", 20.0, 66.0 }, .{ top, "de cima", 20.0, -1.0 }, .{ front, "de frente", 1110.0, 66.0 } }) |entry| {
         try drawView(writer, entry[0], fuselage, distances, drawing);
-        const label_y = if (entry[0].vertical == 1) entry[0].origin[1] - drawing.wing_span / 2 * scale - 10 else 70;
-        const label_x = if (entry[0].horizontal == 1) entry[0].origin[0] - 60 else 20;
-        try writer.print("<text x=\"{d:.0}\" y=\"{d:.0}\" font-size=\"15\" fill=\"#4a5568\">{s}</text>\n", .{ label_x, label_y, entry[1] });
+        const label_y = if (entry[3] < 0) entry[0].origin[1] - size.half_span * scale - 12 else entry[3];
+        try writer.print("<text x=\"{d:.0}\" y=\"{d:.0}\" font-size=\"15\" fill=\"#4a5568\">{s}</text>\n", .{ entry[2], label_y, entry[1] });
     }
     try writer.writeAll("</svg>\n");
 }
@@ -445,23 +643,80 @@ pub fn writeSvg(writer: *std.Io.Writer, fuselage: Fuselage, distances: Distances
 // ------------------------------------------------------------------ testes
 const testing = std.testing;
 
-/// um avião de exemplo: asa alta de 0,30 m de corda, hélice de 14 pol, EH a 0,9 m atrás
+/// um avião convencional de exemplo: asa alta de 0,30 m de corda, EH e EV a 0,9 m atrás, hélice de 14 pol
+const conventional = [_]Surface{
+    .{ .role = .asa, .le_x = 0.10, .chord = 0.30, .z = -0.08, .span = 1.8 },
+    .{ .role = .eh, .le_x = -0.80, .chord = 0.12, .z = -0.30, .span = 0.5 },
+    .{ .role = .ev, .le_x = -0.80, .chord = 0.12, .tip_chord = 0.07, .z = -0.30, .span = 0.25 },
+};
 const example: Distances = .{
-    .wing_le_x = 0.10,
-    .wing_chord = 0.30,
-    .wing_z = -0.08,
+    .surfaces = &conventional,
     .motor_x = 0.30,
     .motor_z = 0.0,
     .propeller_diameter = 14 * 0.0254,
-    .htail_x = -0.80,
-    .htail_z = -0.30,
     .cg_x = 0.01,
     .load = .{ 0.25, 0.12, 0.18 },
     .electric = .{ 0.15, 0.09, 0.04 },
 };
 
+/// um avião pequeno: a carga curta e o motor logo na frente dela
+const small_surfaces = [_]Surface{
+    .{ .role = .asa, .le_x = 0.10, .chord = 0.20, .z = -0.05, .span = 1.0 },
+    .{ .role = .eh, .le_x = -0.55, .chord = 0.08, .z = -0.15, .span = 0.3 },
+    .{ .role = .ev, .le_x = -0.55, .chord = 0.08, .tip_chord = 0.05, .z = -0.15, .span = 0.13 },
+};
+const small: Distances = .{
+    .surfaces = &small_surfaces,
+    .motor_x = 0.13 + 0.054,
+    .motor_z = 0.0,
+    .propeller_diameter = 10 * 0.0254,
+    .cg_x = 0.05,
+    .load = .{ 0.16, 0.08, 0.09 },
+    .electric = .{ 0.10, 0.05, 0.03 },
+};
+
+/// sem fuselagem: sem carga e sem elétrica de fora; o motor na frente da asa e a cauda presa nela
+const bare: Distances = blk: {
+    var plane = small;
+    plane.load = .{ 0, 0, 0 };
+    plane.electric = .{ 0, 0, 0 };
+    break :blk plane;
+};
+
+/// asa voadora: uma asa só, enflechada, com EV nas pontas
+const flying_surfaces = [_]Surface{
+    .{ .role = .asa, .le_x = 0.20, .chord = 0.45, .tip_chord = 0.18, .z = -0.06, .span = 1.6 },
+    .{ .role = .ev, .le_x = -0.05, .chord = 0.18, .tip_chord = 0.10, .z = -0.06, .span = 0.15, .y = 0.8 },
+    .{ .role = .ev, .le_x = -0.05, .chord = 0.18, .tip_chord = 0.10, .z = -0.06, .span = 0.15, .y = -0.8 },
+};
+const flying: Distances = .{
+    .surfaces = &flying_surfaces,
+    .motor_x = 0.30,
+    .motor_z = 0.0,
+    .propeller_diameter = 12 * 0.0254,
+    .cg_x = 0.05,
+    .load = .{ 0.22, 0.10, 0.10 },
+    .electric = .{ 0.12, 0.07, 0.035 },
+};
+
+/// tandem: duas asas, o CG entre elas, sem EH
+const tandem_surfaces = [_]Surface{
+    .{ .role = .asa, .le_x = 0.15, .chord = 0.22, .z = -0.08, .span = 1.4 },
+    .{ .role = .asa, .le_x = -0.60, .chord = 0.22, .z = -0.25, .span = 1.4 },
+    .{ .role = .ev, .le_x = -0.62, .chord = 0.14, .tip_chord = 0.08, .z = -0.25, .span = 0.22 },
+};
+const tandem: Distances = .{
+    .surfaces = &tandem_surfaces,
+    .motor_x = 0.35,
+    .motor_z = 0.0,
+    .propeller_diameter = 14 * 0.0254,
+    .cg_x = -0.15,
+    .load = .{ 0.25, 0.12, 0.16 },
+    .electric = .{ 0.15, 0.09, 0.04 },
+};
+
 test "fuselagem procedural: a carga no x_CG, o sótão preso no motor, a carga encaixada nele" {
-    const fuselage = build(example, .{});
+    const fuselage = build(example, .{}, &.{});
     const load = fuselage.box(.carga).?;
     const loft = fuselage.box(.@"sótão").?;
     try testing.expectApproxEqAbs(0.01, load.center()[0], 1e-12);
@@ -476,22 +731,22 @@ test "fuselagem procedural: a carga no x_CG, o sótão preso no motor, a carga e
 }
 
 test "fuselagem procedural: a cauda é um tubo redondo, ou a placa se pedida" {
-    const fuselage = build(example, .{});
+    const fuselage = build(example, .{}, &.{});
     const tail = fuselage.tube(.cauda).?;
-    // do engaste (60 mm atrás da frente... da traseira da carga) até 8,6 mm antes da EH, 20 mm abaixo dela
+    // do engaste (60 mm na frente da traseira da carga) até 8,6 mm antes da EH, 20 mm abaixo dela
     try testing.expectApproxEqAbs(fuselage.box(.carga).?.back + 0.060, tail.start[0], 1e-12);
     try testing.expectApproxEqAbs(-0.80 + 0.0086, tail.finish[0], 1e-12);
     try testing.expectApproxEqAbs(-0.30 + 0.020, tail.finish[1], 1e-12);
     // a seção é um círculo: π·0,016²/4, não 0,016²
     try testing.expectApproxEqAbs(std.math.pi * 0.016 * 0.016 / 4.0, tail.sectionArea(), 1e-15);
     try testing.expectEqual(null, fuselage.box(.placa_da_cauda));
-    const plated = build(example, .{ .tail = .placa });
+    const plated = build(example, .{ .tail = .placa }, &.{});
     try testing.expectEqual(null, plated.tube(.cauda));
     try testing.expectApproxEqAbs(0.021, plated.box(.placa_da_cauda).?.width, 1e-12);
 }
 
 test "fuselagem procedural: o chão fica abaixo da hélice e as rodas dão 16 % do peso ao nariz" {
-    const fuselage = build(example, .{});
+    const fuselage = build(example, .{}, &.{});
     const radius: f64 = 14 * 0.0254 / 2.0;
     try testing.expectApproxEqAbs(fuselage.motor[1] + radius + 0.058, fuselage.ground_z, 1e-12);
     const nose = fuselage.nose_wheel_x;
@@ -504,7 +759,7 @@ test "fuselagem procedural: hélice grande ganha pescoço, e Desempenho também 
     // hélice de 22 pol: a perna passaria de 0,12 m; o motor sobe até a perna ficar em 0,12 m
     var big = example;
     big.propeller_diameter = 22 * 0.0254;
-    const raised = build(big, .{});
+    const raised = build(big, .{}, &.{});
     const load = raised.box(.carga).?;
     try testing.expectApproxEqAbs(load.bottom + 0.12, raised.ground_z, 1e-12);
     try testing.expect(raised.neck > 0.05);
@@ -516,44 +771,25 @@ test "fuselagem procedural: hélice grande ganha pescoço, e Desempenho também 
     try testing.expect(raised.problems.count() == 0);
     // Desempenho pôs o motor 6 cm acima do sótão: pescoço de 6 cm
     var high = example;
-    high.motor_z = build(example, .{}).motor[1] - 0.06;
-    try testing.expectApproxEqAbs(0.06, build(high, .{}).neck, 1e-12);
+    high.motor_z = build(example, .{}, &.{}).motor[1] - 0.06;
+    try testing.expectApproxEqAbs(0.06, build(high, .{}, &.{}).neck, 1e-12);
 }
 
 test "fuselagem procedural: o que não fecha vira problema" {
     var wrong = example;
     wrong.cg_x = 0.5;
-    try testing.expect(build(wrong, .{}).problems.contains(.cg_fora_da_asa));
+    try testing.expect(build(wrong, .{}, &.{}).problems.contains(.cg_fora_da_asa));
+    // um canard muito na frente do nariz não encosta em nada
+    const loose = conventional ++ [_]Surface{.{ .role = .canard, .le_x = 0.9, .chord = 0.1, .z = -0.1, .span = 0.4 }};
     wrong = example;
-    wrong.htail_x = 0.0;
-    try testing.expect(build(wrong, .{}).problems.contains(.eh_na_frente));
+    wrong.surfaces = &loose;
+    try testing.expect(build(wrong, .{}, &.{}).problems.contains(.superficie_solta));
+    wrong.surfaces = conventional[1..];
+    try testing.expect(build(wrong, .{}, &.{}).problems.contains(.sem_asa));
 }
 
-/// um avião pequeno: a carga curta e o motor logo na frente dela
-const small: Distances = .{
-    .wing_le_x = 0.10,
-    .wing_chord = 0.20,
-    .wing_z = -0.05,
-    .motor_x = 0.13 + 0.054,
-    .motor_z = 0.0,
-    .propeller_diameter = 10 * 0.0254,
-    .htail_x = -0.55,
-    .htail_z = -0.15,
-    .cg_x = 0.05,
-    .load = .{ 0.16, 0.08, 0.09 },
-    .electric = .{ 0.10, 0.05, 0.03 },
-};
-
-/// sem fuselagem: sem carga e sem elétrica de fora; o motor na frente da asa e a cauda presa nela
-const bare: Distances = blk: {
-    var plane = small;
-    plane.load = .{ 0, 0, 0 };
-    plane.electric = .{ 0, 0, 0 };
-    break :blk plane;
-};
-
 test "fuselagem procedural: avião pequeno vai sem sótão, e sem carga e sem elétrica não há fuselagem" {
-    const little = build(small, .{});
+    const little = build(small, .{}, &.{});
     try testing.expectEqual(.so_carga, little.shape);
     try testing.expectEqual(null, little.box(.@"sótão"));
     // o motor fica na frente da carga, a asa passa pelo topo dela
@@ -561,49 +797,96 @@ test "fuselagem procedural: avião pequeno vai sem sótão, e sem carga e sem el
     try testing.expectApproxEqAbs(load.front + 0.054, little.motor[0], 1e-12);
     try testing.expectApproxEqAbs(-0.05 - 0.0098, load.top, 1e-12);
     try testing.expect(little.problems.count() == 0);
-    // pedir o sótão põe ele de volta
-    try testing.expectEqual(.carga_e_sotao, build(small, .{ .loft = .sempre }).shape);
-    // o avião de exemplo, com o motor longe da carga, ganha o sótão
-    try testing.expectEqual(.carga_e_sotao, build(example, .{}).shape);
+    try testing.expectEqual(.carga_e_sotao, build(small, .{ .loft = .sempre }, &.{}).shape);
+    try testing.expectEqual(.carga_e_sotao, build(example, .{}, &.{}).shape);
 
-    const nothing = build(bare, .{});
+    const nothing = build(bare, .{}, &.{});
     try testing.expectEqual(.sem_fuselagem, nothing.shape);
     try testing.expectEqual(0, nothing.box_count);
-    // a cauda sai do meio da corda da asa, o motor fica onde Desempenho pôs
+    // a cauda sai do meio da corda da asa, o motor fica onde Desempenho pôs, num suporte até a bucha
     try testing.expectApproxEqAbs(0.10 - 0.5 * 0.20, nothing.tube(.cauda).?.start[0], 1e-12);
     try testing.expectApproxEqAbs(small.motor_x, nothing.motor[0], 1e-12);
-    // e o motor não fica no ar: um suporte vai do bordo de ataque até a bucha
-    const holder = nothing.tube(.suporte).?;
-    try testing.expectApproxEqAbs(0.10 + (if (nothing.neck > 1e-9) @as(f64, 0.010) else 0), holder.start[0], 1e-12);
-    try testing.expectApproxEqAbs(small.motor_x - 0.054, holder.finish[0], 1e-12);
+    try testing.expectApproxEqAbs(small.motor_x - 0.054, nothing.tube(.suporte).?.finish[0], 1e-12);
+    try testing.expect(nothing.problems.count() == 0);
     // só a elétrica: um sótão sozinho até o fim da asa
     var pod = bare;
     pod.electric = small.electric;
-    const alone = build(pod, .{});
+    const alone = build(pod, .{}, &.{});
     try testing.expectEqual(.so_sotao, alone.shape);
     try testing.expectApproxEqAbs(0.10 - 0.20, alone.box(.@"sótão").?.back, 1e-12);
 }
 
-test "fuselagem procedural: o desenho de lado, de cima e de frente, com a asa, a EH, a EV e o motor (-Dgraficos)" {
-    var big = example;
-    big.propeller_diameter = 22 * 0.0254;
+test "fuselagem procedural: asa voadora não tem cauda, e no tandem a cauda vai até a asa de trás" {
+    const wing_only = build(flying, .{}, &.{});
+    try testing.expectEqual(null, wing_only.tube(.cauda));
+    try testing.expect(wing_only.problems.count() == 0);
+    const pair = build(tandem, .{}, &.{});
+    // o sótão passa pela asa da frente; a cauda acaba 8,6 mm antes da EV, que fica na asa de trás, 20 mm abaixo dela
+    try testing.expectApproxEqAbs(-0.08 - 0.0098, pair.box(.@"sótão").?.center()[1], 1e-12);
+    try testing.expectApproxEqAbs(-0.62 + 0.0086, pair.tube(.cauda).?.finish[0], 1e-12);
+    try testing.expectApproxEqAbs(-0.25 + 0.020, pair.tube(.cauda).?.finish[1], 1e-12);
+    // o CG entre as asas não é problema no tandem
+    try testing.expect(pair.problems.count() == 0);
+}
+
+test "fuselagem procedural: o usuário desenha a fuselagem, e o resto se refaz em volta" {
+    // a carga 4 cm mais comprida para trás: o sótão acompanha e a cauda sai da nova traseira
+    const rule = build(example, .{}, &.{});
+    const longer = rule.box(.carga).?.back - 0.04;
+    const drawn = build(example, .{}, &.{.{ .piece = .{ .box = .carga }, .back = longer }});
+    try testing.expectApproxEqAbs(longer, drawn.box(.@"sótão").?.back, 1e-12);
+    try testing.expectApproxEqAbs(longer + 0.060, drawn.tube(.cauda).?.start[0], 1e-12);
+    // o sótão mais alto: a carga desce junto, porque ela entra 40 mm nele
+    const raised = build(example, .{}, &.{.{ .piece = .{ .box = .@"sótão" }, .bottom = rule.box(.@"sótão").?.bottom + 0.02 }});
+    try testing.expectApproxEqAbs(rule.box(.carga).?.top + 0.02, raised.box(.carga).?.top, 1e-12);
+    // tirar o sótão e pôr um bloco desenhado
+    const custom = build(example, .{}, &.{
+        .{ .piece = .{ .box = .@"sótão" }, .remove = true },
+        .{ .piece = .{ .box = .bloco }, .front = 0.25, .back = 0.12, .top = -0.10, .bottom = -0.05, .width = 0.08 },
+    });
+    try testing.expectEqual(null, custom.box(.@"sótão"));
+    try testing.expectApproxEqAbs(0.13, custom.box(.bloco).?.length(), 1e-12);
+    // um tubo mais grosso
+    const thick = build(example, .{}, &.{.{ .piece = .{ .tube = .cauda }, .diameter = 0.025 }});
+    try testing.expectApproxEqAbs(0.025, thick.tube(.cauda).?.diameter, 1e-12);
+}
+
+test "fuselagem procedural: o desenho de lado, de cima e de frente, com todas as superfícies (-Dgraficos)" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try writeSvg(&out.writer, build(example, .{}), example, .{});
-    // a asa, a EH e a EV aparecem nas três vistas
-    try testing.expectEqual(3, std.mem.count(u8, out.written(), colors.wing) - 1); // menos a legenda
-    try testing.expectEqual(3, std.mem.count(u8, out.written(), colors.vtail) - 1);
+    try writeSvg(&out.writer, build(example, .{}, &.{}), example, .{});
+    // a asa, a EH e a EV aparecem nas três vistas, mais a legenda
+    try testing.expectEqual(4, std.mem.count(u8, out.written(), colors.wing));
+    try testing.expectEqual(4, std.mem.count(u8, out.written(), colors.vtail));
     const directory = @import("test_options").plot_dir;
     if (directory.len == 0) return;
     try std.Io.Dir.cwd().createDirPath(testing.io, directory);
+    var big = example;
+    big.propeller_diameter = 22 * 0.0254;
     var pod = bare;
     pod.electric = small.electric;
-    inline for (.{ .{ "fuselagem_14pol.svg", example }, .{ "fuselagem_22pol.svg", big }, .{ "fuselagem_pequeno.svg", small }, .{ "fuselagem_sem_fuselagem.svg", bare }, .{ "fuselagem_so_sotao.svg", pod } }) |case| {
+    const rule = build(example, .{}, &.{});
+    const edits = [_]Edit{
+        .{ .piece = .{ .box = .carga }, .back = rule.box(.carga).?.back - 0.08, .bottom = rule.box(.carga).?.bottom - 0.04 },
+        .{ .piece = .{ .box = .bloco }, .front = 0.05, .back = -0.12, .top = rule.box(.carga).?.bottom - 0.04, .bottom = rule.box(.carga).?.bottom - 0.01, .width = 0.10 },
+    };
+    const small_drawing: Drawing = .{ .motor_length = 0.035, .motor_diameter = 0.035, .wheel_track = 0.25, .wheel_diameter = 0.045 };
+    const Case = struct { name: []const u8, distances: Distances, edits: []const Edit, drawing: Drawing };
+    const cases = [_]Case{
+        .{ .name = "fuselagem_14pol.svg", .distances = example, .edits = &.{}, .drawing = .{} },
+        .{ .name = "fuselagem_22pol.svg", .distances = big, .edits = &.{}, .drawing = .{} },
+        .{ .name = "fuselagem_pequeno.svg", .distances = small, .edits = &.{}, .drawing = small_drawing },
+        .{ .name = "fuselagem_so_sotao.svg", .distances = pod, .edits = &.{}, .drawing = small_drawing },
+        .{ .name = "fuselagem_sem_fuselagem.svg", .distances = bare, .edits = &.{}, .drawing = small_drawing },
+        .{ .name = "fuselagem_asa_voadora.svg", .distances = flying, .edits = &.{}, .drawing = .{} },
+        .{ .name = "fuselagem_tandem.svg", .distances = tandem, .edits = &.{}, .drawing = .{} },
+        .{ .name = "fuselagem_desenhada.svg", .distances = example, .edits = &edits, .drawing = .{} },
+    };
+    for (cases) |case| {
         var file: std.Io.Writer.Allocating = .init(testing.allocator);
         defer file.deinit();
-        const drawing: Drawing = if (case[1].wing_chord < 0.25) .{ .wing_span = 1.0, .htail_span = 0.3, .htail_chord = 0.08, .vtail_height = 0.13, .motor_length = 0.035, .motor_diameter = 0.035 } else .{};
-        try writeSvg(&file.writer, build(case[1], .{}), case[1], drawing);
+        try writeSvg(&file.writer, build(case.distances, .{}, case.edits), case.distances, case.drawing);
         var path: [512]u8 = undefined;
-        try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = try std.fmt.bufPrint(&path, "{s}/{s}", .{ directory, case[0] }), .data = file.written() });
+        try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = try std.fmt.bufPrint(&path, "{s}/{s}", .{ directory, case.name }), .data = file.written() });
     }
 }
