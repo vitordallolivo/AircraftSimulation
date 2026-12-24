@@ -28,7 +28,7 @@ const max_labels = 16;
 pub const height: f32 = 34 + 8 + bar_height + 40 + legend_rows * legend_height + 10;
 
 /// a régua num cartão que ocupa `rect`: a barra com uma linha colorida por marca e, embaixo da escala, a legenda
-/// (a cor, o nome e o valor), como a de um gráfico
+/// (a cor e o nome), como a de um gráfico
 pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     const inner = widgets.labeledCard(ui, rect, ruler.title);
     var low: f32 = std.math.inf(f32);
@@ -72,7 +72,9 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     var next_color: usize = 0;
     for (labels[0..count], 0..) |mark, k| {
         const limit = std.mem.startsWith(u8, mark.name, "limite");
-        colors[k] = if (mark.main) theme.colors.accent else if (limit) theme.colors.ok else blk: {
+        // os dois limites em verdes diferentes: o da frente claro, o de trás escuro
+        const back_limit = limit and std.mem.endsWith(u8, mark.name, "trás");
+        colors[k] = if (mark.main) theme.colors.accent else if (back_limit) theme.hex(0x1b5e20) else if (limit) theme.colors.ok else blk: {
             defer next_color += 1;
             break :blk mark_colors[next_color % mark_colors.len];
         };
@@ -103,7 +105,7 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     theme.text(ui.fonts.regular, ruler.unit, right - theme.textWidth(ui.fonts.regular, ruler.unit, 12), below + 2, 12, theme.colors.muted);
     if (ruler.length > 0) theme.text(ui.fonts.regular, "m", right - theme.textWidth(ui.fonts.regular, "m", 12), below + 18, 12, theme.colors.muted);
 
-    // a legenda: as faixas (um quadrado da cor) e as marcas (um traço da cor, o nome e o valor), uma ao lado da outra
+    // a legenda: as faixas (um quadrado da cor) e as marcas (um traço da cor e o nome, sem número), uma ao lado da outra
     var legend_x = inner.x;
     var legend_y = below + 38;
     const bands = [_]struct { name: [:0]const u8, color: rl.Color, shown: bool }{
@@ -119,8 +121,7 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     };
     for (labels[0..count], colors[0..count]) |mark, color| {
         if (!std.math.isFinite(mark.value)) continue;
-        var buffer: [96]u8 = undefined;
-        const text = widgets.format(&buffer, "{s} {d:.3}", .{ mark.name, mark.value });
+        const text = mark.name;
         const font = if (mark.main) ui.fonts.bold else ui.fonts.regular;
         const wide = 22 + theme.textWidth(font, text, 13) + 18;
         if (legend_x + wide > right and legend_x > inner.x) {
