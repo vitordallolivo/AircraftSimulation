@@ -45,6 +45,12 @@ pub const LinModel = extern struct {
     cg: [3]f64 = .{ 0, 0, 0 },
     A: [nl * nl]f64 = [_]f64{0} ** (nl * nl), // por linhas
     B: [nl * nu]f64 = [_]f64{0} ** (nl * nu),
+
+    /// o vetor de estado do equilíbrio (u, v, w, p, q, r, φ, θ)
+    pub fn equilibriumState(model: *const LinModel) [nl]f64 {
+        const sa = fmath.sincos(model.alpha);
+        return .{ model.V * sa.c, 0, model.V * sa.s, 0, 0, 0, model.phi, model.theta };
+    }
 };
 
 /// o avião como corpo rígido: o contexto da trimagem (massa, CG) e a inércia
@@ -73,17 +79,30 @@ pub fn rigid(body: *const Body, lin_state: [nl]f64, controls: [nu]f64) [nl]f64 {
     return .{ acc[0], acc[1], acc[2], wd[0], wd[1], wd[2], body_rates[0] + qs_rc * pitch.s / pitch.c, body_rates[1] * roll.c - body_rates[2] * roll.s };
 }
 
-/// o vetor de estado do corpo rígido no voo nivelado de α = unknowns[0] e φ = unknowns[3]
-fn stateVector(airspeed: f64, unknowns: [6]f64) [nl]f64 {
-    const sa = fmath.sincos(unknowns[0]);
-    return .{ airspeed * sa.c, 0, airspeed * sa.s, 0, 0, 0, unknowns[3], unknowns[0] };
-}
+/// o voo em que se lineariza: nivelado (a terceira incógnita é o acelerador) ou descendo com o acelerador `throttle`
+/// fixo (a terceira incógnita é γ)
+const Flight = struct {
+    airspeed: f64,
+    throttle: ?f64 = null,
+
+    /// o vetor de estado do corpo rígido com α = unknowns[0] e φ = unknowns[3]; θ = α + γ
+    fn stateVector(flight: Flight, unknowns: [6]f64) [nl]f64 {
+        const sa = fmath.sincos(unknowns[0]);
+        const path = if (flight.throttle != null) unknowns[2] else 0;
+        return .{ flight.airspeed * sa.c, 0, flight.airspeed * sa.s, 0, 0, 0, unknowns[3], unknowns[0] + path };
+    }
+
+    /// os comandos (δe, δa, δr, acelerador)
+    fn controls(flight: Flight, unknowns: [6]f64) [nu]f64 {
+        return .{ unknowns[1], unknowns[4], unknowns[5], flight.throttle orelse unknowns[2] };
+    }
+};
 
 const w_lon: f64 = 1e3;
 
 /// as seis acelerações do corpo rígido (longitudinais com peso `w_lon`) para as incógnitas
-fn res6(body: *const Body, airspeed: f64, unknowns: [6]f64) [6]f64 {
-    const rates = rigid(body, stateVector(airspeed, unknowns), .{ unknowns[1], unknowns[4], unknowns[5], unknowns[2] });
+fn res6(body: *const Body, flight: Flight, unknowns: [6]f64) [6]f64 {
+    const rates = rigid(body, flight.stateVector(unknowns), flight.controls(unknowns));
     const inv_g = 1.0 / limits.g0;
     // longitudinal pesa mais: sem como zerar o látero-direcional (sem leme), ele não pode
     // estragar o equilíbrio longitudinal nos mínimos quadrados
@@ -94,8 +113,8 @@ fn res6(body: *const Body, airspeed: f64, unknowns: [6]f64) [6]f64 {
 /// Levenberg-Marquardt 6×6 (α, δe, acelerador, φ, δa, δr) zerando as acelerações do corpo rígido.
 /// Mínimos quadrados: sem leme (asa voadora) ou com comando sem efeito o sistema fica singular,
 /// e então o látero-direcional é equilibrado o melhor possível. Sucesso = longitudinal equilibrado.
-fn full(body: *const Body, airspeed: f64, unknowns: *[6]f64) bool {
-    var res = res6(body, airspeed, unknowns.*);
+fn full(body: *const Body, flight: Flight, unknowns: *[6]f64) bool {
+    var res = res6(body, flight, unknowns.*);
     for (0..numerics.count(body.ctx.p.numerics.equilibrium_iterations)) |_| {
         var nr: f64 = 0;
         for (res) |value| nr += value * value;
@@ -104,7 +123,7 @@ fn full(body: *const Body, airspeed: f64, unknowns: *[6]f64) bool {
         for (0..6) |j| {
             var zp = unknowns.*;
             zp[j] += 1e-6;
-            const rp = res6(body, airspeed, zp);
+            const rp = res6(body, flight, zp);
             for (0..6) |i| jacobian[i][j] = (rp[i] - res[i]) / 1e-6;
         }
         var normal: [6][7]f64 = undefined; // (JᵀJ + μ diag) dz = −Jᵀ r
@@ -125,7 +144,7 @@ fn full(body: *const Body, airspeed: f64, unknowns: *[6]f64) bool {
         for (0..numerics.count(body.ctx.p.numerics.equilibrium_step_halvings)) |_| { // passo amortecido
             var zt = unknowns.*;
             for (0..6) |i| zt[i] += fraction * fmath.sat(dz[i], 0.1);
-            const rt = res6(body, airspeed, zt);
+            const rt = res6(body, flight, zt);
             var nt: f64 = 0;
             for (rt) |value| nt += value * value;
             if (nt < nr) {
@@ -168,10 +187,18 @@ fn gauss6(augmented: *[6][7]f64) ?[6]f64 {
 
 /// trima nivelado na velocidade `airspeed` e deriva A e B
 pub fn linearize(params: *const types.Params, flags: *const state.Flags, airspeed: f64) LinModel {
+    const tp = trim.solve(trim.Ctx.init(params, flags), types.TrimKind.level, airspeed, 1, null);
+    return linearizeAt(params, flags, airspeed, .{ .point = tp });
+}
+
+/// deriva A e B em volta de um equilíbrio já achado (`trim.equilibrium`), nivelado ou descendo
+pub fn linearizeAt(params: *const types.Params, flags: *const state.Flags, airspeed: f64, at: trim.Equilibrium) LinModel {
     const xz = [_]f64{0} ** state.nx;
     const mass_props = mass.compute(.{ .p = params, .f = flags, .tR = -1, .h_ground = 0, .tg = -1 }, &xz);
     const body = Body{ .ctx = .{ .p = params, .m = mass_props.m, .rcg = mass_props.rcg }, .inertia = mass_props.I };
-    const tp = trim.solve(body.ctx, types.TrimKind.level, airspeed, 1, null);
+    const tp = at.point;
+    const level = at.kind == .level;
+    const flight: Flight = .{ .airspeed = airspeed, .throttle = if (level) null else tp.thr };
     var model = LinModel{
         .ok = tp.ok,
         .V = airspeed,
@@ -187,17 +214,17 @@ pub fn linearize(params: *const types.Params, flags: *const state.Flags, airspee
         .cg = vec.arr(mass_props.rcg),
     };
     // equilíbrio completo: o torque e o giroscópico dos motores pedem δa, δr e um φ pequeno
-    var unknowns = [6]f64{ tp.alpha, tp.de, tp.thr, 0, 0, 0 };
-    if (tp.ok != 0 and !full(&body, airspeed, &unknowns)) model.ok = 0;
+    var unknowns = [6]f64{ tp.alpha, tp.de, if (level) tp.thr else tp.gamma, 0, 0, 0 };
+    if (tp.ok != 0 and !full(&body, flight, &unknowns)) model.ok = 0;
     model.alpha = unknowns[0];
     model.de = unknowns[1];
-    model.thr = unknowns[2];
-    model.theta = unknowns[0];
+    model.thr = flight.throttle orelse unknowns[2];
+    model.theta = if (level) unknowns[0] else unknowns[0] + unknowns[2];
     model.phi = unknowns[3];
     model.da = unknowns[4];
     model.dr = unknowns[5];
-    const x0 = stateVector(airspeed, unknowns);
-    const uc = [nu]f64{ unknowns[1], unknowns[4], unknowns[5], unknowns[2] };
+    const x0 = flight.stateVector(unknowns);
+    const uc = flight.controls(unknowns);
     for (0..nl) |j| {
         const step: f64 = if (j < 3) 1e-4 * @max(airspeed, 1.0) else 1e-5;
         var xp = x0;
@@ -289,15 +316,20 @@ fn withLiquid(params: *const types.Params, flags: *const state.Flags, tanks: []c
 /// O equilíbrio de cada pêndulo é o da gravidade aparente no voo equilibrado (tan ηx = a_x / a_z, tan ηy = a_y / a_z,
 /// da equação de `mass.slosh` com η̈ = η̇ = 0). Pede `params.slosh_on` ligado
 pub fn linearizeSlosh(params: *const types.Params, flags: *const state.Flags, airspeed: f64) LinSloshModel {
+    return linearizeSloshAt(params, flags, &linearize(params, flags, airspeed));
+}
+
+/// o mesmo em volta do equilíbrio de um modelo já linearizado (`linearize`, `linearizeAt`)
+pub fn linearizeSloshAt(params: *const types.Params, flags: *const state.Flags, rigid_model: *const LinModel) LinSloshModel {
     var model = LinSloshModel{};
-    const rigid_model = linearize(params, flags, airspeed);
+    const airspeed = rigid_model.V;
     model.ok = rigid_model.ok;
     var tanks: [limits.max_tanks]usize = undefined;
     const tank_count = sloshingTanks(params, &tanks);
     const count = nl + 4 * tank_count;
     model.n = @intCast(count);
     var x0 = [_]f64{0} ** nl_slosh;
-    const rigid_state = stateVector(airspeed, .{ rigid_model.alpha, rigid_model.de, rigid_model.thr, rigid_model.phi, rigid_model.da, rigid_model.dr });
+    const rigid_state = rigid_model.equilibriumState();
     @memcpy(x0[0..nl], &rigid_state);
     const controls = [nu]f64{ rigid_model.de, rigid_model.da, rigid_model.dr, rigid_model.thr };
     // o pêndulo pendurado na gravidade aparente do equilíbrio: a força externa (sem o peso) é o que segura o avião
@@ -333,7 +365,7 @@ pub fn residual(params: *const types.Params, flags: *const state.Flags, lm: *con
     const xz = [_]f64{0} ** state.nx;
     const mass_props = mass.compute(.{ .p = params, .f = flags, .tR = -1, .h_ground = 0, .tg = -1 }, &xz);
     const body = Body{ .ctx = .{ .p = params, .m = mass_props.m, .rcg = mass_props.rcg }, .inertia = mass_props.I };
-    const rates = rigid(&body, stateVector(lm.V, .{ lm.alpha, lm.de, lm.thr, lm.phi, lm.da, lm.dr }), .{ lm.de, lm.da, lm.dr, lm.thr });
+    const rates = rigid(&body, lm.equilibriumState(), .{ lm.de, lm.da, lm.dr, lm.thr });
     var sum: f64 = 0;
     for (rates) |value| sum += @abs(value);
     return sum;

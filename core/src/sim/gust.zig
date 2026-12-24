@@ -32,6 +32,9 @@ pub const Case = struct {
     settle: bool = true, // para antes, quando a resposta estabiliza depois da rajada (`settled`)
     liquid_free: bool = true,
     autopilot: bool = false, // falso: manche fixo no equilíbrio
+    /// sem o voo nivelado nesta velocidade, parte do equilíbrio que existe (`trim.equilibrium`): a descida ou o profundor
+    /// além do curso
+    any_equilibrium: bool = false,
     release: ?f64 = null, // s, quando se pede a soltura da LAPES (nulo: ela fica no avião, se houver)
 };
 
@@ -55,17 +58,25 @@ pub fn begin(inst: *runner.Instance, case: Case) Error!void {
     params.stop_takeoff = 0;
     params.pilot = .{};
     try runner.configure(inst);
-    try runner.resetAir(inst, 0);
-    if (!case.autopilot) holdFullTrim(inst, case.airspeed);
+    const at = if (case.any_equilibrium) trim.equilibrium(trim.Ctx.init(params, &inst.r.f), case.airspeed) else null;
+    if (at) |found| if (found.point.gamma < 0) {
+        // descendo, o voo parte de cima: no fim dele o avião ainda está na altura pedida
+        const above = case.height - case.airspeed * @sin(found.point.gamma) * case.span;
+        params.seg[0].h0 = above;
+        params.seg[0].h1 = above;
+        try runner.configure(inst);
+    };
+    try runner.startAir(inst, 0, at);
+    if (!case.autopilot) holdFullTrim(inst, case.airspeed, at);
     restLiquid(inst);
 }
 
 /// manche fixo no equilíbrio completo (`linear.linearize`: α, δe, acelerador e também φ, δa e δr, que o torque e o
 /// giroscópico dos motores pedem). Sem o látero-direcional equilibrado, o avião rolaria sozinho desde o começo, antes
 /// da rajada
-fn holdFullTrim(inst: *runner.Instance, airspeed: f64) void {
+fn holdFullTrim(inst: *runner.Instance, airspeed: f64, at: ?trim.Equilibrium) void {
     const params = &inst.p;
-    const full = linear.linearize(params, &inst.r.f, airspeed);
+    const full = if (at) |found| linear.linearizeAt(params, &inst.r.f, airspeed, found) else linear.linearize(params, &inst.r.f, airspeed);
     if (full.ok == 0) {
         const point = trim.solve(trim.Ctx.init(params, &inst.r.f), types.TrimKind.level, airspeed, 1.0, null);
         params.pilot = .{ .manual = 1, .de = point.de, .thr = point.thr };
@@ -206,11 +217,12 @@ pub const Poles = struct {
 /// os polos com a configuração e os estados de `flags` (com `released` ligado, sem a LAPES)
 pub fn poles(params: *const types.Params, flags: *const state.Flags, airspeed: f64, liquid_free: bool) Poles {
     var out: Poles = .{};
-    const rigid = linear.linearize(params, flags, airspeed);
+    const at = trim.equilibrium(trim.Ctx.init(params, flags), airspeed) orelse return out;
+    const rigid = linear.linearizeAt(params, flags, airspeed, at);
     if (rigid.ok == 0) return out;
     var matrix: [linear.nl_slosh][linear.nl_slosh]f64 = undefined;
     if (liquid_free and params.n_tank > 0 and params.slosh_on != 0) {
-        const model = linear.linearizeSlosh(params, flags, airspeed);
+        const model = linear.linearizeSloshAt(params, flags, &rigid);
         if (model.ok == 0) return out;
         out.count = @intCast(model.n);
         for (0..out.count) |i| for (0..out.count) |j| {

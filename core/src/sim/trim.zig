@@ -27,6 +27,8 @@ pub const Ctx = struct {
     p: *const types.Params,
     m: f64,
     rcg: V3,
+    /// o profundor procura além do curso: serve para dizer quanto falta de comando (`equilibrium`)
+    beyond_travel: bool = false,
 
     /// massa e CG pela configuração, com o estado zerado
     pub fn init(params: *const types.Params, flags: *const state.Flags) Ctx {
@@ -93,8 +95,9 @@ fn newton(ctx: Ctx, case: Case, unknowns: *[3]f64, point_out: ?*types.TrimPoint)
     // o profundor só procura dentro do curso do avião: fora dele o painel já parou, e o ponto "trimado" com o
     // profundor além do curso não existe (não converge = não trima)
     const travel = ctx.p.commandRange(.elevator);
-    const lo = [3]f64{ refine.trim_alpha_min, @max(-refine.trim_elevator_limit, travel[0]), if (free) 0.02 else -0.7 };
-    const hi = [3]f64{ refine.trim_alpha_max, @min(refine.trim_elevator_limit, travel[1]), if (free) 3.0 else 0.7 };
+    const elevator = if (ctx.beyond_travel) [2]f64{ -beyond_limit, beyond_limit } else [2]f64{ @max(-refine.trim_elevator_limit, travel[0]), @min(refine.trim_elevator_limit, travel[1]) };
+    const lo = [3]f64{ refine.trim_alpha_min, elevator[0], if (free) 0.02 else -0.7 };
+    const hi = [3]f64{ refine.trim_alpha_max, elevator[1], if (free) 3.0 else 0.7 };
     const step = [3]f64{ refine.trim_alpha_step, refine.trim_elevator_step, refine.trim_throttle_step };
     unknowns[1] = fmath.lim(unknowns[1], lo[1], hi[1]); // o chute também começa dentro do curso
     for (0..numerics.count(ctx.p.numerics.trim_iterations)) |_| {
@@ -145,6 +148,51 @@ pub fn solve(ctx: Ctx, kind: types.TrimKind, airspeed: f64, load_factor: f64, gu
     var point = types.TrimPoint{};
     point.ok = if (newton(ctx, case, unknowns, &point)) 1 else 0;
     return point;
+}
+
+/// até onde `beyond_travel` deixa o profundor ir (rad): 60°
+const beyond_limit: f64 = std.math.pi / 3.0;
+
+/// o que falta para o voo nivelado numa velocidade
+pub const Shortage = enum {
+    /// nada: o voo é nivelado
+    none,
+    /// a tração não segura o arrasto: com tudo acelerado (ou sem motor), o avião desce
+    thrust,
+    /// o profundor precisa ir além do curso
+    elevator,
+};
+
+/// um equilíbrio que existe nesta velocidade, e o que falta para ele ser nivelado
+pub const Equilibrium = struct { kind: types.TrimKind = .level, short: Shortage = .none, point: types.TrimPoint };
+
+/// o equilíbrio na velocidade `airspeed`: o nivelado; se ele não existe, a descida com o motor cheio ou o nivelado com
+/// o profundor além do curso, o que existir. Nulo: nem assim (a asa já estolou)
+pub fn equilibrium(ctx: Ctx, airspeed: f64) ?Equilibrium {
+    const level = solve(ctx, .level, airspeed, 1, null);
+    if (level.ok != 0) return .{ .point = level };
+    // de uma velocidade maior para esta: o chute de cada uma é o equilíbrio da anterior
+    var unknowns = [3]f64{ 0.1, -0.05, 0.5 };
+    var last: types.TrimPoint = .{};
+    for ([_]f64{ 1.5, 1.4, 1.3, 1.2, 1.1, 1.05, 1.0 }) |factor| {
+        last = solve(ctx, .level, factor * airspeed, 1, &unknowns);
+        if (last.ok == 0) unknowns = .{ 0.1, -0.05, 0.5 };
+    }
+    if (last.ok != 0) return .{ .point = last };
+    const descent = solve(ctx, .climb, airspeed, 1, null);
+    if (descent.ok != 0 and descent.gamma < 0) return .{ .kind = .climb, .short = .thrust, .point = descent };
+    var free = ctx;
+    free.beyond_travel = true;
+    const deflected = solve(free, .level, airspeed, 1, null);
+    if (deflected.ok != 0) return .{ .short = .elevator, .point = deflected };
+    return null;
+}
+
+/// o equilíbrio em `airspeed` ou, com a asa estolada ali, o da menor velocidade acima dela que tem um
+pub fn slowestEquilibrium(ctx: Ctx, airspeed: f64) ?struct { airspeed: f64, at: Equilibrium } {
+    var speed = airspeed;
+    while (speed <= 4 * airspeed) : (speed *= 1.02) if (equilibrium(ctx, speed)) |at| return .{ .airspeed = speed, .at = at };
+    return null;
 }
 
 /// tabela de desempenho de V_hi até V_lo (de cima para baixo: o chute vem do anterior)

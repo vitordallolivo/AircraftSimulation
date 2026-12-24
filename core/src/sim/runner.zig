@@ -240,6 +240,11 @@ pub fn resetGround(inst: *Instance) StateError!void {
 
 /// começa em voo equilibrado (nivelado, sem vento lateral) no início do segmento `seg`
 pub fn resetAir(inst: *Instance, seg: i32) StateError!void {
+    return startAir(inst, seg, null);
+}
+
+/// como `resetAir`, a partir de um equilíbrio já achado (`trim.equilibrium`), que pode ser uma descida; nulo: o nivelado
+pub fn startAir(inst: *Instance, seg: i32, given: ?trim.Equilibrium) StateError!void {
     if (!inst.configured) return error.NotConfigured;
     const params = &inst.p;
     if (seg < 0 or seg >= params.n_seg) return error.BadSegment;
@@ -248,8 +253,10 @@ pub fn resetAir(inst: *Instance, seg: i32) StateError!void {
     const run_state = &inst.r;
     const segment = &params.seg[@intCast(seg)];
     const airspeed = segment.V0;
-    const tp = trim.solve(trim.Ctx.init(params, &run_state.f), types.TrimKind.level, airspeed, 1.0, null);
-    if (tp.ok == 0) return error.TrimFailed;
+    const at = given orelse trim.equilibrium(trim.Ctx.init(params, &run_state.f), airspeed) orelse return error.TrimFailed;
+    if (given == null and at.short != .none) return error.TrimFailed;
+    const tp = at.point;
+    const pitch = if (at.kind == .level) tp.alpha else tp.alpha + tp.gamma;
     run_state.f.seg = seg;
     run_state.f.airborne = 1;
     run_state.f.autop = 1;
@@ -262,12 +269,12 @@ pub fn resetAir(inst: *Instance, seg: i32) StateError!void {
     run_state.x[state.index(.down)] = -segment.h0;
     const chi = if (segment.arc != 0) fmath.atan2(segment.e0 - segment.ce, segment.n0 - segment.cn) + segment.lam * 0.5 * fmath.pi else segment.chi0;
     run_state.x[state.index(.yaw)] = chi;
-    run_state.x[state.index(.pitch)] = tp.alpha;
+    run_state.x[state.index(.pitch)] = pitch;
     const sa = fmath.sincos(tp.alpha);
     run_state.x[state.index(.vel_x)] = airspeed * sa.c;
     run_state.x[state.index(.vel_z)] = airspeed * sa.s;
     // começa voando em relação à massa de ar: soma o vento na velocidade em relação ao solo
-    const body_to_ned = vec.rotation(0, tp.alpha, chi);
+    const body_to_ned = vec.rotation(0, pitch, chi);
     const WB = vec.mulT(body_to_ned, atmosphere.wind(&params.env, 0, segment.h0, -1));
     run_state.x[state.index(.vel_x)] += WB[0];
     run_state.x[state.index(.vel_y)] += WB[1];
