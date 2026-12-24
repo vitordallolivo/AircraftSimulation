@@ -156,6 +156,8 @@ O programa de projeto: abas, etapas do projeto, análises e validação.
 | T137 | Limpar os menus: tirar as restrições de projeto, juntar o refino numa janela e pedir cada dado num lugar só | Interface | — | média | Não iniciado |
 | T138 | Decolagem leve: uma simulação por massa, parada assim que o resultado está decidido, com o comando melhorado só na massa achada e um x_CG por núcleo | Cálculo | T130 | alta | Terminado |
 | T139 | O MTOW em 6GDL do aeroopt com a busca direta da Decolagem (hoje usa a grade, que testa muito mais comandos por massa) | Cálculo | T138 | média | Não iniciado |
+| T140 | MTOW em cada CG na tela: arrastar o x_CG e o z_CG e ver o MTOW e a decolagem mudarem na hora, com as outras curvas apagadas; janela para ajustar x_warning, z_warning e a mesa no desenho | Interface | T138 | alta | Terminado |
+| T141 | Guardar os gráficos de cada análise no projeto da equipe sem inchar o repositório: menos pontos por curva, compactar antes de cifrar e um arquivo por análise; compactar também os CSVs das entregas | Dados | — | média | Não iniciado |
 
 ### GUI
 

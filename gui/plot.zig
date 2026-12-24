@@ -1169,7 +1169,7 @@ test "os rótulos do eixo separam valores próximos" {
 }
 
 /// uma reta tracejada sozinha (a amostra da legenda, as guias)
-fn dashedLine(a: rl.Vector2, b: rl.Vector2, color: rl.Color) void {
+pub fn dashedLine(a: rl.Vector2, b: rl.Vector2, color: rl.Color) void {
     var dashes: Dashes = .{ .width = 2.2 };
     dashes.segment(a, b, color);
 }

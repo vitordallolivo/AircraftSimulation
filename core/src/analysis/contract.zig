@@ -1168,8 +1168,75 @@ pub const Ruler = struct {
     pub const Mark = struct { name: []const u8, value: f64, main: bool = false };
 };
 
+/// o mapa da Decolagem: o MTOW em cada x_CG e z_CG e a decolagem de cada ponto, para a tela trocar de CG na hora. As
+/// posições vão de frente para trás e de baixo para cima
+pub const TakeoffMap = struct {
+    ratios: []const f64, // x_CG (razão da CMA)
+    heights: []const f64, // z_CG (m, do chão)
+    chord: f64, // a CMA (m)
+    now: [2]f64, // o x_CG e o z_CG do avião
+    x_warning: f64,
+    z_warning: f64,
+    table: ?[2]f64 = null, // o comprimento e a altura da mesa (m); null: do chão
+    points: []const ?Point, // points[z * ratios.len + x]; null: não decola
+
+    pub const Point = struct {
+        mtow: f64, // kg
+        run: f64, // n_dec (m)
+        trigger: f64, // onde o profundor é acionado (m)
+        deflection: f64, // graus, − cabra
+        speed: f64, // ao sair do chão (m/s)
+        margin: f64, // margem estática (% CMA)
+        slope: f64, // C_mα no CG (1/rad)
+        curves: Curves,
+    };
+    /// a decolagem ao longo da pista, em `samples` instantes igualmente espaçados
+    pub const Curves = struct { distance: []const f64, height: []const f64, speed: []const f64, pitch: []const f64 };
+    pub const samples = 80;
+};
+
 /// o fim do resultado de uma análise com tabelas e réguas (elas aparecem em cima dos gráficos)
 pub fn endResultWith(out: *Writer, tables: []const Table, rulers: []const Ruler) !void {
+    return endResultMap(out, tables, rulers, null);
+}
+
+fn writeMap(out: *Writer, map: TakeoffMap) !void {
+    try out.writeAll(", \"takeoff_map\": {\"ratios\": ");
+    try numbers(out, map.ratios);
+    try out.writeAll(", \"heights\": ");
+    try numbers(out, map.heights);
+    try out.writeAll(", \"now\": ");
+    try numbers(out, &map.now);
+    try out.print(", \"chord\": {d}, \"x_warning\": {d}, \"z_warning\": {d}, \"table\": ", .{ map.chord, map.x_warning, map.z_warning });
+    if (map.table) |size| try numbers(out, &size) else try out.writeAll("null");
+    try out.writeAll(", \"points\": [");
+    for (map.points, 0..) |found, k| {
+        if (k > 0) try out.writeAll(", ");
+        const point = found orelse {
+            try out.writeAll("null");
+            continue;
+        };
+        try out.writeAll("{");
+        inline for (.{ "mtow", "run", "trigger", "deflection", "speed", "margin", "slope" }) |name| {
+            const value = @field(point, name);
+            if (std.math.isFinite(value)) try out.print("\"" ++ name ++ "\": {d:.5}, ", .{value}) else try out.writeAll("\"" ++ name ++ "\": null, ");
+        }
+        inline for (.{ "distance", "height", "speed", "pitch" }, 0..) |name, c| {
+            if (c > 0) try out.writeAll(", ");
+            try out.writeAll("\"along_" ++ name ++ "\": [");
+            for (@field(point.curves, name), 0..) |value, i| {
+                if (i > 0) try out.writeAll(",");
+                try out.print("{d:.3}", .{value});
+            }
+            try out.writeAll("]");
+        }
+        try out.writeAll("}");
+    }
+    try out.writeAll("]}");
+}
+
+/// o mesmo fim, com o mapa da Decolagem
+pub fn endResultMap(out: *Writer, tables: []const Table, rulers: []const Ruler, map: ?TakeoffMap) !void {
     try out.writeAll("], \"tables\": [");
     try writeTables(out, tables);
     try out.writeAll("], \"rulers\": [");
@@ -1186,7 +1253,9 @@ pub fn endResultWith(out: *Writer, tables: []const Table, rulers: []const Ruler)
         }
         try out.writeAll("]}");
     }
-    try out.writeAll("]}");
+    try out.writeAll("]");
+    if (map) |found| try writeMap(out, found);
+    try out.writeAll("}");
 }
 
 fn writePlotHead(out: *Writer, plot: Plot) !void {

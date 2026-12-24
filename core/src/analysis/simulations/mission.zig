@@ -224,6 +224,14 @@ const mission_refine_fields = [_]simulation.Param{
     .{ .key = "bat_horas", .label = "bateria: horas da capacidade nominal", .default = .{ .number = 1 }, .minimum = 0.05, .maximum = 20, .unit = "h", .group = group_refine },
 };
 
+/// o mapa do MTOW da Decolagem
+const map_fields = [_]simulation.Param{
+    .{ .key = "mapa", .label = "Mapa do MTOW", .kind = .bool, .default = .{ .toggle = true }, .group = group_refine, .help = "o MTOW e a decolagem em cada x_CG e z_CG, para trocar de CG na hora" },
+    .{ .key = "mapa_x", .label = "Mapa: posições do x_CG", .kind = .int, .default = .{ .number = 13 }, .minimum = 2, .maximum = 41, .group = group_refine },
+    .{ .key = "mapa_z", .label = "Mapa: alturas do CG", .kind = .int, .default = .{ .number = 3 }, .minimum = 1, .maximum = 9, .group = group_refine, .help = "a do avião no meio, e as outras acima e abaixo dela" },
+    .{ .key = "mapa_z_passo", .label = "Mapa: entre uma altura e outra", .default = .{ .number = 20 }, .minimum = 0, .maximum = 500, .unit = "mm", .group = group_refine },
+};
+
 /// o estudo de curvas: que curva é voada e que raios são testados
 const turn_study_fields = [_]simulation.Param{
     .{ .key = "curva_inclinacoes", .label = "inclinações que dão os raios testados", .kind = .floats, .default = .{ .text = "70, 65, 55, 45, 37, 30, 24, 18, 14" }, .unit = "°", .group = group_refine, .help = "cada inclinação φ vira um raio R = V²/(g tan φ) em cada velocidade (até 16)" },
@@ -595,6 +603,7 @@ const Checkpoints = struct {
 pub const Loading = struct {
     mass: ?f64 = null, // a massa total (kg)
     center_x: ?f64 = null, // o x do CG do avião inteiro (m, corpo)
+    center_z: ?f64 = null, // o z do CG do avião inteiro (m, corpo, para baixo)
 
     /// muda os parâmetros já preenchidos (`fill`), antes do configure
     pub fn apply(loading: Loading, params: *types.Params) void {
@@ -609,6 +618,10 @@ pub const Loading = struct {
         if (loading.center_x) |target| {
             const after = core.trim.Ctx.init(params, &start_flags);
             params.r_dry[0] += (target - after.rcg[0]) * after.m / params.m_dry;
+        }
+        if (loading.center_z) |target| {
+            const after = core.trim.Ctx.init(params, &start_flags);
+            params.r_dry[2] += (target - after.rcg[2]) * after.m / params.m_dry;
         }
     }
 };
@@ -656,8 +669,13 @@ fn saveMtow(tables: *Tables, entry: SavedMtow) void {
 
 // ------------------------------------------------------------------ o formulário
 
+/// de onde o avião decola
+const departure_labels = [_][]const u8{ "chão", "mesa" };
+/// os primeiros campos da pista (x_warning, z_warning e a partida), que todos os modos têm
+const runway_place = 5;
+
 /// os campos da pista que a busca escolhida usa (os das outras buscas não aparecem)
-fn appendRunway(memory: std.mem.Allocator, params: *std.ArrayList(simulation.Param), fields: []const simulation.Param, search: takeoff_opt.Search) !void {
+fn appendRunway(memory: std.mem.Allocator, params: *std.ArrayList(simulation.Param), fields: []const simulation.Param, search: takeoff_opt.Search, from_table: bool) !void {
     const Only = struct { key: []const u8, search: takeoff_opt.Search };
     const only = [_]Only{
         .{ .key = "tolerancia", .search = .bisection },
@@ -669,6 +687,7 @@ fn appendRunway(memory: std.mem.Allocator, params: *std.ArrayList(simulation.Par
     };
     fields: for (fields) |field| {
         for (only) |rule| if (std.mem.eql(u8, rule.key, field.key) and rule.search != search) continue :fields;
+        if (!from_table and std.mem.startsWith(u8, field.key, "mesa_")) continue;
         if (search == .bisection and (std.mem.startsWith(u8, field.key, "grade_") or std.mem.eql(u8, field.key, "refino_passos"))) continue;
         try params.append(memory, field);
     }
@@ -687,9 +706,13 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
     var params: std.ArrayList(simulation.Param) = .empty;
     try params.append(memory, .{ .key = "mode", .label = "Análise", .kind = .choice, .default = .{ .text = Mode.mission.label() }, .choices = &mode_labels, .rebuild = true });
     const field = if (aircraft) |plane| plane.airfield else model.Airfield{};
+    const from_table = std.mem.eql(u8, values.text("partida", if (std.mem.eql(u8, field.takeoff_from, "mesa")) departure_labels[1] else departure_labels[0]), departure_labels[1]);
     const runway = [_]simulation.Param{
         .{ .key = "x_warning", .label = "x_warning (pista)", .default = .{ .number = field.x_warning }, .minimum = 1, .maximum = 2000, .unit = "m", .group = group_runway, .help = "comprimento de pista: tem de 'decolar' (passar do z_warning) antes desta distância" },
         .{ .key = "z_warning", .label = "z_warning (altura)", .default = .{ .number = field.z_warning }, .minimum = -20, .maximum = 50, .unit = "m", .group = group_runway, .help = "altura sobre a superfície de partida que conta como decolado; ≤ 0 na mesa: quanto pode afundar abaixo dela" },
+        .{ .key = "partida", .label = "Decola de", .kind = .choice, .default = .{ .text = departure_labels[@intFromBool(std.mem.eql(u8, field.takeoff_from, "mesa"))] }, .choices = &departure_labels, .rebuild = true, .group = group_runway },
+        .{ .key = "mesa_comprimento", .label = "Mesa: comprimento", .default = .{ .number = field.table_length }, .minimum = 0.1, .maximum = 500, .unit = "m", .group = group_runway, .help = "da partida até a borda" },
+        .{ .key = "mesa_altura", .label = "Mesa: altura", .default = .{ .number = field.table_height }, .minimum = 0.01, .maximum = 100, .unit = "m", .group = group_runway, .help = "da mesa ao chão" },
         .{ .key = "busca", .label = "Busca do acionamento", .kind = .choice, .default = .{ .text = takeoff_opt.search_labels[0] }, .choices = &takeoff_opt.search_labels, .rebuild = true, .group = group_runway, .help = "direta: uma decolagem por massa, com o comando da última que passou, e o comando melhorado na massa achada (a rápida). grade: procura o acionamento e a deflexão em cada massa (demora). bisseção: em cada massa, divide a pista até achar o acionamento" },
         .{ .key = "tolerancia", .label = "Tolerância da bisseção", .default = .{ .number = 0 }, .minimum = 0, .maximum = 20, .unit = "% x_warning", .group = group_refine, .help = "só na bisseção: aceita errar o acionamento até isto do x_warning e desiste cedo da massa que nem com o comando todo cabrando sai do chão a tempo. 0 = a busca de sempre" },
         .{ .key = "x_erro", .label = "Erro aceito no x_warning", .default = .{ .number = 0 }, .minimum = 0, .maximum = 100, .unit = "m", .group = group_runway, .help = "quanto o ponto de decolagem pode passar do x_warning e ainda contar como decolou. 0 = o requisito exato" },
@@ -746,7 +769,7 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
             }
             try params.append(memory, .{ .key = "start", .label = "Começar de", .kind = .choice, .default = .{ .text = "chão" }, .choices = starts.items, .help = "do checkpoint salvo no início da etapa; se ainda não houver, voa até lá e salva" });
             try params.append(memory, .{ .key = "until", .label = "Parar em", .kind = .choice, .default = .{ .text = end_label }, .choices = stops.items, .help = "para no fim da etapa (salva o checkpoint para continuar dali)" });
-            try params.appendSlice(memory, runway[0..2]);
+            try appendRunway(memory, &params, runway[0..runway_place], .direct, from_table);
             try params.appendSlice(memory, hand.items);
             try params.appendSlice(memory, &mission_refine_fields);
             try params.appendSlice(memory, &turn_criteria_fields);
@@ -760,12 +783,13 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
             });
         },
         .takeoff => {
+            try params.appendSlice(memory, &map_fields);
             try params.append(memory, .{ .key = "x_cg_testados", .label = "x_CG testados", .kind = .choice, .default = .{ .text = center_choices[0] }, .choices = &center_choices, .rebuild = true, .group = group_runway });
-            try appendRunway(memory, &params, &runway, takeoff_opt.Search.named(values.text("busca", "")));
+            try appendRunway(memory, &params, &runway, takeoff_opt.Search.named(values.text("busca", "")), from_table);
             try grids.append(memory, try massGrid(tables, memory, try centersNote(memory, workspace, aircraft, onlyNow(values))));
         },
         .turns => {
-            try params.appendSlice(memory, runway[0..2]);
+            try appendRunway(memory, &params, runway[0..runway_place], .direct, from_table);
             try params.appendSlice(memory, hand.items);
             try params.appendSlice(memory, &turn_study_fields);
             try params.appendSlice(memory, &turn_criteria_fields);
@@ -780,7 +804,7 @@ fn writeFields(workspace: *simulation.Workspace, out: *simulation.Writer, aircra
                 .{ .key = "study_to", .label = "até", .default = .{ .number = now + 4 }, .minimum = -45, .maximum = 45, .unit = "°", .group = group_study },
                 .{ .key = "study_steps", .label = "valores", .kind = .int, .default = .{ .number = 5 }, .minimum = 2, .maximum = 21, .group = group_study, .help = "cada valor é um MTOW inteiro (uns segundos cada)" },
             });
-            try appendRunway(memory, &params, &runway, takeoff_opt.Search.named(values.text("busca", "")));
+            try appendRunway(memory, &params, &runway, takeoff_opt.Search.named(values.text("busca", "")), from_table);
             try grids.append(memory, try massGrid(tables, memory, "o estudo usa o x_CG do avião"));
         },
     }
@@ -1001,6 +1025,10 @@ const RunState = struct {
     center_results: std.ArrayList(CenterResult) = .empty,
     center_vlm: []const core.vlm.Derivatives = &.{},
     center_searches: []CenterSearch = &.{},
+    center_z: ?f64 = null, // o z do CG da busca (corpo); null: o do avião
+    map: ?simulation.TakeoffMap = null,
+    map_settings: MapSettings = .{},
+    map_started: bool = false,
     total_simulations: usize = 0,
     finished: bool = false,
     cases: std.ArrayList(MtowCase) = .empty,
@@ -1039,6 +1067,7 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
         .angle_tolerance = values.number("angulo_tolerancia", 0.25),
     };
     state.mass_steps = @intFromFloat(@round(values.number("massa_passos", 9)));
+    state.map_settings = .of(values);
     state.search_step = values.number("busca_passo", 4) / 1000;
     state.command_rounds = @intFromFloat(@round(values.number("comando_voltas", 3)));
     state.mtow_by_mission = std.mem.eql(u8, values.text("mtow_por", mtow_labels[0]), mtow_labels[1]);
@@ -1049,6 +1078,10 @@ fn startRun(run: *simulation.Run, state: *RunState, values: simulation.Values) s
     if (std.mem.eql(u8, values.text("trigger", ""), trigger_labels[1]))
         state.hand_trigger = .{ values.number("s_hand", run.aircraft.takeoff.sR), values.number("de_hand", run.aircraft.takeoff.de1) };
     state.aircraft = run.aircraft.*;
+    const airfield = &state.aircraft.airfield;
+    airfield.takeoff_from = if (std.mem.eql(u8, values.text("partida", airfield.takeoff_from), departure_labels[1])) "mesa" else "chão";
+    airfield.table_length = values.number("mesa_comprimento", airfield.table_length);
+    airfield.table_height = values.number("mesa_altura", airfield.table_height);
     if (state.mode == .mission) try applyTable(state.tables, memory, &state.aircraft, values);
     // a massa do voo: a do avião, o MTOW salvo desta pista ou a digitada
     if (state.mode != .takeoff and state.mode != .study) {
@@ -1970,7 +2003,7 @@ fn massAt(tables: *const Tables, fraction: f64) f64 {
 fn mtowCase(state: *RunState, fraction: f64, refine: bool) !MtowCase {
     const total = massAt(state.tables, fraction);
     const center = state.centers[state.center_index];
-    const outcome = try searchTakeoff(state, &state.aircraft, .{ .mass = total, .center_x = center }, refine);
+    const outcome = try searchTakeoff(state, &state.aircraft, .{ .mass = total, .center_x = center, .center_z = state.center_z }, refine);
     state.simulations += outcome.tried.len;
     return .{ .fraction = fraction, .mass = total, .best = outcome.best, .center_x = center, .tried = outcome.tried };
 }
@@ -2108,7 +2141,8 @@ fn advanceMtow(run: *simulation.Run, state: *RunState) simulation.Error!bool {
             {
                 bisection.round += 1;
                 bisection.round_start = fraction;
-                bisection.interval = .{ .low = fraction, .high = 1 };
+                // o comando melhorado ganha pouco: a faixa nova começa curta, e a volta seguinte continua se ela passar toda
+                bisection.interval = .{ .low = fraction, .high = @min(1, fraction + 16 * std.math.pow(f64, 0.5, @floatFromInt(state.mass_steps))) };
                 bisection.stage = .bisect;
                 return false;
             }
@@ -2218,6 +2252,14 @@ fn advanceCenters(run: *simulation.Run, state: *RunState) simulation.Error!bool 
     run.progress = @floatCast(progress / @as(f64, @floatFromInt(count)));
     run.say("x_CG prontos: {d} de {d} · {d} simulações", .{ done, count, state.total_simulations });
     if (done < count) return false;
+    // o mapa vem na volta seguinte: a tela já mostra os x_CG enquanto isso
+    if (state.map_settings.enabled and !state.map_started) {
+        state.map_started = true;
+        run.partial = true;
+        run.say("o mapa do MTOW por x_CG e z_CG", .{});
+        return false;
+    }
+    if (state.map_settings.enabled) state.map = try takeoffMap(run, state);
     for (searches) |*search| {
         try state.notes.appendSlice(state.memory, search.state.notes.items);
         try state.checks.appendSlice(state.memory, search.state.checks.items);
@@ -2226,6 +2268,256 @@ fn advanceCenters(run: *simulation.Run, state: *RunState) simulation.Error!bool 
     state.finished = true;
     run.progress = 1;
     return true;
+}
+
+// ------------------------------------------------------------------ o mapa do MTOW
+
+/// que CGs o mapa cobre (campos da tela)
+const MapSettings = struct {
+    enabled: bool = true,
+    across: usize = 13, // posições em x, do primeiro ao último x_CG testado
+    levels: usize = 3, // alturas do CG, com a do avião no meio
+    height_step: f64 = 0.02, // entre uma altura e a seguinte (m)
+
+    fn of(values: simulation.Values) MapSettings {
+        return .{
+            .enabled = values.toggle("mapa", true),
+            .across = @intFromFloat(@round(values.number("mapa_x", 13))),
+            .levels = @intFromFloat(@round(values.number("mapa_z", 3))),
+            .height_step = values.number("mapa_z_passo", 20) / 1000,
+        };
+    }
+};
+
+/// uma parte do mapa, na cópia do estado em que ela anda: achar o MTOW de um CG perto de outro já achado, ou só voar
+/// a decolagem de um CG entre dois achados
+const MapTask = struct {
+    state: RunState,
+    guess: MtowCase, // de onde a busca parte: um x_CG vizinho que decola
+    search: bool, // falso: voa `guess` como está
+    found: ?MtowCase = null,
+    point: ?simulation.TakeoffMap.Point = null,
+    failure: ?anyerror = null,
+
+    fn walk(tasks: []MapTask, index: usize) void {
+        const task = &tasks[index];
+        task.solve() catch |err| {
+            task.failure = err;
+        };
+    }
+
+    fn solve(task: *MapTask) !void {
+        task.found = if (task.search) try mtowNear(&task.state, task.guess) else task.guess;
+        if (task.found) |case| task.point = try mapPoint(&task.state, case);
+    }
+};
+
+/// o MTOW de um CG a partir do MTOW de um vizinho: a massa sobe ou desce em passos que dobram até trocar de resposta,
+/// e a faixa que sobra é dividida ao meio. Cada massa é uma decolagem só. null: não decola nem com a menor massa
+fn mtowNear(state: *RunState, guess: MtowCase) !?MtowCase {
+    const finest = std.math.pow(f64, 0.5, @floatFromInt(state.mass_steps));
+    var step = 32 * finest;
+    var best: ?MtowCase = null;
+    var high: f64 = 1;
+    var at = guess.fraction;
+    state.known = .{ .result = guess.best, .mass = guess.mass };
+    state.bisection.stage = .bisect;
+    while (true) {
+        const case = try mtowCase(state, at, false);
+        if (case.best.ok) {
+            best = case;
+            if (at >= high) return best;
+            if (high < 1) break;
+            at = @min(1, at + step);
+        } else {
+            high = at;
+            if (best != null) break;
+            if (at <= 0) return null;
+            at = @max(0, at - step);
+        }
+        step *= 2;
+    }
+    while (high - best.?.fraction > finest * (1 + 1e-9)) {
+        const case = try mtowCase(state, 0.5 * (high + best.?.fraction), false);
+        if (case.best.ok) best = case else high = case.fraction;
+    }
+    return best;
+}
+
+/// a decolagem de um CG no MTOW dele, em `samples` instantes, com a margem estática e o C_mα
+fn mapPoint(state: *RunState, case: MtowCase) !simulation.TakeoffMap.Point {
+    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const loading: Loading = .{ .mass = case.mass, .center_x = case.center_x, .center_z = state.center_z };
+    var diagnosis: model.Diag = .{};
+    var takeoffs = try takeoff_opt.Takeoffs.init(scratch.allocator(), &state.aircraft, state.calibrated.p.ap, state.x_warning, state.z_warning, 0.02, &diagnosis);
+    takeoffs.settings = state.takeoff_settings;
+    takeoffs.settings.flight_after = false;
+    takeoffs.instance.p.dt = @max(state.search_step, takeoffs.instance.p.dt);
+    loading.apply(&takeoffs.instance.p);
+    try core.runner.configure(takeoffs.instance);
+    takeoffs.takeoff = takeoffs.instance.p.takeoff;
+    const probe = core.static_stability.Probe.init(takeoffs.instance, params_mod.macLeadingEdge(&state.aircraft));
+    const effects = core.static_stability.centerEffects(&probe, probe.cg, .{ .airspeed = state.aircraft.mission.V0, .elevator_max = state.aircraft.autopilot.de_max * rad });
+    const best = case.best;
+    const result = try takeoffs.evaluate(if (takeoffs.control != null) best.position else null, best.deflection, if (std.math.isFinite(best.hold)) best.hold else null);
+    const rows = takeoffs.log.items;
+    const samples = simulation.TakeoffMap.samples;
+    const columns = try state.memory.alloc(f64, 4 * samples);
+    for (0..samples) |k| {
+        const row = rows[k * (rows.len - 1) / (samples - 1)];
+        columns[k] = row.n;
+        columns[samples + k] = row.h - rows[0].h;
+        columns[2 * samples + k] = row.Va;
+        columns[3 * samples + k] = row.theta * deg;
+    }
+    return .{
+        .mtow = case.mass,
+        .run = result.takeoff_point,
+        .trigger = best.position,
+        .deflection = best.deflection,
+        .speed = if (result.events.VLO > 0) result.events.VLO else std.math.nan(f64),
+        .margin = effects.margin,
+        .slope = effects.by_alpha.Cm,
+        .curves = .{ .distance = columns[0..samples], .height = columns[samples .. 2 * samples], .speed = columns[2 * samples .. 3 * samples], .pitch = columns[3 * samples ..] },
+    };
+}
+
+/// o MTOW nos x_CG e nos z_CG do mapa. Nos x_CG testados, a altura do avião já está pronta e as outras partem dela;
+/// entre dois testados que decolam, a massa e o comando são os do meio do caminho; ao lado de um que não decola, busca
+fn takeoffMap(run: *const simulation.Run, state: *RunState) !?simulation.TakeoffMap {
+    const memory = state.memory;
+    const settings = state.map_settings;
+    const tested = state.center_results.items;
+    const known = baselineCenter(&state.aircraft) orelse return null;
+    const levels = if (settings.height_step > 0) @max(settings.levels, 1) else 1;
+    const across = if (tested.len > 1) @max(settings.across, 2) else 1;
+    const middle = levels / 2;
+    const first = tested[0].percent;
+    const last = tested[tested.len - 1].percent;
+    if (tested.len > 1 and !(last > first)) return null;
+
+    const ratios = try memory.alloc(f64, across);
+    for (ratios, 0..) |*ratio, k| ratio.* = (first + (last - first) * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(@max(across - 1, 1)))) / 100;
+    const heights = try memory.alloc(f64, levels);
+    const depths = try memory.alloc(?f64, levels); // z do corpo; null: o do avião
+    for (heights, depths, 0..) |*height, *depth, k| {
+        const up = settings.height_step * (@as(f64, @floatFromInt(k)) - @as(f64, @floatFromInt(middle)));
+        height.* = known.height + up;
+        depth.* = if (k == middle) null else known.z - up;
+    }
+
+    // primeiro, o MTOW nos x_CG testados em cada altura
+    const anchors = try memory.alloc(?MtowCase, levels * tested.len);
+    var tasks: std.ArrayList(MapTask) = .empty;
+    for (depths, 0..) |depth, level| for (tested, 0..) |result, k| {
+        if (level == middle) {
+            anchors[level * tested.len + k] = if (result.mtow != null) result.best else null;
+            continue;
+        }
+        var own = state.*;
+        own.center_index = k;
+        own.center_z = depth;
+        // parte do x_CG testado mais perto que decola (ele mesmo, se decola)
+        var near: usize = nobody;
+        for (tested, 0..) |other, i| if (other.mtow != null and (near == nobody or placesApart(i, k) < placesApart(near, k))) {
+            near = i;
+        };
+        if (near == nobody) return null;
+        try tasks.append(memory, .{ .state = own, .guess = tested[near].best, .search = true });
+    };
+    try runTasks(tasks.items);
+    var next: usize = 0;
+    for (0..levels) |level| for (0..tested.len) |k| {
+        if (level == middle) continue;
+        anchors[level * tested.len + k] = tasks.items[next].found;
+        next += 1;
+    };
+    if (run.cancelled()) return null;
+
+    // depois, cada ponto do mapa
+    const points = try memory.alloc(?simulation.TakeoffMap.Point, levels * across);
+    @memset(points, null);
+    tasks.clearRetainingCapacity();
+    var places: std.ArrayList(usize) = .empty;
+    const leading = params_mod.macLeadingEdge(&state.aircraft);
+    const chord = params_mod.references(&state.aircraft)[1];
+    for (depths, 0..) |depth, level| for (ratios, 0..) |ratio, k| {
+        // os dois testados em volta e a que fração do caminho o ponto está
+        const share: f64 = if (across > 1) @as(f64, @floatFromInt(k * (tested.len - 1))) / @as(f64, @floatFromInt(across - 1)) else 0;
+        const left: usize = @min(@as(usize, @intFromFloat(@floor(share + 1e-9))), tested.len - 1);
+        const right = @min(left + 1, tested.len - 1);
+        const between = std.math.clamp(share - @as(f64, @floatFromInt(left)), 0, 1);
+        const one = anchors[level * tested.len + left];
+        const other = anchors[level * tested.len + right];
+        var own = state.*;
+        own.centers = try memory.dupe(f64, &.{leading - ratio * chord});
+        own.center_index = 0;
+        own.center_z = depth;
+        var guess: MtowCase = undefined;
+        var search = false;
+        if (between < 1e-6) {
+            guess = one orelse continue;
+        } else if (one != null and other != null) {
+            guess = blend(one.?, other.?, between);
+        } else {
+            guess = one orelse other orelse continue;
+            search = true;
+        }
+        guess.center_x = own.centers[0];
+        try tasks.append(memory, .{ .state = own, .guess = guess, .search = search });
+        try places.append(memory, level * across + k);
+    };
+    try runTasks(tasks.items);
+    for (tasks.items, places.items) |task, place| {
+        points[place] = task.point;
+        state.total_simulations += task.state.simulations;
+    }
+    return .{
+        .ratios = ratios,
+        .heights = heights,
+        .chord = chord,
+        .now = .{ (leading - known.x) / chord, known.height },
+        .x_warning = state.x_warning,
+        .z_warning = state.z_warning,
+        .table = if (tableEdge(&state.aircraft)) |edge| .{ edge, state.aircraft.airfield.table_height } else null,
+        .points = points,
+    };
+}
+
+const nobody = std.math.maxInt(usize);
+
+fn placesApart(one: usize, other: usize) usize {
+    return @max(one, other) - @min(one, other);
+}
+
+fn runTasks(tasks: []MapTask) !void {
+    core.parallel.forEach(tasks.len, core.parallel.workers(tasks.len), tasks, MapTask.walk);
+    for (tasks) |task| if (task.failure) |err| return @as(simulation.Error, @errorCast(err));
+}
+
+/// a massa e o comando a `share` do caminho entre dois x_CG vizinhos; a deflexão é a do mais perto
+fn blend(one: MtowCase, other: MtowCase, share: f64) MtowCase {
+    var between = if (share < 0.5) one else other;
+    between.mass = one.mass + share * (other.mass - one.mass);
+    between.fraction = one.fraction + share * (other.fraction - one.fraction);
+    if (one.best.deflection == other.best.deflection) between.best.position = one.best.position + share * (other.best.position - one.best.position);
+    return between;
+}
+
+/// o CG do avião montado (corpo) e a altura dele sobre o chão, com o avião parado
+fn baselineCenter(aircraft: *const Aircraft) ?struct { x: f64, z: f64, height: f64 } {
+    const instance = std.heap.page_allocator.create(core.runner.Instance) catch return null;
+    defer std.heap.page_allocator.destroy(instance);
+    instance.* = .{};
+    var diagnosis: model.Diag = .{};
+    params_mod.fill(aircraft, &instance.p, &diagnosis) catch return null;
+    core.runner.configure(instance) catch return null;
+    const now = core.trim.Ctx.init(&instance.p, &instance.r.f);
+    var ground = -std.math.inf(f64);
+    for (instance.p.gear[0..@intCast(instance.p.n_gear)]) |leg| ground = @max(ground, leg.r[2]);
+    if (!std.math.isFinite(ground)) ground = now.rcg[2];
+    return .{ .x = now.rcg[0], .z = now.rcg[2], .height = ground - now.rcg[2] };
 }
 
 // ------------------------------------------------------------------ estudo e ponto de projeto
@@ -2549,7 +2841,7 @@ fn writeResult(run: *simulation.Run, state: *RunState, out: *simulation.Writer) 
     try simulation.beginResult(out, state.summary.items, state.checks.items);
     try state.figures.write(out, true);
     const tables: []const simulation.Table = if (state.mode == .takeoff and state.center_results.items.len > 0) try state.memory.dupe(simulation.Table, &.{try centerTable(state)}) else &.{};
-    try simulation.endResultWith(out, tables, &.{});
+    try simulation.endResultMap(out, tables, &.{}, state.map);
 }
 
 const testing = std.testing;
@@ -2709,4 +3001,71 @@ test "Missão: a Decolagem testa a faixa do CG guardada para o avião, e outro a
     loaded.ac.mass.base_mass += 0.5;
     try testing.expect((try centerPercents(memory, &workspace, &loaded.ac, false)).values.len != 3);
     try testing.expectEqual(CenterSource.aircraft, (try centerPercents(memory, &workspace, &loaded.ac, true)).source);
+}
+
+/// roda a Missão com os campos de `values` até o fim e devolve o que ficou
+fn finishedRun(run: *simulation.Run, values: []const u8) !*RunState {
+    const registered = simulation.register(Mission);
+    try registered.start(run, simulation.Values.fromRequest(run.memory(), values));
+    while (!try registered.advance(run)) {}
+    return @ptrCast(@alignCast(run.state.?));
+}
+
+test "Missão: o mapa do MTOW repete a busca nos mesmos x_CG e diz onde não decola" {
+    const gpa = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
+    defer gpa.free(bytes);
+    var diagnosis: model.Diag = .{};
+    var loaded = try model.parse(gpa, bytes, &diagnosis);
+    defer loaded.deinit();
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
+    defer run.arena.deinit();
+    var request: [160]u8 = undefined;
+    const state = try finishedRun(&run, try std.fmt.bufPrint(&request, "\"values\": {{\"mode\": \"{s}\", \"mapa_x\": 5, \"mapa_z\": 3}}", .{Mode.takeoff.label()}));
+    const map = state.map.?;
+    try testing.expectEqual(@as(usize, 5), map.ratios.len);
+    try testing.expectEqual(@as(usize, 3), map.heights.len);
+    // na altura do CG do avião, os x_CG do mapa são os da busca: o CG de trás (0,381) leva 13,37 kg e as pontas não decolam
+    const own = map.points[map.ratios.len..][0..map.ratios.len];
+    try testing.expectApproxEqAbs(@as(f64, 0.3812), map.ratios[3], 1e-3);
+    try testing.expectApproxEqAbs(@as(f64, 13.37), own[3].?.mtow, 5e-2);
+    try testing.expect(own[0] == null and own[4] == null);
+    for (map.points) |found| if (found) |point| {
+        try testing.expect(point.run <= map.x_warning + 0.2);
+        try testing.expectEqual(simulation.TakeoffMap.samples, point.curves.height.len);
+        // a curva passa mesmo do z_warning
+        try testing.expect(std.mem.max(f64, point.curves.height) >= map.z_warning - 1e-2);
+    };
+    // com o CG mais alto o motor cabra mais e, à frente, o MTOW cresce
+    try testing.expect(map.points[2 * map.ratios.len + 2].?.mtow > map.points[2].?.mtow);
+    // o que a tela lê
+    var written: std.Io.Writer.Allocating = .init(gpa);
+    defer written.deinit();
+    try simulation.register(Mission).result(&run, &written.writer);
+    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, written.written(), .{});
+    defer parsed.deinit();
+    try testing.expectEqual(@as(usize, 15), parsed.value.object.get("takeoff_map").?.object.get("points").?.array.items.len);
+}
+
+test "Missão: decolar do chão ou da mesa vale para a análise, sem mudar o avião" {
+    const gpa = testing.allocator;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, "../data/aircraft/Convencional_original.aero", gpa, .limited(1 << 24));
+    defer gpa.free(bytes);
+    var diagnosis: model.Diag = .{};
+    var loaded = try model.parse(gpa, bytes, &diagnosis);
+    defer loaded.deinit();
+    var workspace = simulation.Workspace.init(gpa);
+    defer workspace.deinit();
+    var run = simulation.Run{ .arena = .init(gpa), .aircraft = &loaded.ac, .workspace = &workspace };
+    defer run.arena.deinit();
+    var request: [240]u8 = undefined;
+    const values = try std.fmt.bufPrint(&request, "\"values\": {{\"mode\": \"{s}\", \"partida\": \"{s}\", \"mesa_comprimento\": 12, \"mesa_altura\": 0.8, \"z_warning\": -0.4}}", .{ Mode.takeoff.label(), departure_labels[1] });
+    try simulation.register(Mission).start(&run, simulation.Values.fromRequest(run.memory(), values));
+    const state: *RunState = @ptrCast(@alignCast(run.state.?));
+    try testing.expectEqualStrings("mesa", state.aircraft.airfield.takeoff_from);
+    try testing.expectEqual(@as(f64, 12), state.aircraft.airfield.table_length);
+    try testing.expectEqual(@as(f64, 0.8), state.aircraft.airfield.table_height);
+    try testing.expectEqualStrings("chão", loaded.ac.airfield.takeoff_from);
 }

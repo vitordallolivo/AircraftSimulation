@@ -181,8 +181,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Info:11`
   fn `Combined:21`
 - `core/src/analysis/contract.zig` — O contrato das análises em Zig (o par de `simulation.py`): a página da tela (`aerosim/gui/page.zig`) pede os
-  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:447`, `Curve:458`, `Guide:483`, `TrackLine:494`, `Figures:508`, `Check:668`, `Column:680`, `Cell:689`, `Button:692`, `Grid:695`, `Mesh:706`, `Focus:713`, `View:716`, `Extras:723`, `StageAction:844`, `Table:847`, `StagePage:851`, `LoadsField:1025`, `LoadsVectors:1027`, `LoadsMesh:1031`, `LoadsView:1035`, `Ruler:1160`
-  fn `check:162`, `register:189`, `writeTrack:564`, `withGuides:627`, `useNumerics:778`, `applyNumerics:783`, `writeSpecs:796`, `writeStagePage:904`, `beginResult:1007`, `writeLoads:1062`, `writePlot:1120`, `endResult:1154`, `endResultWith:1172`
+  tipos `Simulation:35`, `SprintConstraint:62`, `SprintConditions:66`, `SprintVariable:81`, `Sprint:85`, `Workspace:120`, `Values:234`, `GridEdit:321`, `External:373`, `Run:383`, `Param:429`, `Plot:447`, `Curve:458`, `Guide:483`, `TrackLine:494`, `Figures:508`, `Check:668`, `Column:680`, `Cell:689`, `Button:692`, `Grid:695`, `Mesh:706`, `Focus:713`, `View:716`, `Extras:723`, `StageAction:844`, `Table:847`, `StagePage:851`, `LoadsField:1025`, `LoadsVectors:1027`, `LoadsMesh:1031`, `LoadsView:1035`, `Ruler:1160`, `TakeoffMap:1173`
+  fn `check:162`, `register:189`, `writeTrack:564`, `withGuides:627`, `useNumerics:778`, `applyNumerics:783`, `writeSpecs:796`, `writeStagePage:904`, `beginResult:1007`, `writeLoads:1062`, `writePlot:1120`, `endResult:1154`, `endResultWith:1199`, `endResultMap:1239`
 - `core/src/analysis/exemplo.zig` — O exemplo do README de `manager/`: o envelope de voo do avião de exemplo, pedido pelo nome da análise.
   fn `main:8`
 - `core/src/analysis/flightplots.zig` — Gráficos de um voo simulado em Zig (o par de `flightplots.py`), no estilo do simulador original em C: uma cor por
@@ -194,8 +194,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Event:34`, `WheelReactions:42`, `SpanLoad:67`, `Listener:93`, `Store:100`, `MaterialKind:298`, `Material:311`, `Materials:336`, `Shape:384`, `Support:399`, `Component:415`, `Components:473`
   fn `save:262`, `restore:272`, `cellNumber:518`, `fromLabel:523`, `labels:529`
 - `core/src/analysis/manager.zig` — O manager das análises em Zig (o par de `manager.py`): a lista das análises, na ordem das subabas, e a busca pelo
-  tipos `TabKind:69`, `Tab:74`, `Area:77`
-  fn `find:128`
+  tipos `TabKind:70`, `Tab:75`, `Area:78`
+  fn `find:129`
 - `core/src/analysis/performance_sheet.zig` — A planilha de desempenho que o programa gera depois de simular, no formato das planilhas de desempenho das
   fn `workbook:41`
 - `core/src/analysis/runner.zig` — Corrida orientada em Zig (o par de `runner.py`): o avião voa no núcleo (`core/src/sim/runner.zig`) até uma
@@ -232,8 +232,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `core/src/analysis/simulations/mdo.zig` — Mini-MDO em Zig (o par de `design/mdo.py`): o dimensionamento inicial como otimização. A geometria da asa
   tipos `Mdo:25`
 - `core/src/analysis/simulations/mission.zig` — Missão em Zig (o par de `mission.py`): o voo simulado (6GDL) por etapa, a corrida no chão, cada perna do percurso
-  tipos `Mission:29`, `Tables:365`, `Loading:595`, `SavedMtow:617`
-  fn `savedMtows:628`
+  tipos `Mission:29`, `Tables:373`, `Loading:603`, `SavedMtow:630`
+  fn `savedMtows:641`
 - `core/src/analysis/simulations/performance.zig` — Desempenho do avião montado em Zig (o par de `performance.py`): os cálculos da planilha de desempenho, sem
   tipos `Performance:19`, `PolarSweep:56`, `Altitude:108`, `Envelope:115`, `Polar:126`, `RunState:129`
   fn `corePolar:174`, `sheetState:325`
@@ -866,7 +866,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `draw:32`
 - `aerosim/gui/main.zig` — A interface do aerosim em Zig (raylib e raygui), com as contas no núcleo.
 - `aerosim/gui/page.zig` — Uma subaba da janela, desenhada a partir do que o Python descreve (`python_bridge.zig`): a tela não conhece
-  tipos `Kind:40`, `shared:45`, `Page:402`
+  tipos `Kind:42`, `shared:47`, `Page:404`
 - `aerosim/gui/python_bridge.zig` — A ponte com os métodos de fora do núcleo (lltdrek, AeroSandbox, AVL), que são bibliotecas em Python: a tela abre
   tipos `Waiter:30`, `Bridge:46`
 - `aerosim/gui/room_panel.zig` — A janela "Sala…" do aerosim e os popups da sala. A janela abre ou acha uma sala na rede local, mostra quem está
@@ -1089,7 +1089,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   fn `isPhone:25`, `header:30`, `shortLabel:53`, `light:92`, `drawSymbol:103`, `bottomBar:169`, `moreMenu:215`
 - `gui/plot.zig` — Gráfico de linhas dentro de um cartão: eixos com marcas redondas, grade fraca, as curvas na paleta do tema
   tipos `Series:24`, `Marker:57`, `Cloud:79`, `Chart:89`, `Axes:193`, `Frame:203`, `Cell:320`, `ExportKind:405`, `DataExport:413`, `Exporter:426`
-  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:481`, `clearPick:487`, `overlayActive:635`, `overlay:640`, `drawMarker:996`, `cloud:1050`, `ramp:1069`, `colorBar:1085`, `drawFrame:1105`
+  fn `readChart:99`, `drawChart:145`, `lines:224`, `table:328`, `tableHeight:371`, `requestExport:408`, `pickGroup:481`, `clearPick:487`, `overlayActive:635`, `overlay:640`, `drawMarker:996`, `cloud:1050`, `ramp:1069`, `colorBar:1085`, `drawFrame:1105`, `dashedLine:1172`
 - `gui/pointer.zig` — O ponteiro das telas, igual no PC e no celular: o mouse ou o dedo viram as mesmas coisas (desceu, segura,
   tipos `Point:16`, `Input:24`, `Frame:32`, `Pointer:45`
 - `gui/popup.zig` — A regra dos popups: toda janela por cima da tela que avisa, mostra o que vai mudar ou faz uma pergunta usa esta peça,
@@ -1101,6 +1101,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/ruler.zig` — Uma régua: a faixa permitida, a faixa em que se espera ficar e as marcas (o CG de agora, o ponto neutro...), com o
   tipos `Mark:9`, `Ruler:13`
   fn `draw:31`
+- `gui/runway_editor.zig` — O desenho da pista da Decolagem, para arrastar: x_warning (a linha vermelha), z_warning (a verde) e, na mesa, a
+  tipos `Runway:11`, `State:24`
+  fn `draw:52`
 - `gui/scroll.zig` — A área rolável: tudo o que não cabe na altura (a barra lateral, a coluna dos gráficos) rola pela roda do mouse ou
   tipos `ScrollArea:13`
 - `gui/sheet_window.zig` — A janela "Planilha…" de cada área: a planilha `.xlsx` aparece como no Excel, a partir do A1, com a largura das
@@ -1116,6 +1119,9 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/table.zig` — A tabela que se edita no lugar, como o `QTableWidget` da GUI em Python: uma linha por item, colunas de número,
   tipos `Kind:12`, `Column:17`, `Cell:25`, `Edit:38`, `EditTable:60`
   fn `height:55`
+- `gui/takeoff_map.zig` — O mapa da Decolagem: duas réguas de arrastar (x_CG e z_CG) e, na hora, o MTOW e a decolagem daquele CG por cima das
+  tipos `Curves:12`, `Values:20`, `Point:31`, `Map:34`, `State:62`
+  fn `cardHeight:76`, `draw:119`
 - `gui/tex.zig` — Um pedaço de TeX nos textos dos gráficos: o que fica entre `$...$` vira matemática, com índice (`C_L`,
   fn `draw:54`, `drawRotated:65`, `width:75`, `plain:84`
 - `gui/theme.zig` — O visual da interface, o mesmo do AeroDrive: cantos arredondados, uma cor de destaque e pouco texto. São dois

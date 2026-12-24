@@ -6,6 +6,10 @@ pub const widgets = @import("widgets.zig");
 pub const form = @import("form.zig");
 pub const plot = @import("plot.zig");
 pub const ruler = @import("ruler.zig");
+/// o mapa do MTOW por x_CG e z_CG, com as réguas que trocam de CG na hora
+pub const takeoff_map = @import("takeoff_map.zig");
+/// o desenho da pista da Decolagem, para arrastar o x_warning, o z_warning e a mesa
+pub const runway_editor = @import("runway_editor.zig");
 pub const numbers = @import("numbers.zig");
 pub const app = @import("app.zig");
 pub const view3d = @import("view3d.zig");
@@ -45,6 +49,8 @@ pub const raygui = @import("raygui");
 
 test {
     _ = numbers;
+    _ = takeoff_map;
+    _ = runway_editor;
     _ = tex;
     _ = undo;
     _ = popup;

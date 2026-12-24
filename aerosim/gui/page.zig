@@ -26,6 +26,8 @@ const table_mod = ui_kit.table;
 const numbers_mod = ui_kit.numbers;
 const phone_kit = ui_kit.phone;
 const ruler_mod = ui_kit.ruler;
+const takeoff_map = ui_kit.takeoff_map;
+const runway_editor = ui_kit.runway_editor;
 const python_bridge = @import("python_bridge.zig");
 const assembly = @import("assembly.zig");
 const manager = @import("analysis");
@@ -485,6 +487,15 @@ pub const Page = struct {
     summary: []SummaryRow = &.{},
     tables: []Table = &.{},
     rulers: []ruler_mod.Ruler = &.{},
+    takeoff: ?takeoff_map.Map = null, // o MTOW em cada CG (Decolagem)
+    takeoff_state: takeoff_map.State = .{},
+    // "Ajustar decolagem": a pista no desenho e os campos dela, numa janela
+    runway_open: bool = false,
+    runway_wanted: bool = false, // pediram pela linha de comando: abre quando os campos chegarem
+    runway_state: runway_editor.State = .{},
+    runway_fields: [runway_keys.len]form_mod.Field = undefined,
+    runway_groups: [1]form_mod.Group = .{.{ .title = "Pista" }},
+    runway_form: form_mod.Form = .{ .groups = &.{}, .fields = &.{} },
     grids: []const Grid = &.{},
     grid_tables: [max_grids]table_mod.EditTable = [_]table_mod.EditTable{.{}} ** max_grids,
     scene: ?Scene = null,
@@ -565,6 +576,7 @@ pub const Page = struct {
         page.checks = &.{};
         page.tables = &.{};
         page.rulers = &.{};
+        page.takeoff = null;
         page.charts = &.{};
         page.loads = &.{};
         page.tracks = &.{};
@@ -597,7 +609,7 @@ pub const Page = struct {
 
     /// uma janela da página (pergunta, arquivo) está aberta
     pub fn modalOpen(page: *const Page) bool {
-        return page.prompt.open or page.picker.open or page.refine_open;
+        return page.prompt.open or page.picker.open or page.refine_open or page.runway_open;
     }
 
     /// manda um botão da etapa pelo nome (abrir um .dat pela linha de comando ou arrastado)
@@ -760,6 +772,12 @@ pub const Page = struct {
             while (pairs.next()) |pair| {
                 if (std.mem.indexOfScalar(u8, pair, '=')) |equal| page.setFieldText(pair[0..equal], pair[equal + 1 ..]);
                 if (std.mem.eql(u8, pair, "rodar")) page.run_when_ready = true;
+                if (std.mem.eql(u8, pair, "pista")) page.runway_wanted = true; // abre "Ajustar decolagem"
+                if (std.mem.startsWith(u8, pair, "cg:")) { // cg:<x_CG>/<z_CG>: as réguas do mapa da Decolagem
+                    var places = std.mem.splitScalar(u8, pair[3..], '/');
+                    page.takeoff_state.ratio = std.fmt.parseFloat(f32, places.first()) catch continue;
+                    page.takeoff_state.height = std.fmt.parseFloat(f32, places.next() orelse "") catch continue;
+                }
             }
             page.shareRefine();
             page.askSpecs();
@@ -798,6 +816,7 @@ pub const Page = struct {
     /// as janelas da página por cima da tela inteira
     pub fn drawModal(page: *Page, ui: *widgets.Ui, whole: rl.Rectangle) void {
         if (page.refine_open) page.drawRefine(ui, whole);
+        if (page.runway_open) page.drawRunway(ui, whole);
         if (page.prompt.draw(ui, whole)) |answer| page.act(page.actions[page.pending_action].key, answer);
         if (page.picker.draw(ui, whole)) |path| {
             if (page.pending_file) |index| {
@@ -1385,6 +1404,100 @@ pub const Page = struct {
         ui.wheel = 0;
     }
 
+    /// o campo `key` do formulário; null se ele não está à mostra
+    fn fieldOf(page: *Page, key: []const u8) ?*form_mod.Field {
+        for (page.params[0..@min(page.params.len, page.fields.len)], 0..) |param, k| if (std.mem.eql(u8, param.key, key)) return &page.fields[k];
+        return null;
+    }
+
+    fn numberOf(page: *Page, key: []const u8) f64 {
+        return if (page.fieldOf(key)) |field| field.number else 0;
+    }
+
+    fn setNumber(page: *Page, key: []const u8, value: f64) void {
+        const field = page.fieldOf(key) orelse return;
+        field.number = std.math.clamp(value, field.minimum, field.maximum);
+    }
+
+    /// "Ajustar decolagem": de onde decola, o desenho para arrastar e os mesmos valores em campos
+    fn drawRunway(page: *Page, ui: *widgets.Ui, whole: rl.Rectangle) void {
+        rl.drawRectangleRec(whole, .{ .r = 20, .g = 30, .b = 50, .a = 90 });
+        const box_width = @min(whole.width - 40, 860);
+        const box_height = @min(whole.height - 40, 780);
+        const box: rl.Rectangle = .{ .x = whole.x + (whole.width - box_width) / 2, .y = whole.y + (whole.height - box_height) / 2, .width = box_width, .height = box_height };
+        _ = widgets.card(ui, box, "Ajustar decolagem");
+        const departure = page.fieldOf("partida") orelse {
+            page.runway_open = false;
+            return;
+        };
+        const on_table = departure.choice == 1;
+        const half = (box.width - 32 - 10) / 2;
+        for ([_][:0]const u8{ "Do chão", "De uma mesa" }, 0..) |caption, k| {
+            const button: rl.Rectangle = .{ .x = box.x + 16 + @as(f32, @floatFromInt(k)) * (half + 10), .y = box.y + 44, .width = half, .height = 34 };
+            const chosen = (k == 1) == on_table;
+            widgets.rounded(button, 7, if (chosen) theme.colors.accent else if (ui.hovering(button)) theme.colors.hover else theme.colors.background);
+            theme.text(ui.fonts.bold, caption, button.x + (button.width - theme.textWidth(ui.fonts.bold, caption, 15)) / 2, button.y + 9, 15, if (chosen) theme.colors.on_accent else theme.colors.ink);
+            if (!chosen and !page.working() and ui.clickedIn(button)) {
+                departure.choice = @intCast(k);
+                // do chão o z_warning é altura a passar; da mesa, quanto pode afundar
+                const height = page.numberOf("z_warning");
+                if ((k == 1) == (height > 0)) page.setNumber("z_warning", -height);
+                page.formEdited();
+                page.askSpecs();
+            }
+        }
+
+        // os campos da pista, copiados do formulário (menos o que se está digitando)
+        const form = &page.runway_form;
+        var count: usize = 0;
+        for (runway_keys) |key| if (page.fieldOf(key)) |field| {
+            if (form.editing == null or form.editing.? != count) {
+                page.runway_fields[count] = field.*;
+                page.runway_fields[count].group = 0;
+            }
+            count += 1;
+        };
+        form.groups = &page.runway_groups;
+        form.fields = page.runway_fields[0..count];
+        const form_height = @min(form.contentHeight() + 8, box.height * 0.45);
+        const form_top = box.y + box.height - 54 - form_height;
+        if (form.draw(ui, .{ .x = box.x + 6, .y = form_top, .width = box.width - 12, .height = form_height })) {
+            var index: usize = 0;
+            for (runway_keys) |key| if (page.fieldOf(key)) |field| {
+                if (index < count) field.number = page.runway_fields[index].number;
+                index += 1;
+            };
+            page.formEdited();
+        }
+
+        const table = page.fieldOf("mesa_comprimento") != null and page.fieldOf("mesa_altura") != null;
+        var runway: runway_editor.Runway = .{
+            .x_warning = page.numberOf("x_warning"),
+            .z_warning = page.numberOf("z_warning"),
+            .x_error = page.numberOf("x_erro"),
+            .z_error = page.numberOf("z_erro"),
+            .table = if (table) .{ .length = page.numberOf("mesa_comprimento"), .height = page.numberOf("mesa_altura") } else null,
+        };
+        if (runway_editor.draw(ui, .{ .x = box.x + 16, .y = box.y + 92, .width = box.width - 32, .height = form_top - box.y - 98 }, &runway, &page.runway_state)) {
+            page.setNumber("x_warning", runway.x_warning);
+            page.setNumber("z_warning", runway.z_warning);
+            if (runway.table) |size| {
+                page.setNumber("mesa_comprimento", size.length);
+                page.setNumber("mesa_altura", size.height);
+            }
+            page.formEdited();
+        }
+
+        const bottom = box.y + box.height - 44;
+        if (widgets.primaryButton(ui, .{ .x = box.x + box.width - 140, .y = bottom, .width = 120, .height = 32 }, "Rodar", !page.working())) {
+            page.runway_open = false;
+            page.run();
+        } else if (dialogs.button(ui, .{ .x = box.x + box.width - 270, .y = bottom, .width = 120, .height = 32 }, "Fechar") or rl.isKeyPressed(.escape)) page.runway_open = false;
+        if (!page.runway_open) form.editing = null;
+        ui.click_taken = true;
+        ui.wheel = 0;
+    }
+
     /// o campo `index` vale para todas as abas (o refino e os campos marcados `shared`)
     fn sharedField(page: *const Page, index: usize) bool {
         return index >= page.refine_start or page.params[index].shared;
@@ -1456,6 +1569,7 @@ pub const Page = struct {
         page.summary = &.{};
         page.tables = &.{};
         page.rulers = &.{};
+        page.takeoff = null;
         page.loads = &.{};
         page.tracks = &.{};
         page.grids = try readGrids(memory, reply);
@@ -1695,6 +1809,7 @@ pub const Page = struct {
         page.checks = found.items;
         page.tables = tables.items;
         page.rulers = try readRulers(memory, reply);
+        page.takeoff = try readTakeoffMap(memory, reply);
         page.charts = charts.items;
         // um resultado novo com escolha ligada (os indivíduos do Mini-MDO): a escolha de antes não vale mais
         for (charts.items) |chart| for (chart.series) |s| if (s.pick != 0) {
@@ -1749,6 +1864,14 @@ pub const Page = struct {
                 page.refine_open = true;
             }
             if (dialogs.button(ui, .{ .x = x, .y = y, .width = width, .height = 30 }, "Refino dos Solvers…")) page.refine_open = true;
+            y += 40;
+        }
+        if (page.kind == .simulation and page.fieldOf("partida") != null) {
+            if (page.runway_wanted) {
+                page.runway_wanted = false;
+                page.runway_open = true;
+            }
+            if (dialogs.button(ui, .{ .x = x, .y = y, .width = width, .height = 30 }, "Ajustar decolagem…")) page.runway_open = true;
             y += 40;
         }
         if (page.fields.len > 0) {
@@ -2062,7 +2185,7 @@ pub const Page = struct {
         }
         // a descrição da análise fica no "?" do título (sem linha de explicação em cima do resultado)
         const beside = page.grids_beside and page.grids.len > 0;
-        if (!beside and page.charts.len == 0 and page.summary.len == 0 and page.tables.len == 0 and page.rulers.len == 0 and page.checks.len == 0 and page.scene == null and page.loads.len == 0 and page.tracks.len == 0) {
+        if (!beside and page.charts.len == 0 and page.summary.len == 0 and page.tables.len == 0 and page.rulers.len == 0 and page.takeoff == null and page.checks.len == 0 and page.scene == null and page.loads.len == 0 and page.tracks.len == 0) {
             const note: []const u8 = if (page.working()) (if (page.analysis != null) "calculando..." else "pedindo ao Python...") else if (page.kind == .simulation) "o resultado aparece aqui depois de Rodar" else std.mem.sliceTo(&page.message, 0);
             _ = widgets.paragraph(ui.fonts.regular, note, rect.x + gap + 4, y + 10, width, 16, theme.colors.muted);
             page.page.end(ui, rect, y + 40);
@@ -2081,6 +2204,11 @@ pub const Page = struct {
             }
             if (grid_edit) |edit| page.sendGridEdit(edit);
         };
+        if (page.takeoff) |*map| {
+            const height = takeoff_map.cardHeight(width);
+            takeoff_map.draw(ui, .{ .x = rect.x + gap, .y = y, .width = width, .height = height }, map, &page.takeoff_state);
+            y += height + gap;
+        }
         for (page.rulers) |ruler| {
             ruler_mod.draw(ui, .{ .x = rect.x + gap, .y = y, .width = width, .height = ruler_mod.height }, ruler);
             y += ruler_mod.height + gap;
@@ -2945,6 +3073,42 @@ fn setText(buffer: *[240:0]u8, comptime fmt: []const u8, args: anytype) void {
 }
 
 /// o texto de `key` num objeto JSON ("" se não há)
+/// os campos da janela "Ajustar decolagem" (a partida são os dois botões de cima)
+const runway_keys = [_][]const u8{ "x_warning", "z_warning", "mesa_comprimento", "mesa_altura", "x_erro", "z_erro" };
+
+/// o mapa da Decolagem (`contract.TakeoffMap`); null se o resultado não tem
+fn readTakeoffMap(memory: std.mem.Allocator, reply: Json) !?takeoff_map.Map {
+    const found = reply.object.get("takeoff_map") orelse return null;
+    if (found != .object) return null;
+    const object = found.object;
+    const list = object.get("points") orelse return null;
+    if (list != .array) return null;
+    const points = try memory.alloc(?takeoff_map.Point, list.array.items.len);
+    for (points, list.array.items) |*point, item| {
+        point.* = null;
+        if (item != .object) continue;
+        var values: takeoff_map.Values = undefined;
+        inline for (@typeInfo(takeoff_map.Values).@"struct".fields) |field| @field(values, field.name) = rulerValue(item.object.get(field.name));
+        point.* = .{ .values = values, .curves = .{
+            .distance = try floats(memory, item.object.get("along_distance")),
+            .height = try floats(memory, item.object.get("along_height")),
+            .speed = try floats(memory, item.object.get("along_speed")),
+            .pitch = try floats(memory, item.object.get("along_pitch")),
+        } };
+    }
+    const table = rulerRange(object.get("table"));
+    return .{
+        .ratios = try floats(memory, object.get("ratios")),
+        .heights = try floats(memory, object.get("heights")),
+        .chord = rulerValue(object.get("chord")),
+        .now = rulerRange(object.get("now")),
+        .x_warning = rulerValue(object.get("x_warning")),
+        .z_warning = rulerValue(object.get("z_warning")),
+        .table = if (std.math.isFinite(table[0])) table else null,
+        .points = points,
+    };
+}
+
 /// as réguas de um resultado (`contract.Ruler`); um limite que não existe vem como null e fica NaN
 fn readRulers(memory: std.mem.Allocator, reply: Json) ![]ruler_mod.Ruler {
     var out: std.ArrayList(ruler_mod.Ruler) = .empty;
