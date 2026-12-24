@@ -45,7 +45,6 @@ const power_fields = [_]registry.Field{
     .{ .key = "liquid", .label = "tem carga líquida", .help = "água em tanque(s) no CG — mexe na curva (sloshing). Os litros se decidem na Montagem", .default = .{ .toggle = true } },
     .{ .key = "n_tanks", .label = "quantos tanques", .help = "lado a lado no CG", .default = .{ .number = 1 }, .minimum = 1, .maximum = 4, .integer = true },
     .{ .key = "gear", .label = "trem", .help = "triciclo: bequilha no nariz; convencional: bequilha na cauda", .default = .{ .text = "triciclo" }, .choices = &gears },
-    .{ .key = "x_cg", .label = "x_CG (razão da CMA)", .help = "o CG de projeto atrás do bordo de ataque da CMA (0,30 = 30 % da corda). 0 = o da margem estática desejada (Empenagem)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 60 },
     .{ .key = "x_tdp", .label = "x_TDP: trem principal ao CG", .unit = "m", .help = "distância do CG de projeto ao trem principal: atrás dele no triciclo, à frente no convencional. 0 = a regra (triciclo) ou 10 cm (convencional)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 0.6 },
     .{ .key = "x_payload", .label = "x da carga paga ao CG", .unit = "m", .help = "onde fica a carga paga, medida do CG de projeto (+ = à frente). 0 = no CG; fora dele a bateria equilibra junto", .default = .{ .number = 0 }, .minimum = -0.5, .maximum = 0.5 },
     .{ .key = "x_tdn", .label = "x_TDN: bequilha à frente do CG", .unit = "m", .help = "triciclo: distância do CG de projeto à bequilha. 0 = automático (10 cm atrás do nariz)", .default = .{ .number = 0 }, .minimum = 0, .maximum = 1.5 },
@@ -398,9 +397,8 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
 
     // o CG com a fuselagem (a margem continua a pedida)
     const h_n = result.h_n - plane.fuselage.Cma / wing.lift_slope;
-    // o CG dado direto (razão da CMA; os projetos antigos guardam em %, sempre acima de 1); senão, o da margem pedida
-    const typed = field(params, "x_cg");
-    const h_target = if (typed > 1) typed / 100 else if (typed > 0) typed else h_n - store.number(set_params, "sm_target", 12) / 100;
+    // o CG de projeto não se escolhe aqui: é o da margem estática pedida em Estabilidade
+    const h_target = h_n - store.number(set_params, "sm_target", 12) / 100;
     const x_target = x_le_mac - h_target * chord;
 
     // as massas da estrutura (nome, massa, x, z)
