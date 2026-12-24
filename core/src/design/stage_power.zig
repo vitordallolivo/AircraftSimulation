@@ -94,6 +94,66 @@ fn unitOf(items: *const catalog.Catalog, params: *const ObjectMap, name: []const
     return unit;
 }
 
+/// os campos do arranjo fixo de antes (nariz, asa, atrás): continuam no arquivo para os projetos antigos (a tabela
+/// começa com os motores deles), mas a tela mostra só a tabela
+fn isLayoutField(key: []const u8) bool {
+    for ([_][]const u8{ "layout", "motor_z", "motor_y", "wing_motors", "nose_motors", "rear_motors", "tilt" }) |name| if (std.mem.eql(u8, key, name)) return true;
+    return false;
+}
+
+/// as funções de um motor, para a coluna "função"
+const duty_choices = blk: {
+    const names = std.meta.fieldNames(model.MotorDuty);
+    var out: [names.len][]const u8 = undefined;
+    for (names, &out) |name, *slot| slot.* = name;
+    break :blk out;
+};
+
+/// "sim" e "não" da coluna "par" da tabela dos motores
+const pair_choices = [_][]const u8{ "não", "sim" };
+
+/// os motores da tabela (`params.motors`): cada linha um motor, ou um par espelhado em y ("<nome> esq" e
+/// "<nome> dir", de giro contrário). null quando o projeto ainda não tem a tabela (o arranjo fixo de antes)
+fn listedUnits(memory: std.mem.Allocator, items: *const catalog.Catalog, params: *const ObjectMap) !?[]model.Propulsion {
+    const rows = motorRows(params) orelse return null;
+    var units: std.ArrayList(model.Propulsion) = .empty;
+    for (rows) |row| {
+        if (row != .object) continue;
+        const object = &row.object;
+        const name = store.text(object, "name", "motor");
+        const sense: f64 = if (store.number(object, "sense", 1) < 0) -1 else 1;
+        var unit = unitOf(items, params, name, store.number(object, "x", 0), store.number(object, "y", 0), -store.number(object, "height", 0), sense);
+        unit.tilt = store.number(object, "tilt", 0);
+        unit.duty = std.meta.stringToEnum(model.MotorDuty, store.text(object, "duty", "cruzeiro")) orelse .cruzeiro;
+        if (std.mem.eql(u8, store.text(object, "pair", pair_choices[0]), pair_choices[1])) {
+            const side = @abs(unit.y);
+            var left = unit;
+            left.name = try std.fmt.allocPrint(memory, "{s} esq", .{name});
+            left.y = -side;
+            var right = unit;
+            right.name = try std.fmt.allocPrint(memory, "{s} dir", .{name});
+            right.y = side;
+            right.sense = -sense;
+            try units.appendSlice(memory, &.{ left, right });
+        } else try units.append(memory, unit);
+    }
+    return units.items;
+}
+
+/// as linhas da tabela dos motores no rascunho, ou null sem a tabela
+fn motorRows(params: *const ObjectMap) ?[]const Value {
+    const found = params.get("motors") orelse return null;
+    if (found != .array) return null;
+    return found.array.items;
+}
+
+/// os motores que empurram no voo (os só de sustentação ficam parados no cruzeiro)
+fn cruiseUnits(memory: std.mem.Allocator, units: []const model.Propulsion) ![]const model.Propulsion {
+    var out: std.ArrayList(model.Propulsion) = .empty;
+    for (units) |unit| if (unit.duty != .@"sustentação") try out.append(memory, unit);
+    return out.items;
+}
+
 /// o limite de potência de um motor (W): o do avião dividido igual entre os motores; 0 = sem limite
 fn unitPowerLimit(plane: model.Aircraft) f64 {
     if (plane.power_limit <= 0 or plane.propulsion.len == 0) return 0;
@@ -261,14 +321,36 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     // fuselagem (pod) e motores
     const width = rule(project, "fuselage_width");
     const height = rule(project, "fuselage_height");
+    // os motores: os da tabela, ou (projeto sem a tabela) o arranjo fixo de antes, igual
+    const listed = try listedUnits(memory, context.catalog, params);
     const counts = motorCounts(params);
-    const x_nose = if (counts[0] > 0) rule(project, "nose_length") else 0.6 * rule(project, "nose_length");
+    var x_nose = if (counts[0] > 0) rule(project, "nose_length") else 0.6 * rule(project, "nose_length");
+    var neck = field(params, "motor_z"); // z cresce para baixo: o motor sobe `neck` acima do eixo
+    // o que o resto da conta precisa saber dos motores: tem algum na asa, algum no eixo da fuselagem, algum atrás
+    var wing_motors = counts[1] > 0;
+    var axis_motors = counts[0] > 0 or counts[2] > 0;
+    var rear_motor = counts[2] > 0;
+    if (listed) |found| {
+        x_nose = 0.6 * rule(project, "nose_length");
+        neck = 0;
+        wing_motors = false;
+        axis_motors = false;
+        rear_motor = false;
+        for (found) |unit| {
+            const on_axis = @abs(unit.y) < width / 2;
+            wing_motors = wing_motors or !on_axis;
+            axis_motors = axis_motors or on_axis;
+            if (!on_axis) continue;
+            if (unit.x > 0) x_nose = @max(x_nose, unit.x);
+            if (unit.x < 0) rear_motor = true;
+            neck = @max(neck, -unit.z);
+        }
+    }
     var length = x_nose + root_chord + 0.05;
     if (tandem) length = @max(length, (x_nose + result.x_cg) / 0.5);
     var units: std.ArrayList(model.Propulsion) = .empty;
-    const neck = field(params, "motor_z"); // z cresce para baixo: o motor sobe `neck` acima do eixo
-    if (counts[0] > 0) try units.append(memory, unitOf(context.catalog, params, "motor 1", x_nose, 0, -neck, 1));
-    if (counts[1] > 0) {
+    if (listed) |found| try units.appendSlice(memory, found) else if (counts[0] > 0) try units.append(memory, unitOf(context.catalog, params, "motor 1", x_nose, 0, -neck, 1));
+    if (listed == null and counts[1] > 0) {
         const diameter = unitOf(context.catalog, params, "m", 0, 0, 0, 1).propeller.D;
         var offset = if (field(params, "motor_y") > 0) field(params, "motor_y") else @max(diameter / 2 + width / 2 + 0.05, 0.15);
         if (counts[0] > 0 and field(params, "motor_y") <= 0) offset = @max(offset, diameter + 0.05);
@@ -284,7 +366,7 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
         second = surface;
         break;
     };
-    if (counts[2] > 0) {
+    if (listed == null and counts[2] > 0) {
         const x_rear, const z_rear = if (second) |rear| .{ rear.x - rear.sections[0].chord - 0.06, rear.z } else .{ -root_chord - 0.06, 0.0 };
         try units.append(memory, unitOf(context.catalog, params, if (units.items.len > 0) "motor atrás" else "motor 1", x_rear, 0, z_rear - (if (second == null) neck else 0), if (counts[0] > 0) -1 else 1));
     }
@@ -404,8 +486,13 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
 
     // o trem
     const clearance = rule(project, "prop_clearance");
-    var gear_z = if (counts[1] == 0) diameter / 2 + clearance - neck else @max(diameter / 2 + clearance + wing_z, 0.12);
-    if (counts[1] > 0 and (counts[0] > 0 or counts[2] > 0)) gear_z = @max(gear_z, diameter / 2 + clearance - neck);
+    var gear_z = if (!wing_motors) diameter / 2 + clearance - neck else @max(diameter / 2 + clearance + wing_z, 0.12);
+    if (wing_motors and axis_motors) gear_z = @max(gear_z, diameter / 2 + clearance - neck);
+    // com a tabela, cada hélice livra o chão no lugar em que está
+    if (listed != null) {
+        gear_z = 0;
+        for (units.items) |unit| gear_z = @max(gear_z, unit.z + unit.propeller.D / 2 + clearance);
+    }
     // com pescoço, o trem baixa até a fuselagem quase encostar no chão (2 cm de folga)
     if (neck > 0) gear_z = @max(gear_z, height / 2 + 0.02);
     const lift_gear = @max(field(params, "gear_h") - gear_z, 0);
@@ -472,7 +559,7 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
         .margin_empty = 100 * (h_n - (x_le_mac - x_empty) / chord),
         .length = front - back,
         .stall_speed = stall_speed,
-        .boom_hits_prop = counts[2] > 0 and boom != null and second == null,
+        .boom_hits_prop = rear_motor and boom != null and second == null,
         .mass_rows = rows.items,
     };
     try thrustTrim(context, memory, out, set_params, z_cg);
@@ -511,7 +598,7 @@ fn inducedFactor(assembled: *const Assembled) f64 {
 fn thrustTrim(context: *stages.Context, memory: std.mem.Allocator, assembled: *Assembled, set_params: *const ObjectMap, z_cg: f64) !void {
     const project = &context.project;
     const plane = &assembled.plane;
-    const units = plane.propulsion;
+    const units = try cruiseUnits(memory, plane.propulsion);
     if (units.len == 0) return;
     const wing = assembled.built.wing;
     const result = assembled.built.result;
@@ -612,14 +699,13 @@ fn thrustTrim(context: *stages.Context, memory: std.mem.Allocator, assembled: *A
         assembled.rotation_speed = @min(assembled.rotation_speed, if (ground_lift > 0) @sqrt(2 * weight / (density * area * ground_lift)) else std.math.inf(f64));
     }
     assembled.liftoff_speed = liftoff;
-    _ = memory;
 }
 
 /// o desempenho rápido: tração × arrasto, subida, corrida e o MTOW pela pista (`performance`)
 fn performance(context: *stages.Context, memory: std.mem.Allocator, assembled: *Assembled) !void {
     const project = &context.project;
     const plane = assembled.plane;
-    const units = plane.propulsion;
+    const units = try cruiseUnits(memory, plane.propulsion);
     const wing = assembled.built.wing;
     const result = assembled.built.result;
     const area = wing.area;
@@ -756,6 +842,15 @@ fn performance(context: *stages.Context, memory: std.mem.Allocator, assembled: *
 pub fn apply(context: *stages.Context, memory: std.mem.Allocator, request: stages.Request) ![]const u8 {
     const project = &context.project;
     const params = draft(project);
+    // a vista aproxima do motor só enquanto é ele que se edita ou que se clicou na tabela
+    if (!std.mem.eql(u8, request.do, "show") and !std.mem.eql(u8, request.do, "grid")) context.focus_motor = null;
+    if (context.takeSelection("motores")) |row| context.focus_motor = row;
+    if (std.mem.eql(u8, request.do, "grid")) {
+        if (!std.mem.eql(u8, request.grid, "motores")) return error.UnknownGrid;
+        try editMotors(context, memory, request);
+        _ = context.save();
+        return "";
+    }
     if (std.mem.eql(u8, request.do, "set")) {
         const values = request.values orelse return "";
         if (try stages.applyFields(project, params, &power_fields, "", values) > 0) _ = context.save();
@@ -800,6 +895,94 @@ pub fn apply(context: *stages.Context, memory: std.mem.Allocator, request: stage
     return "";
 }
 
+fn numberOf(value: Value) ?f64 {
+    return switch (value) {
+        .float => |x| x,
+        .integer => |x| @floatFromInt(x),
+        .number_string, .string => |x| std.fmt.parseFloat(f64, x) catch null,
+        else => null,
+    };
+}
+
+/// uma linha da tabela dos motores a partir de um motor montado
+fn motorRow(owned: std.mem.Allocator, unit: model.Propulsion) !Value {
+    var row: ObjectMap = .empty;
+    try row.put(owned, "name", .{ .string = try owned.dupe(u8, unit.name) });
+    try row.put(owned, "x", .{ .float = unit.x });
+    try row.put(owned, "y", .{ .float = unit.y });
+    try row.put(owned, "height", .{ .float = -unit.z });
+    try row.put(owned, "tilt", .{ .float = unit.tilt });
+    try row.put(owned, "sense", .{ .float = unit.sense });
+    try row.put(owned, "duty", .{ .string = @tagName(unit.duty) });
+    try row.put(owned, "pair", .{ .string = pair_choices[0] });
+    return .{ .object = row };
+}
+
+/// muda a tabela dos motores: na primeira mudança ela nasce com os motores que o arranjo de antes punha
+fn editMotors(context: *stages.Context, memory: std.mem.Allocator, request: stages.Request) !void {
+    const project = &context.project;
+    const owned = project.memory();
+    const params = draft(project);
+    if (motorRows(params) == null) {
+        var rows = std.json.Array.init(owned);
+        if (try assemble(context, memory, params)) |assembled| for (assembled.plane.propulsion) |unit| try rows.append(try motorRow(owned, unit));
+        try params.put(owned, "motors", .{ .array = rows });
+    }
+    const rows = &params.getPtr("motors").?.array;
+    context.focus_motor = null;
+    if (std.mem.eql(u8, request.edit, "add")) {
+        var taken: std.ArrayList([]const u8) = .empty;
+        for (rows.items) |row| if (row == .object) try taken.append(memory, store.text(&row.object, "name", ""));
+        // o motor novo nasce ao lado do último (um diâmetro de hélice a mais em y), para não ficar em cima dele
+        var unit = unitOf(context.catalog, params, try stages.nextName(owned, "motor 1", taken.items), 0.3, 0, 0, 1);
+        unit.tilt = 0;
+        if (rows.items.len > 0 and rows.items[rows.items.len - 1] == .object) {
+            const last = &rows.items[rows.items.len - 1].object;
+            unit.x = store.number(last, "x", unit.x);
+            unit.y = store.number(last, "y", 0) + unit.propeller.D + 0.05;
+            unit.z = -store.number(last, "height", 0);
+        }
+        try rows.append(try motorRow(owned, unit));
+        context.focus_motor = rows.items.len - 1;
+        return;
+    }
+    if (rows.items.len == 0) return;
+    const index: usize = stages.within(request.row, rows.items.len) orelse rows.items.len - 1;
+    if (std.mem.eql(u8, request.edit, "delete")) {
+        _ = rows.orderedRemove(index);
+        return;
+    }
+    if (!std.mem.eql(u8, request.edit, "set")) return error.UnknownEdit;
+    context.focus_motor = index;
+    if (rows.items[index] != .object) return;
+    const row = &rows.items[index].object;
+    if (request.value == .string and numberOf(request.value) == null) return store.setText(project, row, request.key, request.value.string);
+    const number = numberOf(request.value) orelse return;
+    try store.setNumber(project, row, request.key, number);
+}
+
+/// a caixa do motor `index` da tabela (o disco da hélice e o corpo do motor), para a vista aproximar
+fn motorFocus(units: []const model.Propulsion, rows: []const Value, index: usize) ?simulation.Focus {
+    if (index >= rows.len or rows[index] != .object) return null;
+    const name = store.text(&rows[index].object, "name", "");
+    var low: [3]f64 = @splat(std.math.inf(f64));
+    var high: [3]f64 = @splat(-std.math.inf(f64));
+    for (units) |unit| {
+        const own = std.mem.eql(u8, unit.name, name) or (std.mem.startsWith(u8, unit.name, name) and unit.name.len > name.len and unit.name[name.len] == ' ');
+        if (!own) continue;
+        const radius = @max(unit.propeller.D / 2, unit.motor.diameter);
+        const back = aircraft_model.skeleton.motorBack(unit);
+        const front = [3]f64{ unit.x, unit.y, unit.z };
+        for ([_][3]f64{ front, back }) |point| for (0..3) |i| {
+            const reach = if (i == 0) 0.05 else radius;
+            low[i] = @min(low[i], point[i] - reach);
+            high[i] = @max(high[i], point[i] + reach);
+        };
+    }
+    if (!std.math.isFinite(low[0])) return null;
+    return .{ .low = low, .high = high };
+}
+
 /// grava o avião do rascunho em "meus aviões" (a pasta acima da sprint) e pede à tela para abri-lo
 fn send(context: *stages.Context, memory: std.mem.Allocator, performance_next: bool) ![]const u8 {
     // o avião do projeto já é o da Montagem (`project_aircraft`): o botão só leva até ele
@@ -838,6 +1021,7 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     for (try context.catalog.batteryNames(memory)) |name| try batteries.append(memory, name);
     var form: std.ArrayList(simulation.Param) = .empty;
     for (power_fields) |item| {
+        if (isLayoutField(item.key)) continue; // os motores vêm da tabela
         var param = try stages.fieldParam(params, item, "", "", memory);
         const choices: ?[]const []const u8 = if (std.mem.eql(u8, item.key, "set")) set_names.items else if (std.mem.eql(u8, item.key, "motor")) motors else if (std.mem.eql(u8, item.key, "propeller")) propellers else if (std.mem.eql(u8, item.key, "battery")) batteries.items else null;
         if (choices) |list| {
@@ -983,6 +1167,45 @@ pub fn page(context: *stages.Context, memory: std.mem.Allocator) !simulation.Sta
     out.figures = figures;
     out.tables = tables;
     out.view = try viewOf(memory, assembled.plane);
+
+    // a tabela dos motores (sem a tabela ainda: os motores do arranjo de antes, que viram a tabela na 1ª mudança)
+    const listed_rows = motorRows(params);
+    var motor_cells: std.ArrayList([]const simulation.Cell) = .empty;
+    if (listed_rows) |found| {
+        for (found) |row| if (row == .object) {
+            const object = &row.object;
+            try motor_cells.append(memory, try memory.dupe(simulation.Cell, &.{ .{ .text = store.text(object, "name", "motor") }, .{ .number = store.number(object, "x", 0) }, .{ .number = store.number(object, "y", 0) }, .{ .number = store.number(object, "height", 0) }, .{ .number = store.number(object, "tilt", 0) }, .{ .number = store.number(object, "sense", 1) }, .{ .text = store.text(object, "duty", "cruzeiro") }, .{ .text = store.text(object, "pair", pair_choices[0]) } }));
+        };
+    } else for (assembled.plane.propulsion) |unit| try motor_cells.append(memory, try memory.dupe(simulation.Cell, &.{ .{ .text = unit.name }, .{ .number = unit.x }, .{ .number = unit.y }, .{ .number = -unit.z }, .{ .number = unit.tilt }, .{ .number = unit.sense }, .{ .text = @tagName(unit.duty) }, .{ .text = pair_choices[0] } }));
+    const motor_columns = try memory.dupe(simulation.Column, &.{
+        .{ .key = "name", .label = "nome", .kind = .text },
+        .{ .key = "x", .label = "x (m)", .help = "+ para a frente" },
+        .{ .key = "y", .label = "y (m)", .help = "+ para a direita" },
+        .{ .key = "height", .label = "altura (m)", .help = "+ para cima" },
+        .{ .key = "tilt", .label = "inclinação (°)" },
+        .{ .key = "sense", .label = "giro (±1)" },
+        .{ .key = "duty", .label = "função", .kind = .choice, .choices = &duty_choices },
+        .{ .key = "pair", .label = "par", .kind = .choice, .choices = &pair_choices, .help = "sim: um de cada lado (±y), girando ao contrário" },
+    });
+    out.grids = try memory.dupe(simulation.Grid, &.{.{ .name = "motores", .title = "Motores", .columns = motor_columns, .rows = motor_cells.items, .buttons = &.{ .{ .operation = "add", .label = "+ motor" }, .{ .operation = "delete", .label = "− motor" } } }});
+    if (out.view) |*scene| if (context.focus_motor) |index| {
+        if (listed_rows) |found| scene.focus = motorFocus(assembled.plane.propulsion, found, index);
+    };
+
+    // voo parado: a tração estática dos motores de sustentação contra o peso
+    var lift_thrust: f64 = 0;
+    var lifting = false;
+    const density = registry.rho(project);
+    for (assembled.plane.propulsion) |unit| if (unit.duty != .cruzeiro) {
+        lifting = true;
+        lift_thrust += unitThrust(unit, 0, density, unitPowerLimit(assembled.plane));
+    };
+    if (lifting) {
+        const weight = assembled.mass * gravity;
+        const hovers = lift_thrust >= 1.2 * weight;
+        try checks.append(memory, .{ .status = status(hovers, lift_thrust >= weight), .item = "voo parado", .value = try text(memory, "T/W = {d:.2}", .{lift_thrust / weight}), .criterion = "≥ 1,2", .group = "desempenho" });
+        out.checks = checks.items;
+    }
     return out;
 }
 
@@ -1001,4 +1224,27 @@ test "motor sem a etapa aberta: o motor, a hélice e a bateria são os padrões 
     try std.testing.expect(unit.propeller.J.len > 2);
     try std.testing.expectEqual(unit.propeller.J.len, unit.propeller.CT.len);
     try std.testing.expect(unitThrust(unit, 0, 1.225, 0) > 1);
+}
+
+test "tabela dos motores: um par vira dois motores espelhados de giro contrário, em qualquer lugar" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const parsed = try std.json.parseFromSliceLeaky(Value, memory,
+        \\{"motors": [{"name": "frente", "x": 0.4, "y": 0, "height": 0.05, "tilt": 2, "sense": 1, "duty": "cruzeiro", "pair": "não"},
+        \\            {"name": "vtol", "x": 0.1, "y": 0.5, "height": 0, "sense": 1, "duty": "sustentação", "pair": "sim"}]}
+    , .{});
+    const units = (try listedUnits(memory, &catalog.builtin, &parsed.object)).?;
+    try std.testing.expectEqual(3, units.len);
+    try std.testing.expectEqual(-0.05, units[0].z); // altura + para cima, z do avião para baixo
+    try std.testing.expectEqual(2, units[0].tilt);
+    try std.testing.expectEqualStrings("vtol esq", units[1].name);
+    try std.testing.expectEqual(-0.5, units[1].y);
+    try std.testing.expectEqual(0.5, units[2].y);
+    try std.testing.expectEqual(-units[1].sense, units[2].sense);
+    try std.testing.expectEqual(model.MotorDuty.@"sustentação", units[2].duty);
+    try std.testing.expectEqual(1, (try cruiseUnits(memory, units)).len);
+    // sem a tabela: o arranjo de antes, igual
+    const empty: ObjectMap = .empty;
+    try std.testing.expect((try listedUnits(memory, &catalog.builtin, &empty)) == null);
 }

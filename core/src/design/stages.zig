@@ -57,6 +57,8 @@ pub const Context = struct {
     focus_device: ?usize = null,
     /// o comando (a linha da tabela de Empenagem e comandos) que se está editando: a vista 3D aproxima dele
     focus_command: ?usize = null,
+    /// o motor (a linha da tabela de Motores e montagem) que se está editando: a vista 3D aproxima dele
+    focus_motor: ?usize = null,
     /// a linha que se clicou numa tabela (o pedido "select"), até a etapa dela usar
     selected_grid: [32]u8 = undefined,
     selected_grid_len: usize = 0,
@@ -85,6 +87,7 @@ pub const Context = struct {
         context.project.root = try std.json.parseFromSliceLeaky(Value, memory, previous, .{ .allocate = .alloc_always });
         try context.project.reserve();
         context.focus_device = null;
+        context.focus_motor = null;
         _ = context.save();
         return true;
     }

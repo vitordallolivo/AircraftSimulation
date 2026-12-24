@@ -301,8 +301,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Kind:16`, `Library:69`
   fn `folder:33`, `fileName:38`, `datFiles:47`, `reload:82`, `storeBattery:152`, `addFile:161`, `storeMotor:177`, `applyMotors:244`, `motorPage:306`, `applyPropellers:370`, `propellerPage:403`
 - `core/src/design/stage_power.zig` — A etapa "Motores e montagem" em Zig (`PowerStage` de `stages.py`, contas de `aerosim/design/power.py`): onde
-  tipos `Assembled:160`
-  fn `surfaceArea:153`, `chosenSet:214`, `assemble:222`, `firstConstraint:483`, `apply:756`, `page:830`
+  tipos `Assembled:220`
+  fn `surfaceArea:213`, `chosenSet:274`, `assemble:282`, `firstConstraint:570`, `apply:842`, `page:1013`
 - `core/src/design/stage_requirements.zig` — A etapa "Condições e restrições" em Zig (`RequirementsStage` de `stages.py`): as condições e as regras de projeto
   fn `apply:35`, `page:125`
 - `core/src/design/stage_study.zig` — A etapa "Estudo e ponto de projeto" em Zig (`aerosim/design/study.py`): as áreas se retroalimentam e o estudo
@@ -314,8 +314,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Shape:119`
   fn `analyze:186`, `surfaceOf:207`, `keptWing:236`, `wingOrDraft:246`, `joinTips:285`, `configSurfaces:317`, `apply:393`, `page:643`
 - `core/src/design/stages.zig` — As etapas da sprint em Zig (o par de `aerosim/manager/stages.py`): cada etapa mexe no projeto (`store.Project`) e
-  tipos `Context:37`, `Request:255`, `Stage:269`, `Session:300`
-  fn `writeIntoDocument:134`, `projectPart:156`, `projectDocument:166`, `projectFileStem:180`, `documentProject:216`, `openDocument:227`, `closeProject:235`, `adoptDocument:243`, `find:290`, `projectsRoot:336`, `continueLastProject:379`, `lastProjectPath:412`, `startIn:418`, `openProject:460`, `isProject:468`, `projectName:566`, `connect:571`, `projectAircraft:584`, `use:664`, `handle:698`, `fieldParam:777`, `applyFields:787`, `nextName:818`, `put:836`, `clone:846`, `within:864`
+  tipos `Context:37`, `Request:258`, `Stage:272`, `Session:303`
+  fn `writeIntoDocument:137`, `projectPart:159`, `projectDocument:169`, `projectFileStem:183`, `documentProject:219`, `openDocument:230`, `closeProject:238`, `adoptDocument:246`, `find:293`, `projectsRoot:339`, `continueLastProject:382`, `lastProjectPath:415`, `startIn:421`, `openProject:463`, `isProject:471`, `projectName:569`, `connect:574`, `projectAircraft:587`, `use:667`, `handle:701`, `fieldParam:780`, `applyFields:790`, `nextName:821`, `put:839`, `clone:849`, `within:867`
 - `core/src/design/store.zig` — O projeto da sprint em Zig, o par de `store.py` e `project.py`: abre a pasta do projeto (o `sprint.json` e um
   tipos `Project:28`
   fn `number:92`, `text:103`, `flag:109`, `child:115`, `setNumber:121`, `setText:126`, `nameOf:142`, `open:152`, `empty:188`
@@ -1101,7 +1101,7 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
 - `gui/room_lobby.zig` — O que as janelas "Sala…" dos programas têm em comum (fix.md §9): quem você é (o nome e a senha), abrir uma sala com
   tipos `Field:18`, `Choice:21`, `Lobby:34`
   fn `sourcesFromHex:135`
-- `gui/ruler.zig` — Uma régua: a faixa permitida, a faixa em que se espera ficar e as marcas (o CG de agora, o ponto neutro...), com o
+- `gui/ruler.zig` — Uma régua: a faixa permitida, por onde o valor anda e um ponto no valor de agora. Embaixo, a escala do eixo, a mesma escala em metros e a
   tipos `Mark:9`, `Ruler:13`
   fn `draw:31`
 - `gui/runway_editor.zig` — O desenho da pista da Decolagem, para arrastar: x_warning (a linha vermelha), z_warning (a verde) e, na mesa, a
