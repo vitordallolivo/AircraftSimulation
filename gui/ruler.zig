@@ -19,7 +19,7 @@ pub const Ruler = struct {
     marks: []const Mark,
 };
 
-const legend_rows = 2;
+const legend_rows = 3;
 const legend_height = 18;
 const bar_height = 30;
 const max_labels = 16;
@@ -103,9 +103,20 @@ pub fn draw(ui: *widgets.Ui, rect: rl.Rectangle, ruler: Ruler) void {
     theme.text(ui.fonts.regular, ruler.unit, right - theme.textWidth(ui.fonts.regular, ruler.unit, 12), below + 2, 12, theme.colors.muted);
     if (ruler.length > 0) theme.text(ui.fonts.regular, "m", right - theme.textWidth(ui.fonts.regular, "m", 12), below + 18, 12, theme.colors.muted);
 
-    // a legenda: um traço da cor, o nome e o valor, um ao lado do outro
+    // a legenda: as faixas (um quadrado da cor) e as marcas (um traço da cor, o nome e o valor), uma ao lado da outra
     var legend_x = inner.x;
     var legend_y = below + 38;
+    const bands = [_]struct { name: [:0]const u8, color: rl.Color, shown: bool }{
+        .{ .name = "permitido", .color = .{ .r = ok.r, .g = ok.g, .b = ok.b, .a = 90 }, .shown = aft > front },
+        .{ .name = "fora", .color = .{ .r = failure.r, .g = failure.g, .b = failure.b, .a = 40 }, .shown = true },
+        .{ .name = "onde o CG anda", .color = rl.colorAlpha(theme.colors.label, 0.35), .shown = behind > ahead },
+    };
+    for (bands) |band| if (band.shown) {
+        const wide = 22 + theme.textWidth(ui.fonts.regular, band.name, 13) + 18;
+        rl.drawRectangleRec(.{ .x = legend_x, .y = legend_y + 2, .width = 16, .height = 12 }, band.color);
+        theme.text(ui.fonts.regular, band.name, legend_x + 22, legend_y, 13, theme.colors.label);
+        legend_x += wide;
+    };
     for (labels[0..count], colors[0..count]) |mark, color| {
         if (!std.math.isFinite(mark.value)) continue;
         var buffer: [96]u8 = undefined;
