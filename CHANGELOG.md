@@ -65,6 +65,8 @@ Versões da `main`. A regra de versão está em `docs/TRACKING.md` → Versões.
 - A pista da decolagem se ajusta num desenho. Antes, x_warning e z_warning eram só dois números no formulário, e a mesa vinha do avião; agora "Ajustar decolagem" abre uma janela em que se arrastam as duas linhas, escolhe se decola do chão ou de uma mesa e muda o comprimento e a altura dela.
 - Corrigido: ao voar com uma massa ou um CG escolhidos (o MTOW salvo, a massa digitada), a missão esquecia o líquido dos tanques, e o avião saía mais pesado e com o CG fora do pedido. A opção "só o x_CG do avião" também usava o CG vazio; agora usa o do avião inteiro, o mesmo que aparece na tela.
 - A Estabilidade dinâmica roda também quando o avião não segura o voo nivelado. Antes, ela parava sem dizer o motivo; agora voa na descida, com o profundor que faltar ou na menor velocidade em que a asa não estola, e diz em uma linha o que falta ("falta tração: desce 10°").
+- O motor pode levar a própria massa. Antes, a massa do motor e da hélice ficava solta na massa vazia ou num item, e mover o motor na Montagem não mexia no CG; agora, com "massa no motor" ligado, ela fica no motor e o CG anda junto. O Dimensionamento já monta os motores assim. Se a mesma massa aparecer também num item, a Montagem avisa que ela está contada duas vezes.
+- Massas, compartimentos e corpos podem andar com um motor ("anda com"). Mudar o motor de lugar, pelo campo ou arrastando no 3D, leva junto a elétrica, o corpo em que ela está e o que estiver dentro deles. Cada motor ganhou também a função: cruzeiro, sustentação (voo parado) ou os dois, e a Montagem mostra a tração dos motores de sustentação contra o peso. Aviões antigos abrem e voam iguais.
 
 ## v0.3.3 (na `0.3_dev`, fechada em 2026-12-20)
 

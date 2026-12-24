@@ -8,6 +8,7 @@ const aircraft_model = @import("aircraft_model");
 const simulation = @import("contract");
 const catalog = @import("aircraft_model").catalog;
 const templates = @import("aircraft_model").templates;
+const follow = @import("aircraft_model").follow;
 const store = @import("store.zig");
 const registry = @import("registry.zig");
 const stages = @import("stages.zig");
@@ -85,7 +86,8 @@ fn motorCounts(params: *const ObjectMap) [3]usize {
 }
 
 fn unitOf(items: *const catalog.Catalog, params: *const ObjectMap, name: []const u8, x: f64, y: f64, z: f64, sense: f64) model.Propulsion {
-    var unit: model.Propulsion = .{ .name = name, .x = x, .y = y, .z = z, .tilt = field(params, "tilt"), .sense = sense };
+    // o motor leva a própria massa (a do motor e a da hélice): mover o motor na Montagem move o CG
+    var unit: model.Propulsion = .{ .name = name, .x = x, .y = y, .z = z, .tilt = field(params, "tilt"), .sense = sense, .carries_mass = true };
     if (items.findMotor(registry.fieldText(params, &power_fields, "motor"))) |motor| unit.motor = .{ .Kv = motor.Kv, .Rm = motor.Rm, .B = motor.B, .tauc = motor.tauc, .Imax = motor.Imax, .Jm = motor.Jm, .mass = motor.mass };
     if (items.findPropeller(registry.fieldText(params, &power_fields, "propeller"))) |propeller| unit.propeller = .{ .D = propeller.D, .Ip = propeller.Ip, .mass = propeller.mass, .J = propeller.J, .CT = propeller.CT, .CP = propeller.CP };
     if (items.findBattery(registry.fieldText(params, &power_fields, "battery"))) |battery| unit.battery = .{ .cells = battery.cells, .V_cell = battery.V_cell, .Rint = battery.Rint, .capacity_mAh = battery.capacity_mAh, .mass = battery.mass };
@@ -341,22 +343,27 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
         }
     }
     var items: std.ArrayList(model.PointMass) = .empty;
+    // a massa dos motores e das hélices fica em cada motor (`carries_mass`), não em itens soltos
+    var motor_mass: f64 = 0;
+    var motor_moment_x: f64 = 0;
+    var motor_moment_z: f64 = 0;
     for (units.items) |unit| {
-        const side: f64 = if (unit.x < 0) 1 else -1;
-        try items.append(memory, .{ .name = try std.fmt.allocPrint(memory, "{s}: motor", .{unit.name}), .mass = unit.motor.mass, .x = unit.x + side * 0.06, .y = unit.y, .z = unit.z });
-        try items.append(memory, .{ .name = try std.fmt.allocPrint(memory, "{s}: hélice", .{unit.name}), .mass = unit.propeller.mass, .x = unit.x, .y = unit.y, .z = unit.z });
+        const points = follow.motorMassPoints(unit);
+        motor_mass += unit.motor.mass + unit.propeller.mass;
+        motor_moment_x += unit.motor.mass * points.motor[0] + unit.propeller.mass * points.propeller[0];
+        motor_moment_z += unit.motor.mass * points.motor[2] + unit.propeller.mass * points.propeller[2];
     }
     try items.append(memory, .{ .name = "sistemas", .mass = rule(project, "systems_mass"), .x = 0.5 * x_nose });
     var battery_mass: f64 = 0;
     for (units.items) |unit| battery_mass += unit.battery.mass;
-    var empty = structure + battery_mass;
+    var empty = structure + battery_mass + motor_mass;
     for (items.items) |item| empty += item.mass;
     const payload = @max(requirement(project, "mass") - empty, 0);
     var mass = empty + payload;
     const low = x_nose - length + 0.08;
     const high = x_nose - 0.12;
     const x_payload = if (field(params, "x_payload") != 0) std.math.clamp(x_target + field(params, "x_payload"), low, high) else x_target;
-    var moment = structure * x_structure + payload * x_payload;
+    var moment = structure * x_structure + payload * x_payload + motor_moment_x;
     for (items.items) |item| moment += item.mass * item.x;
     const x_battery = if (battery_mass > 0) (mass * x_target - moment) / battery_mass else x_target;
     const x_battery_used = std.math.clamp(x_battery, low, high);
@@ -386,8 +393,8 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     }
     if (store.flag(params, "lapes", true)) plane.payload = .{ .enabled = true, .mass = 0, .x = x_payload, .z = 0.06 };
     plane.mass = .{ .base_mass = structure, .base_cg = .{ x_structure, 0, z_structure }, .Ixx = @max(inertia[0], 1e-4), .Iyy = @max(inertia[1], 1e-4), .Izz = @max(inertia[2], 1e-4), .Ixz = 0, .items = items.items, .include_propulsion = false, .include_structure = false };
-    var item_mass: f64 = 0;
-    var item_z: f64 = 0;
+    var item_mass: f64 = motor_mass;
+    var item_z: f64 = motor_moment_z;
     for (items.items) |item| {
         item_mass += item.mass;
         item_z += item.mass * item.z;
@@ -437,6 +444,11 @@ pub fn assemble(context: *stages.Context, memory: std.mem.Allocator, params: *co
     // a tabela de massas
     var rows: std.ArrayList([4][]const u8) = .empty;
     for (parts.items) |part| try rows.append(memory, .{ "PV", part.name, try std.fmt.allocPrint(memory, "{d:.3}", .{part.mass}), try std.fmt.allocPrint(memory, "{d:.3}", .{part.x}) });
+    for (plane.propulsion) |unit| {
+        const points = follow.motorMassPoints(unit);
+        try rows.append(memory, .{ "PV", try std.fmt.allocPrint(memory, "{s}: motor", .{unit.name}), try std.fmt.allocPrint(memory, "{d:.3}", .{unit.motor.mass}), try std.fmt.allocPrint(memory, "{d:.3}", .{points.motor[0]}) });
+        try rows.append(memory, .{ "PV", try std.fmt.allocPrint(memory, "{s}: hélice", .{unit.name}), try std.fmt.allocPrint(memory, "{d:.3}", .{unit.propeller.mass}), try std.fmt.allocPrint(memory, "{d:.3}", .{points.propeller[0]}) });
+    }
     for (items.items) |item| try rows.append(memory, .{ "PV", item.name, try std.fmt.allocPrint(memory, "{d:.3}", .{item.mass}), try std.fmt.allocPrint(memory, "{d:.3}", .{item.x}) });
     if (payload > 0) try rows.append(memory, .{ "CP", "estimada = massa de projeto − PV (os kg na Montagem)", try std.fmt.allocPrint(memory, "{d:.3}", .{payload}), try std.fmt.allocPrint(memory, "{d:.3}", .{x_payload}) });
     const x_empty = (moment - payload * x_payload) / @max(mass - payload, 1e-9);

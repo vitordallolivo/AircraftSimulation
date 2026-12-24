@@ -780,7 +780,7 @@ pub const Screen = struct {
         screen.painting = editor.readBack();
         defer screen.painting = false;
         const component = editor.list[editor.selected];
-        config_tab.apply(opened.document_arena.allocator(), &opened.document, component, editor.specs) catch |err| {
+        config_tab.apply(opened.document_arena.allocator(), &opened.document, &opened.loaded.ac, component, editor.specs) catch |err| {
             _ = std.fmt.bufPrintZ(&screen.assembly_note, "a edição não vale: {s}", .{@errorName(err)}) catch {};
             return;
         };
@@ -1382,7 +1382,7 @@ pub const Screen = struct {
                     }
                     break;
                 };
-                config_tab.apply(opened.document_arena.allocator(), &opened.document, editor.list[editor.selected], editor.specs) catch continue;
+                config_tab.apply(opened.document_arena.allocator(), &opened.document, &opened.loaded.ac, editor.list[editor.selected], editor.specs) catch continue;
                 screen.commitDocument(null);
             } else if (std.mem.startsWith(u8, step, "peca=")) {
                 const index = std.fmt.parseInt(usize, step[5..], 10) catch continue;

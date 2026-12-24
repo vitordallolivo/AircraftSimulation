@@ -12,6 +12,7 @@ const dims = @import("design");
 
 const model = aircraft_model.aircraft;
 const params = aircraft_model.params;
+const follow = aircraft_model.follow;
 const Aircraft = model.Aircraft;
 const geometry = manager.stability;
 const gravity = core.constants.gravity;
@@ -142,8 +143,23 @@ pub fn panel(memory: std.mem.Allocator, aircraft: *const Aircraft) !Panel {
     for (aircraft.propulsion) |unit| if (unit.enabled) {
         const battery = unit.battery;
         const source = if (std.mem.eql(u8, unit.thrust_model, "poly")) try std.fmt.allocPrint(memory, "polinômio '{s}'", .{unit.thrust_poly.name}) else try std.fmt.allocPrint(memory, "{d:.0} Kv, hélice {d:.1}\"", .{ unit.motor.Kv, unit.propeller.D * 39.37 });
-        try builder.add(unit.name, "{s}; bateria {d:.0}S {d:.0} mAh ({d:.0} Wh)", .{ source, battery.cells, battery.capacity_mAh, battery.voc() * battery.capacity_mAh / 1000 });
+        try builder.add(unit.name, "{s}: {s}; bateria {d:.0}S {d:.0} mAh ({d:.0} Wh)", .{ @tagName(unit.duty), source, battery.cells, battery.capacity_mAh, battery.voc() * battery.capacity_mAh / 1000 });
+        const followers = follow.of(aircraft, unit.name).count();
+        if (unit.carries_mass or followers > 0) try builder.add(try std.fmt.allocPrint(memory, "{s}: leva junto", .{unit.name}), "{s}{d} peça(s)", .{ if (unit.carries_mass) try std.fmt.allocPrint(memory, "a própria massa ({d:.3} kg) e ", .{unit.motor.mass + unit.propeller.mass}) else "", followers });
+        if (follow.repeatedMass(aircraft, unit)) |repeated| try warnings.append(memory, try std.fmt.allocPrint(memory, "{s}: massa contada duas vezes (no motor e em '{s}')", .{ unit.name, repeated }));
     };
+    // o voo parado: a tração estática dos motores de sustentação contra o peso
+    var lift_thrust: f64 = 0;
+    var lifting = false;
+    for (aircraft.propulsion, 0..) |unit, k| if (unit.enabled and unit.duty != .cruzeiro) {
+        lifting = true;
+        const index = engineIndex(aircraft, k);
+        if (index < @as(usize, @intCast(instance.p.n_prop))) lift_thrust += core.propulsion.point(&instance.p, &instance.p.prop[index], 0, 1).T;
+    };
+    if (lifting and weight > 0) {
+        try builder.rows.append(memory, .{ .item = "voo parado: tração / peso", .value = try std.fmt.allocPrint(memory, "{d:.2}", .{lift_thrust / weight}), .warning = lift_thrust < weight });
+        if (lift_thrust < weight) try warnings.append(memory, try std.fmt.allocPrint(memory, "voo parado: falta tração ({d:.2} do peso)", .{lift_thrust / weight}));
+    }
     if (builder.rows.items.len > 0) try builder.close("Propulsão");
 
     // ---- trem de pouso
@@ -202,6 +218,13 @@ pub fn panel(memory: std.mem.Allocator, aircraft: *const Aircraft) !Panel {
         .allowed_x = if (ruler) |found| .{ leading - found.allowed[0] * chord, leading - found.allowed[1] * chord } else null,
         .place = .{ .ratio = (leading - cg[0]) / chord, .distance = leading - cg[0], .height = heightOf(aircraft, cg[2]) },
     };
+}
+
+/// a posição do motor `unit_index` na lista do núcleo (`Params.prop`), que só tem os motores ligados
+fn engineIndex(aircraft: *const Aircraft, unit_index: usize) usize {
+    var index: usize = 0;
+    for (aircraft.propulsion[0..unit_index]) |unit| index += @intFromBool(unit.enabled);
+    return index;
 }
 
 /// o trem: tipo, distância entre eixos, peso na bequilha, bitola e o ângulo que encosta a cauda (as pernas de
@@ -268,7 +291,7 @@ test "o painel da Montagem dá os números do Python no Convencional_original" {
         .{ "Dimensões a partir do CG atual (Δx, Δy, Δz) m", &.{ .{ "altura do CG ao chão", "= 0.220" }, .{ "x_CG / CMA (do bordo de ataque da CMA)", "= 0.338" }, .{ "CA da asa (1/4 da CMA)", "(+0.035, +0.000, -0.120) = 0.088" }, .{ "bordo de ataque da raiz", "(+0.135, +0.000, -0.120) = 0.340" }, .{ "TDP (trem principal)", "(-0.050, +0.300, +0.220) = 0.050" }, .{ "TDN (bequilha)", "(+0.450, +0.000, +0.220) = 0.450" }, .{ "bitola", "= 0.600" }, .{ "ângulo de tombamento", "= 12.804" }, .{ "motor 1: cubo da hélice", "(+0.550, +0.000, +0.000) = 0.029" }, .{ "EH: CA", "(-1.050, +0.000, -0.050) = 1.050" }, .{ "EH: altura ao chão", "= 0.270" }, .{ "EV: CA", "(-1.100, +0.000, -0.001) = 1.100" }, .{ "EV: altura ao chão", "= 0.221" }, .{ "tanque 1", "(+0.100, +0.000, +0.050) = 2.000" }, .{ "LAPES", "(-0.050, +0.000, +0.080) = 2.000" } } },
         .{ "Aerodinâmica (núcleo)", &.{ .{ "S, b, AR", "1.000 m², 2.50 m, 6.25" }, .{ "CMA", "0.400 m" }, .{ "C_L0, C_Lα", "0.398, 4.75 /rad" }, .{ "C_Lmax (α de estol)", "1.65 (16.2°)" }, .{ "margem estática", "17.7 %" }, .{ "ponto neutro x_NP", "-0.063 m" }, .{ "V de estol", "10.97 m/s" }, .{ "volume de cauda horizontal V_H", "0.529 (braço 1.06 m)" }, .{ "volume de cauda vertical V_V", "0.0532 (braço 1.11 m)" } } },
         .{ "Cargas", &.{ .{ "carga alar W/S", "121.5 N/m² (12.39 kg/m²)" }, .{ "tração estática total", "27.6 N" }, .{ "T/W estático", "0.227" } } },
-        .{ "Propulsão", &.{.{ "motor 1", "310 Kv, hélice 15.0\"; bateria 6S 5000 mAh (111 Wh)" }} },
+        .{ "Propulsão", &.{.{ "motor 1", "cruzeiro: 310 Kv, hélice 15.0\"; bateria 6S 5000 mAh (111 Wh)" }} },
         .{ "Trem de pouso", &.{ .{ "tipo", "tricycle" }, .{ "distância entre eixos", "0.500 m" }, .{ "peso na bequilha (estático)", "11.6 %" }, .{ "bitola", "0.600 m" } } },
         .{ "Pista", &.{ .{ "decolagem", "do chão" }, .{ "pouso", "no chão" }, .{ "comprimento de pista exigido (x_warning)", "60 m" }, .{ "altura mínima (z_warning)", "1 m" } } },
         .{ "LAPES", &.{ .{ "massa", "2.00 kg" }, .{ "posição", "(-0.050, 0.000, 0.080) m" }, .{ "soltura", "perna 4 (passagem LAPES), s = 170 m" }, .{ "alvo", "n = 0 m, e = 0 m (procura o ponto)" } } },
@@ -625,6 +648,8 @@ pub fn specs(memory: std.mem.Allocator, aircraft: *const Aircraft, component: Co
             if (spec.text.len == 0) spec.text = "solto";
         }
     };
+    // com que motor a peça anda (compartimento e corpo)
+    if (component.part == .compartment or component.part == .body or component.part == .fuselage) try followChoice(memory, aircraft, list.items);
     // a altitude-densidade é o número que se edita (o ρ sai dela ao gravar); o arquivo antigo, sem ela, a tira do ρ
     if (component.part == .environment) for (list.items) |*spec| if (std.mem.eql(u8, spec.name, "density_altitude")) {
         spec.kind = .number;
@@ -632,6 +657,21 @@ pub fn specs(memory: std.mem.Allocator, aircraft: *const Aircraft, component: Co
         spec.number = aircraft.environment.densityAltitude();
     };
     return list.items;
+}
+
+/// o texto da escolha "anda com" quando a peça não segue nenhum motor
+const follow_none = "parado";
+
+/// o campo "anda com" vira a escolha entre "parado" e os motores pelo nome
+fn followChoice(memory: std.mem.Allocator, aircraft: *const Aircraft, fields: []Spec) !void {
+    var options: std.ArrayList([]const u8) = .empty;
+    try options.append(memory, follow_none);
+    for (aircraft.propulsion) |unit| try options.append(memory, unit.name);
+    for (fields) |*spec| if (std.mem.eql(u8, spec.name, "follow")) {
+        spec.kind = .choice;
+        if (spec.text.len == 0) spec.text = follow_none;
+        spec.choices = try withCurrent(memory, options.items, spec.text);
+    };
 }
 
 /// as opções da lista mais o valor atual, se ele não está nela
@@ -895,6 +935,7 @@ pub fn layout(memory: std.mem.Allocator, aircraft: *const Aircraft, component: C
                 if (spec.text.len == 0) spec.text = "solta";
                 spec.choices = try withCurrent(memory, places.items, spec.text);
             };
+            try followChoice(memory, aircraft, fields.items);
         },
         .mission => try listBlocks(memory, &fields, &groups, &lists, aircraft.mission.events, "events", "evento", &.{}, &form_meta.event_kinds),
         // o refino numérico: um bloco por solver. O rótulo de cada campo vem como "solver: o que é"
@@ -1037,9 +1078,11 @@ fn partNode(memory: std.mem.Allocator, document: *std.json.Value, component: Com
 
 /// grava os valores dos campos no arquivo (a árvore JSON, que guarda também o que o modelo do Zig não lê); a
 /// altitude-densidade grava junto o ρ da atmosfera padrão, como `set_density_altitude`
-pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, component: Component, fields: []const Spec) !void {
+pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *const Aircraft, component: Component, fields: []const Spec) !void {
     if (component.part == .modifiers) return applyModifiers(memory, document, fields);
     const part_node = try partNode(memory, document, component);
+    // o motor que muda de lugar leva junto o que anda com ele (`follow`)
+    const motor_before: ?model.Propulsion = if (component.part == .prop and component.index < aircraft.propulsion.len) aircraft.propulsion[component.index] else null;
     if (component.part == .payload) try applyDrop(memory, document, fields);
     if (component.part == .gear) for (fields) |spec| if (std.mem.eql(u8, spec.container, "wheels")) {
         try ensureWheels(memory, part_node);
@@ -1061,12 +1104,64 @@ pub fn apply(memory: std.mem.Allocator, document: *std.json.Value, component: Co
             .optional_number => if (spec.automatic) .null else .{ .float = spec.number },
             .integer => .{ .integer = @intFromFloat(@round(spec.number)) },
             .toggle => .{ .bool = spec.checked },
-            .choice, .text, .color => .{ .string = if (std.mem.eql(u8, spec.name, "mount") and (std.mem.eql(u8, spec.text, wheel_mount_auto) or std.mem.eql(u8, spec.text, motor_mount_auto))) "" else try memory.dupe(u8, spec.text) },
+            .choice, .text, .color => .{ .string = if (std.mem.eql(u8, spec.name, "mount") and (std.mem.eql(u8, spec.text, wheel_mount_auto) or std.mem.eql(u8, spec.text, motor_mount_auto))) "" else if (std.mem.eql(u8, spec.name, "follow") and std.mem.eql(u8, spec.text, follow_none)) "" else try memory.dupe(u8, spec.text) },
         };
         try node.put(memory, spec.name, value);
         if (component.part == .environment and std.mem.eql(u8, spec.name, "density_altitude"))
             try node.put(memory, "rho", .{ .float = core.atmosphere.density(spec.number) });
     }
+    if (motor_before) |before| {
+        const delta = [3]f64{ numberOf(part_node.*, "x") - before.x, numberOf(part_node.*, "y") - before.y, numberOf(part_node.*, "z") - before.z };
+        try shiftFollowers(memory, document, aircraft, component.index, delta);
+        const renamed = if (part_node.get("name")) |name| (if (name == .string) name.string else before.name) else before.name;
+        if (!std.mem.eql(u8, renamed, before.name)) try renameFollowed(memory, document, before.name, renamed);
+    }
+}
+
+/// move de `delta` (m) no arquivo tudo o que anda com o motor `motor_index` (`follow.of`, no avião de antes da edição)
+fn shiftFollowers(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *const Aircraft, motor_index: usize, delta: [3]f64) !void {
+    if (delta[0] == 0 and delta[1] == 0 and delta[2] == 0) return;
+    const followers = follow.of(aircraft, aircraft.propulsion[motor_index].name);
+    if (followers.count() == 0) return;
+    const shift = struct {
+        fn by(gpa: std.mem.Allocator, object: *std.json.ObjectMap, keys: [3][]const u8, step: [3]f64) !void {
+            for (keys, step) |key, amount| try object.put(gpa, key, .{ .float = numberOf(object.*, key) + amount });
+        }
+    }.by;
+    if (followers.items.count() > 0) {
+        const mass_entry = try (try aircraftNode(document)).getOrPut(memory, "mass");
+        if (mass_entry.value_ptr.* == .object) if (mass_entry.value_ptr.object.getPtr("items")) |items| if (items.* == .array) {
+            var iterator = followers.items.iterator(.{});
+            while (iterator.next()) |index| if (index < items.array.items.len and items.array.items[index] == .object)
+                try shift(memory, &items.array.items[index].object, .{ "x", "y", "z" }, delta);
+        };
+    }
+    var compartments = followers.compartments.iterator(.{});
+    while (compartments.next()) |index| try shift(memory, try partNode(memory, document, .{ .part = .compartment, .index = index, .label = "" }), .{ "x", "y", "z" }, delta);
+    var bodies = followers.bodies.iterator(.{});
+    while (bodies.next()) |index| {
+        const node = try partNode(memory, document, if (index == 0) .{ .part = .fuselage, .label = "" } else .{ .part = .body, .index = index - 1, .label = "" });
+        try shift(memory, node, .{ "x_nose", "y", "z" }, delta);
+        if (node.getPtr("aero_point")) |point| if (point.* == .array and point.array.items.len == 3) for (point.array.items, delta) |*coordinate, amount| {
+            coordinate.* = .{ .float = (switch (coordinate.*) {
+                .float => |value| value,
+                .integer => |value| @as(f64, @floatFromInt(value)),
+                else => 0,
+            }) + amount };
+        };
+    }
+}
+
+/// o motor mudou de nome: as peças que andavam com ele passam a dizer o nome novo
+fn renameFollowed(memory: std.mem.Allocator, document: *std.json.Value, old_name: []const u8, new_name: []const u8) !void {
+    const node = try aircraftNode(document);
+    const renamed: std.json.Value = .{ .string = try memory.dupe(u8, new_name) };
+    const lists = [_]?*std.json.Value{ node.getPtr("compartments"), node.getPtr("bodies"), if (node.getPtr("mass")) |mass| (if (mass.* == .object) mass.object.getPtr("items") else null) else null };
+    for (lists) |maybe| if (maybe) |list| if (list.* == .array) for (list.array.items) |*entry| if (entry.* == .object) {
+        if (entry.object.get("follow")) |current| if (current == .string and std.mem.eql(u8, current.string, old_name)) try entry.object.put(memory, "follow", renamed);
+    };
+    if (node.getPtr("fuselage")) |fuselage| if (fuselage.* == .object) if (fuselage.object.get("follow")) |current| if (current == .string and std.mem.eql(u8, current.string, old_name))
+        try fuselage.object.put(memory, "follow", renamed);
 }
 
 /// os termos do polinômio de tração na ordem dos coeficientes (`POLY_TERMS` de `aerosim/model/catalog.py`): p_ij é
@@ -1359,6 +1454,7 @@ pub fn moveBy(memory: std.mem.Allocator, document: *std.json.Value, aircraft: *c
     };
     const node = try partNode(memory, document, component);
     for (keys, start, delta) |key, from, step| if (key) |name| try node.put(memory, name, .{ .float = from + step });
+    if (component.part == .prop) try shiftFollowers(memory, document, aircraft, component.index, delta);
     return true;
 }
 
@@ -1416,7 +1512,7 @@ test "a lista de componentes e o editor da asa, como no Python" {
     const edited = try memory.dupe(Spec, wing);
     edited[6].number = 5;
     edited[15].automatic = true;
-    try apply(memory, &document, list[0], edited);
+    try apply(memory, &document, &loaded.ac, list[0], edited);
     const text = try serialize(memory, document);
     var again = try model.parse(std.testing.allocator, text, &diagnosis);
     defer again.deinit();
@@ -1433,13 +1529,13 @@ test "a lista de componentes e o editor da asa, como no Python" {
     for (environment) |*spec| if (std.mem.eql(u8, spec.name, "density_altitude")) {
         spec.number = 1000;
     };
-    try apply(memory, &document, list[environment_at], environment);
+    try apply(memory, &document, &again.ac, list[environment_at], environment);
     var third = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
     defer third.deinit();
     try std.testing.expectApproxEqAbs(@as(f64, 1.1117), third.ac.environment.rho, 1e-4); // ISA a 1000 m
 
     // toda peça da lista abre e grava sem mudar o avião (o arquivo relido dá a mesma massa e o mesmo CG)
-    for (list) |component| try apply(memory, &document, component, try specs(memory, &third.ac, component));
+    for (list) |component| try apply(memory, &document, &third.ac, component, try specs(memory, &third.ac, component));
     var fourth = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
     defer fourth.deinit();
     const before = params.dryMass(&third.ac);
@@ -1511,7 +1607,7 @@ test "o editor da asa tem o perfil, as seções e os comandos, com + e −" {
             spec.text = "flaperon";
         }
     }
-    try apply(memory, &document, wing, edited);
+    try apply(memory, &document, &loaded.ac, wing, edited);
     try addItem(memory, &document, &loaded.ac, wing, "sections");
     var again = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
     defer again.deinit();
@@ -1572,7 +1668,7 @@ test "asas ligadas: ligar duas asas e desligar, como link_wings e unlink_wing" {
         try std.testing.expectEqualStrings("(nenhuma)", spec.text);
         spec.text = "asa";
     };
-    try apply(memory, &document, added, wing);
+    try apply(memory, &document, &grown.ac, added, wing);
     var linked = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
     defer linked.deinit();
     try std.testing.expectEqualStrings("g1", linked.ac.surfaces[0].group);
@@ -1582,7 +1678,7 @@ test "asas ligadas: ligar duas asas e desligar, como link_wings e unlink_wing" {
     for (wing) |*spec| if (std.mem.eql(u8, spec.name, linked_field)) {
         spec.text = "(nenhuma)";
     };
-    try apply(memory, &document, added, wing);
+    try apply(memory, &document, &linked.ac, added, wing);
     var alone = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
     defer alone.deinit();
     try std.testing.expectEqualStrings("", alone.ac.surfaces[0].group);
@@ -1605,7 +1701,7 @@ test "o motor mostra motor, hélice e bateria; a LAPES escreve a soltura no perc
     for (edited) |*spec| if (std.mem.eql(u8, spec.container, "propeller") and std.mem.eql(u8, spec.name, "D")) {
         spec.number = 0.4;
     };
-    try apply(memory, &document, motor, edited);
+    try apply(memory, &document, &loaded.ac, motor, edited);
     // a soltura na perna 1, a 30 m
     const payload: Component = .{ .part = .payload, .label = "" };
     const drop = try memory.dupe(Spec, (try layout(memory, &loaded.ac, payload)).specs);
@@ -1614,7 +1710,7 @@ test "o motor mostra motor, hélice e bateria; a LAPES escreve a soltura no perc
         if (std.mem.eql(u8, spec.name, drop_leg)) spec.text = spec.choices[@min(1, spec.choices.len - 1)];
         if (std.mem.eql(u8, spec.name, drop_distance)) spec.number = 30;
     }
-    try apply(memory, &document, payload, drop);
+    try apply(memory, &document, &loaded.ac, payload, drop);
     var again = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
     defer again.deinit();
     try std.testing.expectEqual(@as(f64, 0.4), again.ac.propulsion[0].propeller.D);
@@ -1646,4 +1742,60 @@ test "arrastar: a asa anda em x e z e fica no plano de simetria; a chave do 3D a
     try std.testing.expectApproxEqAbs(loaded.ac.surfaces[0].x + 0.1, moved.ac.surfaces[0].x, 1e-12);
     try std.testing.expectEqual(loaded.ac.surfaces[0].y, moved.ac.surfaces[0].y);
     try std.testing.expectApproxEqAbs(loaded.ac.surfaces[0].z - 0.05, moved.ac.surfaces[0].z, 1e-12);
+}
+
+test "mover o motor na Montagem leva a massa dele, a elétrica e o compartimento presos a ele" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const bytes = try exampleText(memory, "Convencional_original.aero");
+    var document = try std.json.parseFromSliceLeaky(std.json.Value, memory, bytes, .{});
+    var diagnosis: model.Diag = .{};
+    var original = try model.parse(std.testing.allocator, bytes, &diagnosis);
+    defer original.deinit();
+    const motor_name = original.ac.propulsion[0].name;
+    // a elétrica num compartimento preso ao motor, a bateria dentro dele e o motor com a própria massa
+    const node = try aircraftNode(&document);
+    try node.put(memory, "compartments", try literal(memory, "[{{\"name\":\"elétrica\",\"kind\":\"eletrônica\",\"x\":0.3,\"follow\":\"{s}\"}}]", .{motor_name}));
+    const mass = node.getPtr("mass").?;
+    try mass.object.put(memory, "items", try literal(memory, "[{{\"name\":\"bateria\",\"mass\":0.8,\"x\":0.3,\"place\":\"elétrica\"}},{{\"name\":\"sistemas\",\"mass\":0.2,\"x\":0.1}}]", .{}));
+    const motor: Component = .{ .part = .prop, .index = 0, .label = "" };
+    const carried = try memory.dupe(Spec, try specs(memory, &original.ac, motor));
+    for (carried) |*spec| if (std.mem.eql(u8, spec.name, "carries_mass")) {
+        spec.checked = true;
+    };
+    try apply(memory, &document, &original.ac, motor, carried);
+    var before = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
+    defer before.deinit();
+    try std.testing.expect(before.ac.propulsion[0].carries_mass);
+    // "anda com" é uma escolha entre "parado" e os motores
+    const compartment_form = try specs(memory, &before.ac, .{ .part = .compartment, .index = 0, .label = "" });
+    for (compartment_form) |spec| if (std.mem.eql(u8, spec.name, "follow")) {
+        try std.testing.expectEqual(FieldKind.choice, spec.kind);
+        try std.testing.expectEqualStrings(motor_name, spec.text);
+        try std.testing.expectEqualStrings(follow_none, spec.choices[0]);
+    };
+    // o motor 10 cm para a frente pelo formulário
+    const moved_form = try memory.dupe(Spec, try specs(memory, &before.ac, motor));
+    for (moved_form) |*spec| if (std.mem.eql(u8, spec.name, "x")) {
+        spec.number += 0.1;
+    };
+    try apply(memory, &document, &before.ac, motor, moved_form);
+    var after = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
+    defer after.deinit();
+    try std.testing.expectApproxEqAbs(before.ac.propulsion[0].x + 0.1, after.ac.propulsion[0].x, 1e-12);
+    try std.testing.expectApproxEqAbs(0.4, after.ac.compartments[0].x, 1e-12);
+    try std.testing.expectApproxEqAbs(0.4, after.ac.mass.items[0].x, 1e-12);
+    try std.testing.expectEqual(@as(f64, 0.1), after.ac.mass.items[1].x);
+    // o CG anda pela massa que foi junto: motor, hélice e bateria
+    const moving = before.ac.propulsion[0].motor.mass + before.ac.propulsion[0].propeller.mass + 0.8;
+    const dry_before = params.dryMass(&before.ac);
+    const dry_after = params.dryMass(&after.ac);
+    try std.testing.expectApproxEqAbs(moving * 0.1 / dry_before.m, dry_after.cg[0] - dry_before.cg[0], 1e-9);
+    // arrastar no 3D faz o mesmo
+    try std.testing.expect(try moveBy(memory, &document, &after.ac, motor, .{ -0.1, 0, 0 }));
+    var back = try model.parse(std.testing.allocator, try serialize(memory, document), &diagnosis);
+    defer back.deinit();
+    try std.testing.expectApproxEqAbs(0.3, back.ac.compartments[0].x, 1e-12);
+    try std.testing.expectApproxEqAbs(0.3, back.ac.mass.items[0].x, 1e-12);
 }

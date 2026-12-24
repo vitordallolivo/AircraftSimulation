@@ -567,6 +567,13 @@ fn consider(best: *V3, best_distance: *f64, point: V3, candidate: V3) void {
 /// a distância da hélice à frente do motor (m)
 const motor_gap = 0.01;
 
+/// o meio do corpo do motor, atrás da hélice no eixo da tração (onde a massa dele fica)
+pub fn motorCenter(unit: model.Propulsion) V3 {
+    const axis = thrustAxis(unit.tilt, unit.toe);
+    const side: f64 = if (unit.x < 0) 1.0 else -1.0;
+    return v3.add(.{ unit.x, unit.y, unit.z }, v3.scale(axis, side * (motor_gap + 0.5 * unit.motor.length)));
+}
+
 /// a traseira do motor (a parede de fogo): de onde o suporte sai até a peça
 pub fn motorBack(unit: model.Propulsion) V3 {
     const axis = thrustAxis(unit.tilt, unit.toe);

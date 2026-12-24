@@ -41,6 +41,8 @@ pub const ssh_signature = @import("ssh_signature.zig");
 pub const team_crypto = @import("team_crypto.zig");
 pub const airfoil = @import("airfoil.zig");
 pub const skeleton = @import("skeleton.zig");
+/// o que anda junto com um motor (massas, compartimentos e corpos presos a ele) e a massa do próprio motor
+pub const follow = @import("follow.zig");
 pub const features = @import("features.zig");
 pub const vec3 = @import("vec3.zig");
 pub const fuzz = @import("fuzz.zig");
@@ -70,6 +72,7 @@ test {
     _ = team_crypto;
     _ = airfoil;
     _ = skeleton;
+    _ = follow;
     _ = features;
     _ = vec3;
     _ = params;

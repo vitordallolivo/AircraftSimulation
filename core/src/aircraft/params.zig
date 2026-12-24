@@ -16,6 +16,7 @@ const mission = @import("mission.zig");
 const methods = @import("methods.zig");
 const modifiers = @import("modifiers.zig");
 const derived = @import("derived.zig");
+const follow = @import("follow.zig");
 /// a malha, as alturas e os α da tabela do chão lidos de um modificador (para a GUI mostrar os valores em uso)
 pub const groundSettings = modifiers.groundSettings;
 const fz = @import("fuzz.zig");
@@ -385,6 +386,12 @@ pub fn dryMass(ac: *const Aircraft) DryMass {
         push(&items, &n, u.motor.mass, v3.add(p, .{ k * 0.06, 0, 0 }));
         push(&items, &n, u.propeller.mass, p);
         push(&items, &n, u.battery.mass, v3.add(p, .{ k * 0.25, 0, 0 }));
+    };
+    // o motor que leva a própria massa (`carries_mass`): a do motor no meio do corpo dele, a da hélice no disco
+    if (!mm.include_propulsion) for (ac.propulsion) |unit| if (unit.enabled and unit.carries_mass) {
+        const points = follow.motorMassPoints(unit);
+        push(&items, &n, unit.motor.mass, points.motor);
+        push(&items, &n, unit.propeller.mass, points.propeller);
     };
     if (mm.include_structure) {
         for (ac.surfaces) |*s| if (s.enabled and s.mass > 0) {

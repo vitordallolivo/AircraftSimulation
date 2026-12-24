@@ -134,6 +134,11 @@ pub fn massSheet(memory: std.mem.Allocator, plane: *const aircraft.Aircraft) ![]
         try rows.append(memory, .{ .item = try std.fmt.allocPrint(memory, "{s}: hélice", .{unit.name}), .area = "Desempenho", .mass = unit.propeller.mass, .x = unit.x });
         try rows.append(memory, .{ .item = try std.fmt.allocPrint(memory, "{s}: bateria", .{unit.name}), .area = "Desempenho", .mass = unit.battery.mass, .x = unit.x });
     };
+    if (!mass.include_propulsion) for (plane.propulsion) |unit| if (unit.enabled and unit.carries_mass) {
+        const points = aircraft_model.follow.motorMassPoints(unit);
+        try rows.append(memory, .{ .item = try std.fmt.allocPrint(memory, "{s}: motor", .{unit.name}), .area = "Desempenho", .mass = unit.motor.mass, .x = points.motor[0] });
+        try rows.append(memory, .{ .item = try std.fmt.allocPrint(memory, "{s}: hélice", .{unit.name}), .area = "Desempenho", .mass = unit.propeller.mass, .x = points.propeller[0] });
+    };
     if (mass.include_structure) {
         for (plane.surfaces) |*surface| if (surface.enabled and surface.mass > 0) {
             const position = aircraft.tailOnBoom(plane, surface);

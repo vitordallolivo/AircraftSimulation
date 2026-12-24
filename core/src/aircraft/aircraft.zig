@@ -176,6 +176,8 @@ pub const Fuselage = struct {
     /// a parede do corpo no transporte (m): 0, ele é maciço; maior, ele é oco (uma gaiola, uma carenagem) e cabe peça
     /// dentro dele na caixa
     hollow_wall: f64 = 0,
+    /// o nome do motor com que o corpo anda ("" = parado): mover o motor move o corpo, o que está dentro dele e o CG
+    follow: []const u8 = "",
 
     /// o comprimento do corpo: o da última estação, ou `length` sem estações
     pub fn totalLength(body: Fuselage) f64 {
@@ -267,6 +269,8 @@ pub const Compartment = struct {
     length: f64 = 0.2,
     width: f64 = 0.1,
     height: f64 = 0.08,
+    /// o nome do motor com que o compartimento anda ("" = parado, ou junto do corpo em que está)
+    follow: []const u8 = "",
 
     /// o volume da caixa (m³)
     pub fn volume(compartment: Compartment) f64 {
@@ -354,7 +358,15 @@ pub const Propulsion = struct {
     /// (o pescoço) sai da traseira do motor até essa peça, e um motor longe de tudo ganha um pescoço comprido
     mount: []const u8 = "",
     neck_mass: f64 = 0,
+    /// para que o motor serve: empurrar no cruzeiro, sustentar no voo parado (VTOL) ou os dois (o eixo que gira)
+    duty: MotorDuty = .cruzeiro,
+    /// a massa do motor e a da hélice contam no próprio motor (`follow.motorMassPoints`): mover o motor move o CG.
+    /// Desligado, como nos arquivos antigos, a massa dele fica onde o arquivo a pôs (na massa vazia ou num item)
+    carries_mass: bool = false,
 };
+
+/// a função de um motor; o nome é o que a tela e o arquivo mostram
+pub const MotorDuty = enum { cruzeiro, @"sustentação", @"os dois" };
 pub const GearLeg = struct { kind: []const u8 = "main", x: f64 = 0, y: f64 = 0, z: f64 = 0.2, k: f64 = 4000, c: f64 = 120 };
 
 /// uma roda do trem: o ponto de contato com o chão (x, y, z), a mola e o amortecedor da perna, o diâmetro e a massa
@@ -468,8 +480,9 @@ pub const Payload = struct {
     target_e: f64 = 0,
     aim: bool = true, // a Missão procura onde soltar para a carga cair no alvo
 };
-/// uma massa pontual; `place` é o nome do compartimento em que ela fica ("" = solta)
-pub const PointMass = struct { name: []const u8 = "", mass: f64 = 0.1, x: f64 = 0, y: f64 = 0, z: f64 = 0, place: []const u8 = "" };
+/// uma massa pontual; `place` é o nome do compartimento em que ela fica ("" = solta) e `follow` o nome do motor com que
+/// ela anda ("" = parada); `follow.zig` move as duas coisas juntas
+pub const PointMass = struct { name: []const u8 = "", mass: f64 = 0.1, x: f64 = 0, y: f64 = 0, z: f64 = 0, place: []const u8 = "", follow: []const u8 = "" };
 pub const Mass = struct {
     base_mass: f64 = 8.39,
     base_cg: [3]f64 = .{ 0, 0, 0 },
