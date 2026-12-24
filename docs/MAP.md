@@ -111,8 +111,8 @@ Regras e decisões do projeto: `.claude/CLAUDE.md`. O que falta e a ordem: `docs
   tipos `Profile:13`
   fn `nacaDigits:23`, `naca4:39`, `forDrawing:79`, `invert:95`, `full:102`, `thinAirfoil:126`, `flapEffectiveness:176`, `helmbold:183`, `split:190`
 - `core/src/aircraft/arrangements.zig` — Todos os tipos de fuselagem que um conjunto de blocos permite. Não há lista de tipos: o gerador passa por todas as
-  tipos `Arrangement:22`, `Result:33`, `Options:41`
-  fn `generate:202`, `writeSideSvg:322`
+  tipos `Placement:28`, `Arrangement:53`, `Result:64`, `Options:72`
+  fn `generate:260`, `writeSvg:492`
 - `core/src/aircraft/catalog.zig` — Itens de catálogo em Zig (o par de `catalog.py`): motores, hélices e baterias que já vêm com o programa.
   tipos `Motor:9`, `Propeller:29`, `Battery:45`, `UserItems:226`, `Catalog:233`
   fn `find:217`, `parseMotor:319`, `writeMotor:347`, `parseBattery:353`, `writeBattery:379`, `parsePropeller:406`
