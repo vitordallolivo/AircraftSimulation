@@ -144,13 +144,16 @@ fn volumeBox(volume: model.Volume, placed: []const Placed) ?Box {
     return .{ .center = .{ (low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2 }, .size = .{ high[0] - low[0], high[1] - low[1], high[2] - low[2] } };
 }
 
-/// a raiz de uma superfície encosta no volume (em cima, embaixo ou atravessando a caixa)
+/// uma superfície encosta no volume (em cima, embaixo ou atravessando a caixa) em algum ponto da envergadura
 fn surfaceTouches(surface: model.Surface, box: Box) bool {
     if (!surface.enabled or surface.sections.len == 0) return false;
     const chord = surface.sections[0].chord;
     const along = @min(surface.x, box.high(0)) - @max(surface.x - chord, box.low(0));
     if (along <= 0) return false;
-    if (surface.y < box.low(1) - surface_reach or surface.y > box.high(1) + surface_reach) return false;
+    // a envergadura: de y até a ponta (a última seção), dos dois lados se a superfície é simétrica
+    const tip = surface.sections[surface.sections.len - 1].y;
+    const inner = if (surface.symmetric) surface.y - tip else surface.y;
+    if (surface.y + tip < box.low(1) - surface_reach or inner > box.high(1) + surface_reach) return false;
     return surface.z >= box.low(2) - surface_reach and surface.z <= box.high(2) + surface_reach;
 }
 
@@ -169,6 +172,17 @@ pub fn boxDragArea(length: f64, width: f64, height: f64, density: f64, speed: f6
     const body = interference * friction * (1 + 60 / (fineness * fineness * fineness) + 0.0025 * fineness) * wetted;
     const base = 0.029 / @sqrt(body / frontal) * frontal;
     return body + base;
+}
+
+/// os volumes `first` e `second` têm uma ligação "encaixado" (um pode entrar no outro)
+fn nested(ac: Aircraft, first: []const u8, second: []const u8) bool {
+    for (ac.links) |link| {
+        if (link.kind != .encaixado) continue;
+        const forward = std.mem.eql(u8, link.from, first) and std.mem.eql(u8, link.to, second);
+        const backward = std.mem.eql(u8, link.from, second) and std.mem.eql(u8, link.to, first);
+        if (forward or backward) return true;
+    }
+    return false;
 }
 
 fn contains(names: []const []const u8, name: []const u8) bool {
@@ -193,7 +207,7 @@ pub fn build(memory: std.mem.Allocator, ac: Aircraft) !Built {
     };
     const boxes = try memory.alloc(Box, ac.volumes.len);
     for (ac.volumes, boxes) |volume, *box| box.* = volumeBox(volume, placed) orelse return .{ .aircraft = ac, .problem = .{ .kind = .volume_vazio, .first = volume.name }, .placed = placed };
-    for (boxes, 0..) |box, i| for (boxes[i + 1 ..], i + 1..) |other, j| if (box.crosses(other)) {
+    for (boxes, 0..) |box, i| for (boxes[i + 1 ..], i + 1..) |other, j| if (box.crosses(other) and !nested(ac, ac.volumes[i].name, ac.volumes[j].name)) {
         return .{ .aircraft = ac, .problem = .{ .kind = .volumes_cruzam, .first = ac.volumes[i].name, .second = ac.volumes[j].name }, .placed = placed, .volumes = boxes };
     };
 
@@ -220,7 +234,15 @@ pub fn build(memory: std.mem.Allocator, ac: Aircraft) !Built {
         const to = for (ac.volumes, 0..) |volume, i| {
             if (std.mem.eql(u8, volume.name, link.to)) break i;
         } else return .{ .aircraft = ac, .problem = .{ .kind = .ligacao_sem_volume, .first = link.name, .second = link.to }, .placed = placed, .volumes = boxes };
-        if (link.kind == .encostado and !boxes[from].touches(boxes[to])) return .{ .aircraft = ac, .problem = .{ .kind = .nao_encosta, .first = link.from, .second = link.to }, .placed = placed, .volumes = boxes };
+        const holds = switch (link.kind) {
+            .encostado => boxes[from].touches(boxes[to]),
+            .encaixado => boxes[from].crosses(boxes[to]) or boxes[from].touches(boxes[to]),
+            .asa => for (ac.surfaces) |surface| {
+                if (surfaceTouches(surface, boxes[from]) and surfaceTouches(surface, boxes[to])) break true;
+            } else false,
+            .tubo, .@"pescoço" => true,
+        };
+        if (!holds) return .{ .aircraft = ac, .problem = .{ .kind = .nao_encosta, .first = link.from, .second = link.to }, .placed = placed, .volumes = boxes };
         root[find(root, from)] = find(root, to);
         pair.* = .{ .from = from, .to = to };
     }
@@ -257,7 +279,7 @@ pub fn build(memory: std.mem.Allocator, ac: Aircraft) !Built {
             .width = width,
             .height = height,
             .stations = try memory.dupe(model.BodyStation, &.{ .{ .x = 0, .width = width, .height = height, .corner = corner }, .{ .x = length, .width = width, .height = height, .corner = corner } }),
-            .CDS = boxDragArea(length, width, height, density, volume.drag_speed),
+            .CDS = if (volume.shape_drag) boxDragArea(length, width, height, density, volume.drag_speed) else volume.drag_area,
             // o momento do corpo pela massa aparente (Munk), como na etapa Motores e montagem
             .Cma = 2 * munk_factor * content / (reference[0] * reference[1]),
             .Cnb = -2 * munk_factor * content / (reference[0] * reference[2]),
@@ -276,7 +298,7 @@ pub fn build(memory: std.mem.Allocator, ac: Aircraft) !Built {
         try generated.append(memory, item.name);
     }
     for (ac.links, ends) |link, pair| {
-        if (link.kind != .tubo) continue;
+        if (link.kind != .tubo and link.kind != .@"pescoço") continue;
         const start, const finish = faceToFace(boxes[pair.from], boxes[pair.to]);
         const delta = [3]f64{ finish[0] - start[0], finish[1] - start[1], finish[2] - start[2] };
         const length = @sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
@@ -409,4 +431,30 @@ test "bloco espelhado e o arrasto da caixa pela forma" {
     // 0,4 × 0,12 × 0,1 m a 13 m/s, ρ = 1,1: Re = 316 022, Cf = 0,005 597, f = 3,236, S_molhada = 0,2 m²,
     // atrito 0,003 421 m², base 0,000 652 m² (conta à parte com as fórmulas do comentário)
     try testing.expectApproxEqRel(0.0040730, boxDragArea(0.4, 0.12, 0.1, 1.1, 13), 1e-4);
+}
+
+test "volumes encaixados podem se cruzar, presos pela asa precisam da mesma asa, e o arrasto da forma liga e desliga" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    // o sótão entra 1 cm no compartimento de carga (as folgas): sem a ligação, os dois se cruzam; encaixados, vale
+    const blocks = [_]model.Block{ .{ .name = "carga", .inside = "carga", .height = 0.19 }, .{ .name = "elétrica", .inside = "sótão", .z = -0.12, .height = 0.04 } };
+    const volumes = [_]model.Volume{ .{ .name = "carga" }, .{ .name = "sótão", .shape_drag = true } };
+    const crossing = try build(memory, .{ .blocks = &blocks, .volumes = &volumes });
+    try testing.expectEqual(.volumes_cruzam, crossing.problem.?.kind);
+    const nested_ok = try build(memory, .{ .blocks = &blocks, .volumes = &volumes, .links = &.{.{ .name = "encaixe", .from = "sótão", .to = "carga", .kind = .encaixado }} });
+    try testing.expect(nested_ok.problem == null);
+    // o arrasto: desligado (padrão) vale o digitado, 0; ligado, o da forma
+    const bodies = nested_ok.aircraft.bodies;
+    try testing.expectEqual(0, bodies[0].CDS);
+    const box = nested_ok.volumes[1];
+    try testing.expectApproxEqRel(boxDragArea(box.size[0], box.size[1], box.size[2], 1.225, 13), bodies[1].CDS, 1e-12);
+    // dois casulos, um de cada lado, presos na mesma asa (a raiz em z = −0,06, encostada no topo deles)
+    const pods = [_]model.Block{ .{ .name = "casulo", .inside = "direito", .y = 0.3 }, .{ .name = "casulo 2", .inside = "esquerdo", .y = -0.3 } };
+    const sides = [_]model.Volume{ .{ .name = "direito" }, .{ .name = "esquerdo" } };
+    const wing: model.Surface = .{ .name = "asa", .x = 0.15, .z = -0.06, .sections = &.{ .{ .y = 0, .chord = 0.3 }, .{ .y = 1, .chord = 0.3 } } };
+    const by_wing = try build(memory, .{ .surfaces = &.{wing}, .blocks = &pods, .volumes = &sides, .links = &.{.{ .name = "asa", .from = "direito", .to = "esquerdo", .kind = .asa }} });
+    try testing.expect(by_wing.problem == null);
+    const no_wing = try build(memory, .{ .blocks = &pods, .volumes = &sides, .links = &.{.{ .name = "asa", .from = "direito", .to = "esquerdo", .kind = .asa }} });
+    try testing.expectEqual(.nao_encosta, no_wing.problem.?.kind);
 }

@@ -707,12 +707,17 @@ pub const Volume = struct {
     color: []const u8 = "",
     clearance: f64 = 0.008,
     wall_density: f64 = 1.1,
+    /// o arrasto pela forma da caixa (Roskam); desligado, vale a área de arrasto digitada (`drag_area`)
+    shape_drag: bool = false,
+    drag_area: f64 = 0,
     drag_speed: f64 = 13,
     follow: []const u8 = "",
 };
 
-/// uma ligação entre dois volumes: encostados (só confere que se tocam) ou um tubo (o tubo de cauda, o pescoço do motor)
-pub const LinkKind = enum { encostado, tubo };
+/// uma ligação entre dois volumes: encostados (só confere que se tocam), um tubo (o tubo de cauda), um pescoço (o mesmo
+/// tubo, curto, em qualquer direção), pela asa (os dois presos na mesma superfície) ou encaixados (um entra no outro,
+/// como o sótão em cima do compartimento de carga)
+pub const LinkKind = enum { encostado, tubo, @"pescoço", asa, encaixado };
 
 /// a ligação `kind` do volume `from` ao `to`; o tubo sai do meio da face de `from` virada para `to`
 pub const Link = struct {
